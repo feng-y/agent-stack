@@ -44,6 +44,9 @@ JSON protocol v1: {protocol, ok, result | error}. List normalizes HC ls/get shap
 
 Native tool result success is not work completion or independent verification. Pending screen and native question candidates are evidence, not authority to approve. Guarded send requires an explicit binding and live native session evidence, and accepts `idle` or `done`; `--queue` also accepts `working` and leaves the message in the runtime's own queue. Delivery is `confirmed` only when the runtime transcript or queue log then shows the text; otherwise it stays `unconfirmed`. Send readback now requires a newly observed native input digest after the pre-send cursor, rather than a timestamp or substring. `delivery_stage` distinguishes accepted, queued and unknown. `--request-id` provides a durable request identity; without it, the same binding and text derive the default identity. A duplicate returns the recorded outcome, even after confirmation. Deliberately repeating the same text requires a new request id. HC has no atomic compare-and-send for native session identity. Never blind-retry an unconfirmed send.
 
+Use `herdr-tools send-receipt TERMINAL --binding HASH --request ID` (or `client.sendReceipt`) to read the original delivery stage without submitting text again. For recovery across a lost caller response, supply your own `--request-id` at send time. This reads the original target-bound receipt and does not require the session to still be running. An older claim, a missing record, or an unknown stage is not permission to retry. Accepted or queued describes native input delivery only, not turn completion.
+
+
 ## Acceptance
 
 - Contract tests: Claude/Codex/Pi, partial lines, pagination and branch resets, HC 0.1.23 list/get mismatch, guarded send/rebind, CLI/library equality, remote failures.

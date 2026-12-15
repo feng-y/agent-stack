@@ -7,7 +7,7 @@ import type { HistoryCursor, HistoryOptions } from './history.js';
 import type { PictureQuery } from './picture.js';
 import type { ResourceQuery } from './open-check.js';
 
-const usage = 'herdr-tools version | attach <terminal> --binding HASH --message TEXT --file ABS_PATH [--file ABS_PATH] | open-check <terminal> --ref JSON | picture <terminal> --ref JSON | status <terminal> | commands <terminal> | doctor | list [--local] | inspect <terminal> [--limit N] [--cursor JSON] | send <terminal> --binding HASH --message TEXT [--queue] [--request-id ID] | history <terminal> [--direction older|newer] [--cursor JSON] [--limit N] | search <terminal> --query TEXT | glance <terminal> | resources <terminal> | queue <terminal> | pull-queue <terminal> --binding HASH --request HASH | queue-receipt <terminal> --binding HASH --request HASH | interaction-receipt <terminal> --binding HASH --request HASH | card <terminal> | approve <terminal> --binding HASH --request HASH --decision allow_once|deny | answer <terminal> --binding HASH --request HASH --answers JSON';
+const usage = 'herdr-tools version | attach <terminal> --binding HASH --message TEXT --file ABS_PATH [--file ABS_PATH] | open-check <terminal> --ref JSON | picture <terminal> --ref JSON | status <terminal> | commands <terminal> | doctor | list [--local] | inspect <terminal> [--limit N] [--cursor JSON] | send <terminal> --binding HASH --message TEXT [--queue] [--request-id ID] | history <terminal> [--direction older|newer] [--cursor JSON] [--limit N] | search <terminal> --query TEXT | glance <terminal> | resources <terminal> | queue <terminal> | pull-queue <terminal> --binding HASH --request HASH | queue-receipt <terminal> --binding HASH --request HASH | send-receipt <terminal> --binding HASH --request ID | interaction-receipt <terminal> --binding HASH --request HASH | card <terminal> | approve <terminal> --binding HASH --request HASH --decision allow_once|deny | answer <terminal> --binding HASH --request HASH --answers JSON';
 function invalid(message: string): never { throw new HerdrError('invalid', message); }
 async function dispatch(argv: string[]) {
   const command = argv[0];
@@ -72,9 +72,11 @@ async function dispatch(argv: string[]) {
     return command==='history'?client.history(positionals[0]!,options):client.resources(positionals[0]!,options);
   }
   if(command==='queue'&&argv.length===2)return client.queue(argv[1]!);
-  if(command==='pull-queue'||command==='queue-receipt'||command==='interaction-receipt'){
+  if(command==='pull-queue'||command==='queue-receipt'||command==='interaction-receipt'||command==='send-receipt'){
     const {values,positionals}=parseArgs({args:argv.slice(1),options:{binding:{type:'string'},request:{type:'string'}},allowPositionals:true,strict:true});
     if(positionals.length!==1||!values.binding||!values.request)invalid(usage);
+    if(command==='send-receipt')
+      return {receipt:await client.sendReceipt(positionals[0]!,values.binding!,values.request!)};
     if(command==='interaction-receipt')
       return {receipt:await client.interactionReceipt(positionals[0]!,values.binding!,values.request!)};
     return command==='pull-queue'?client.pullQueue(positionals[0]!,values.binding!,values.request!):

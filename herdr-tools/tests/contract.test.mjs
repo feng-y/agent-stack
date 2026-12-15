@@ -385,4 +385,33 @@ test('send receipt uses only exact native input after cursor; retained claims pr
   state='idle';
   const again=await c.send('t1',binding,'exact',{requestId:'deliberate-repeat'});
   assert.equal(again.delivery_stage,'accepted');assert.equal(sends,4);
+  const fromNewProcess=new HerdrClient({hc:async()=>{throw Error('lookup must not touch HC');},sendClaimsDir:join(dir,'send-claims')});
+  const lookup=await fromNewProcess.sendReceipt('t1',binding,'exact');
+  assert.deepEqual(lookup,{terminal:'t1',binding,request_id:'exact',delivery_stage:'accepted'});
+  assert.equal((await fromNewProcess.sendReceipt('t1',binding,'old-not-proof')).delivery_stage,'unknown');
+  assert.equal(await fromNewProcess.sendReceipt('t1',binding,'missing'),null);
+  assert.equal(await fromNewProcess.sendReceipt('t2',binding,'exact'),null);
+  assert.equal(await fromNewProcess.sendReceipt('t1','f'.repeat(64),'exact'),null);
+  assert.equal(sends,4);
+  const auto=await c.send('t1',binding,'exact');
+  assert.equal((await fromNewProcess.sendReceipt('t1',binding,auto.request_id)).delivery_stage,'accepted');
+  assert.equal(sends,5);
+
+});
+
+test('remote send lookup is read-only, scopes the receipt, and rejects mismatches', async ()=>{
+  const binding='1'.repeat(64);
+  let stage='queued', request='from-caller', calls=0;
+  const client=new HerdrClient({hc:async args=>{
+    assert.deepEqual(args,['exec','--json','--timeout','90','--on','lab','--','herdr-tools','send-receipt','t1','--binding='+binding,'--request=from-caller']);
+    calls++;
+    return {code:0,stdout:Buffer.from(JSON.stringify({protocol:1,ok:true,result:{receipt:{terminal:'t1',binding,request_id:request,delivery_stage:stage,raw:'not part of the receipt'}}})).toString('base64')};
+  }});
+  const receipt=await client.sendReceipt('lab/t1',binding,'from-caller');
+  assert.deepEqual(receipt,{terminal:'lab/t1',binding,request_id:'from-caller',delivery_stage:'queued'});
+  request='other';
+  await assert.rejects(client.sendReceipt('lab/t1',binding,'from-caller'),isCode('unavailable'));
+  request='from-caller';stage='done';
+  await assert.rejects(client.sendReceipt('lab/t1',binding,'from-caller'),isCode('unavailable'));
+  assert.equal(calls,3);
 });
