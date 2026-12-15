@@ -8,6 +8,7 @@ The release contains:
 
 - `herdr-tools/`: the shared tarball (library + CLI) and its provenance.
 - `hoopoe-core/`: the first TypeScript application module, linked against that exact tarball; **not** the complete migrated runtime.
+- `superagent/`: private `@superagent/core` tarball, checked from an offline consumer. This is the reusable engine; it does not install or activate a Hoopoe or Rook host.
 - `rdr/`: the RDR wheel; no Node dependency in Python core.
 - `hoopoe-legacy/`: the runnable current Python host/Web wheel, transitional until the TS Core migration completes.
 - `manifest.json`: Agent Stack commit, protocol version, SHA-256 for every artifact, and the source repository and exact commit for the RDR wheel.
@@ -23,6 +24,8 @@ Both the TS application and the CLI use the same installed `@feng-y/herdr-tools`
 
     node scripts/agent-release.mjs path /absolute/path/to/release rdr
     node scripts/agent-release.mjs path /absolute/path/to/release hoopoe_legacy
+
+For a separate SuperAgent consumer, run `node scripts/agent-release.mjs path /absolute/path/to/release superagent_core` to obtain the SHA-verified tarball. Install that file in the consumer with `npm install --offline /absolute/path/to/superagent-core-0.1.0.tgz` (Node 22.20 or newer in the 22.x series). Existing schema 1 release manifests remain readable.
 
 The installer creates a **new** prefix, uses only local tarballs, and never changes active services. Switch the deployment configuration after validation. Do not publish private profile data, credentials or native logs in this release. The complete Hoopoe runtime migration is separate; do not declare it complete on the basis of this observation module.
 
