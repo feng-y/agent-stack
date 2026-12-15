@@ -445,3 +445,30 @@ test('send wait recovers a late exact input across client restart without redisp
   assert.equal((await fresh.sendWait('t1',binding,'late')).state,'unproven');
   assert.equal(sends,1);
 });
+
+test('in-flight dispatch checkpoint can be read before the original caller finishes',async t=>{
+  const {dir,path,ref}=await fixture(t);
+  await writeFile(path,lines([claude('user','before','old text')]));
+  let markBegin,release,sends=0;
+  const begun=new Promise(r=>{markBegin=r;});
+  const held=new Promise(r=>{release=r;});
+  const message='checkpoint accepted before return';
+  const scope={hc:async args=>{
+    if(args[0]==='server')return {core:{id:'c'}};
+    if(args[0]==='get')return {state:'live',reported:true,created_ms:1,pid:11,foreground:{pid:12},status:{app:'claude-code',state:'idle'}};
+    if(args[0]==='send'){
+      sends++;await appendFile(path,lines([claude('user','actual',message)]));
+      markBegin();await held;throw Error('lost original caller reply');
+    }
+    throw Error('unexpected call');
+  },resolve:async()=>ref,sendClaimsDir:join(dir,'send-claims')};
+  const first=new HerdrClient(scope), binding=(await first.inspect('t1')).native.binding;
+  const pending=first.send('t1',binding,message,{requestId:'checkpoint'});
+  try{
+    await begun;
+    const restarted=new HerdrClient(scope);
+    assert.equal((await restarted.sendReceipt('t1',binding,'checkpoint')).delivery_stage,'unknown');
+    assert.equal((await restarted.sendWait('t1',binding,'checkpoint')).state,'accepted');
+    assert.equal(sends,1);
+  }finally{release();await pending;}
+});
