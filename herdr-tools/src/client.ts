@@ -25,7 +25,7 @@ import type { AttachmentPreparation } from './attachments.js';
 import { readClaudeQueue, queueView, claudeBox, clearedRows, QueueClaims } from './queue.js';
 import type { QueueSnapshot, QueueReceipt } from './queue.js';
 import { InteractionClaims, SendClaims, parsePrompt, requestId, claimKey, inputSteps, textKeys, nativeAnswers, answersMatch, parseInteractionLookupReceipt, parseSendLookupReceipt } from './interaction.js';
-import type { InteractionCard, InteractionAction, InteractionReceipt, InteractionLookupReceipt, SendLookupReceipt, Answer, InputStep, Prompt, StepExpect, NativeResult, Parsed } from './interaction.js';
+import type { InteractionCard, InteractionAction, InteractionReceipt, InteractionLookupReceipt, SendLookupReceipt, SendWaitReceipt, Answer, InputStep, Prompt, StepExpect, NativeResult, Parsed } from './interaction.js';
 
 export interface InspectOptions {cursor?: unknown; limit?: number}
 export interface SendOptions {queue?: boolean; requestId?: string}
@@ -92,7 +92,7 @@ export class HerdrClient implements HerdrReader {
   async version(){
     const packageInfo=obj(JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8')));
     return {protocol:PROTOCOL,version:str(packageInfo.version)??null,
-      commands:['version','doctor','list','inspect','history','search','glance','resources','status','commands','picture','open-check','attach','card','answer','approve','interaction-receipt','send','send-receipt','queue','pull-queue','queue-receipt']};
+      commands:['version','doctor','list','inspect','history','search','glance','resources','status','commands','picture','open-check','attach','card','answer','approve','interaction-receipt','send','send-receipt','send-wait','queue','pull-queue','queue-receipt']};
   }
   async doctor() { return {...await this.version(), core: await this.hc.core()}; }
   listAgents(options: {local?: boolean} = {}) { return this.hc.listAgents(options.local); }
@@ -694,6 +694,36 @@ export class HerdrClient implements HerdrReader {
     const keys=/^[0-9a-f]{64}$/.test(request)?[explicit,request]:[explicit];
     return this.sendClaims.lookup(keys,local,binding,request);
   }
+  /** One reconciliation attempt. Never sends or retries the original input. */
+  async sendWait(addr:string,binding:string,request:string):Promise<SendWaitReceipt|null>{
+    const {machine,local}=split(addr);
+    if(!/^[0-9a-f]{64}$/.test(binding)||!/^[A-Za-z0-9._:-]{1,128}$/.test(request))
+      throw new HerdrError('invalid','exact binding and send request id required');
+    if(machine){
+      const v=await this.hc.remote(machine,['send-wait',local,'--binding='+binding,'--request='+request]);
+      if(v.receipt===null)return null;
+      const r=parseSendLookupReceipt(v.receipt,local,binding,request);
+      if(!r)throw new HerdrError('unavailable','remote send wait receipt malformed');
+      const state=r.delivery_stage==='unknown'?'unproven':r.delivery_stage;
+      if(obj(v.receipt).state!==state)throw new HerdrError('unavailable','remote send wait receipt malformed');
+      return {...r,terminal:addr,state};
+    }
+    const explicit=digest({binding,requestId:request});
+    const keys=/^[0-9a-f]{64}$/.test(request)?[explicit,request]:[explicit];
+    const raw=await this.sendClaims.checkpoint(keys,local,binding,request), r=parseSendLookupReceipt(raw,local,binding,request);
+    if(!r||!raw)return null;
+    let stage=r.delivery_stage;
+    if(stage!=='accepted'&&typeof raw.message==='string'&&raw.cursor){
+      try{
+        const t=await this.hc.terminal(local),id=await this.hc.identity(t,local),ref=await this.resolve(t,id), b=await bound(id,ref);
+        if(ref.source!=='pid_bound_label'&&sendToken(b,ref)===binding){
+          const observed=await this.delivered(local,{ref,binding:b},raw.cursor as Cursor,raw.message);
+          if(observed==='accepted'||stage==='unknown')stage=observed;
+        }
+      }catch{ /* unavailable evidence is never proof of rejection or delivery */ }
+    }
+    return {...r,delivery_stage:stage,state:stage==='unknown'?'unproven':stage};
+  }
   async send(addr: string, expected: string, message: string, options: SendOptions = {}): Promise<SendReceipt> {
     const {machine,local}=split(addr),queue=options.queue===true,explicit=options.requestId;
     if(typeof expected!=='string'||!/^[0-9a-f]{64}$/.test(expected)||typeof message!=='string'||
@@ -738,6 +768,9 @@ export class HerdrClient implements HerdrReader {
       // which input is new. Still allow the authorized send but not confirmation.
       if(!page.more)cursor=page.cursor;
       before=await check(true);
+      // Checkpoint the private payload and pre-send position before the first
+      // external write. A restart can read back the exact request, not resend it.
+      await this.sendClaims.beforeDispatch(key,payload,scope,{message,cursor:cursor??null});
     }catch(e){await this.sendClaims.release(key);throw e;}
     const ifArgs=before.state==='working'?['--if','working']:before.state==='idle'?['--if','idle']:[];
     let receipt:RecordValue={},submission:SendReceipt['submission']='hc_returned';
@@ -746,7 +779,7 @@ export class HerdrClient implements HerdrReader {
     const stage=cursor?await this.delivered(local,before,cursor,message):'unknown';
     // The claim is retained even on a confirmed send. A caller deliberately
     // repeating text must provide a new request id, not retry the old one.
-    await this.sendClaims.finish(key,payload,{...scope,delivery_stage:stage}).catch(()=>{});
+    await this.sendClaims.finish(key,payload,{...scope,delivery_stage:stage},{message,cursor:cursor??null}).catch(()=>{});
     return result(submission,stage,receipt);
   }
 }

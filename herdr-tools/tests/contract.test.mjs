@@ -415,3 +415,33 @@ test('remote send lookup is read-only, scopes the receipt, and rejects mismatche
   await assert.rejects(client.sendReceipt('lab/t1',binding,'from-caller'),isCode('unavailable'));
   assert.equal(calls,3);
 });
+
+test('send wait recovers a late exact input across client restart without redispatch',async t=>{
+  const {dir,path,ref}=await fixture(t);
+  const message='late unique dogfood marker';
+  await writeFile(path,lines([claude('user','before','old text')]));
+  let sends=0;
+  const hc=async args=>{
+    if(args[0]==='server')return {core:{id:'c'}};
+    if(args[0]==='get')return {state:'live',reported:true,created_ms:1,pid:11,foreground:{pid:12},status:{app:'claude-code',state:'idle'}};
+    if(args[0]==='send'){sends++;throw Error('caller lost response');}
+    throw Error('unexpected call');
+  };
+  const options={hc,resolve:async()=>ref,sendClaimsDir:join(dir,'send-claims')};
+  const c=new HerdrClient(options), binding=(await c.inspect('t1')).native.binding;
+  const original=await c.send('t1',binding,message,{requestId:'late'});
+  assert.equal(original.delivery_stage,'unknown');
+  await appendFile(path,lines([claude('user','late-unrelated','prefix '+message)]));
+  const fresh=new HerdrClient(options);
+  assert.equal((await fresh.sendWait('t1',binding,'late')).state,'unproven');
+  await appendFile(path,lines([claude('user','late-original',message)]));
+  const result=await fresh.sendWait('t1',binding,'late');
+  assert.deepEqual(result,{terminal:'t1',binding,request_id:'late',delivery_stage:'accepted',state:'accepted'});
+  assert.equal(sends,1);
+  const retry=await fresh.send('t1',binding,message,{requestId:'late'});
+  assert.equal(retry.duplicate,true);assert.equal(sends,1);
+  assert.equal(await fresh.sendWait('t2',binding,'late'),null);
+  await writeFile(path,lines([claude('user','replacement',message)]));
+  assert.equal((await fresh.sendWait('t1',binding,'late')).state,'unproven');
+  assert.equal(sends,1);
+});
