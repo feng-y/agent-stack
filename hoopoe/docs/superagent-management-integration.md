@@ -651,10 +651,11 @@ Each run used one real Codex Worker or more under an isolated `CODEX_HOME` with 
 | Log | Candidate | Result |
 | --- | --- | --- |
 | `s3c-run5-20261215.log` | 8607ddb, clean | 12/12, question leg skipped |
+| `s3c-run6-question-20261215.log` | 041d8a2, clean | 14/14, question leg run |
 | `s4-run4-20261215.log` | 8607ddb, clean | 18/18 |
 | `s5-run1-20261215.log` | 183d02a, clean | 26/26 |
 
 - Two earlier S3c attempts on 4363645 are not product failures. The `hc` daemon does not pass the caller's `CODEX_HOME` through, so attempt 1 ran its Workers and Chief against the real `~/.codex`, and no Worker reached a ready prompt. Attempt 2 ran a script copy outside the repository, so it tested no candidate code. 8607ddb sets `CODEX_HOME` on every Worker launch and in the `ct` wrapper.
 - S5 on 26a5465 gave 23/25. One failure was a script expectation (a new Todo is `pending`). The other is the manual gap that 183d02a fixes (see above).
 - The later commits change code that these runs do not reach. In `aff8ae6` and `bc6a16d`, resume applies only to a Profile that SuperAgent already owns, and every run starts with a first switch. In `bc6a16d` and `ad7e4e5`, the scope changes apply only to ended Todos, and no run ends a Todo. S3c and S4 run in `auto`, and `183d02a` changes only the `manual` branch. These runs therefore stand as the evidence for the head.
-- The question leg has no real-machine run after `fad9c5a` (`s3c-run4-question-20261214.log`).
+- `s3c-run6-question-20261215.log` runs S3c with the question leg on the merged main `041d8a2`, 14/14. The earlier question leg is `s3c-run4-question-20261214.log` on `fad9c5a`.
