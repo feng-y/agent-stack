@@ -436,7 +436,7 @@ test('send wait recovers a late exact input across client restart without redisp
   assert.equal((await fresh.sendWait('t1',binding,'late')).state,'unproven');
   await appendFile(path,lines([claude('user','late-original',message)]));
   const result=await fresh.sendWait('t1',binding,'late');
-  assert.deepEqual(result,{terminal:'t1',binding,request_id:'late',delivery_stage:'accepted',state:'accepted'});
+  assert.deepEqual(result,{terminal:'t1',binding,request_id:'late',delivery_stage:'unknown',state:'unproven',observed_stage:'accepted'});
   assert.equal(sends,1);
   const retry=await fresh.send('t1',binding,message,{requestId:'late'});
   assert.equal(retry.duplicate,true);assert.equal(sends,1);
@@ -468,7 +468,31 @@ test('in-flight dispatch checkpoint can be read before the original caller finis
     await begun;
     const restarted=new HerdrClient(scope);
     assert.equal((await restarted.sendReceipt('t1',binding,'checkpoint')).delivery_stage,'unknown');
-    assert.equal((await restarted.sendWait('t1',binding,'checkpoint')).state,'accepted');
+    const lookup=await restarted.sendWait('t1',binding,'checkpoint');
+    assert.equal(lookup.state,'unproven');assert.equal(lookup.observed_stage,'accepted');
     assert.equal(sends,1);
   }finally{release();await pending;}
+});
+
+
+test('one late native event cannot settle two different same-text send IDs',async t=>{
+  const {dir,path,ref}=await fixture(t);
+  const message='same message independent IDs';
+  await writeFile(path,lines([claude('user','before','old text')]));
+  let sends=0;
+  const c=new HerdrClient({hc:async args=>{
+    if(args[0]==='server')return {core:{id:'c'}};
+    if(args[0]==='get')return {state:'live',reported:true,created_ms:1,pid:11,foreground:{pid:12},status:{app:'claude-code',state:'idle'}};
+    if(args[0]==='send'){sends++;throw Error('transport unknown');}
+    throw Error('unexpected call');
+  },resolve:async()=>ref,sendClaimsDir:join(dir,'send-claims')});
+  const binding=(await c.inspect('t1')).native.binding;
+  for(const requestId of ['one','two'])
+    assert.equal((await c.send('t1',binding,message,{requestId})).delivery_stage,'unknown');
+  await appendFile(path,lines([claude('user','only-once',message)]));
+  for(const id of ['one','two']){
+    const result=await c.sendWait('t1',binding,id);
+    assert.equal(result.observed_stage,'accepted');assert.equal(result.state,'unproven');
+  }
+  assert.equal(sends,2);
 });

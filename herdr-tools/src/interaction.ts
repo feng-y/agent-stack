@@ -751,7 +751,7 @@ export interface SendLookupReceipt {
   delivery_stage: 'accepted'|'queued'|'unknown';
 }
 
-export type SendWaitReceipt = SendLookupReceipt & {state:'accepted'|'queued'|'unproven'};
+export type SendWaitReceipt = SendLookupReceipt & {state:'accepted'|'queued'|'unproven'; observed_stage?:'accepted'|'queued'};
 type SendScope = Omit<SendLookupReceipt,'delivery_stage'>;
 
 export function parseSendLookupReceipt(raw: unknown, terminal: string, binding: string,
