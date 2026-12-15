@@ -3,7 +3,7 @@ import importlib.util
 import unittest
 from pathlib import Path
 
-EVAL = Path(__file__).resolve().parents[3] / "evals/chief-time/prompt-eval"
+EVAL = Path(__file__).resolve().parents[2] / "evals/chief-time/prompt-eval"
 _spec = importlib.util.spec_from_file_location("rook_score_frozen", EVAL / "rook_score.py")
 rook_score = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(rook_score)

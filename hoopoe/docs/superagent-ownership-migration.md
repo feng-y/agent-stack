@@ -1,6 +1,6 @@
 # SuperAgent ownership migration for Hoopoe
 
-Rule: [repository boundary](../../../AGENTS.md#superagent-shared-capability-boundary) (PR #244, 93232a0). A capability that another SuperAgent consumer could reuse without Hoopoe belongs to SuperAgent or its shared components and adapters. Hoopoe keeps its business facts: Todos, Workers and their binding to a Todo, the person's decisions and where they came from, its own policy and its Chief instructions. Baseline is the Always-on Agent Custom Build and `superagent/docs/anthropic-acceptance.md`. No new architecture.
+Rule: [repository boundary](../../AGENTS.md#superagent-shared-capability-boundary) (PR #244, 93232a0). A capability that another SuperAgent consumer could reuse without Hoopoe belongs to SuperAgent or its shared components and adapters. Hoopoe keeps its business facts: Todos, Workers and their binding to a Todo, the person's decisions and where they came from, its own policy and its Chief instructions. Baseline is the Always-on Agent Custom Build and `superagent/docs/anthropic-acceptance.md`. No new architecture.
 
 ## What exists today
 

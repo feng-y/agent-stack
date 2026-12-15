@@ -499,7 +499,7 @@ class SuperAgentEngineTests(unittest.TestCase):
                 deployment.native_only(self.store)
 
 
-COMPONENT=Path(__file__).resolve().parents[3]/"superagent"/"environment"/"agent_environment.py"
+COMPONENT=Path(__file__).resolve().parents[2]/"superagent"/"environment"/"agent_environment.py"
 
 
 def card(request="r1",command="touch /tmp/sa-p2-x/ok",call_id="toolu_1",**prompt):
