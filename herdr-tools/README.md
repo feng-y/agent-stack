@@ -103,6 +103,8 @@ Hoopoe owns the decision to answer or approve and its durable authorization/acce
 
 ### Native interaction outcome
 
+Use `herdr-tools interaction-receipt <terminal> --binding HASH --request HASH` to read the stored result of an earlier Answer/Approve, even after its prompt has closed. This lookup never sends keys or replays a request, and returns only status and the exact-answer match flag, not prompt, command or answer text. A missing receipt (legacy release, in-flight/crashed operation, or no matching record) is not evidence that the action did not happen. A pending or unknown receipt does not authorize a resend.
+
 Every Claude and Codex tool result carries \`outcome\` on the native event: \`ran\` (the bound call executed, including a nonzero exit), \`rejected\` (Claude's exact native rejection text with \`is_error: true\`), \`aborted\` (Codex's ambiguous \`aborted by user\`, which may also be an interrupted run), or \`unknown\` (a result exists but does not prove either). A missing result is not an outcome.
 
 \`InteractionReceipt.native_outcome\` carries the same value for the request's \`native_call_id\`, or \`null\` when no result was observed. For approvals, \`native_result\` is derived only from it: \`ran\` → \`confirmed\`, \`rejected\` → \`declined\`, everything else → \`unknown\`. A command failure with a nonzero exit is \`ran\`/\`confirmed\`; a hook block or tool error is \`unknown\`; \`aborted\` is \`unknown\` and must not be resent. For questions, an exact native answer map is required for \`confirmed\`; a missing map stays \`unknown\`.
