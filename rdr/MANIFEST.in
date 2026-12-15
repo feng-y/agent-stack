@@ -1,5 +1,0 @@
-include DEPLOYMENT.md
-include README.md
-recursive-include tests *.py
-recursive-include config *.json
-include src/rdr/icon.svg
