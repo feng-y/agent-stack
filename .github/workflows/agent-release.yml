@@ -1,0 +1,34 @@
+name: Agent Stack release integration
+on:
+  pull_request:
+    paths:
+      - 'herdr-tools/**'
+      - 'hoopoe/**'
+      - 'rdr/**'
+      - 'scripts/**'
+      - '.github/workflows/agent-release.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'herdr-tools/**'
+      - 'hoopoe/**'
+      - 'scripts/**'
+      - '.github/workflows/agent-release.yml'
+permissions:
+  contents: read
+jobs:
+  coordinated-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Assemble and verify the joint release
+        run: |
+          bash scripts/build-agent-release.sh "$RUNNER_TEMP/agent-release"
+          node scripts/agent-release.mjs verify "$RUNNER_TEMP/agent-release"

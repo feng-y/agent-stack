@@ -1,6 +1,6 @@
 # Coordinated Agent release
 
-The Herdr package is low-change shared infrastructure: one TypeScript source, one npm tarball containing both the library and CLI. Do not rebuild or port it in RDR or Hoopoe. Build all current products from a single Git commit:
+The Herdr package is low-change shared infrastructure: one TypeScript source, one npm tarball containing both the library and CLI. Do not rebuild or port it in RDR or Hoopoe. Build the joint release from an Agent Stack commit and the standalone RDR commit pinned in [rdr-source.lock](rdr-source.lock):
 
     bash scripts/build-agent-release.sh /absolute/path/to/new-release
 
@@ -10,9 +10,9 @@ The release contains:
 - `hoopoe-core/`: the first TypeScript application module, linked against that exact tarball; **not** the complete migrated runtime.
 - `rdr/`: the RDR wheel; no Node dependency in Python core.
 - `hoopoe-legacy/`: the runnable current Python host/Web wheel, transitional until the TS Core migration completes.
-- `manifest.json`: Git commit, protocol version and SHA-256 for every artifact.
+- `manifest.json`: Agent Stack commit, protocol version, SHA-256 for every artifact, and the source repository and exact commit for the RDR wheel.
 
-The builder uses committed source and tests the installed package pair. Existing product CI and real HC verification remain the authoritative functional gates. It never deploys.
+The builder fetches the exact locked RDR commit from its public repository, checks the fetched SHA, and builds that source into the RDR wheel. It does not use a local RDR checkout, the latest upstream branch, or a PyPI release. Run with GitHub access; update the lock explicitly to upgrade. It tests the installed package pair and smoke-checks the installed RDR command entry points. Existing product CI and real HC verification remain the authoritative functional gates. It never deploys.
 
 On an authorized Agent host, with Node 22 and Python 3.10+ already available:
 
@@ -31,4 +31,4 @@ The installer creates a **new** prefix, uses only local tarballs, and never chan
 `node scripts/agent-release-node.mjs status PREFIX` reports the installed package version, protocol and recorded Git/tarball provenance. An upgrade installs the newly verified release into a new prefix using the existing installer; switch the consumer's explicit path after verification. It never replaces the active prefix. On an authorized host, after consumers have switched away from the old prefix, `node scripts/agent-release-node.mjs remove PREFIX` uninstalls only the two managed Node packages; the prefix and unrelated files are retained. The removal refuses a prefix without the installer marker and refuses a different installed package version. Remote distribution uses RDR's existing file transfer and execution, not a new download service.
 
 
-For an existing Linux account Gateway, use [the versioned Gateway release procedure](../rdr/DEPLOYMENT.md#已运行-account-gateway-的版本升级) rather than editing the systemd unit by hand. The builder and shared CLI installer remain deployment-free.
+For an existing Linux account Gateway, use [the versioned Gateway release procedure](https://github.com/feng-y/rdr/blob/8a4e2a33c433b5197aefff9ff0f8af3480af9c1c/DEPLOYMENT.md#已运行-account-gateway-的版本升级) rather than editing the systemd unit by hand. The builder and shared CLI installer remain deployment-free.

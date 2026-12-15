@@ -23,18 +23,24 @@ function verify(root) {
     const a = m.artifacts[role];
     if (!a || !/^[0-9a-f]{64}$/.test(a.sha256) || sha(inside(root, a.file)) !== a.sha256) throw new Error('artifact digest mismatch: ' + role);
   }
+  // Older bundles predate the split and have no external-source metadata.
+  if (m.artifacts.rdr.source !== undefined &&
+      (m.artifacts.rdr.source?.repository !== 'https://github.com/feng-y/rdr' ||
+       !/^[0-9a-f]{40}$/.test(m.artifacts.rdr.source?.commit ?? '')))
+    throw new Error('invalid RDR source provenance');
   const shared = JSON.parse(readFileSync(join(root, 'herdr-tools/manifest.json'), 'utf8'));
   if (shared.sourceCommit !== m.sourceCommit || shared.name !== '@feng-y/herdr-tools' ||
       basename(m.artifacts.herdr_tools.file) !== shared.file || shared.sha256 !== m.artifacts.herdr_tools.sha256)
     throw new Error('shared package provenance mismatch');
   return m;
 }
-const [op, directory, arg] = process.argv.slice(2);
+const [op, directory, arg, rdrCommit] = process.argv.slice(2);
 try {
-  if (!directory) throw new Error('usage: agent-release.mjs write|verify|path DIRECTORY [COMMIT|ROLE]');
+  if (!directory) throw new Error('usage: agent-release.mjs write|verify|path DIRECTORY [STACK_COMMIT RDR_COMMIT|ROLE]');
   const root = realpathSync(resolve(directory));
   if (op === 'write') {
     if (!/^[0-9a-f]{40}$/.test(arg ?? '')) throw new Error('expected full Git commit');
+    if (!/^[0-9a-f]{40}$/.test(rdrCommit ?? '')) throw new Error('expected full RDR Git commit');
     const artifacts = {};
     const paths = {
       herdr_tools: only(root, 'herdr-tools', /^feng-y-herdr-tools-.*\.tgz$/),
@@ -43,6 +49,7 @@ try {
       hoopoe_legacy: only(root, 'hoopoe-legacy', /^chief_time-.*\.whl$/)
     };
     for (const role of roles) artifacts[role] = {file: paths[role], sha256: sha(inside(root, paths[role]))};
+    artifacts.rdr.source = {repository: 'https://github.com/feng-y/rdr', commit: rdrCommit};
     const m = {schema: 1, sourceCommit: arg, herdrProtocol: 1, artifacts};
     writeFileSync(join(root, 'manifest.json'), JSON.stringify(m, null, 2) + '\n', {flag: 'wx'});
     verify(root);

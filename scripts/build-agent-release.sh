@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Assemble the coordinated release from one committed source tree.
+# Assemble the coordinated release from committed Agent Stack source and a pinned RDR commit.
 # This builds artifacts only: no production install, service restart or deployment.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -16,8 +16,18 @@ bundle="$work/bundle"
 mkdir -p "$src" "$bundle"/{herdr-tools,hoopoe-core,rdr,hoopoe-legacy}
 
 # Archive only committed files so an unrelated worktree edit cannot enter a release.
-git -C "$root" archive "$commit" herdr-tools rdr hoopoe scripts | tar -xf - -C "$src"
+git -C "$root" archive "$commit" herdr-tools hoopoe scripts | tar -xf - -C "$src"
 python="${AGENT_RELEASE_PYTHON:-python3}"
+
+echo "== RDR wheel from the pinned standalone repository =="
+rdr_commit="$(cat "$src/scripts/rdr-source.lock")"
+[[ "$rdr_commit" =~ ^[0-9a-f]{40}$ ]] || { echo "invalid RDR commit in rdr-source.lock" >&2; exit 1; }
+git init --quiet "$work/rdr-fetch"
+git -C "$work/rdr-fetch" fetch --quiet --no-tags --depth=1 https://github.com/feng-y/rdr.git "$rdr_commit"
+[[ "$(git -C "$work/rdr-fetch" rev-parse FETCH_HEAD)" == "$rdr_commit" ]] || { echo "RDR source commit mismatch" >&2; exit 1; }
+mkdir "$src/rdr"
+git -C "$work/rdr-fetch" archive "$rdr_commit" | tar -xf - -C "$src/rdr"
+"$python" -m pip wheel --no-deps --wheel-dir "$bundle/rdr" "$src/rdr"
 
 echo "== shared Herdr Tools (one build) =="
 HERDR_TOOLS_SOURCE_COMMIT="$commit" bash "$src/herdr-tools/build-release.sh" "$bundle/herdr-tools"
@@ -40,9 +50,6 @@ echo "== Hoopoe TS Core: consume the exact tarball =="
   npm pack --ignore-scripts --pack-destination "$bundle/hoopoe-core"
 )
 
-echo "== RDR wheel (unchanged Python runtime dependency boundary) =="
-"$python" -m pip wheel --no-deps --wheel-dir "$bundle/rdr" "$src/rdr"
-
 echo "== current Hoopoe Web/legacy host wheel (transition only) =="
 npm --prefix "$src/hoopoe/web" ci --no-audit --no-fund
 npm --prefix "$src/hoopoe/web" run typecheck
@@ -51,7 +58,7 @@ npm --prefix "$src/hoopoe/web" run build
 "$python" -m pip wheel --no-deps --wheel-dir "$bundle/hoopoe-legacy" "$src/hoopoe"
 
 # Test the actual installed packages together; never rebuild Herdr Tools.
-node "$src/scripts/agent-release.mjs" write "$bundle" "$commit"
+node "$src/scripts/agent-release.mjs" write "$bundle" "$commit" "$rdr_commit"
 bash "$src/scripts/install-agent-release-node.sh" "$bundle" "$work/node-check"
 "$work/node-check/node_modules/.bin/herdr-tools" --help
 (
@@ -83,6 +90,12 @@ for role, required in {
 print("wheel contents verified")
 PY
 
+# Verify the actual RDR entry points in a clean environment, not the checkout.
+"$python" -m venv "$work/rdr-check"
+rdr_wheel="$(node "$src/scripts/agent-release.mjs" path "$bundle" rdr)"
+"$work/rdr-check/bin/python" -m pip --disable-pip-version-check install --no-index --no-deps "$rdr_wheel"
+"$work/rdr-check/bin/rdr" account pair --help >/dev/null
+"$work/rdr-check/bin/rdr-server" --help >/dev/null
 node "$src/scripts/agent-release.mjs" verify "$bundle" >/dev/null
 # Do not replace an existing release.
 [[ ! -e "$out" && ! -L "$out" ]] || { echo "output appeared during build: $out" >&2; exit 1; }
