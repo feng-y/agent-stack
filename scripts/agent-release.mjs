@@ -1,0 +1,60 @@
+import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync, writeFileSync, realpathSync } from 'node:fs';
+import { join, resolve, relative, isAbsolute, basename } from 'node:path';
+
+const roles = ['herdr_tools', 'hoopoe_core', 'rdr', 'hoopoe_legacy'];
+const sha = path => createHash('sha256').update(readFileSync(path)).digest('hex');
+function inside(root, file) {
+  if (typeof file !== 'string' || isAbsolute(file) || file.split('/').some(p => p === '..' || !p)) throw new Error('invalid artifact path');
+  const p = realpathSync(join(root, file)), rel = relative(root, p);
+  if (!rel || rel === '..' || rel.startsWith('../') || isAbsolute(rel)) throw new Error('artifact outside bundle');
+  return p;
+}
+function only(root, dir, match) {
+  const names = readdirSync(join(root, dir)).filter(n => match.test(n));
+  if (names.length !== 1) throw new Error('expected exactly one artifact in ' + dir);
+  return dir + '/' + names[0];
+}
+function verify(root) {
+  const m = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8'));
+  if (m.schema !== 1 || !/^[0-9a-f]{40}$/.test(m.sourceCommit) || m.herdrProtocol !== 1) throw new Error('invalid release manifest');
+  if (Object.keys(m.artifacts ?? {}).length !== roles.length) throw new Error('invalid artifact roles');
+  for (const role of roles) {
+    const a = m.artifacts[role];
+    if (!a || !/^[0-9a-f]{64}$/.test(a.sha256) || sha(inside(root, a.file)) !== a.sha256) throw new Error('artifact digest mismatch: ' + role);
+  }
+  const shared = JSON.parse(readFileSync(join(root, 'herdr-tools/manifest.json'), 'utf8'));
+  if (shared.sourceCommit !== m.sourceCommit || shared.name !== '@feng-y/herdr-tools' ||
+      basename(m.artifacts.herdr_tools.file) !== shared.file || shared.sha256 !== m.artifacts.herdr_tools.sha256)
+    throw new Error('shared package provenance mismatch');
+  return m;
+}
+const [op, directory, arg] = process.argv.slice(2);
+try {
+  if (!directory) throw new Error('usage: agent-release.mjs write|verify|path DIRECTORY [COMMIT|ROLE]');
+  const root = realpathSync(resolve(directory));
+  if (op === 'write') {
+    if (!/^[0-9a-f]{40}$/.test(arg ?? '')) throw new Error('expected full Git commit');
+    const artifacts = {};
+    const paths = {
+      herdr_tools: only(root, 'herdr-tools', /^feng-y-herdr-tools-.*\.tgz$/),
+      hoopoe_core: only(root, 'hoopoe-core', /^feng-y-hoopoe-core-.*\.tgz$/),
+      rdr: only(root, 'rdr', /^rdr_runtime-.*\.whl$/),
+      hoopoe_legacy: only(root, 'hoopoe-legacy', /^chief_time-.*\.whl$/)
+    };
+    for (const role of roles) artifacts[role] = {file: paths[role], sha256: sha(inside(root, paths[role]))};
+    const m = {schema: 1, sourceCommit: arg, herdrProtocol: 1, artifacts};
+    writeFileSync(join(root, 'manifest.json'), JSON.stringify(m, null, 2) + '\n', {flag: 'wx'});
+    verify(root);
+    console.log(join(root, 'manifest.json'));
+  } else if (op === 'verify' || op === 'path') {
+    const m = verify(root);
+    if (op === 'path') {
+      if (!roles.includes(arg)) throw new Error('unknown artifact role');
+      console.log(inside(root, m.artifacts[arg].file));
+    } else console.log(JSON.stringify(m, null, 2));
+  } else throw new Error('unknown operation');
+} catch (e) {
+  console.error('agent release: ' + e.message);
+  process.exitCode = 1;
+}

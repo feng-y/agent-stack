@@ -1,0 +1,20 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 53 and seed 8205982047169342322 with 8 workers on 48 cores with 27305MB heap and 64MB offheap memory [pid: 26242] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /tmp/chief-environment-work-RrDLj1/ChiefRecovery.tla
+Parsing file /tmp/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module ChiefRecovery
+Starting... (2026-12-13 14:32:37)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-13 14:32:38.
+Progress(13) at 2026-12-13 14:32:41: 1,828,611 states generated (1,828,611 s/min), 411,123 distinct states found (411,123 ds/min), 195,921 states left on queue.
+Progress(22) at 2026-12-13 14:33:41: 68,087,061 states generated (66,258,450 s/min), 11,637,077 distinct states found (11,225,954 ds/min), 2,102,368 states left on queue.
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 1.2E-4
+  based on the actual fingerprints:  val = 7.3E-5
+127399393 states generated, 20088324 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 35.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 12 and the 95th percentile is 4).
+Finished in 01min 57s at (2026-12-13 14:34:35)

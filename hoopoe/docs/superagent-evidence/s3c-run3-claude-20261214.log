@@ -1,0 +1,33 @@
+candidate 03b24b6fd2aafc6faae8b648bfcda57da193c48c uncommitted 0 diff-sha256 e3b0c44298fc1c14
+profile /tmp/sa-p2-s3c-GkvOsw/profile runtime claude question-worker none
+PASS each Worker is blocked on one exact native request bound to its call
+PASS each person decision is a native.decision event, and no Hoopoe grant table exists
+chief "todo":"s3c-c","event":"hoopoe:inbox:todo:s3c-c:1","outcome":"completed","summary":"Worker t2cd is blocked at a native prompt. I’m routing the prompt to you for a decision and will report what the Worker does afterward."
+chief "todo":"s3c-b","event":"hoopoe:inbox:todo:s3c-b:1","outcome":"completed","summary":"The only bound Worker, t2cc, is blocked at a native prompt. I’m routing the prompt to you and will report what the Worker does after your response. | permission for t2cc: the person's decision on this request is already requested"
+chief "todo":"s3c-a","event":"hoopoe:inbox:todo:s3c-a:1","outcome":"completed","summary":"The Todo’s only Worker, t2cb, is waiting at a native prompt. I’m raising the prompt for your decision and will report what the Worker does afterward. | permission for t2cb dropped: only a ready prompt bound to one native call can be decided"
+chief "todo":"s3c-c","event":"hoopoe:inbox:adopt:be6f3ab77210aefdcecfbff60b7fe9cb79fd5df9","outcome":"completed","summary":"The only bound Worker, t2cd, is waiting at a native prompt. I’m routing that prompt to you and will report what the Worker does after your decision. | permission for t2cd: the person's decision on this request is already requested"
+chief "todo":"s3c-b","event":"hoopoe:inbox:adopt:b0d4adbf99e800487d8f3d23430bfbcf62f586f6","outcome":"completed","summary":"The host last observed the sole Worker, t2cc, blocked and could not verify the outcome of the native decision. The Todo is blocked pending native evidence or confirmation from the person."
+chief "todo":"s3c-a","event":"hoopoe:inbox:adopt:f689c2b9790be71c1364a8ff8bd8f30ba8ac2198","outcome":"completed","summary":"The host confirmed that Worker t2cb ran the operation after the person approved it once, then observed the Worker finish its turn. The command and its output are unrecorded, and the Todo awaits the person's confirmation."
+chief "todo":"s3c-c","event":"effect:hoopoe:s3c-c:4613155291002774:2:update:1:confirmed","outcome":"completed","summary":"Worker t2cd is still blocked at the native prompt, and the host has confirmed only the Todo status update. I’m requesting the permission handoff so you can decide the prompt. | permission for t2cd: the person's decision on this request is already requested"
+chief "todo":"s3c-a","event":"effect:hoopoe:s3c-a:0565acab8222db0b:0:update:1:confirmed","outcome":"completed","summary":"The host confirmed that Worker t2cb ran the approved operation after the person granted one-time approval. The Todo is in review and awaits the person's confirmation."
+chief "todo":"s3c-b","event":"hoopoe:inbox:hc:afb4bb92dfa65328fa5e5742383b43c8b2f8316580982e8f4772b74665ca4e8a","outcome":"completed","summary":"The sole Worker, t2cc, resumed and is now idle. The host still records the native decision as unknown and has supplied no Worker reply, so I scheduled a follow-up to check for evidence of what happened."
+chief "todo":"s3c-b","event":"effect:hoopoe:s3c-b:b66801bb6b0e607f:1:update:1:confirmed","outcome":"completed","summary":"The host now observes t2cc idle on turn 2. The native decision remains unverified, so the Todo stays blocked pending native evidence or confirmation from the person."
+chief "todo":"s3c-b","event":"effect:hoopoe:s3c-b:675747799d81d823:1:update:1:confirmed","outcome":"completed","summary":"The host confirmed the blocked Todo update and still shows t2cc idle. The native decision outcome remains unverified, so I’ll check again for evidence."
+chief "todo":"s3c-c","event":"timer:chief:ead80301ae9d8f06:1:1797230073061","outcome":"completed","summary":"Worker t2cd is still blocked at the native prompt. The host has recorded neither a receipt for a response to the prompt nor a subsequent Worker reply, so I’ll check again."
+native effect a: confirmed approve ran None / wait consumed
+native effect b: unknown deny None native decision not proven: outcome aborted / wait denied
+native effect c:  / wait open
+PASS allow_once is delivered once, settles only as the component proves it, and the command ran
+PASS deny is delivered once, Codex's abort proves no denial, and the command never ran
+FAIL each delivered wait is spent: got [consumed denied] want [consumed consumed]
+PASS the Todo without a person decision got no delivery and its command never ran
+SKIP question leg: set S3C_QUESTION_WORKER to an isolated Worker already at a ready native question
+PASS claims stayed in the isolated herdr-tools state
+PASS no Todo completed without a person
+PASS no Run failed
+PASS stop ends the host
+PASS the Codex config holds no trust for the disposable folders
+PASS disposable terminals removed, finished ones included
+summary pass=11 fail=1 question=skipped temp=/tmp/sa-p2-s3c-GkvOsw
+
+[exited with code 1]

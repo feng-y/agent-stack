@@ -1,0 +1,145 @@
+{
+  "scope": "Isolated native Claude Code + hc core; installed rc5 wheel; two fixture goals adopted from a real survey; no production effects.",
+  "wheel_sha256": "03da8d6c4ef5606deea85c9b805e87cf3639ae8d23788db9ff71ce7b9c1e2298",
+  "wakes": [
+    {
+      "id": "5f6e75cca5eb4cbeb5c1de49df9ed0b5",
+      "state": "settled",
+      "summary": "Claimed gen 1. Human instruction 276082962f recorded. A (t10) posted help 29c778bc: Chief updated a to active (rev 2), coordinated finding P0_SHARED_OK to b (event coord:7bb95bf5), then queued respond P0_REPLY_OK (action 04510b45, state queued, not yet delivered). No ordinary message sent to A. B mention P0_COORD_OK deferred to the coordination event wake. No user decision, no repo changes."
+    },
+    {
+      "id": "c31a35ac4d2e49f8835fa093c93de70f",
+      "state": "settled",
+      "summary": "Claimed gen 1. worker.post 29c778bc already answered last wake; reply action 04510b45 now confirmed (mail_read=true), A screen shows P0_MAIL_OK; a kept active (rev 3), no resend, no ordinary message to A. worker.done for A: turn ended, nothing further. coord:7bb95bf5 handled: b set active (rev 3), mentioned @b asking for P0_COORD_OK (action ae4604ec confirmed, B turn started). B reply pending; timer b-coord-check 300s. No user decision, no repo changes."
+    },
+    {
+      "id": "500ff36385c74f5c9da468e0d8c3165b",
+      "state": "settled",
+      "summary": "Claimed gen 1. worker.reply e4fcf12a from B (t11) is native transcript reply P0_COORD_OK linked to mention ae4604ec; b acceptance met, b completed (rev 4), timer b-coord-check retired. worker.done for B: turn ended. a unchanged: active rev 3, mailbox reply confirmed, kept active per user, no sends. No user decision, no repo changes."
+    }
+  ],
+  "actions": [
+    {
+      "id": "04510b457b66c1957513008341d998f33d73aa23",
+      "todo_id": "a",
+      "kind": "send",
+      "state": "confirmed",
+      "receipt": "{\"address\": \"t10\", \"mail_read\": true, \"worker_id\": \"w-c22ab505a8174310abb929f578ab6b29\"}",
+      "association": "reply:29c778bcb54453a3b5d2af8818c9368ddfa892a91d589aa5a6feabe9978efee2"
+    },
+    {
+      "id": "ae4604eca5a1cee3ba8e131f5f6f0781365e5daa",
+      "todo_id": "b",
+      "kind": "send",
+      "state": "confirmed",
+      "receipt": "{\"started\": true, \"status\": \"idle\", \"turn\": 0}",
+      "association": null
+    }
+  ],
+  "events": [
+    {
+      "id": "todo:a:1",
+      "kind": "todo.changed",
+      "todo_id": "a",
+      "settled": 1
+    },
+    {
+      "id": "todo:b:1",
+      "kind": "todo.changed",
+      "todo_id": "b",
+      "settled": 1
+    },
+    {
+      "id": "adopt:59c355034a6854922c953ae2e155fdcb8efad1f3",
+      "kind": "worker.adopted",
+      "todo_id": "a",
+      "settled": 1
+    },
+    {
+      "id": "adopt:819f43e3966df90a85848fef77b833238a5cff8e",
+      "kind": "worker.adopted",
+      "todo_id": "b",
+      "settled": 1
+    },
+    {
+      "id": "group:276082962f6c4a4dbd104fcc4d7fe1e1",
+      "kind": "human.message",
+      "todo_id": null,
+      "settled": 1
+    },
+    {
+      "id": "product-start:5d4c92ed43d94f2fa9f9d4ee34395a17",
+      "kind": "chief.started",
+      "todo_id": null,
+      "settled": 1
+    },
+    {
+      "id": "post:29c778bcb54453a3b5d2af8818c9368ddfa892a91d589aa5a6feabe9978efee2",
+      "kind": "worker.post",
+      "todo_id": "a",
+      "settled": 1
+    },
+    {
+      "id": "coord:7bb95bf5de94c3d85bc0488ac5ab8a0ea267beb794683c84ee259076c7b9c3c7",
+      "kind": "goal.coordination",
+      "todo_id": "b",
+      "settled": 1
+    },
+    {
+      "id": "hc:f06652a1943ae6b94683763d4b47ac42b34162be0aa6093f6d0ee1840aa1ef33",
+      "kind": "worker.done",
+      "todo_id": "a",
+      "settled": 1
+    },
+    {
+      "id": "reply:e4fcf12ac79e50d223a377f770800c0b14a50d7020d97a8e054745d9a5d585b0",
+      "kind": "worker.reply",
+      "todo_id": "b",
+      "settled": 1
+    },
+    {
+      "id": "hc:31d8caa4f91fe3c77cf89194634ffeb42fbb3b76d0113ba7de40bb66421c5c90",
+      "kind": "worker.done",
+      "todo_id": "b",
+      "settled": 1
+    }
+  ],
+  "todos": [
+    {
+      "id": "a",
+      "status": "active",
+      "revision": 3,
+      "evidence": "[\"action:04510b457b66c1957513008341d998f33d73aa23 confirmed mail_read=true\", \"t10 hc screen (raw, untrusted): P0_MAIL_OK after reading P0_REPLY_OK\"]"
+    },
+    {
+      "id": "b",
+      "status": "completed",
+      "revision": 4,
+      "evidence": "[\"native reply e4fcf12a (t11, claude transcript 0d66e23d, relation chief-msg:ae4604ec): P0_COORD_OK\"]"
+    }
+  ],
+  "posts": [
+    {
+      "id": "29c778bcb54453a3b5d2af8818c9368ddfa892a91d589aa5a6feabe9978efee2",
+      "todo_id": "a",
+      "kind": "worker_post",
+      "body": "Routine local implementation choice: please return P0_REPLY_OK. Shared finding P0_SHARED_OK affects B."
+    },
+    {
+      "id": "e4fcf12ac79e50d223a377f770800c0b14a50d7020d97a8e054745d9a5d585b0",
+      "todo_id": "b",
+      "kind": "native_reply",
+      "body": "P0_COORD_OK"
+    }
+  ],
+  "worker_screen_final_marker": "P0_MAIL_OK",
+  "duplicate_dispatch_count": 0,
+  "tests": 102,
+  "limitations": [
+    "Remote active mailbox and cold host reboot not exercised.",
+    "GitLab merge uses loopback fixture and mocked API in regression; no real user MR was merged.",
+    "Logical recovery reassociation tested with Store and fake HC; no real terminated production Worker restarted."
+  ],
+  "release_wheel_sha256": "83226f8aee47f170ccba12c2c75fd42654b6fe5c5efec013a65b76c72b5178cd",
+  "release_payload_equals_tested_wheel": true
+}

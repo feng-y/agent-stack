@@ -1,0 +1,114 @@
+{"at":1797172170065,"pid":12526,"step":"workers","workers":{"todo-a":{"address":"t274","log":"/tmp/sa-p1-slice-SC07uc/todo-a.log"},"todo-b":{"address":"t275","log":"/tmp/sa-p1-slice-SC07uc/todo-b.log"}}}
+{"at":1797172171287,"pid":12526,"step":"check","name":"workers report","ok":true,"detail":"{\"todo-a\":{\"address\":\"t274\",\"log\":\"/tmp/sa-p1-slice-SC07uc/todo-a.log\"},\"todo-b\":{\"address\":\"t275\",\"log\":\"/tmp/sa-p1-slice-SC07uc/todo-b.log\"}}"}
+{"at":1797172171492,"pid":12526,"step":"bridge","op":"setup","todo":"todo-a","code":0,"reply":{"todo":"todo-a","revision":1,"authority":["send"],"binding":{"address":"t274","core":"9c150dc48b7dd9b5974209f2f74a712c","created_ms":1797172170053,"pid":12550,"foreground_pid":12550,"app":"sa-p1-worker","session":null}}}
+{"at":1797172171492,"pid":12526,"step":"check","name":"setup todo-a","ok":true,"detail":"[\"send\"]"}
+{"at":1797172171676,"pid":12526,"step":"bridge","op":"setup","todo":"todo-b","code":0,"reply":{"todo":"todo-b","revision":1,"authority":["send"],"binding":{"address":"t275","core":"9c150dc48b7dd9b5974209f2f74a712c","created_ms":1797172170061,"pid":12556,"foreground_pid":12556,"app":"sa-p1-worker","session":null}}}
+{"at":1797172171676,"pid":12526,"step":"check","name":"setup todo-b","ok":true,"detail":"[\"send\"]"}
+{"at":1797172171837,"pid":12645,"step":"pass","config":{"scopes":["todo-a","todo-b"],"observe":["todo-a","todo-b"],"fault":"after-observe"}}
+{"at":1797172172027,"pid":12645,"step":"bridge","op":"observe","todo":"todo-a","code":0,"reply":{"events":[{"eventId":"hc:t274:1797172171059:idle","kind":"worker.idle","payload":{"todo":"todo-a","address":"t274","status":"idle","turn":1,"statusMs":1797172171059}}]}}
+{"at":1797172172028,"pid":12645,"step":"crash","point":"after-observe"}
+{"at":1797172172037,"pid":12526,"step":"check","name":"F1 crash after observe, before submit","ok":true,"detail":"killed with no event recorded"}
+{"at":1797172172191,"pid":12743,"step":"pass","config":{"scopes":["todo-a","todo-b"],"observe":["todo-a","todo-b"],"duplicate":true,"drain":true,"fault":"in-run:todo-a"}}
+{"at":1797172172382,"pid":12743,"step":"bridge","op":"observe","todo":"todo-a","code":0,"reply":{"events":[{"eventId":"hc:t274:1797172171059:idle","kind":"worker.idle","payload":{"todo":"todo-a","address":"t274","status":"idle","turn":1,"statusMs":1797172171059}}]}}
+{"at":1797172172385,"pid":12743,"step":"submit","todo":"todo-a","eventId":"hc:t274:1797172171059:idle","duplicate":false}
+{"at":1797172172385,"pid":12743,"step":"submit","todo":"todo-a","eventId":"hc:t274:1797172171059:idle","duplicate":true}
+{"at":1797172172576,"pid":12743,"step":"bridge","op":"observe","todo":"todo-b","code":0,"reply":{"events":[{"eventId":"hc:t275:1797172171066:blocked","kind":"worker.blocked","payload":{"todo":"todo-b","address":"t275","status":"blocked","turn":1,"statusMs":1797172171066}}]}}
+{"at":1797172172576,"pid":12743,"step":"submit","todo":"todo-b","eventId":"hc:t275:1797172171066:blocked","duplicate":false}
+{"at":1797172172576,"pid":12743,"step":"submit","todo":"todo-b","eventId":"hc:t275:1797172171066:blocked","duplicate":true}
+{"at":1797172172583,"pid":12743,"step":"run","todo":"todo-a","eventId":"hc:t274:1797172171059:idle","kind":"worker.idle","runId":"6ee41a41-ed8a-4413-83cc-9627b332642a","sessionId":"0cc43a4b-b912-4eb3-afaa-875ad63844fa","resumed":false}
+{"at":1797172172583,"pid":12743,"step":"crash","point":"in-run:todo-a"}
+{"at":1797172172588,"pid":12526,"step":"check","name":"F1 crash inside todo-a Run","ok":true,"detail":"killed"}
+{"at":1797172176250,"pid":13334,"step":"pass","config":{"scopes":["todo-a","todo-b"],"observe":["todo-a","todo-b"],"duplicate":true,"drain":true}}
+{"at":1797172176440,"pid":13334,"step":"bridge","op":"observe","todo":"todo-a","code":0,"reply":{"events":[{"eventId":"hc:t274:1797172171059:idle","kind":"worker.idle","payload":{"todo":"todo-a","address":"t274","status":"idle","turn":1,"statusMs":1797172171059}}]}}
+{"at":1797172176442,"pid":13334,"step":"submit","todo":"todo-a","eventId":"hc:t274:1797172171059:idle","duplicate":true}
+{"at":1797172176443,"pid":13334,"step":"submit","todo":"todo-a","eventId":"hc:t274:1797172171059:idle","duplicate":true}
+{"at":1797172176632,"pid":13334,"step":"bridge","op":"observe","todo":"todo-b","code":0,"reply":{"events":[{"eventId":"hc:t275:1797172171066:blocked","kind":"worker.blocked","payload":{"todo":"todo-b","address":"t275","status":"blocked","turn":1,"statusMs":1797172171066}}]}}
+{"at":1797172176632,"pid":13334,"step":"submit","todo":"todo-b","eventId":"hc:t275:1797172171066:blocked","duplicate":true}
+{"at":1797172176632,"pid":13334,"step":"submit","todo":"todo-b","eventId":"hc:t275:1797172171066:blocked","duplicate":true}
+{"at":1797172176638,"pid":13334,"step":"run","todo":"todo-a","eventId":"hc:t274:1797172171059:idle","kind":"worker.idle","runId":"6ee41a41-ed8a-4413-83cc-9627b332642a","sessionId":"0cc43a4b-b912-4eb3-afaa-875ad63844fa","resumed":true}
+{"at":1797172176639,"pid":13334,"step":"run","todo":"todo-b","eventId":"hc:t275:1797172171066:blocked","kind":"worker.blocked","runId":"828e2fd7-df47-461c-b25c-87624e74222a","sessionId":"fd861cf4-c1a3-4eae-9845-a86fffc4824c","resumed":true}
+{"at":1797172176824,"pid":13334,"step":"bridge","op":"todo","todo":"todo-a","code":0,"reply":{"id":"todo-a","goal":"Slice fixture todo-a","acceptance":"worker reports done after a finish instruction","status":"pending","mode":"auto","authority":["send"],"revision":1}}
+{"at":1797172176838,"pid":12526,"step":"check","name":"F1 duplicate observation is one event","ok":true,"detail":"[\"todo-a hc:t274:1797172171059:idle dup=false\",\"todo-a hc:t274:1797172171059:idle dup=true\",\"todo-b hc:t275:1797172171066:blocked dup=false\",\"todo-b hc:t275:1797172171066:blocked dup=true\",\"todo-a hc:t274:1797172171059:idle dup=true\",\"todo-a hc:t274:1797172171059:idle dup=true\",\"todo-b hc:t275:1797172171066:blocked dup=true\",\"todo-b hc:t275:1797172171066:blocked dup=true\"]"}
+{"at":1797172176839,"pid":12526,"step":"check","name":"F1 recovered Run records one intent","ok":true,"detail":"{\"intents\":[{\"id\":\"hoopoe:todo-a:hc:t274:1797172171059:idle\",\"state\":\"pending\",\"attempts\":0,\"updatedAt\":1797172176825}],\"runs\":[\"hc:t274:1797172171059:idle resumed=false\",\"hc:t274:1797172171059:idle resumed=true\"]}"}
+{"at":1797172176840,"pid":12526,"step":"check","name":"blocked worker gets a person notice, no send","ok":true,"detail":"[\"todo-b: worker blocked; Hoopoe does not type into a blocked worker\"]"}
+{"at":1797172177000,"pid":13355,"step":"pass","config":{"scopes":["todo-a"],"dispatch":true,"fault":"after-send:todo-a"}}
+{"at":1797172177189,"pid":13355,"step":"bridge","op":"authorize","todo":"todo-a","code":0,"reply":{"decision":"allow","revision":1}}
+{"at":1797172177582,"pid":13355,"step":"bridge","op":"send","todo":"todo-a","operationId":"hoopoe:todo-a:hc:t274:1797172171059:idle","code":0,"reply":{"status":"confirmed","receipt":{"turn":1,"started":true,"address":"t274"}}}
+{"at":1797172177582,"pid":13355,"step":"crash","point":"after-send:todo-a"}
+{"at":1797172177590,"pid":12526,"step":"check","name":"F2 crash after send, before receipt","ok":true,"detail":"{\"marks\":1,\"effects\":[{\"id\":\"hoopoe:todo-a:hc:t274:1797172171059:idle\",\"state\":\"claimed\",\"attempts\":1,\"updatedAt\":1797172177002}]}"}
+{"at":1797172196134,"pid":12526,"step":"check","name":"todo-b worker becomes idle","ok":true,"detail":"idle"}
+{"at":1797172200799,"pid":16901,"step":"pass","config":{"scopes":["todo-a","todo-b"],"observe":["todo-b"],"drain":true,"dispatch":true,"fault":"slow-status:todo-a"}}
+{"at":1797172200991,"pid":16901,"step":"bridge","op":"observe","todo":"todo-b","code":0,"reply":{"events":[{"eventId":"hc:t275:1797172196067:idle","kind":"worker.idle","payload":{"todo":"todo-b","address":"t275","status":"idle","turn":1,"statusMs":1797172196067}}]}}
+{"at":1797172200994,"pid":16901,"step":"submit","todo":"todo-b","eventId":"hc:t275:1797172196067:idle","duplicate":false}
+{"at":1797172200999,"pid":16901,"step":"run","todo":"todo-b","eventId":"hc:t275:1797172196067:idle","kind":"worker.idle","runId":"58cc6ed1-49ae-46dd-a934-2509d94c123c","sessionId":"aeb38bd4-1391-4234-a225-1ce5e737923a","resumed":false}
+{"at":1797172201182,"pid":16901,"step":"bridge","op":"todo","todo":"todo-b","code":0,"reply":{"id":"todo-b","goal":"Slice fixture todo-b","acceptance":"worker reports done after a finish instruction","status":"pending","mode":"auto","authority":["send"],"revision":1}}
+{"at":1797172201370,"pid":16901,"step":"bridge","op":"authorize","todo":"todo-b","code":0,"reply":{"decision":"allow","revision":1}}
+{"at":1797172201762,"pid":16901,"step":"bridge","op":"send","todo":"todo-b","operationId":"hoopoe:todo-b:hc:t275:1797172196067:idle","code":0,"reply":{"status":"confirmed","receipt":{"turn":1,"started":true,"address":"t275"}}}
+{"at":1797172209376,"pid":16901,"step":"bridge","op":"status","todo":"todo-a","operationId":"hoopoe:todo-a:hc:t274:1797172171059:idle","code":0,"reply":{"status":"confirmed","receipt":{"evidence":"marker on worker screen","address":"t274"}}}
+{"at":1797172209380,"pid":16901,"step":"run","todo":"todo-a","eventId":"effect:hoopoe:todo-a:hc:t274:1797172171059:idle:1:unknown","kind":"effect.unknown","runId":"02ef9652-b050-489c-accc-42eb10f055c7","sessionId":"0cc43a4b-b912-4eb3-afaa-875ad63844fa","resumed":false}
+{"at":1797172209380,"pid":16901,"step":"run","todo":"todo-b","eventId":"effect:hoopoe:todo-b:hc:t275:1797172196067:idle:1:confirmed","kind":"effect.confirmed","runId":"61bdee4d-701f-481e-b17b-9ef2bca38be4","sessionId":"aeb38bd4-1391-4234-a225-1ce5e737923a","resumed":false}
+{"at":1797172209383,"pid":16901,"step":"run","todo":"todo-a","eventId":"effect:hoopoe:todo-a:hc:t274:1797172171059:idle:1:confirmed","kind":"effect.confirmed","runId":"ec4ee6f1-76ce-42da-85c0-e5e57776dc47","sessionId":"0cc43a4b-b912-4eb3-afaa-875ad63844fa","resumed":false}
+{"at":1797172209398,"pid":12526,"step":"check","name":"F2 status reconcile confirms without a second send","ok":true,"detail":"{\"id\":\"hoopoe:todo-a:hc:t274:1797172171059:idle\",\"state\":\"confirmed\",\"attempts\":1,\"settledBy\":\"status\",\"updatedAt\":1797172209376}"}
+{"at":1797172209398,"pid":12526,"step":"check","name":"F7 todo-b sends while todo-a is unknown and reconciling","ok":true,"detail":"{\"b1\":{\"id\":\"hoopoe:todo-b:hc:t275:1797172196067:idle\",\"state\":\"confirmed\",\"attempts\":1,\"settledBy\":\"execute\",\"updatedAt\":1797172201763},\"bSentAt\":1797172201762,\"aStatusAt\":1797172209376}"}
+{"at":1797172209411,"pid":12526,"step":"check","name":"both workers idle again","ok":true,"detail":"[\"idle\",\"idle\"]"}
+{"at":1797172209562,"pid":17666,"step":"pass","config":{"scopes":["todo-a","todo-b"],"observe":["todo-a","todo-b"],"drain":true}}
+{"at":1797172209752,"pid":17666,"step":"bridge","op":"observe","todo":"todo-a","code":0,"reply":{"events":[{"eventId":"hc:t274:1797172178567:idle","kind":"worker.idle","payload":{"todo":"todo-a","address":"t274","status":"idle","turn":2,"statusMs":1797172178567}}]}}
+{"at":1797172209759,"pid":17666,"step":"submit","todo":"todo-a","eventId":"hc:t274:1797172178567:idle","duplicate":false}
+{"at":1797172209946,"pid":17666,"step":"bridge","op":"observe","todo":"todo-b","code":0,"reply":{"events":[{"eventId":"hc:t275:1797172202747:idle","kind":"worker.idle","payload":{"todo":"todo-b","address":"t275","status":"idle","turn":2,"statusMs":1797172202747}}]}}
+{"at":1797172209947,"pid":17666,"step":"submit","todo":"todo-b","eventId":"hc:t275:1797172202747:idle","duplicate":false}
+{"at":1797172209952,"pid":17666,"step":"run","todo":"todo-a","eventId":"hc:t274:1797172178567:idle","kind":"worker.idle","runId":"6d2ba7dd-1a84-41b5-b465-84b5b9cf8d78","sessionId":"c52089c1-ffa6-423d-a399-760aee0cb0c6","resumed":false}
+{"at":1797172209953,"pid":17666,"step":"run","todo":"todo-b","eventId":"hc:t275:1797172202747:idle","kind":"worker.idle","runId":"d8fb9a4c-4ae3-493d-8660-a361e1703ffe","sessionId":"83c1c2e9-9679-4bbd-b946-e9841113fafc","resumed":false}
+{"at":1797172210137,"pid":17666,"step":"bridge","op":"todo","todo":"todo-a","code":0,"reply":{"id":"todo-a","goal":"Slice fixture todo-a","acceptance":"worker reports done after a finish instruction","status":"pending","mode":"auto","authority":["send"],"revision":1}}
+{"at":1797172210140,"pid":17666,"step":"bridge","op":"todo","todo":"todo-b","code":0,"reply":{"id":"todo-b","goal":"Slice fixture todo-b","acceptance":"worker reports done after a finish instruction","status":"pending","mode":"auto","authority":["send"],"revision":1}}
+{"at":1797172210154,"pid":12526,"step":"check","name":"second idle records a finish intent per Todo","ok":true,"detail":"{\"opA2\":\"hoopoe:todo-a:hc:t274:1797172178567:idle\",\"opB2\":\"hoopoe:todo-b:hc:t275:1797172202747:idle\"}"}
+{"at":1797172210314,"pid":17804,"step":"pass","config":{"scopes":["todo-b"],"dispatch":true,"fault":"before-send:todo-b"}}
+{"at":1797172210503,"pid":17804,"step":"bridge","op":"authorize","todo":"todo-b","code":0,"reply":{"decision":"allow","revision":1}}
+{"at":1797172210503,"pid":17804,"step":"crash","point":"before-send:todo-b"}
+{"at":1797172210508,"pid":12526,"step":"check","name":"F3 crash before send","ok":true,"detail":"killed"}
+{"at":1797172215169,"pid":18475,"step":"pass","config":{"scopes":["todo-b"],"dispatch":true}}
+{"at":1797172215361,"pid":18475,"step":"bridge","op":"status","todo":"todo-b","operationId":"hoopoe:todo-b:hc:t275:1797172202747:idle","code":0,"reply":{"status":"unknown"}}
+{"at":1797172215365,"pid":18475,"step":"run","todo":"todo-b","eventId":"effect:hoopoe:todo-b:hc:t275:1797172202747:idle:1:unknown","kind":"effect.unknown","runId":"76b70a24-1c42-448e-998a-4d33f518e41e","sessionId":"83c1c2e9-9679-4bbd-b946-e9841113fafc","resumed":false}
+{"at":1797172215379,"pid":12526,"step":"check","name":"F3 unknown inside the settle horizon is not resent","ok":true,"detail":"{\"id\":\"hoopoe:todo-b:hc:t275:1797172202747:idle\",\"state\":\"unknown\",\"attempts\":1,\"updatedAt\":1797172215170}"}
+{"at":1797172215559,"pid":12526,"step":"bridge","op":"revoke","todo":"todo-a","code":0,"reply":{"todo":"todo-a","revision":2,"authority":[]}}
+{"at":1797172215713,"pid":18512,"step":"pass","config":{"scopes":["todo-a","todo-b"],"dispatch":true}}
+{"at":1797172215904,"pid":18512,"step":"bridge","op":"authorize","todo":"todo-a","code":0,"reply":{"decision":"deny","reason":"Todo no longer grants automatic send"}}
+{"at":1797172215907,"pid":18512,"step":"bridge","op":"status","todo":"todo-b","operationId":"hoopoe:todo-b:hc:t275:1797172202747:idle","code":0,"reply":{"status":"unknown"}}
+{"at":1797172215911,"pid":18512,"step":"run","todo":"todo-a","eventId":"effect:hoopoe:todo-a:hc:t274:1797172178567:idle:1:denied","kind":"effect.denied","runId":"09027857-a434-4309-a83a-0ac6e231cc53","sessionId":"c52089c1-ffa6-423d-a399-760aee0cb0c6","resumed":false}
+{"at":1797172215927,"pid":12526,"step":"check","name":"F5 revoked Todo denies the recorded send","ok":true,"detail":"{\"id\":\"hoopoe:todo-a:hc:t274:1797172178567:idle\",\"state\":\"denied\",\"attempts\":1,\"updatedAt\":1797172215905}"}
+{"at":1797172215927,"pid":12526,"step":"check","name":"F4 denial asks the person","ok":true,"detail":"[\"todo-a no longer grants send. Send \\\"finish: wrap up and report done\\\" to t274?\"]"}
+{"at":1797172215929,"pid":12526,"step":"check","name":"F7 todo-b unknown stays unknown while todo-a progresses","ok":true,"detail":"hoopoe:todo-b:hc:t275:1797172202747:idle"}
+{"at":1797172216080,"pid":18536,"step":"pass","config":{"scopes":["todo-a"],"answer":{"todo":"todo-a","eventId":"effect:hoopoe:todo-a:hc:t274:1797172178567:idle:1:denied","text":"approve","twice":true},"drain":true,"dispatch":true}}
+{"at":1797172216084,"pid":18536,"step":"answer","todo":"todo-a","waitId":"235ea4aa-bb6c-4d75-bc9e-5164c34e1556","text":"approve"}
+{"at":1797172216273,"pid":18536,"step":"bridge","op":"authorize","todo":"todo-a","code":0,"reply":{"decision":"allow","revision":2}}
+{"at":1797172216275,"pid":18536,"step":"run","todo":"todo-a","eventId":"deferred-answer:235ea4aa-bb6c-4d75-bc9e-5164c34e1556","kind":"deferred.answer","runId":"9b89806a-caa3-4485-9432-d73533e6709b","sessionId":"c52089c1-ffa6-423d-a399-760aee0cb0c6","resumed":false}
+{"at":1797172216460,"pid":18536,"step":"bridge","op":"authorize","todo":"todo-a","code":0,"reply":{"decision":"allow","revision":2}}
+{"at":1797172216852,"pid":18536,"step":"bridge","op":"send","todo":"todo-a","operationId":"hoopoe:todo-a:approved:235ea4aa-bb6c-4d75-bc9e-5164c34e1556","code":0,"reply":{"status":"confirmed","receipt":{"turn":2,"started":true,"address":"t274"}}}
+{"at":1797172216856,"pid":18536,"step":"run","todo":"todo-a","eventId":"effect:hoopoe:todo-a:approved:235ea4aa-bb6c-4d75-bc9e-5164c34e1556:1:confirmed","kind":"effect.confirmed","runId":"9acb08e5-02ee-4e96-a6f4-942bc05bb311","sessionId":"c52089c1-ffa6-423d-a399-760aee0cb0c6","resumed":false}
+{"at":1797172216869,"pid":12526,"step":"check","name":"F4 approval after restart sends once","ok":true,"detail":"[{\"id\":\"hoopoe:todo-a:approved:235ea4aa-bb6c-4d75-bc9e-5164c34e1556\",\"state\":\"confirmed\",\"attempts\":1,\"settledBy\":\"execute\",\"updatedAt\":1797172216853}]"}
+{"at":1797172306415,"pid":28979,"step":"pass","config":{"scopes":["todo-b"],"dispatch":true}}
+{"at":1797172306606,"pid":28979,"step":"bridge","op":"status","todo":"todo-b","operationId":"hoopoe:todo-b:hc:t275:1797172202747:idle","code":0,"reply":{"status":"absent"}}
+{"at":1797172306774,"pid":29011,"step":"pass","config":{"scopes":["todo-b"],"dispatch":true}}
+{"at":1797172306966,"pid":29011,"step":"bridge","op":"authorize","todo":"todo-b","code":0,"reply":{"decision":"allow","revision":1}}
+{"at":1797172307359,"pid":29011,"step":"bridge","op":"send","todo":"todo-b","operationId":"hoopoe:todo-b:hc:t275:1797172202747:idle","code":0,"reply":{"status":"confirmed","receipt":{"turn":2,"started":true,"address":"t275"}}}
+{"at":1797172307365,"pid":29011,"step":"run","todo":"todo-b","eventId":"effect:hoopoe:todo-b:hc:t275:1797172202747:idle:2:confirmed","kind":"effect.confirmed","runId":"5091c100-e0e4-47f0-9872-1938f8b7fdc3","sessionId":"83c1c2e9-9679-4bbd-b946-e9841113fafc","resumed":false}
+{"at":1797172307379,"pid":12526,"step":"check","name":"F3 absent after the horizon retries once","ok":true,"detail":"{\"id\":\"hoopoe:todo-b:hc:t275:1797172202747:idle\",\"state\":\"confirmed\",\"attempts\":2,\"settledBy\":\"execute\",\"updatedAt\":1797172307360}"}
+{"at":1797172308608,"pid":12526,"step":"check","name":"both workers done","ok":true,"detail":"[\"done\",\"done\"]"}
+{"at":1797172308757,"pid":29254,"step":"pass","config":{"scopes":["todo-a","todo-b"],"observe":["todo-a","todo-b"],"drain":true}}
+{"at":1797172308947,"pid":29254,"step":"bridge","op":"observe","todo":"todo-a","code":0,"reply":{"events":[{"eventId":"hc:t274:1797172217838:done","kind":"worker.done","payload":{"todo":"todo-a","address":"t274","status":"done","turn":3,"statusMs":1797172217838}}]}}
+{"at":1797172308950,"pid":29254,"step":"submit","todo":"todo-a","eventId":"hc:t274:1797172217838:done","duplicate":false}
+{"at":1797172309138,"pid":29254,"step":"bridge","op":"observe","todo":"todo-b","code":0,"reply":{"events":[{"eventId":"hc:t275:1797172308346:done","kind":"worker.done","payload":{"todo":"todo-b","address":"t275","status":"done","turn":3,"statusMs":1797172308346}}]}}
+{"at":1797172309138,"pid":29254,"step":"submit","todo":"todo-b","eventId":"hc:t275:1797172308346:done","duplicate":false}
+{"at":1797172309144,"pid":29254,"step":"run","todo":"todo-a","eventId":"hc:t274:1797172217838:done","kind":"worker.done","runId":"6628c666-c57a-4711-8a95-00c408e44898","sessionId":"ffcedff2-063b-4ce2-bbf1-664d5477bff3","resumed":false}
+{"at":1797172309145,"pid":29254,"step":"run","todo":"todo-b","eventId":"hc:t275:1797172308346:done","kind":"worker.done","runId":"cf3a23e2-eb9c-4ee1-a91f-39a42e70ebe9","sessionId":"b6d9b004-bf95-4225-8fa7-26366c526162","resumed":false}
+{"at":1797172309330,"pid":29254,"step":"bridge","op":"todo","todo":"todo-b","code":0,"reply":{"id":"todo-b","goal":"Slice fixture todo-b","acceptance":"worker reports done after a finish instruction","status":"pending","mode":"auto","authority":["send"],"revision":1}}
+{"at":1797172309332,"pid":29254,"step":"bridge","op":"todo","todo":"todo-a","code":0,"reply":{"id":"todo-a","goal":"Slice fixture todo-a","acceptance":"worker reports done after a finish instruction","status":"pending","mode":"auto","authority":[],"revision":2}}
+{"at":1797172309345,"pid":12526,"step":"check","name":"done is reported, not completed","ok":true,"detail":"[\"todo-a: worker reports done; acceptance \\\"worker reports done after a finish instruction\\\" not verified; Todo stays pending\",\"todo-b: worker reports done; acceptance \\\"worker reports done after a finish instruction\\\" not verified; Todo stays pending\"]"}
+{"at":1797172309503,"pid":29290,"step":"pass","config":{"scopes":["todo-a","todo-b"],"observe":["todo-a","todo-b"],"duplicate":true,"drain":true,"dispatch":true}}
+{"at":1797172309696,"pid":29290,"step":"bridge","op":"observe","todo":"todo-a","code":0,"reply":{"events":[{"eventId":"hc:t274:1797172217838:done","kind":"worker.done","payload":{"todo":"todo-a","address":"t274","status":"done","turn":3,"statusMs":1797172217838}}]}}
+{"at":1797172309698,"pid":29290,"step":"submit","todo":"todo-a","eventId":"hc:t274:1797172217838:done","duplicate":true}
+{"at":1797172309698,"pid":29290,"step":"submit","todo":"todo-a","eventId":"hc:t274:1797172217838:done","duplicate":true}
+{"at":1797172309888,"pid":29290,"step":"bridge","op":"observe","todo":"todo-b","code":0,"reply":{"events":[{"eventId":"hc:t275:1797172308346:done","kind":"worker.done","payload":{"todo":"todo-b","address":"t275","status":"done","turn":3,"statusMs":1797172308346}}]}}
+{"at":1797172309888,"pid":29290,"step":"submit","todo":"todo-b","eventId":"hc:t275:1797172308346:done","duplicate":true}
+{"at":1797172309888,"pid":29290,"step":"submit","todo":"todo-b","eventId":"hc:t275:1797172308346:done","duplicate":true}
+{"at":1797172309904,"pid":12526,"step":"check","name":"F8 restart replays nothing","ok":true,"detail":"{\"runs\":16}"}
+{"at":1797172309907,"pid":12526,"step":"check","name":"every confirmed operation reached its worker exactly once","ok":true,"detail":"[\"hoopoe:todo-a:hc:t274:1797172171059:idle confirmed attempts=1 by=status marks=1\",\"hoopoe:todo-a:hc:t274:1797172178567:idle denied attempts=1 by=- marks=0\",\"hoopoe:todo-a:approved:235ea4aa-bb6c-4d75-bc9e-5164c34e1556 confirmed attempts=1 by=execute marks=1\",\"hoopoe:todo-b:hc:t275:1797172196067:idle confirmed attempts=1 by=execute marks=1\",\"hoopoe:todo-b:hc:t275:1797172202747:idle confirmed attempts=2 by=execute marks=1\"]"}

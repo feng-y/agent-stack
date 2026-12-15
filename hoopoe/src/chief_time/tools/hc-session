@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""Locate the hc (herdr) terminal running a Claude Code or Codex session.
+
+usage:
+  hc-session <session-id-prefix>       # claude or codex; also takes claude:id:<uuid> / codex:id:<uuid>
+  hc-session <terminal>                # reverse: hc address (t13j) or name -> session id
+  hc-session list [--all] [--claude] [--codex]
+                                       # active agent sessions; --all adds finished terminals,
+                                       # --claude / --codex narrow to one agent
+Sources, per agent:
+  claude-code  ~/.claude/sessions/<pid>.json   (sessionId, pid, procStart)  exact
+  codex        ~/.codex/state_5.sqlite threads (id, name, cwd) matched on hc title
+  both         hc get <t> label alma.session as fallback                  heuristic
+"""
+import glob
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+
+AGENTS = ("claude-code", "codex")
+
+HELP = """\
+hc-session - map hc (herdr) terminals to claude-code / codex sessions
+
+usage:
+  hc-session <session-id-prefix>    session -> terminal (prefix ok; claude:id:/codex:id: accepted)
+  hc-session <terminal>             terminal address or name -> session
+  hc-session list [--all] [--claude] [--codex]
+                                    active agent sessions; --all adds finished terminals,
+                                    --claude / --codex narrow to one agent
+  hc-session help | -h | --help     this text
+
+output: TERMINAL  AGENT  SESSION  CWD  TITLE  (tab separated, '-' when unknown)
+
+sources:
+  claude-code  ~/.claude/sessions/<pid>.json (sessionId, pid, procStart)   exact
+  codex        ~/.codex/state_5.sqlite threads (id, name, cwd) via title   heuristic
+  fallback     hc terminal label alma.session                              last known"""
+
+
+def hc(*args):
+    out = subprocess.run(["hc", *args, "--json"], capture_output=True, text=True)
+    try:
+        return json.loads(out.stdout or "{}")
+    except ValueError:
+        return {}
+
+
+def terminals(include_finished=False):
+    lst = hc(*(["ls", "--all"] if include_finished else ["ls"]))
+    return [hc("get", t["address"]) for t in lst.get("terminals", [])]
+
+
+def agent_of(t):
+    return (t.get("status") or {}).get("app") or t.get("agent") or "-"
+
+
+def fg_pid(t):
+    return (t.get("foreground") or {}).get("pid")
+
+
+# --- claude-code: registry keyed by pid ---
+
+def claude_sid(pid, strict=True):
+    try:
+        d = json.load(open(os.path.expanduser(f"~/.claude/sessions/{pid}.json")))
+    except Exception:
+        return None
+    if strict:
+        try:
+            start = open(f"/proc/{pid}/stat").read().split()[21]
+        except OSError:
+            return None
+        if start != str(d.get("procStart")):
+            return None
+    return d.get("sessionId")
+
+
+def claude_pid(prefix):
+    for f in glob.glob(os.path.expanduser("~/.claude/sessions/*.json")):
+        try:
+            d = json.load(open(f))
+        except Exception:
+            continue
+        if not d.get("sessionId", "").startswith(prefix):
+            continue
+        p = d.get("pid")
+        try:
+            start = open(f"/proc/{p}/stat").read().split()[21]
+        except OSError:
+            continue
+        if start == str(d.get("procStart")):
+            return p
+    return None
+
+
+# --- codex: threads table, matched through the title hc shows ---
+
+def codex_threads():
+    db = os.path.expanduser("~/.codex/state_5.sqlite")
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        return con.execute(
+            "select id, name, cwd from threads"
+            " where archived=0 and name is not null order by updated_at_ms desc"
+        ).fetchall()
+    except sqlite3.Error:
+        return []
+
+
+def codex_match(t, name, cwd):
+    fg = t.get("foreground") or {}
+    return (t.get("title") or "").startswith(name) and cwd in (fg.get("cwd"), t.get("cwd"))
+
+
+def label_sid(t):
+    label = (t.get("labels") or {}).get("alma.session", "")
+    return label.split(":", 2)[2] if label.count(":") >= 2 else None
+
+
+def codex_sid(t):
+    label = label_sid(t)
+    if label:
+        return label
+    for tid, name, cwd in codex_threads():
+        if codex_match(t, name, cwd):
+            return tid
+    return None
+
+
+# --- output ---
+
+def line(t, sid=None):
+    cwd = (t.get("foreground") or {}).get("cwd") or t.get("cwd") or "-"
+    return "\t".join([t["address"], agent_of(t), sid or "-", cwd, t.get("title") or "-"])
+
+
+def show_terminal(addr):
+    t = hc("get", addr)
+    if "address" not in t:
+        return False
+    agent = agent_of(t)
+    live = t.get("state") == "live"
+    if agent == "claude-code":
+        sid = claude_sid(fg_pid(t), strict=live)
+    elif agent == "codex":
+        sid = codex_sid(t)
+    else:
+        sid = label_sid(t)  # finished pane: last session the label recorded
+    print(line(t, sid))
+    return True
+
+
+def cmd_list(rest):
+    flags = set(rest)
+    unknown = flags - {"--all", "--claude", "--codex"}
+    if unknown:
+        sys.exit(f"list: unknown flag(s): {' '.join(sorted(unknown))}")
+    show_all = "--all" in flags
+    narrowed = bool(flags & {"--claude", "--codex"})
+    agents = {a for a, f in zip(AGENTS, ("--claude", "--codex")) if f in flags} or set(AGENTS)
+
+    for t in terminals(show_all):
+        agent = agent_of(t)
+        if agent in agents:
+            sid = claude_sid(fg_pid(t), strict=t.get("state") == "live") if agent == "claude-code" else codex_sid(t)
+            print(line(t, sid))
+        elif show_all and not narrowed:
+            print(line(t, label_sid(t)))
+
+
+def main():
+    args = sys.argv[1:]
+    if not args:
+        print(HELP, file=sys.stderr)
+        sys.exit(2)
+    if args[0] in ("help", "-h", "--help"):
+        print(HELP)
+        return
+    if args[0] in ("list", "--list"):
+        cmd_list(args[1:])
+        return
+    if args[0] == "--all":  # old form
+        cmd_list(args)
+        return
+
+    if show_terminal(args[0]):  # hc address or name
+        return
+
+    prefix = args[0].removeprefix("claude:id:").removeprefix("codex:id:")
+
+    # claude-code first: exact pid lookup
+    pid = claude_pid(prefix)
+    if pid is not None:
+        for t in terminals():
+            if fg_pid(t) == pid:
+                print(line(t, claude_sid(pid)))
+                return
+        sys.exit(f"session {prefix} runs as claude pid {pid}, but no hc terminal has it in the foreground")
+
+    # codex: session id -> thread name/cwd -> terminal showing that title
+    hits = [r for r in codex_threads() if r[0].startswith(prefix)]
+    if hits:
+        tl = terminals()
+        for tid, name, cwd in hits:
+            for t in tl:
+                if agent_of(t) == "codex" and codex_match(t, name, cwd):
+                    print(line(t, tid))
+                    return
+        sys.exit(f"codex thread {hits[0][0]} (name={hits[0][1]!r}) is not shown in any live hc terminal")
+
+    where = glob.glob(os.path.expanduser(f"~/.claude/projects/*/{prefix}*.jsonl"))
+    msg = f"no live claude or codex session matching {prefix}"
+    if where:
+        msg += "\ntranscript: " + "\n".join(where)
+    sys.exit(msg)
+
+
+main()

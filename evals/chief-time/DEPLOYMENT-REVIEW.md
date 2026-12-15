@@ -1,0 +1,27 @@
+# Chief Time portable release review
+
+## Release contract
+
+The product is delivered as a versioned, self-contained source bundle, not a symlink to a mutable engineering worktree. It requires Python >=3.10, hc, a user-configured native Agent runtime, and optionally Herdr desktop. The existing hc-session implementation is used unchanged as a fallback resolver; an installed resolver is preferred. The product does not install credentials, start a shared hc core, modify Rook, or adopt existing Workers during installation.
+
+The release archive contains only product code, Skill, Herdr mod, native resolver fallback, installation and packaging tools and operating documentation. The private profile is a separate SQLite snapshot with a schema/version manifest and SHA-256. Export is a cutover, not a live copy: stop, acquire Driver/identity/group/lifecycle locks, fence the source generation and transfer, then snapshot. Import into a new private root, keep source fenced, preserve actual history and unknown effects, clear the physical controller, detach Worker endpoints, and retain pending user messages. Resume original Workers only on a verified originating core with exact native identity or managed member labels; explicit attachment is required for different hosts without continuity proof. New physical routes do not reauthorize old effects. The operator selects one destination; copying databases or reactivating an old release outside the protocol is not prevented by a distributed lease.
+
+## Review decisions
+
+1. Product packaging: one release artifact plus manifest; versioned install paths and stable CLI/native Skill entry. No new Runtime, service registry, Web API or application repository.
+2. Machine adaptation: host-specific paths and provider profiles remain environment configuration. The Herdr mod uses the existing remote exec transport and stable installed script. Existing hc-session is not reimplemented.
+3. State migration: offline cutover over a consistent SQLite snapshot rather than copying WAL files, transferring credentials, or blindly restoring terminal addresses. Preserve uncertain effects; don't equate imported state with a running controller. Source mutation is fenced through Store transactions and CLI. Late receipts for an already admitted effect may be recorded on source; the target retains uncertainty until reconciled.
+4. Upgrade: manifest checks payload and profile schema, refuses active standard-profile upgrades and foreign paths. Prior release directories are retained; reinstall a prior compatible bundle only while stopped. Custom profile roots must be stopped separately. Archive integrity checks are not cryptographic publisher signatures.
+5. Lifecycle: explicit start/stop/doctor, runtime launch profile registration, deterministic controller name, actual readiness check, singleton Driver. Optional systemd/launchd Driver specification; enabling/host boot recovery is a separate environment acceptance, not an unverified success claim.
+
+## Actual release acceptance
+
+- Focused code suite: 56/56 passing (50 existing + 6 migration regressions).
+- Deterministic release manifest; independent installs in two Linux directories containing spaces, and a fresh macOS home. The release excludes eval fixtures, user data and credentials. Both copied archives verified SHA-256.
+- Actual Linux native replay: fresh installed CLI started Claude Code Chief and Worker in a dedicated isolated hc core. Worker produced PORTABLE_BEFORE_OK. Source stopped and Driver lock released; second instruction persisted before export. The source refused reactivation after export. A second installation imported schema 5, preserved Chief/Worker IDs, Memory, historic reply, queued message, and restored Worker by verified core/member association. New native Chief started with generation 4, without replacing any unrelated Agent. The queued instruction reached the original Worker once and yielded PORTABLE_AFTER_OK. New Chief inspected the preserved Memory and both original native replies, settled a real wake and returned PORTABLE_CHIEF_RESUMED_OK. No unresolved effects. Prior source Chief remained stopped/fenced and was terminated only inside the isolated core.
+- Cross-OS replay: actual code archive and synthetic private fixture archive were transported via existing hc exec from Linux to Mac, verified checksums, fresh installed with Python 3.13, imported to a new stopped root with detached Worker and preserved Memory; Herdr check passed. No second controller was activated on Mac.
+- Earlier evidence in TARGET-PRODUCT.md and RESULTS.md remains in scope: native group, 4/4 automated engineering fixture goals, 200 independent generated cases, actual session replacement, and finite route model.
+
+## Boundaries still requiring real-field evidence
+
+Codex as Chief remains environment-blocked (prior native runtime probes). Full host boot recovery and active multi-host supervision are not proved by generating a service specification or importing a profile. The Linux host currently lacks an active systemd user manager. Runtime files, source repositories and credentials are independently provisioned. Rook/Kanban and GitLab integration remain existing tools/optional references, not tested production writebacks. The release is a portable Claude Code-first RC, not a production-certified full-parity product. No production goals were adopted. This is the author's multi-dimensional design/implementation self-review, not an external independent audit.

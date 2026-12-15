@@ -1,0 +1,26 @@
+candidate 976e17d80e2973c3b380b3ccd61af0db7788830f uncommitted 43 diff-sha256 38ef890c43548c29
+profile /tmp/sa-p2-s3b-D1fvez/profile runtime codex
+PASS both isolated targets start with a drifted managed hook
+chief "todo":"s3b-todo","event":"hoopoe:inbox:todo:s3b-todo:1","outcome":"completed","summary":"The sole active environment grant failed the component and hook checks, so I’m requesting the authorized repair. Once the repair receipt confirms doctor reports ok, I’ll tell the sole bound Worker, t291, to finish."
+chief "todo":"s3b-todo","event":"hoopoe:inbox:adopt:c1b3316c196bebdb4a1e6988e46123b74dc15c81","outcome":"completed","summary":"The host has claimed the repair for the sole active environment grant. The finish instruction for Worker t291 depends on a receipt confirming doctor ok."
+chief "todo":"s3b-todo","event":"effect:hoopoe:s3b-todo:3f273215c6f2ad1d:0:repair:1:confirmed","outcome":"completed","summary":"The repair receipt and current doctor result confirm the sole active environment grant passes all checks. I’m instructing Worker t291 to finish and return the output for human confirmation."
+chief "todo":"s3b-todo","event":"timer:chief:3f273215c6f2ad1d:1:1797201391391","outcome":"completed","summary":"The latest doctor result shows the component check failed again after the confirmed repair, so I’m requesting another repair under the active grant. The finish instruction for Worker t291 is already claimed and awaits a receipt."
+chief "todo":"s3b-todo","event":"effect:hoopoe:s3b-todo:4158d18ea9177690:0:send:1:confirmed","outcome":"completed","summary":"Worker t291’s native reply reports “all steps done” after the confirmed finish instruction. The latest doctor result still shows a failed component check, and the second repair is awaiting its receipt before I ask for human confirmation."
+chief "todo":"s3b-todo","event":"effect:hoopoe:s3b-todo:ba5098d6236bf323:0:repair:1:failed","outcome":"completed","summary":"The host rejected the repair retry after the Todo advanced from revision 2 to 3, and doctor still reports a failed component check. I’m retrying under the current revision and active grant before asking for human confirmation of Worker t291’s reported output."
+chief "todo":"s3b-todo","event":"timer:chief:ba5098d6236bf323:1:1797201444501","outcome":"completed","summary":"The host has claimed the repair retry for Todo revision 3, and the latest doctor result still shows a failed component check. Worker t291 has reported “all steps done,” so the next step is to verify the repair before requesting human confirmation."
+chief "todo":"s3b-todo","event":"effect:hoopoe:s3b-todo:2a8f80c4ecc9b38d:0:repair:1:failed","outcome":"completed","summary":"The host refused the repair because the current environment evidence differs from the grant, and doctor still reports a failed component check. Worker t291 reported “all steps done,” and the Todo is blocked on manual recovery before human confirmation of the output."
+chief "todo":"s3b-todo","event":"timer:chief:2a8f80c4ecc9b38d:1:1797201477994","outcome":"completed","summary":"Doctor still fails the component check, and the host has claimed the manual recovery Ask and blocked status update. I’m waiting for their receipts."
+chief "todo":"s3b-todo","event":"effect:hoopoe:s3b-todo:7c758d09e32f162a:0:ask:1:confirmed","outcome":"completed","summary":"The host confirmed the manual recovery Ask and marked the Todo blocked pending your decision. The separate evidence update was denied, so the Todo’s earlier passing result is stale and the latest doctor still fails the component check."
+repairs: 15a02dcd9896492a805b544650f32ad2 15a02dcd9896492a805b544650f32ad2 15a02dcd9896492a805b544650f32ad2 / confirmed failed failed
+FAIL the Chief repaired the granted target through a confirmed Effect and doctor is ok: got [yes cancelled
+confirmed False] want [yes confirmed True]
+PASS the repair receipt holds doctor before and after
+PASS the install ran the granted snapshot bytes
+PASS the Worker was resumed by a send created after the repair confirmed
+PASS the revoked target stays unrepaired and no repair ran for it
+PASS no Todo completed without a person
+PASS no Run failed
+PASS stop ends the host
+PASS disposable terminals removed, finished ones included
+summary pass=9 fail=1 temp=/tmp/sa-p2-s3b-D1fvez
+exit=1

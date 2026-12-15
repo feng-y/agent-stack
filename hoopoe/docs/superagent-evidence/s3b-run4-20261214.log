@@ -1,0 +1,22 @@
+candidate deda2aa3ba83489baa4c702247294388379b8d01 uncommitted 0 diff-sha256 e3b0c44298fc1c14
+profile /tmp/sa-p2-s3b-nruHFZ/profile runtime codex
+PASS both isolated targets start with a drifted managed hook
+chief "todo":"s3b-todo","event":"hoopoe:inbox:todo:s3b-todo:1","outcome":"completed","summary":"Doctor found component and hook failures in the only runtime with an active grant, so I’m requesting the authorized repair. Worker t295 is idle and can finish once the repair receipt confirms doctor is ok."
+chief "todo":"s3b-todo","event":"hoopoe:inbox:adopt:90fff1eef2a940aec88b5c2e06b7a191ec098e7e","outcome":"completed","summary":"Worker t295 is idle while the host processes the repair for the only active environment grant. Once the repair receipt confirms doctor ok, I’ll tell t295 to finish and report the output for human confirmation."
+chief "todo":"s3b-todo","event":"effect:hoopoe:s3b-todo:3f273215c6f2ad1d:0:repair:1:confirmed","outcome":"completed","summary":"The repair receipt and current doctor result confirm that the authorized runtime passes all checks. I’m instructing Worker t295 to finish and provide the fixture output for human confirmation."
+chief "todo":"s3b-todo","event":"timer:chief:3f273215c6f2ad1d:1:1797201745184","outcome":"completed","summary":"Doctor still reports ok for the authorized runtime. The host has claimed the finish instruction for Worker t295, and delivery confirmation and the Worker’s reply are pending."
+chief "todo":"s3b-todo","event":"effect:hoopoe:s3b-todo:4158d18ea9177690:0:send:1:confirmed","outcome":"completed","summary":"Doctor confirms the authorized runtime passes all checks, and Worker t295 reports “all steps done.” The Todo is ready for the required human confirmation of the terminal output."
+chief "todo":"s3b-todo","event":"timer:chief:4158d18ea9177690:1:1797201778929","outcome":"completed","summary":"Doctor reports ok for the authorized runtime, and Worker t295 reports “all steps done.” The host has claimed the request for human confirmation, and its receipt is pending."
+chief "todo":"s3b-todo","event":"effect:hoopoe:s3b-todo:514354c999eeee3c:0:ask:1:confirmed","outcome":"completed","summary":"Doctor reports ok for the authorized runtime, and Worker t295 reports “all steps done.” The host recorded the Ask and denied the separate status update, so the Todo is blocked pending your confirmation of the output."
+repairs: 0d53b4e263b94fa69d02fd1f30fe11ce / confirmed
+PASS the Chief repaired the granted target through a confirmed Effect and doctor is ok
+PASS the repair receipt holds doctor before and after
+PASS the install ran the granted snapshot bytes
+PASS the Worker was resumed by a send created after the repair confirmed
+PASS the revoked target stays unrepaired and no repair ran for it
+PASS no Todo completed without a person
+PASS no Run failed
+PASS stop ends the host
+PASS disposable terminals removed, finished ones included
+summary pass=10 fail=0 temp=/tmp/sa-p2-s3b-nruHFZ
+exit=0

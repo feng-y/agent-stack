@@ -1,0 +1,163 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 128 and seed 3610453964223866726 with 16 workers on 48 cores with 27305MB heap and 64MB offheap memory [pid: 14532] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /tmp/chief-environment-work-EABcI8/ChiefPermission.tla
+Parsing file /tmp/Naturals.tla
+Parsing file /tmp/FiniteSets.tla
+Parsing file /tmp/Sequences.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module ChiefPermission
+Starting... (2026-12-13 16:48:01)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-13 16:48:01.
+Error: Invariant AbsentMeansNoKey is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ inflight = [a1 |-> FALSE, a2 |-> FALSE, b1 |-> FALSE]
+/\ seen = [a1 |-> "none", a2 |-> "none", b1 |-> "none"]
+/\ revoked = [a |-> FALSE, b |-> FALSE]
+/\ row = [a |-> "none", b |-> "none"]
+/\ gdec = [a |-> "allow", b |-> "allow"]
+/\ used = [a |-> 0, b |-> 0]
+/\ claim = [a |-> [r1 |-> FALSE, r2 |-> FALSE], b |-> [r1 |-> FALSE, r2 |-> FALSE]]
+/\ req = [a |-> "none", b |-> "none"]
+/\ keys = [a |-> 0, b |-> 0]
+/\ pc = [a1 |-> "idle", a2 |-> "idle", b1 |-> "idle"]
+/\ okBegin = [a1 |-> FALSE, a2 |-> FALSE, b1 |-> FALSE]
+/\ ran = [a |-> [r1 |-> FALSE, r2 |-> FALSE], b |-> [r1 |-> FALSE, r2 |-> FALSE]]
+/\ grant = [a |-> "none", b |-> "none"]
+/\ obs = [a |-> [r1 |-> "none", r2 |-> "none"], b |-> [r1 |-> "none", r2 |-> "none"]]
+
+State 2: <NewRequest line 40, col 18 to line 41, col 93 of module ChiefPermission>
+/\ inflight = [a1 |-> FALSE, a2 |-> FALSE, b1 |-> FALSE]
+/\ seen = [a1 |-> "none", a2 |-> "none", b1 |-> "none"]
+/\ revoked = [a |-> FALSE, b |-> FALSE]
+/\ row = [a |-> "none", b |-> "none"]
+/\ gdec = [a |-> "allow", b |-> "allow"]
+/\ used = [a |-> 1, b |-> 0]
+/\ claim = [a |-> [r1 |-> FALSE, r2 |-> FALSE], b |-> [r1 |-> FALSE, r2 |-> FALSE]]
+/\ req = [a |-> "r1", b |-> "none"]
+/\ keys = [a |-> 0, b |-> 0]
+/\ pc = [a1 |-> "idle", a2 |-> "idle", b1 |-> "idle"]
+/\ okBegin = [a1 |-> FALSE, a2 |-> FALSE, b1 |-> FALSE]
+/\ ran = [a |-> [r1 |-> FALSE, r2 |-> FALSE], b |-> [r1 |-> FALSE, r2 |-> FALSE]]
+/\ grant = [a |-> "none", b |-> "none"]
+/\ obs = [a |-> [r1 |-> "none", r2 |-> "none"], b |-> [r1 |-> "none", r2 |-> "none"]]
+
+State 3: <Grant line 46, col 13 to line 47, col 86 of module ChiefPermission>
+/\ inflight = [a1 |-> FALSE, a2 |-> FALSE, b1 |-> FALSE]
+/\ seen = [a1 |-> "none", a2 |-> "none", b1 |-> "none"]
+/\ revoked = [a |-> FALSE, b |-> FALSE]
+/\ row = [a |-> "none", b |-> "none"]
+/\ gdec = [a |-> "allow", b |-> "allow"]
+/\ used = [a |-> 1, b |-> 0]
+/\ claim = [a |-> [r1 |-> FALSE, r2 |-> FALSE], b |-> [r1 |-> FALSE, r2 |-> FALSE]]
+/\ req = [a |-> "r1", b |-> "none"]
+/\ keys = [a |-> 0, b |-> 0]
+/\ pc = [a1 |-> "idle", a2 |-> "idle", b1 |-> "idle"]
+/\ okBegin = [a1 |-> FALSE, a2 |-> FALSE, b1 |-> FALSE]
+/\ ran = [a |-> [r1 |-> FALSE, r2 |-> FALSE], b |-> [r1 |-> FALSE, r2 |-> FALSE]]
+/\ grant = [a |-> "r1", b |-> "none"]
+/\ obs = [a |-> [r1 |-> "none", r2 |-> "none"], b |-> [r1 |-> "none", r2 |-> "none"]]
+
+State 4: <Check line 55, col 3 to line 57, col 54 of module ChiefPermission>
+/\ inflight = [a1 |-> FALSE, a2 |-> FALSE, b1 |-> FALSE]
+/\ seen = [a1 |-> "r1", a2 |-> "none", b1 |-> "none"]
+/\ revoked = [a |-> FALSE, b |-> FALSE]
+/\ row = [a |-> "none", b |-> "none"]
+/\ gdec = [a |-> "allow", b |-> "allow"]
+/\ used = [a |-> 1, b |-> 0]
+/\ claim = [a |-> [r1 |-> FALSE, r2 |-> FALSE], b |-> [r1 |-> FALSE, r2 |-> FALSE]]
+/\ req = [a |-> "r1", b |-> "none"]
+/\ keys = [a |-> 0, b |-> 0]
+/\ pc = [a1 |-> "checked", a2 |-> "idle", b1 |-> "idle"]
+/\ okBegin = [a1 |-> FALSE, a2 |-> FALSE, b1 |-> FALSE]
+/\ ran = [a |-> [r1 |-> FALSE, r2 |-> FALSE], b |-> [r1 |-> FALSE, r2 |-> FALSE]]
+/\ grant = [a |-> "r1", b |-> "none"]
+/\ obs = [a |-> [r1 |-> "none", r2 |-> "none"], b |-> [r1 |-> "none", r2 |-> "none"]]
+
+State 5: <Begin line 60, col 3 to line 66, col 79 of module ChiefPermission>
+/\ inflight = [a1 |-> FALSE, a2 |-> FALSE, b1 |-> FALSE]
+/\ seen = [a1 |-> "r1", a2 |-> "none", b1 |-> "none"]
+/\ revoked = [a |-> FALSE, b |-> FALSE]
+/\ row = [a |-> "unknown", b |-> "none"]
+/\ gdec = [a |-> "allow", b |-> "allow"]
+/\ used = [a |-> 1, b |-> 0]
+/\ claim = [a |-> [r1 |-> FALSE, r2 |-> FALSE], b |-> [r1 |-> FALSE, r2 |-> FALSE]]
+/\ req = [a |-> "r1", b |-> "none"]
+/\ keys = [a |-> 0, b |-> 0]
+/\ pc = [a1 |-> "begun", a2 |-> "idle", b1 |-> "idle"]
+/\ okBegin = [a1 |-> TRUE, a2 |-> FALSE, b1 |-> FALSE]
+/\ ran = [a |-> [r1 |-> FALSE, r2 |-> FALSE], b |-> [r1 |-> FALSE, r2 |-> FALSE]]
+/\ grant = [a |-> "r1", b |-> "none"]
+/\ obs = [a |-> [r1 |-> "none", r2 |-> "none"], b |-> [r1 |-> "none", r2 |-> "none"]]
+
+State 6: <Claim line 69, col 3 to line 73, col 81 of module ChiefPermission>
+/\ inflight = [a1 |-> FALSE, a2 |-> FALSE, b1 |-> FALSE]
+/\ seen = [a1 |-> "r1", a2 |-> "none", b1 |-> "none"]
+/\ revoked = [a |-> FALSE, b |-> FALSE]
+/\ row = [a |-> "unknown", b |-> "none"]
+/\ gdec = [a |-> "allow", b |-> "allow"]
+/\ used = [a |-> 1, b |-> 0]
+/\ claim = [a |-> [r1 |-> TRUE, r2 |-> FALSE], b |-> [r1 |-> FALSE, r2 |-> FALSE]]
+/\ req = [a |-> "r1", b |-> "none"]
+/\ keys = [a |-> 0, b |-> 0]
+/\ pc = [a1 |-> "claimed", a2 |-> "idle", b1 |-> "idle"]
+/\ okBegin = [a1 |-> TRUE, a2 |-> FALSE, b1 |-> FALSE]
+/\ ran = [a |-> [r1 |-> FALSE, r2 |-> FALSE], b |-> [r1 |-> FALSE, r2 |-> FALSE]]
+/\ grant = [a |-> "r1", b |-> "none"]
+/\ obs = [a |-> [r1 |-> "none", r2 |-> "none"], b |-> [r1 |-> "none", r2 |-> "none"]]
+
+State 7: <Key line 76, col 3 to line 82, col 67 of module ChiefPermission>
+/\ inflight = [a1 |-> TRUE, a2 |-> FALSE, b1 |-> FALSE]
+/\ seen = [a1 |-> "r1", a2 |-> "none", b1 |-> "none"]
+/\ revoked = [a |-> FALSE, b |-> FALSE]
+/\ row = [a |-> "unknown", b |-> "none"]
+/\ gdec = [a |-> "allow", b |-> "allow"]
+/\ used = [a |-> 1, b |-> 0]
+/\ claim = [a |-> [r1 |-> TRUE, r2 |-> FALSE], b |-> [r1 |-> FALSE, r2 |-> FALSE]]
+/\ req = [a |-> "r1", b |-> "none"]
+/\ keys = [a |-> 1, b |-> 0]
+/\ pc = [a1 |-> "keyed", a2 |-> "idle", b1 |-> "idle"]
+/\ okBegin = [a1 |-> TRUE, a2 |-> FALSE, b1 |-> FALSE]
+/\ ran = [a |-> [r1 |-> FALSE, r2 |-> FALSE], b |-> [r1 |-> FALSE, r2 |-> FALSE]]
+/\ grant = [a |-> "r1", b |-> "none"]
+/\ obs = [a |-> [r1 |-> "none", r2 |-> "none"], b |-> [r1 |-> "none", r2 |-> "none"]]
+
+State 8: <Deliver line 86, col 3 to line 89, col 73 of module ChiefPermission>
+/\ inflight = [a1 |-> FALSE, a2 |-> FALSE, b1 |-> FALSE]
+/\ seen = [a1 |-> "r1", a2 |-> "none", b1 |-> "none"]
+/\ revoked = [a |-> FALSE, b |-> FALSE]
+/\ row = [a |-> "unknown", b |-> "none"]
+/\ gdec = [a |-> "allow", b |-> "allow"]
+/\ used = [a |-> 1, b |-> 0]
+/\ claim = [a |-> [r1 |-> TRUE, r2 |-> FALSE], b |-> [r1 |-> FALSE, r2 |-> FALSE]]
+/\ req = [a |-> "r1", b |-> "none"]
+/\ keys = [a |-> 1, b |-> 0]
+/\ pc = [a1 |-> "keyed", a2 |-> "idle", b1 |-> "idle"]
+/\ okBegin = [a1 |-> TRUE, a2 |-> FALSE, b1 |-> FALSE]
+/\ ran = [a |-> [r1 |-> FALSE, r2 |-> FALSE], b |-> [r1 |-> FALSE, r2 |-> FALSE]]
+/\ grant = [a |-> "r1", b |-> "none"]
+/\ obs = [a |-> [r1 |-> "none", r2 |-> "none"], b |-> [r1 |-> "none", r2 |-> "none"]]
+
+State 9: <Finish line 92, col 3 to line 96, col 87 of module ChiefPermission>
+/\ inflight = [a1 |-> FALSE, a2 |-> FALSE, b1 |-> FALSE]
+/\ seen = [a1 |-> "r1", a2 |-> "none", b1 |-> "none"]
+/\ revoked = [a |-> FALSE, b |-> FALSE]
+/\ row = [a |-> "absent", b |-> "none"]
+/\ gdec = [a |-> "allow", b |-> "allow"]
+/\ used = [a |-> 1, b |-> 0]
+/\ claim = [a |-> [r1 |-> TRUE, r2 |-> FALSE], b |-> [r1 |-> FALSE, r2 |-> FALSE]]
+/\ req = [a |-> "r1", b |-> "none"]
+/\ keys = [a |-> 1, b |-> 0]
+/\ pc = [a1 |-> "done", a2 |-> "idle", b1 |-> "idle"]
+/\ okBegin = [a1 |-> TRUE, a2 |-> FALSE, b1 |-> FALSE]
+/\ ran = [a |-> [r1 |-> FALSE, r2 |-> FALSE], b |-> [r1 |-> FALSE, r2 |-> FALSE]]
+/\ grant = [a |-> "r1", b |-> "none"]
+/\ obs = [a |-> [r1 |-> "none", r2 |-> "none"], b |-> [r1 |-> "none", r2 |-> "none"]]
+
+211189 states generated, 89451 distinct states found, 57984 states left on queue.
+The depth of the complete state graph search is 12.
+The average outdegree of the complete state graph is 3 (minimum is 0, the maximum 14 and the 95th percentile is 8).
+Finished in 02s at (2026-12-13 16:48:03)

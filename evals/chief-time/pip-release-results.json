@@ -1,0 +1,28 @@
+{
+  "version": "0.1.0rc2",
+  "wheel": "chief_time-0.1.0rc2-py3-none-any.whl",
+  "wheel_sha256": "10707be5fe10ad7655a6047ba899492921f7b864241077342013afa5cffe1181",
+  "sdist": "chief_time-0.1.0rc2.tar.gz",
+  "sdist_sha256": "b4a7aa1844b02a3fd03a8ad0e4090ce8a665d38439ee44b3775d9abeff08c200",
+  "focused_tests": 56,
+  "sdist_wheel_runtime_resources_identical": 20,
+  "linux_python": "3.10.12",
+  "macos_python": "3.13.5",
+  "native_skills_cli_install_clean_home": true,
+  "installed_linux_native_skill": true,
+  "native_wheel_replay": {
+    "todo_completed": true,
+    "actual_worker_reply": "WHEEL_WORKER_OK",
+    "chief_reply_marker": "WHEEL_CHIEF_OK",
+    "confirmed_sends": 1,
+    "settled_wakes": 2,
+    "unresolved_actions": 0
+  },
+  "macos_wheel_install": true,
+  "herdr_native_check": true,
+  "remote_console_entry": true,
+  "existing_profile_preserved": true,
+  "scope": "isolated native runtime replay; production profile stopped; package not published to PyPI",
+  "native_replay_wheel_sha256": "1944453514efdcc60b67ca84a4d538bd782a09a206cdf4f338441fcb932acf42",
+  "final_release_change": "EOF whitespace only; runtime and Skill resource equivalence verified"
+}

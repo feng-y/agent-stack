@@ -1,0 +1,10 @@
+{
+  "baseline_messages": 56,
+  "filtered_messages": 51,
+  "hidden_quiet_patrols": 5,
+  "audit_messages": 56,
+  "error_429_retained": true,
+  "checkpoint": "copy of actual field-trial state at last quiet timer; later uncertain wake excluded only in replay",
+  "implicit_followups_after_quiet_wait": 0,
+  "explicit_timer_wake": true
+}

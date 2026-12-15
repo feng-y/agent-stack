@@ -1,0 +1,56 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rdr-runtime"
+description = "Remote Diagnostic Runtime for local-parity system investigation"
+readme = "README.md"
+requires-python = ">=3.10"
+dynamic = ["version"]
+dependencies = []
+keywords = ["diagnostics", "remote", "observability", "perf", "sre"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Intended Audience :: System Administrators",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS :: MacOS X",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: System :: Systems Administration",
+    "Topic :: System :: Monitoring",
+]
+
+[project.optional-dependencies]
+# MCP adapter (`rdr-mcp`) and remote gateway (`rdr-gateway`); the core runtime,
+# CLI and `rdr-relay` agent stay dependency-free.
+# PyJWT must refuse redirects when fetching the issuer JWKS.
+mcp = ["mcp>=1.26,<2", "pyjwt[crypto]>=2.15.1,<3"]
+# Portable OS process enumeration and identity checks.
+system = ["psutil>=6,<8"]
+# Terminal exit needs pywinpty's PTY.iseof().
+windows = ["pywinpty>=3.1.2,<4; sys_platform == 'win32'"]
+
+[project.urls]
+Homepage = "https://github.com/feng-y/agent-stack"
+Documentation = "https://github.com/feng-y/agent-stack/tree/main/rdr"
+
+[project.scripts]
+rdr = "rdr.cli:main"
+rdr-server = "rdr.server:main"
+rdr-mcp = "rdr.mcp_adapter:main"
+rdr-relay = "rdr.relay:main"
+rdr-gateway = "rdr.gateway:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+rdr = ["icon.svg"]
+
+[tool.setuptools.dynamic]
+version = {attr = "rdr.__version__"}

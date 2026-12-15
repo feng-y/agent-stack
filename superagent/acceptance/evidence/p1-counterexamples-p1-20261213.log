@@ -1,0 +1,4 @@
+# head: 8241bb5 + P1 working tree; node v22.23.2
+DEFECT CE1 run recovery re-executes external call: upstream calls=2 sameRunId=true (direct call in a Run; use an effect intent)
+OK     CE2 one scope blocks another: while todo-a waits 500ms: todo-b state=done ran=[todo-b]
+exit=0

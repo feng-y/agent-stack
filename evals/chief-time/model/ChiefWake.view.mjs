@@ -1,0 +1,3 @@
+export const title="Chief durable wake";
+export const state=v=>({idle:"No active wake",sending:"Dispatching wake",awaiting:"Awaiting claim",uncertain:v.claimed?"Claimed turn interrupted":"Unclaimed / uncertain",running:"Claimed / running"})[v.phase];
+export const step=(a)=>({Enqueue:"event arrives",Take:"claim batch",Receipt:"transport receipt",TransportLost:"delivery unknown",Claim:"durable claim",NotDelivered:"proof of non-delivery",TurnEnded:"claimed turn ended",Recover:"resume same wake",Pause:"manual",Resume:"auto",Replace:"replace generation",Settle:"atomic disposition + outbox"})[a]||a;

@@ -1,0 +1,28 @@
+---
+title: "Chief durable wake"
+---
+stateDiagram-v2
+  s0: No active wake
+  s1: Dispatching wake
+  s2: Awaiting claim
+  s3: Claimed / running
+  s4: Unclaimed / uncertain
+  s5: Claimed turn interrupted
+  [*] --> s0
+  s0 --> s1: claim batch
+  s1 --> s0: proof of non-delivery or replace generation
+  s1 --> s2: transport receipt
+  s1 --> s3: durable claim
+  s1 --> s4: delivery unknown
+  s2 --> s0: proof of non-delivery or replace generation
+  s2 --> s3: durable claim
+  s2 --> s4: delivery unknown
+  s3 --> s0: atomic disposition + outbox or replace generation
+  s3 --> s5: claimed turn ended
+  s4 --> s0: proof of non-delivery or replace generation
+  s4 --> s3: durable claim
+  s5 --> s3: durable claim
+  s5 --> s1: resume same wake
+  s1 --> s5: delivery unknown
+  s5 --> s0: replace generation
+  s2 --> s5: delivery unknown

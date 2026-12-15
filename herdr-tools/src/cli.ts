@@ -1,0 +1,120 @@
+#!/usr/bin/env node
+import { parseArgs } from 'node:util';
+import { HerdrClient } from './client.js';
+import { HerdrError, PROTOCOL } from './types.js';
+import type { Answer } from './interaction.js';
+import type { HistoryCursor, HistoryOptions } from './history.js';
+import type { PictureQuery } from './picture.js';
+import type { ResourceQuery } from './open-check.js';
+
+const usage = 'herdr-tools version | attach <terminal> --binding HASH --message TEXT --file ABS_PATH [--file ABS_PATH] | open-check <terminal> --ref JSON | picture <terminal> --ref JSON | status <terminal> | commands <terminal> | doctor | list [--local] | inspect <terminal> [--limit N] [--cursor JSON] | send <terminal> --binding HASH --message TEXT [--queue] [--request-id ID] | history <terminal> [--direction older|newer] [--cursor JSON] [--limit N] | search <terminal> --query TEXT | glance <terminal> | resources <terminal> | queue <terminal> | pull-queue <terminal> --binding HASH --request HASH | queue-receipt <terminal> --binding HASH --request HASH | card <terminal> | approve <terminal> --binding HASH --request HASH --decision allow_once|deny | answer <terminal> --binding HASH --request HASH --answers JSON';
+function invalid(message: string): never { throw new HerdrError('invalid', message); }
+async function dispatch(argv: string[]) {
+  const command = argv[0];
+  const client = new HerdrClient();
+  if(command==='attach'){
+    const {values,positionals}=parseArgs({args:argv.slice(1),options:{binding:{type:'string'},message:{type:'string'},file:{type:'string',multiple:true}},allowPositionals:true,strict:true});
+    if(positionals.length!==1||!values.binding||values.message===undefined||!values.file?.length)invalid(usage);
+    return client.attach(positionals[0]!,values.binding!,values.message!,values.file!);
+  }
+  if(command==='open-check'){
+    const {values,positionals}=parseArgs({args:argv.slice(1),options:{ref:{type:'string'}},allowPositionals:true,strict:true});
+    if(positionals.length!==1||!values.ref||Buffer.byteLength(values.ref)>4096)invalid(usage);
+    let ref:ResourceQuery;
+    try{ref=JSON.parse(values.ref!) as ResourceQuery;}catch{invalid('resource ref must be JSON');}
+    return client.openCheck(positionals[0]!,ref!);
+  }
+  if(command==='picture'){
+    const {values,positionals}=parseArgs({args:argv.slice(1),options:{ref:{type:'string'}},allowPositionals:true,strict:true});
+    if(positionals.length!==1||!values.ref||Buffer.byteLength(values.ref)>4096)invalid(usage);
+    let ref:PictureQuery;
+    try{ref=JSON.parse(values.ref!) as PictureQuery;}catch{invalid('picture ref must be JSON');}
+    return client.picture(positionals[0]!,ref!);
+  }
+  if(command==='version'&&argv.length===1)return client.version();
+  if(command==='status'&&argv.length===2)return client.status(argv[1]!);
+  if(command==='commands'&&argv.length===2)return client.commands(argv[1]!);
+  if (command === 'doctor' && argv.length === 1) return client.doctor();
+  if (command === 'list') {
+    const {values, positionals} = parseArgs({args: argv.slice(1), options: {local: {type: 'boolean'}}, allowPositionals: true, strict: true});
+    if (positionals.length) invalid(usage);
+    return client.listAgents({local: values.local});
+  }
+  if (command === 'inspect') {
+    const {values, positionals} = parseArgs({args: argv.slice(1), options: {limit: {type: 'string'}, cursor: {type: 'string'}}, allowPositionals: true, strict: true});
+    if (positionals.length !== 1) invalid(usage);
+    let cursor: unknown;
+    if (values.cursor !== undefined) {
+      if (Buffer.byteLength(values.cursor) > 4096) invalid('cursor too large');
+      try { cursor = JSON.parse(values.cursor); } catch { invalid('cursor must be JSON'); }
+    }
+    return client.inspect(positionals[0]!, {limit: values.limit === undefined ? 80 : Number(values.limit), cursor});
+  }
+  if(command==='glance'&&argv.length===2)return client.glance(argv[1]!);
+  if(command==='history'||command==='search'||command==='resources'){
+    const {values,positionals}=parseArgs({args:argv.slice(1),options:{
+      direction:{type:'string'},cursor:{type:'string'},limit:{type:'string'},query:{type:'string'}
+    },allowPositionals:true,strict:true});
+    if(positionals.length!==1)invalid(usage);
+    if(values.direction!==undefined&&values.direction!=='older'&&values.direction!=='newer')invalid('invalid history direction');
+    let cursor:HistoryCursor|undefined;
+    if(values.cursor!==undefined){
+      if(Buffer.byteLength(values.cursor)>4096)invalid('cursor too large');
+      try{cursor=JSON.parse(values.cursor) as HistoryCursor;}catch{invalid('cursor must be JSON');}
+    }
+    const options:HistoryOptions={direction:values.direction as HistoryOptions['direction'],cursor,
+      limit:values.limit===undefined?undefined:Number(values.limit)};
+    if(command==='search'){
+      if(values.query===undefined)invalid('search query required');
+      return client.search(positionals[0]!,values.query!,options);
+    }
+    if(values.query!==undefined)invalid('unexpected query');
+    return command==='history'?client.history(positionals[0]!,options):client.resources(positionals[0]!,options);
+  }
+  if(command==='queue'&&argv.length===2)return client.queue(argv[1]!);
+  if(command==='pull-queue'||command==='queue-receipt'){
+    const {values,positionals}=parseArgs({args:argv.slice(1),options:{binding:{type:'string'},request:{type:'string'}},allowPositionals:true,strict:true});
+    if(positionals.length!==1||!values.binding||!values.request)invalid(usage);
+    return command==='pull-queue'?client.pullQueue(positionals[0]!,values.binding!,values.request!):
+      {receipt:await client.queueReceipt(positionals[0]!,values.binding!,values.request!)};
+  }
+  if(command==='card' && argv.length===2) return client.card(argv[1]!);
+  if(command==='approve' || command==='answer'){
+    const {values,positionals}=parseArgs({args:argv.slice(1),options:{
+      binding:{type:'string'},request:{type:'string'},decision:{type:'string'},answers:{type:'string'}
+    },allowPositionals:true,strict:true});
+    if(positionals.length!==1 || !values.binding || !values.request)invalid(usage);
+    const addr=positionals[0]!;
+    if(command==='approve'){
+      if(values.answers!==undefined || (values.decision!=='allow_once' && values.decision!=='deny'))invalid(usage);
+      return client.approve(addr,values.binding!,values.request!,values.decision!);
+    }
+    if(values.decision!==undefined || !values.answers || Buffer.byteLength(values.answers)>24000)invalid(usage);
+    let answers:Answer[];
+    try{answers=JSON.parse(values.answers!) as Answer[];}catch{invalid('answers must be JSON');}
+    return client.answer(addr,values.binding!,values.request!,answers!);
+  }
+  if (command === 'send') {
+    const {values, positionals} = parseArgs({args: argv.slice(1), options: {binding: {type: 'string'}, message: {type: 'string'}, queue: {type: 'boolean'}, 'request-id': {type: 'string'}}, allowPositionals: true, strict: true});
+    if (positionals.length !== 1 || !values.binding || !values.message) invalid(usage);
+    return client.send(positionals[0]!, values.binding!, values.message!, {queue: values.queue,requestId:values['request-id']});
+  }
+  return invalid(usage);
+}
+export async function main(argv = process.argv.slice(2)): Promise<number> {
+  if (argv.length === 1 && ['--help', '-h'].includes(argv[0]!)) {
+    console.log(usage);
+    return 0;
+  }
+  try {
+    console.log(JSON.stringify({protocol: PROTOCOL, ok: true, result: await dispatch(argv)}));
+    return 0;
+  } catch (e) {
+    const err = e instanceof HerdrError ? e :
+      new HerdrError(e instanceof TypeError && String((e as NodeJS.ErrnoException).code ?? '').startsWith('ERR_PARSE_ARGS') ? 'invalid' : 'unavailable',
+        e instanceof Error ? e.name : 'operation unavailable');
+    console.log(JSON.stringify({protocol: PROTOCOL, ok: false, error: {code: err.code, message: err.message}}));
+    return 1;
+  }
+}
+process.exitCode = await main();

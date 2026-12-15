@@ -1,0 +1,6 @@
+interface:
+  display_name: "Chief Time"
+  short_description: "持续推进已委托研发目标"
+  default_prompt: "使用 $chief-time 推进我明确委托的研发目标。在该 Goal 的 Session 中记录进展，主动协调已托管的 hc Worker，核实交付后按授权正常退役。"
+policy:
+  allow_implicit_invocation: false

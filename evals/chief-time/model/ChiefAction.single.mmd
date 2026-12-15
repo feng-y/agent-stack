@@ -1,0 +1,17 @@
+---
+title: "Chief action lifecycle (two independent Todos)"
+---
+stateDiagram-v2
+  s0: none
+  s1: prepared
+  s2: cancelled
+  s3: unknown
+  s4: absent
+  s5: confirmed
+  [*] --> s0
+  s0 --> s1: Prepare
+  s1 --> s2: PauseTodo or Revise or PauseAll or Complete
+  s1 --> s3: Invoke
+  s3 --> s4: Absent
+  s3 --> s5: Confirm
+  s4 --> s1: Prepare

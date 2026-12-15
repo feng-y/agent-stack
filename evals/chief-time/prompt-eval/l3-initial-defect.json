@@ -1,0 +1,12 @@
+{
+  "classification_defect": [
+    {
+      "members": [
+        "t15j"
+      ],
+      "state": "settled_observed",
+      "confidence": "partial"
+    }
+  ],
+  "reason": "partial observation was classified as settled"
+}

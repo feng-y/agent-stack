@@ -1,0 +1,20 @@
+$ npm run acceptance
+
+> @superagent/core@0.1.0 acceptance
+> node --import tsx scripts/superagent-acceptance.ts
+
+workspace /tmp/superagent-acceptance-xqr1Mb
+PASS event -> real Runtime -> file -> Memory -> Outbox
+PASS timer -> event -> real Run after host restart
+PASS duplicate event id -> one Run
+PASS deferred approval -> restart -> checked resume
+PASS permission recheck denies the resume
+PASS process death -> lease expiry -> reclaim
+PASS concurrent claim -> one Run
+PASS unknown Outbox receipt -> reconcile without resend
+PASS two scopes concurrently -> isolated events and Runs
+{
+  "workspace": "<removed temporary workspace>",
+  "runs": 12
+}
+[exit 0]

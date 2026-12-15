@@ -1,0 +1,117 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 63 and seed 3911338724520841668 with 8 workers on 48 cores with 27305MB heap and 64MB offheap memory [pid: 41434] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /tmp/chief-environment-work-RrDLj1/ChiefRecovery.tla
+Parsing file /tmp/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module ChiefRecovery
+Starting... (2026-12-13 14:34:39)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-13 14:34:40.
+Error: Invariant AbsentMeansUnwritten is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ repair = [a |-> "none", b |-> "none"]
+/\ health = [a |-> "ok", b |-> "ok"]
+/\ basis = [a |-> TRUE, b |-> TRUE]
+/\ wrote = [a |-> FALSE, b |-> FALSE]
+/\ sends = [a |-> 0, b |-> 0]
+/\ send = [a |-> "none", b |-> "none"]
+/\ repairs = [a |-> 0, b |-> 0]
+/\ decision = [a |-> "none", b |-> "none"]
+/\ status = [a |-> "active", b |-> "active"]
+/\ fresh = [a |-> FALSE, b |-> FALSE]
+/\ worker = [a |-> "running", b |-> "running"]
+/\ dup = [a |-> FALSE, b |-> FALSE]
+/\ drifts = [a |-> 0, b |-> 0]
+/\ grant = [a |-> "none", b |-> "none"]
+/\ delivered = [a |-> FALSE, b |-> FALSE]
+
+State 2: <Drift line 29, col 3 to line 32, col 48 of module ChiefRecovery>
+/\ repair = [a |-> "none", b |-> "none"]
+/\ health = [a |-> "drift", b |-> "ok"]
+/\ basis = [a |-> TRUE, b |-> TRUE]
+/\ wrote = [a |-> FALSE, b |-> FALSE]
+/\ sends = [a |-> 0, b |-> 0]
+/\ send = [a |-> "none", b |-> "none"]
+/\ repairs = [a |-> 0, b |-> 0]
+/\ decision = [a |-> "none", b |-> "none"]
+/\ status = [a |-> "active", b |-> "active"]
+/\ fresh = [a |-> FALSE, b |-> FALSE]
+/\ worker = [a |-> "blocked", b |-> "running"]
+/\ dup = [a |-> FALSE, b |-> FALSE]
+/\ drifts = [a |-> 1, b |-> 0]
+/\ grant = [a |-> "none", b |-> "none"]
+/\ delivered = [a |-> FALSE, b |-> FALSE]
+
+State 3: <Grant line 97, col 13 to line 98, col 73 of module ChiefRecovery>
+/\ repair = [a |-> "none", b |-> "none"]
+/\ health = [a |-> "drift", b |-> "ok"]
+/\ basis = [a |-> TRUE, b |-> TRUE]
+/\ wrote = [a |-> FALSE, b |-> FALSE]
+/\ sends = [a |-> 0, b |-> 0]
+/\ send = [a |-> "none", b |-> "none"]
+/\ repairs = [a |-> 0, b |-> 0]
+/\ decision = [a |-> "none", b |-> "none"]
+/\ status = [a |-> "active", b |-> "active"]
+/\ fresh = [a |-> FALSE, b |-> FALSE]
+/\ worker = [a |-> "blocked", b |-> "running"]
+/\ dup = [a |-> FALSE, b |-> FALSE]
+/\ drifts = [a |-> 1, b |-> 0]
+/\ grant = [a |-> "active", b |-> "none"]
+/\ delivered = [a |-> FALSE, b |-> FALSE]
+
+State 4: <BeginRepair line 36, col 3 to line 41, col 65 of module ChiefRecovery>
+/\ repair = [a |-> "unknown", b |-> "none"]
+/\ health = [a |-> "drift", b |-> "ok"]
+/\ basis = [a |-> TRUE, b |-> TRUE]
+/\ wrote = [a |-> FALSE, b |-> FALSE]
+/\ sends = [a |-> 0, b |-> 0]
+/\ send = [a |-> "none", b |-> "none"]
+/\ repairs = [a |-> 1, b |-> 0]
+/\ decision = [a |-> "none", b |-> "none"]
+/\ status = [a |-> "active", b |-> "active"]
+/\ fresh = [a |-> TRUE, b |-> FALSE]
+/\ worker = [a |-> "blocked", b |-> "running"]
+/\ dup = [a |-> FALSE, b |-> FALSE]
+/\ drifts = [a |-> 1, b |-> 0]
+/\ grant = [a |-> "active", b |-> "none"]
+/\ delivered = [a |-> FALSE, b |-> FALSE]
+
+State 5: <Install line 45, col 3 to line 48, col 79 of module ChiefRecovery>
+/\ repair = [a |-> "unknown", b |-> "none"]
+/\ health = [a |-> "ok", b |-> "ok"]
+/\ basis = [a |-> TRUE, b |-> TRUE]
+/\ wrote = [a |-> TRUE, b |-> FALSE]
+/\ sends = [a |-> 0, b |-> 0]
+/\ send = [a |-> "none", b |-> "none"]
+/\ repairs = [a |-> 1, b |-> 0]
+/\ decision = [a |-> "none", b |-> "none"]
+/\ status = [a |-> "active", b |-> "active"]
+/\ fresh = [a |-> FALSE, b |-> FALSE]
+/\ worker = [a |-> "blocked", b |-> "running"]
+/\ dup = [a |-> FALSE, b |-> FALSE]
+/\ drifts = [a |-> 1, b |-> 0]
+/\ grant = [a |-> "active", b |-> "none"]
+/\ delivered = [a |-> FALSE, b |-> FALSE]
+
+State 6: <RepairAbsent line 56, col 3 to line 58, col 85 of module ChiefRecovery>
+/\ repair = [a |-> "absent", b |-> "none"]
+/\ health = [a |-> "ok", b |-> "ok"]
+/\ basis = [a |-> TRUE, b |-> TRUE]
+/\ wrote = [a |-> TRUE, b |-> FALSE]
+/\ sends = [a |-> 0, b |-> 0]
+/\ send = [a |-> "none", b |-> "none"]
+/\ repairs = [a |-> 1, b |-> 0]
+/\ decision = [a |-> "none", b |-> "none"]
+/\ status = [a |-> "active", b |-> "active"]
+/\ fresh = [a |-> FALSE, b |-> FALSE]
+/\ worker = [a |-> "blocked", b |-> "running"]
+/\ dup = [a |-> FALSE, b |-> FALSE]
+/\ drifts = [a |-> 1, b |-> 0]
+/\ grant = [a |-> "active", b |-> "none"]
+/\ delivered = [a |-> FALSE, b |-> FALSE]
+
+9089 states generated, 3658 distinct states found, 2693 states left on queue.
+The depth of the complete state graph search is 8.
+The average outdegree of the complete state graph is 4 (minimum is 0, the maximum 12 and the 95th percentile is 9).
+Finished in 00s at (2026-12-13 14:34:40)

@@ -1,0 +1,18 @@
+profile /tmp/sa-p2-s1-lkpqbX/profile
+PASS start --engine superagent engages the Profile
+PASS add and bind arrive as SuperAgent events
+PASS ingested inbox rows are handed to SuperAgent
+PASS second driver refuses
+PASS native tick refuses
+PASS native Chief claim refuses
+PASS native start refuses
+PASS rerun start while the host runs is idempotent
+PASS killed host is restarted by its driver
+PASS worker done after restart is ingested once, no duplicates
+PASS driver and host end with their hc terminal
+PASS orphaned host keeps driver.lock
+PASS stop ends the host
+PASS Worker identity unchanged
+PASS Todo authority unchanged
+PASS disposable terminals removed
+summary pass=16 fail=0 temp=/tmp/sa-p2-s1-lkpqbX

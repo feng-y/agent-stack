@@ -1,0 +1,42 @@
+name: Chief Time formal models
+
+on:
+  push:
+    paths:
+      - 'evals/chief-time/model/**'
+      - '.github/workflows/chief-time-formal.yml'
+  pull_request:
+    paths:
+      - 'evals/chief-time/model/**'
+      - '.github/workflows/chief-time-formal.yml'
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * 1'
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [ChiefEnvironment, ChiefRecovery, ChiefPolicy]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: ${{ matrix.model }} SANY, exhaustive positive and named counterexamples
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/tla2tools.jar" \
+            https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+          echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  $RUNNER_TEMP/tla2tools.jar" | sha256sum -c -
+          TLA2TOOLS="$RUNNER_TEMP/tla2tools.jar" MODELS=${{ matrix.model }} TLC_WORKERS=4 \
+            bash evals/chief-time/model/verify-environment.sh "$RUNNER_TEMP/tlc"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.model }}-tlc
+          path: ${{ runner.temp }}/tlc

@@ -1,0 +1,7 @@
+$ npm run package:check
+
+> @superagent/core@0.1.0 package:check
+> node --import tsx scripts/superagent-package-check.ts
+
+public entries load; deep import is blocked
+[exit 0]

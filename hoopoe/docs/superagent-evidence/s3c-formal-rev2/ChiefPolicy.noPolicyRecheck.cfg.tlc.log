@@ -1,0 +1,127 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 13 and seed -1119218355481969193 with 16 workers on 48 cores with 27305MB heap and 64MB offheap memory [pid: 16413] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /tmp/chief-environment-work-EABcI8/ChiefPolicy.tla
+Parsing file /tmp/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module ChiefPolicy
+Starting... (2026-12-13 16:48:10)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-13 16:48:11.
+Error: Invariant KeyUnderPolicy is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ seen = [a1 |-> "none", a2 |-> "none", b1 |-> "none"]
+/\ row = [a |-> "none", b |-> "none"]
+/\ derived = [a |-> {}, b |-> {}]
+/\ target = "same"
+/\ used = [a |-> 0, b |-> 0]
+/\ req = [a |-> "none", b |-> "none"]
+/\ keys = [a |-> [r1 |-> 0, r2 |-> 0], b |-> [r1 |-> 0, r2 |-> 0]]
+/\ policy = "none"
+/\ revokedFor = [a |-> {}, b |-> {}]
+/\ pc = [a1 |-> "idle", a2 |-> "idle", b1 |-> "idle"]
+/\ okBegin = [a1 |-> FALSE, a2 |-> FALSE, b1 |-> FALSE]
+/\ grant = [a |-> "none", b |-> "none"]
+
+State 2: <CreatePolicy line 30, col 17 to line 30, col 134 of module ChiefPolicy>
+/\ seen = [a1 |-> "none", a2 |-> "none", b1 |-> "none"]
+/\ row = [a |-> "none", b |-> "none"]
+/\ derived = [a |-> {}, b |-> {}]
+/\ target = "same"
+/\ used = [a |-> 0, b |-> 0]
+/\ req = [a |-> "none", b |-> "none"]
+/\ keys = [a |-> [r1 |-> 0, r2 |-> 0], b |-> [r1 |-> 0, r2 |-> 0]]
+/\ policy = "active"
+/\ revokedFor = [a |-> {}, b |-> {}]
+/\ pc = [a1 |-> "idle", a2 |-> "idle", b1 |-> "idle"]
+/\ okBegin = [a1 |-> FALSE, a2 |-> FALSE, b1 |-> FALSE]
+/\ grant = [a |-> "none", b |-> "none"]
+
+State 3: <NewRequest line 26, col 18 to line 27, col 99 of module ChiefPolicy>
+/\ seen = [a1 |-> "none", a2 |-> "none", b1 |-> "none"]
+/\ row = [a |-> "none", b |-> "none"]
+/\ derived = [a |-> {}, b |-> {}]
+/\ target = "same"
+/\ used = [a |-> 1, b |-> 0]
+/\ req = [a |-> "r1", b |-> "none"]
+/\ keys = [a |-> [r1 |-> 0, r2 |-> 0], b |-> [r1 |-> 0, r2 |-> 0]]
+/\ policy = "active"
+/\ revokedFor = [a |-> {}, b |-> {}]
+/\ pc = [a1 |-> "idle", a2 |-> "idle", b1 |-> "idle"]
+/\ okBegin = [a1 |-> FALSE, a2 |-> FALSE, b1 |-> FALSE]
+/\ grant = [a |-> "none", b |-> "none"]
+
+State 4: <Derive line 37, col 3 to line 39, col 79 of module ChiefPolicy>
+/\ seen = [a1 |-> "none", a2 |-> "none", b1 |-> "none"]
+/\ row = [a |-> "none", b |-> "none"]
+/\ derived = [a |-> {"r1"}, b |-> {}]
+/\ target = "same"
+/\ used = [a |-> 1, b |-> 0]
+/\ req = [a |-> "r1", b |-> "none"]
+/\ keys = [a |-> [r1 |-> 0, r2 |-> 0], b |-> [r1 |-> 0, r2 |-> 0]]
+/\ policy = "active"
+/\ revokedFor = [a |-> {}, b |-> {}]
+/\ pc = [a1 |-> "idle", a2 |-> "idle", b1 |-> "idle"]
+/\ okBegin = [a1 |-> FALSE, a2 |-> FALSE, b1 |-> FALSE]
+/\ grant = [a |-> "r1", b |-> "none"]
+
+State 5: <TargetChange line 32, col 17 to line 32, col 135 of module ChiefPolicy>
+/\ seen = [a1 |-> "none", a2 |-> "none", b1 |-> "none"]
+/\ row = [a |-> "none", b |-> "none"]
+/\ derived = [a |-> {"r1"}, b |-> {}]
+/\ target = "changed"
+/\ used = [a |-> 1, b |-> 0]
+/\ req = [a |-> "r1", b |-> "none"]
+/\ keys = [a |-> [r1 |-> 0, r2 |-> 0], b |-> [r1 |-> 0, r2 |-> 0]]
+/\ policy = "active"
+/\ revokedFor = [a |-> {}, b |-> {}]
+/\ pc = [a1 |-> "idle", a2 |-> "idle", b1 |-> "idle"]
+/\ okBegin = [a1 |-> FALSE, a2 |-> FALSE, b1 |-> FALSE]
+/\ grant = [a |-> "r1", b |-> "none"]
+
+State 6: <Check line 42, col 3 to line 44, col 41 of module ChiefPolicy>
+/\ seen = [a1 |-> "r1", a2 |-> "none", b1 |-> "none"]
+/\ row = [a |-> "none", b |-> "none"]
+/\ derived = [a |-> {"r1"}, b |-> {}]
+/\ target = "changed"
+/\ used = [a |-> 1, b |-> 0]
+/\ req = [a |-> "r1", b |-> "none"]
+/\ keys = [a |-> [r1 |-> 0, r2 |-> 0], b |-> [r1 |-> 0, r2 |-> 0]]
+/\ policy = "active"
+/\ revokedFor = [a |-> {}, b |-> {}]
+/\ pc = [a1 |-> "checked", a2 |-> "idle", b1 |-> "idle"]
+/\ okBegin = [a1 |-> FALSE, a2 |-> FALSE, b1 |-> FALSE]
+/\ grant = [a |-> "r1", b |-> "none"]
+
+State 7: <Begin line 47, col 3 to line 52, col 76 of module ChiefPolicy>
+/\ seen = [a1 |-> "r1", a2 |-> "none", b1 |-> "none"]
+/\ row = [a |-> "unknown", b |-> "none"]
+/\ derived = [a |-> {"r1"}, b |-> {}]
+/\ target = "changed"
+/\ used = [a |-> 1, b |-> 0]
+/\ req = [a |-> "r1", b |-> "none"]
+/\ keys = [a |-> [r1 |-> 0, r2 |-> 0], b |-> [r1 |-> 0, r2 |-> 0]]
+/\ policy = "active"
+/\ revokedFor = [a |-> {}, b |-> {}]
+/\ pc = [a1 |-> "begun", a2 |-> "idle", b1 |-> "idle"]
+/\ okBegin = [a1 |-> FALSE, a2 |-> FALSE, b1 |-> FALSE]
+/\ grant = [a |-> "r1", b |-> "none"]
+
+State 8: <Key line 55, col 3 to line 59, col 79 of module ChiefPolicy>
+/\ seen = [a1 |-> "r1", a2 |-> "none", b1 |-> "none"]
+/\ row = [a |-> "unknown", b |-> "none"]
+/\ derived = [a |-> {"r1"}, b |-> {}]
+/\ target = "changed"
+/\ used = [a |-> 1, b |-> 0]
+/\ req = [a |-> "r1", b |-> "none"]
+/\ keys = [a |-> [r1 |-> 1, r2 |-> 0], b |-> [r1 |-> 0, r2 |-> 0]]
+/\ policy = "active"
+/\ revokedFor = [a |-> {}, b |-> {}]
+/\ pc = [a1 |-> "keyed", a2 |-> "idle", b1 |-> "idle"]
+/\ okBegin = [a1 |-> FALSE, a2 |-> FALSE, b1 |-> FALSE]
+/\ grant = [a |-> "r1", b |-> "none"]
+
+2126 states generated, 849 distinct states found, 427 states left on queue.
+The depth of the complete state graph search is 10.
+The average outdegree of the complete state graph is 2 (minimum is 0, the maximum 8 and the 95th percentile is 6).
+Finished in 00s at (2026-12-13 16:48:11)

@@ -1,0 +1,125 @@
+import { useState } from 'react';
+import { errorCode } from '../../api/error.ts';
+import type { ApiErrorCode, MessageDto } from '../../api/types.ts';
+import { Markdown } from '../../components/Markdown.tsx';
+import { ERROR_TEXT, formatClock, label } from '../../components/ui.tsx';
+import { useChief } from '../../module/context.ts';
+
+const RECEIPT: Record<string, string> = {
+  queued: '已写入，等待 Chief 读取', delivered: 'Chief 已收到', processed: 'Chief 已处理', replied: 'Chief 已回复',
+};
+
+// The one actionable surface for an Ask. After an answer the card stays as history: resolved or superseded, never clickable.
+export function AskCard({ message, decisionId }: { message: MessageDto; decisionId: string }) {
+  const { api, state, route, go, refresh } = useChief();
+  // An answered Ask leaves thread.asks; its history row keeps the basis and report version readable.
+  const ask = state.thread.asks.find(a => a.id === decisionId)
+    ?? state.thread.historyAsks.find(a => a.id === decisionId);
+  const answer = state.messages.find(m => m.id === 'outbox:answer:' + decisionId);
+  const agent = state.thread.agents.find(a => a.id === ask?.agentId);
+  const todo = state.todos.find(t => t.id === (ask?.todoId ?? message.todoId));
+  const [other, setOther] = useState<string | null>(null);
+  const [sending, setSending] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ code: ApiErrorCode; message: string } | null>(null);
+  const [question, ...basis] = message.body.split('\n');
+
+  async function reply(text: string) {
+    if (!ask || !text.trim() || sending) return;
+    setSending(text);
+    setFailure(null);
+    try {
+      await api.answerDecision({ todoId: ask.todoId, decisionId: ask.id, expectedRevision: ask.revision, answer: text });
+      setOther(null);
+    } catch (error) {
+      setFailure({ code: errorCode(error), message: error instanceof Error ? error.message : String(error) });
+    } finally {
+      setSending(null);
+      refresh();
+    }
+  }
+
+  const status = ask?.state === 'answered' || answer ? 'resolved' : ask?.state === 'open' ? 'open' : 'superseded';
+  return (
+    <section className="ct-card ct-ask" id={'ask-' + decisionId} data-ask={decisionId} data-status={status}
+      data-focused={route.focus === decisionId || undefined} tabIndex={-1}>
+      <div className="ct-row">
+        {status === 'open' ? <span className="ct-pending">● 待你处理</span>
+          : status === 'resolved' ? <span className="ct-done">✓ 已答复</span>
+          : <span className="ct-meta">已失效</span>}
+        {message.todoId ? <span className="ct-meta">类别 {message.todoId}</span> : null}
+        <span className="ct-grow" />
+      </div>
+      <h3>{question}</h3>
+      <div className="ct-ask-basis"><span>Chief 说明</span>{basis.join('\n').trim() ? <Markdown text={basis.join('\n')} /> : '未记录建议'}</div>
+      {ask?.candidate ? <p className="ct-meta">候选：<b>{ask.candidate}</b></p> : null}
+      {ask?.checklist.length ? (
+        <div className="ct-ask-basis">
+          <span>交付检查</span>
+          <ul className="ct-checklist">{ask.checklist.map((item, i) => <li key={i}>{item}</li>)}</ul>
+        </div>
+      ) : null}
+      {ask?.reportRef ? (
+        <p className="ct-meta">
+          依据报告：{state.thread.artifacts.find(a => a.id === ask.reportRef)?.title ?? ask.reportRef}
+          {ask.reportVersionId ? (
+            <button type="button" className="ct-link"
+              onClick={() => go({ tab: 'artifacts', artifact: { id: ask.reportRef!, versionId: ask.reportVersionId! },
+                artifactFrom: 'ask', artifactReturnAsk: ask.id })}>
+              打开当时版本 ›
+            </button>
+          ) : <span className="ct-warn-text"> · 未记录当时报告版本（缺口），不能定位到版本</span>}
+        </p>
+      ) : null}
+      {todo ? (
+        <dl className="ct-ask-facts">
+          <dt>授权范围</dt>
+          <dd>{todo.authority.length ? todo.authority.map(a => <span className="ct-chip" key={a}>{a}</span>) : '未记录'}</dd>
+          <dt>验收条件</dt>
+          <dd>{todo.acceptance || '未记录'}</dd>
+        </dl>
+      ) : null}
+      <p className="ct-meta">
+        {agent ? `${agent.handle} · ${agent.runtime}` : ask ? 'Thread 级' : ''}{agent || ask ? ' · ' : ''}{formatClock(message.created)}
+      </p>
+      {status === 'open' ? (
+        <>
+          <div className="ct-actions">
+            {ask!.options.map(o => (
+              <button key={o} type="button" className="ct-button" disabled={!!sending} onClick={() => reply(o)}>
+                {sending === o ? '提交中…' : o}
+              </button>
+            ))}
+            {other === null ? <button type="button" className="ct-link" disabled={!!sending} onClick={() => setOther('')}>其他答复</button> : null}
+          </div>
+          {other !== null ? (
+            <form className="ct-other" onSubmit={e => { e.preventDefault(); void reply(other); }}>
+              <textarea autoFocus rows={2} value={other} onChange={e => setOther(e.target.value)} aria-label="其他答复" placeholder="写下你的答复…" />
+              <div className="ct-actions">
+                <button type="submit" className="ct-button ct-primary" disabled={!other.trim() || !!sending}>{sending === other ? '提交中…' : '答复'}</button>
+                <button type="button" className="ct-button" onClick={() => setOther(null)} disabled={!!sending}>取消</button>
+              </div>
+            </form>
+          ) : null}
+          {failure ? (
+            <p className="ct-error" role="alert">
+              {failure.code === 'unknown' || failure.code === 'unavailable'
+                ? '答复结果待核对：视图已重新读取。若卡片仍待确认，可以再次答复。'
+                : ERROR_TEXT[failure.code]}
+              <span className="ct-meta">（{failure.message}）</span>
+            </p>
+          ) : null}
+        </>
+      ) : answer ? (
+        <>
+          <p className="ct-answer">
+            我的答复：<b>{answer.body}</b>
+            <span className="ct-receipt" data-state={answer.state ?? undefined}>{RECEIPT[answer.state ?? ''] ?? label(answer.state ?? 'unknown')}</span>
+          </p>
+          {failure && (failure.code === 'unknown' || failure.code === 'unavailable') ? (
+            <p className="ct-error" role="alert">答复响应丢失；重新读取后已确认写入，未重复提交。</p>
+          ) : null}
+        </>
+      ) : <p className="ct-meta">此事项已由后续变更取代，无需处理。</p>}
+    </section>
+  );
+}

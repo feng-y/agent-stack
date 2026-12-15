@@ -1,0 +1,3 @@
+---- MODULE NativeConfirmUnproven ----
+EXTENDS NativeDecision
+====

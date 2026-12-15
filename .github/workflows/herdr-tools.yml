@@ -1,0 +1,34 @@
+name: Herdr Tools
+on:
+  pull_request:
+    paths:
+      - 'herdr-tools/**'
+      - 'hoopoe/core/**'
+      - 'scripts/**'
+      - '.github/workflows/herdr-tools.yml'
+  push:
+    paths:
+      - 'herdr-tools/**'
+      - 'hoopoe/core/**'
+      - 'scripts/**'
+      - '.github/workflows/herdr-tools.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: bash scripts/build-agent-release.sh "$RUNNER_TEMP/agent-release"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-release
+          path: ${{ runner.temp }}/agent-release

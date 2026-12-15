@@ -1,0 +1,19 @@
+PASS SANY ChiefPolicy
+PASS SANY ChiefPermission
+PASS ChiefPermission.cfg: No error has been found
+PASS ChiefPermission.noBeginRecheck.cfg: Invariant KeyUnderGrant is violated
+PASS ChiefPermission.staleGrant.cfg: Invariant KeyUnderGrant is violated
+PASS ChiefPermission.resendUnknown.cfg: Invariant AbsentMeansNoKey is violated
+PASS ChiefPermission.confirmOnChange.cfg: Invariant NoFalseConfirm is violated
+PASS ChiefPermission.absentOnUnconfirmed.cfg: Invariant AbsentMeansNoKey is violated
+PASS ChiefPermission.errorIsDecline.cfg: Invariant NoFalseConfirm is violated
+PASS ChiefPermission.abortIsDecline.cfg: Invariant NoFalseConfirm is violated
+PASS ChiefPolicy.cfg: No error has been found
+PASS ChiefPolicy.crossScope.cfg: Invariant KeyUnderPolicy is violated
+PASS ChiefPolicy.wideMatcher.cfg: Invariant KeyUnderPolicy is violated
+PASS ChiefPolicy.noPolicyRecheck.cfg: Invariant KeyUnderPolicy is violated
+PASS ChiefPolicy.rederive.cfg: Invariant KeyUnderPolicy is violated
+PASS ChiefPolicy.absentOnUnknown.cfg: Invariant OneKey is violated
+ChiefPolicy: 51241 states generated, 9750 distinct states found depth of the complete state graph search is 19
+ChiefPermission: 636861163 states generated, 102701501 distinct states found depth of the complete state graph search is 29
+logs /tmp/sa-p2-permgate2-Qz2NiL/logs

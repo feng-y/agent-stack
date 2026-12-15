@@ -1,0 +1,9 @@
+{"at":1797172176826,"messageId":"reply:828e2fd7-df47-461c-b25c-87624e74222a","workRef":"todo-b","body":"todo-b: worker blocked; Hoopoe does not type into a blocked worker"}
+{"at":1797172209385,"messageId":"reply:02ef9652-b050-489c-accc-42eb10f055c7","workRef":"todo-a","body":"todo-a: delivery of hoopoe:todo-a:hc:t274:1797172171059:idle is unknown; reconciling, never resending"}
+{"at":1797172209385,"messageId":"reply:ec4ee6f1-76ce-42da-85c0-e5e57776dc47","workRef":"todo-a","body":"todo-a: instruction hoopoe:todo-a:hc:t274:1797172171059:idle delivered (turn ?, by status); waiting for the worker"}
+{"at":1797172209386,"messageId":"reply:61bdee4d-701f-481e-b17b-9ef2bca38be4","workRef":"todo-b","body":"todo-b: instruction hoopoe:todo-b:hc:t275:1797172196067:idle delivered (turn 1, by execute); waiting for the worker"}
+{"at":1797172215369,"messageId":"reply:76b70a24-1c42-448e-998a-4d33f518e41e","workRef":"todo-b","body":"todo-b: delivery of hoopoe:todo-b:hc:t275:1797172202747:idle is unknown; reconciling, never resending"}
+{"at":1797172216858,"messageId":"reply:9acb08e5-02ee-4e96-a6f4-942bc05bb311","workRef":"todo-a","body":"todo-a: instruction hoopoe:todo-a:approved:235ea4aa-bb6c-4d75-bc9e-5164c34e1556 delivered (turn 2, by execute); waiting for the worker"}
+{"at":1797172307369,"messageId":"reply:5091c100-e0e4-47f0-9872-1938f8b7fdc3","workRef":"todo-b","body":"todo-b: instruction hoopoe:todo-b:hc:t275:1797172202747:idle delivered (turn 2, by execute); waiting for the worker"}
+{"at":1797172309334,"messageId":"reply:6628c666-c57a-4711-8a95-00c408e44898","workRef":"todo-a","body":"todo-a: worker reports done; acceptance \"worker reports done after a finish instruction\" not verified; Todo stays pending"}
+{"at":1797172309336,"messageId":"reply:cf3a23e2-eb9c-4ee1-a91f-39a42e70ebe9","workRef":"todo-b","body":"todo-b: worker reports done; acceptance \"worker reports done after a finish instruction\" not verified; Todo stays pending"}

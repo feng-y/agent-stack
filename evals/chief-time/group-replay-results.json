@@ -1,0 +1,53 @@
+{
+  "actual_native_replay": [
+    {
+      "speaker": "t2",
+      "todo": "alpha",
+      "reply": "GROUP_ALPHA_NATIVE_OK",
+      "source_kind": "claude native transcript",
+      "thread_linked": true,
+      "sender": "Chief",
+      "action_state": "confirmed"
+    },
+    {
+      "speaker": "t3",
+      "todo": "beta",
+      "reply": "GROUP_BETA_NATIVE_OK",
+      "source_kind": "codex native transcript",
+      "thread_linked": true,
+      "sender": "Chief",
+      "action_state": "confirmed"
+    },
+    {
+      "speaker": "t2",
+      "todo": "alpha",
+      "reply": "GROUP_HUMAN_DIRECT_OK",
+      "source_kind": "claude native transcript",
+      "thread_linked": true,
+      "sender": "Human",
+      "action_state": "confirmed"
+    },
+    {
+      "speaker": "t2",
+      "todo": "alpha",
+      "reply": "GROUP_HUMAN_FIFO_OK",
+      "source_kind": "claude native transcript",
+      "thread_linked": true,
+      "sender": "Human",
+      "action_state": "confirmed"
+    }
+  ],
+  "reparse_inserted": 5,
+  "repeat_reparse_inserted": 0,
+  "chief_mode": "auto",
+  "alpha": {
+    "status": "active",
+    "mode": "manual"
+  },
+  "beta": {
+    "status": "completed",
+    "mode": "auto"
+  },
+  "unresolved_actions": 0,
+  "original_inputs": 1
+}

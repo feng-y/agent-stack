@@ -1,0 +1,3 @@
+---- MODULE EffectAbsentInflight ----
+EXTENDS Effect
+====

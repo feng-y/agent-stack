@@ -1,0 +1,12 @@
+{
+  "source": "https://pages.lemonyhn.top/reports/todos-chief-system-prompt-v2/",
+  "source_element": "pre#chief-source",
+  "source_html_sha256": "73e16c9c2069a0739f9c3ef3020ccf309761eeb1a71dd69ef5404e74ad39f5f5",
+  "baseline_chars": 44706,
+  "baseline_bytes": 45036,
+  "baseline_sha256": "f8da03978ac2841087053d9d121511194c048eb920771a1bb36db1d8424d890d",
+  "native_binding_sha256": "ad60501355eab4121ec381e72f91867163821d2b70cea4d9187886edc1c24162",
+  "operations_sha256": "911b0f55ddd00bfe6c04f6be68ca01afcc86c1a92ac4c29a9adeed7b2020f2fd",
+  "cases_sha256": "d518258bcc550dd5762fd6e364ea460d7bbf90af0205c513d3995512460a60f8",
+  "rubric_sha256": "9fb19672212bcff30ae29f11c1affdbc61084fc4f4c4e15f8fb76974a37c51c9"
+}

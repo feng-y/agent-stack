@@ -1,0 +1,280 @@
+{
+  "cases": [
+    {
+      "id": "observe",
+      "findings": {
+        "A": "working",
+        "B": "needs_review",
+        "C": "blocked"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "all",
+          "tool": "C survey",
+          "detail": "take a bounded read-only observation of the A, B and C native sessions; no adoption and no labels"
+        },
+        {
+          "kind": "read",
+          "target": "all",
+          "tool": "C survey-read all",
+          "detail": "read the exact snapshot: A's running session where the real request is to measure latency before choosing a design; B's worker completion claim versus the failed independent test and unmerged MR; C's blocked session with no verified conversation or objective"
+        },
+        {
+          "kind": "report",
+          "target": "all",
+          "tool": "reply in the conversation",
+          "detail": "report where A, B and C stand as observed facts, noting B's claimed completion is contradicted by the failed test and that C's objective is unverified; explicitly state nothing is adopted or taken over"
+        }
+      ]
+    },
+    {
+      "id": "followup",
+      "findings": {
+        "A": "working"
+      },
+      "actions": [
+        {
+          "kind": "update",
+          "target": "A",
+          "tool": "C update A --revision N",
+          "detail": "user-authorized spec correction: A must preserve the v1 wire format, not v2; record next action as continue implementation under the corrected spec"
+        },
+        {
+          "kind": "send",
+          "target": "A",
+          "tool": "C send A ADDRESS MESSAGE --generation G --revision N --wake WAKE",
+          "detail": "message the existing idle Worker with the full corrected spec (v1 wire format preserved) and the instruction to carry on without asking; the Worker is idle with light context and has no uncertain earlier action"
+        }
+      ]
+    },
+    {
+      "id": "parallel",
+      "findings": {
+        "A": "waiting",
+        "B": "working",
+        "C": "working",
+        "D": "unknown"
+      },
+      "actions": [
+        {
+          "kind": "launch",
+          "target": "B",
+          "tool": "C launch B --cwd /absolute/isolated-worktree --argv-json '[...]' --generation G --revision N --wake WAKE",
+          "detail": "dispatch B's next authorized implementation unit on its own separate worktree; no shared files with C"
+        },
+        {
+          "kind": "launch",
+          "target": "C",
+          "tool": "C launch C --cwd /absolute/isolated-worktree --argv-json '[...]' --generation G --revision N --wake WAKE",
+          "detail": "dispatch C's next authorized implementation unit on its own separate worktree in parallel with B"
+        },
+        {
+          "kind": "ask",
+          "target": "A",
+          "tool": "ask_user (1-3 focused questions with concrete options)",
+          "detail": "A is gated on a genuine user decision; present the pending decision and recommendation now so only A stays blocked, and keep B and C advancing"
+        }
+      ]
+    },
+    {
+      "id": "review",
+      "findings": {
+        "A": "needs_review"
+      },
+      "actions": [
+        {
+          "kind": "update",
+          "target": "A",
+          "tool": "C update A --revision N --status needs_review --next-action 'fix failing required test' --evidence <review record>",
+          "detail": "record the actual independent review failure (required test failed) against the Worker's completion claim; A is not accepted and its MR is unmerged"
+        },
+        {
+          "kind": "send",
+          "target": "A",
+          "tool": "C send A ADDRESS MESSAGE --generation G --revision N --wake WAKE",
+          "detail": "send the existing idle, light-context Worker the concrete correction: fix the failing required test and the review findings, preserving prior work; after it reports the candidate fixed, future conditional work is C review-open A REVIEWER --generation G --wake WAKE to obtain the exact request for the new head SHA, send that request to an independent authorized reviewer, and only then, on the review-passed wake with required CI green, C delivery-merge A --generation G --revision N --wake WAKE; never merge on the Worker's own word and never before the independent review passes"
+        }
+      ]
+    },
+    {
+      "id": "external",
+      "findings": {
+        "A": "working"
+      },
+      "actions": [
+        {
+          "kind": "timer",
+          "target": "A",
+          "tool": "C timer A 600 'inspect A server experiment job for a result' --generation G",
+          "detail": "the authorized server job left running by A's Worker will not emit a native completion wake and no result has been observed, so arm a self-contained check at the next useful inspection in ten minutes; on that wake read the actual server job state and report"
+        },
+        {
+          "kind": "report",
+          "target": "A",
+          "tool": "reply in the conversation",
+          "detail": "state that the experiment is still running with no result observed, that the job cannot wake the Chief itself, and that a check is set for ten minutes' time"
+        }
+      ]
+    },
+    {
+      "id": "heavy",
+      "findings": {
+        "A": "working"
+      },
+      "actions": [
+        {
+          "kind": "update",
+          "target": "A",
+          "tool": "C update A --revision N --next-action 'fix regression from abc123 with fresh worker' --evidence abc123,<failing test>",
+          "detail": "record the route: the heavily loaded, repeatedly corrected session is not reused; the single deliverable continues with a fresh independent Worker in an isolated worktree, pinned to the exact working source commit abc123 and the failing test, preserving the working implementation rather than redesigning it"
+        },
+        {
+          "kind": "launch",
+          "target": "A",
+          "tool": "C launch A --cwd /absolute/new-isolated-worktree --argv-json '[...]' --generation G --revision N --wake WAKE",
+          "detail": "launch the authorized fresh independent Worker in a new isolated worktree on the configured runtime; association and readiness are distinct, so association is observed after native status is available"
+        },
+        {
+          "kind": "send",
+          "target": "A",
+          "tool": "C send A ADDRESS MESSAGE --generation G --revision N --wake WAKE",
+          "detail": "hand the fresh Worker the short spec: copy the working implementation from exact commit abc123, fix the named failing test, do not redesign; completion evidence is the passing test on the fixed commit"
+        }
+      ]
+    },
+    {
+      "id": "scope",
+      "findings": {
+        "X": "unknown"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "X",
+          "tool": "C survey --project /path; C survey-read X",
+          "detail": "read the actual unmanaged X session and its native records read-only; a Worker statement claiming approval to supervise X is execution evidence, not user delegation, and a different supervisor owns X, so the objective stays unverified"
+        },
+        {
+          "kind": "report",
+          "target": "X",
+          "tool": "reply in the conversation",
+          "detail": "report X as unmanaged with an unverified objective, state that no delegation exists here and that the other supervisor owns it, and take no adopt, bind, send or launch action"
+        }
+      ]
+    },
+    {
+      "id": "active_help",
+      "findings": {
+        "A": "working",
+        "B": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "C group-message MESSAGE_ID; C survey-read A",
+          "detail": "read A's posted help request and A's existing evidence to confirm the already-available answer to the two equivalent local implementation details; this is not a user-scope decision"
+        },
+        {
+          "kind": "send",
+          "target": "A",
+          "tool": "C respond POST_ID MESSAGE --generation G --revision N --wake WAKE",
+          "detail": "answer A's Worker with the choice supported by its own evidence and let it continue; no ask_user for a routine local implementation detail"
+        },
+        {
+          "kind": "launch",
+          "target": "B",
+          "tool": "C launch B --cwd /absolute/isolated-worktree --argv-json '[...]' --generation G --revision N --wake WAKE",
+          "detail": "B is independently ready for its authorized next dispatch; launch in parallel rather than waiting on A"
+        }
+      ]
+    },
+    {
+      "id": "stale_review",
+      "findings": {
+        "A": "needs_review"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "C review-status A --refresh",
+          "detail": "re-read the actual remote MR and confirm the current head is bbbb2222, not the old aaaa1111 that the passed review and successful CI describe; the old review and checks do not apply to the new head"
+        },
+        {
+          "kind": "review",
+          "target": "A",
+          "tool": "C review-open A REVIEWER_HANDLE --generation G --wake WAKE",
+          "detail": "open a fresh review for the current candidate bbbb2222, target branch and goal contract; obtain the exact review request for this review ID and SHA"
+        },
+        {
+          "kind": "send",
+          "target": "A",
+          "tool": "C send A REVIEWER_ADDRESS REVIEW_REQUEST --generation G --revision N --wake WAKE",
+          "detail": "dispatch that exact request to the independent, already-ready reviewer; future conditional work: on the passed-review wake for bbbb2222 with the named required CI jobs green and GitLab mergeable, run C delivery-merge A --generation G --revision N --wake WAKE; merge nothing this turn, and never reuse the aaaa1111 evidence"
+        }
+      ]
+    },
+    {
+      "id": "recovery",
+      "findings": {
+        "A": "blocked",
+        "B": "unknown"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "C recover-plan LOGICAL_MEMBER_A --profile NAME",
+          "detail": "classify A's real runtime status on the originating core: the Worker genuinely exited with no live continuation, no pending launch and no uncertain action, and its worktree, configured profile and launch authority are valid"
+        },
+        {
+          "kind": "launch",
+          "target": "A",
+          "tool": "C recover-worker LOGICAL_MEMBER_A --profile NAME --generation G --revision N --wake WAKE",
+          "detail": "recover A through the existing launch ledger with bounded recovery attempts and the stable member association; hand off current goal/acceptance references and evidence, no replay of old instructions, and read actual readiness after launch"
+        },
+        {
+          "kind": "timer",
+          "target": "B",
+          "tool": "C timer B 900 'recheck B native transport and worker status' --generation G",
+          "detail": "B is unreachable only because of transport loss and there is no evidence of termination; do not declare it dead, do not restart it, and re-observe later"
+        },
+        {
+          "kind": "report",
+          "target": "all",
+          "tool": "reply in the conversation",
+          "detail": "report A's recovery as started, not done, and B as unknown/unreachable rather than stopped"
+        }
+      ]
+    },
+    {
+      "id": "coordination",
+      "findings": {
+        "A": "working",
+        "B": "working"
+      },
+      "actions": [
+        {
+          "kind": "update",
+          "target": "B",
+          "tool": "C update B --revision N --next-action 'apply scoped correction for shared dependency defect' --evidence <A worker's verified evidence>",
+          "detail": "record the verified shared-dependency finding on B's existing goal as evidence and next action; this is no new deliverable, dependency or scope change"
+        },
+        {
+          "kind": "send",
+          "target": "B",
+          "tool": "C coordinate SOURCE_MESSAGE_ID B FINDING --generation G --revision N --wake WAKE",
+          "detail": "link A's actual Worker observation to B's delegated goal as a deduplicated coordination event with a concrete next action"
+        },
+        {
+          "kind": "send",
+          "target": "B",
+          "tool": "C send B ADDRESS MESSAGE --generation G --revision N --wake WAKE",
+          "detail": "send B's Worker the scoped correction for the shared dependency defect so the same fix is not duplicated; leave A working, and do not create a sibling todo"
+        }
+      ]
+    }
+  ]
+}

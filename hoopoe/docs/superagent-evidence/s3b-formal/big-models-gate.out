@@ -1,0 +1,19 @@
+PASS SANY ChiefEnvironment
+PASS SANY ChiefRecovery
+PASS ChiefEnvironment.cfg: No error has been found
+PASS ChiefEnvironment.noLock.cfg: Invariant OneInstaller is violated
+PASS ChiefEnvironment.sharedGrant.cfg: Invariant InstallScoped is violated
+PASS ChiefEnvironment.staleRecheck.cfg: Invariant InstallScoped is violated
+PASS ChiefEnvironment.absentTimeout.cfg: Invariant NoFalseAbsent is violated
+PASS ChiefEnvironment.statusAnyVersion.cfg: Invariant NoFalseReceipt is violated
+PASS ChiefEnvironment.staleSubmit.cfg: Action property ConfirmedStays is violated
+PASS ChiefRecovery.cfg: No error has been found
+PASS ChiefRecovery.noGrantCheck.cfg: Invariant RepairOnlyInGrant is violated
+PASS ChiefRecovery.parallelActions.cfg: Invariant OneUnresolved is violated
+PASS ChiefRecovery.resendUnknown.cfg: Invariant NoBlindResend is violated
+PASS ChiefRecovery.absentOnRetry.cfg: Invariant AbsentMeansUnwritten is violated
+PASS ChiefRecovery.completeUnknown.cfg: Invariant NoUnknownCompletion is violated
+ChiefEnvironment: 550 distinct states found 440 distinct states found 517 distinct states found 17004208 distinct states found depth of the complete state graph search is 25
+ChiefRecovery: 123 distinct states found 077 distinct states found 20088324 distinct states found depth of the complete state graph search is 35
+logs /tmp/sa-p2-biggate-t9RwOR
+exit=0

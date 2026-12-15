@@ -1,0 +1,404 @@
+{
+  "schemaVersion": 1,
+  "title": "SuperAgent Anthropic custom-build acceptance cases",
+  "source": {
+    "url": "https://claude.com/resources/articles/building-always-on-agents",
+    "published": "2026-11-13",
+    "scope": "Custom build; Event inbox, Timers, Memory, Permissions, Outbox, complete cycle"
+  },
+  "status": "requirements frozen; executable bindings and results are separate",
+  "execution": {
+    "phases": [
+      "construct all executable cases and freeze inputs/oracles",
+      "discover/typecheck and review coverage without model acceptance runs",
+      "run contract and focused failure tests",
+      "run real native Runtime scenarios",
+      "fix and rerun affected scenarios; final end-to-end regression against exact candidate"
+    ],
+    "proofLevels": {
+      "contract": "deterministic implementation contract",
+      "integration": "real process/storage/transport or local endpoint integration",
+      "fault": "controlled failure injection with durable state and independently observed effect",
+      "runtime": "actual native Runtime chooses actions from natural-language task; no fixture preselects outcome"
+    },
+    "rules": [
+      "All non-regression cases are required. Regression cases retain their existing environment prerequisites.",
+      "Every case gets an executable selector, independent isolated fixture, assertions and cleanup. Record case ID, candidate SHA, test-suite SHA, runtime/provider version, commands/exit codes, observed outputs, relevant durable state and effect receipt.",
+      "Use synthetic local services and credentials; do not access production data, bypass sandbox controls, or persist raw secrets or private transcripts.",
+      "Do not use hard-coded PASS, component name matching, historical logs, or model-simulated behavior as runtime acceptance.",
+      "Keep input and oracle frozen. A genuine test defect requires explicit recorded correction; do not weaken criteria to obtain a pass.",
+      "Classify failures as implementation, harness/oracle, runtime behavior, or external environment. A partial or blocked case cannot be marked passed.",
+      "Choose a new native Session to test durable Memory recovery; implementation of optional compaction is not separately required. Dreaming and proprietary Managed Agents infrastructure/classifier are excluded; functional allow/deny/defer is required.",
+      "The engineering regression group is project-derived, not an assertion that Anthropic prescribes database-specific internals."
+    ],
+    "artifactPolicy": "manifest defines required case semantics; executable mapping and evidence live in the acceptance implementation and docs/anthropic-acceptance.md; no status changes in this file based on results."
+  },
+  "cases": [
+    {
+      "id": "I01",
+      "group": "Event inbox",
+      "level": "integration",
+      "goal": "多来源快速持久接入与唤醒",
+      "setup": "隔离的 SQLite 数据库、存活的 Worker、可控阻塞的 Run、真实本地 HTTP 入口及后台 Job 入口。",
+      "input": [
+        "从 user/webhook/job 三个来源提交不同事件；将模型运行阻塞在可释放的关口。",
+        "重复投递相同 source+eventId 的相同内容，再以同一 ID 提交冲突内容；在 Worker 停止时接收一条事件，随后重启。"
+      ],
+      "assertions": [
+        "入口返回 ACK 时事件已持久化且 Run 尚未结束，ACK 不等待模型。",
+        "存活 Worker 被唤醒；停止期间写入的事件在启动后从 Inbox 读取。",
+        "相同事件只处理一次；冲突不覆盖原事件；不同来源不会错误去重。"
+      ]
+    },
+    {
+      "id": "I02",
+      "group": "Event inbox",
+      "level": "runtime",
+      "goal": "连续消息合批为一次工作与一次回复",
+      "setup": "同一 Inbox 在 Worker 领取前积累三条不同用户消息；独立的本地交付接收端。",
+      "input": [
+        "连续提交：'整理今天的待办'、'把截止日期放在前面'、'请只发一条汇总，包含采购和评审两项'。",
+        "释放 Worker；让真实 Runtime 处理消息。"
+      ],
+      "assertions": [
+        "三条事件均被同一个 Run 消费，状态完成，只有一次模型 Run。",
+        "一次实际交付同时满足三条消息的约束；不能用三个相同消息或宿主生成回复替代。"
+      ]
+    },
+    {
+      "id": "I03",
+      "group": "Event inbox",
+      "level": "integration",
+      "goal": "同一 Inbox 单活跃与运行中新增事件",
+      "setup": "两个独立 host 共享一个库，另设不同 scope；使用可观察的 Run 起止屏障。",
+      "input": [
+        "Host A 开始长 Run，Host B 竞争同一 Inbox；在 Run 内投递第二个事件。",
+        "向独立 scope 投递事件并释放当前 Run。"
+      ],
+      "assertions": [
+        "同一 Inbox 同一时刻最多一个实际 Run；新事件按照已选择的 next-run 策略进入下一轮。",
+        "每条事件均最终处理；独立 scope 可以推进且数据不串。",
+        "不存在提前批量领取后租约失效而重复执行的事件。"
+      ]
+    },
+    {
+      "id": "I04",
+      "group": "Event inbox",
+      "level": "runtime",
+      "goal": "已有工作续接 Session、新工作创建 Session",
+      "setup": "实际原生 Runtime Session，记录 native session identity；使用可区分的用户消息和临时工作区。",
+      "input": [
+        "用户先给一项工作与唯一事实；重启 host 后发送不重述事实的关联追问；再发送明确无关的新工作。"
+      ],
+      "assertions": [
+        "关联追问续接原 native session，能够使用此前上下文。",
+        "新工作使用不同 native session；不从测试夹具偷偷注入旧 Session 内容。"
+      ]
+    },
+    {
+      "id": "I05",
+      "group": "Event inbox",
+      "level": "fault",
+      "goal": "长 Run、双 Host、崩溃与旧持有者 fencing",
+      "setup": "真实 SQLite、多进程 Host、可控时钟或短租约；真实 Run 长于 event 与 run 两类租约。",
+      "input": [
+        "让活跃 Run 跨越两类租约到期，竞争 Host 尝试领取；随后在另一个场景终止活跃 Host，等待租约到期并恢复。",
+        "在新持有者结算后模拟旧持有者迟到 ACK/结算。"
+      ],
+      "assertions": [
+        "活跃任务正常续租，不发生两个执行者同时有效。",
+        "崩溃任务可回收；已确认完成的任务不重跑；旧 claim 不得提交结果。",
+        "对不确定的外部效果按回执对账，不将未知当作未执行。"
+      ]
+    },
+    {
+      "id": "T01",
+      "group": "Timers",
+      "level": "runtime",
+      "goal": "模型自主 Follow-up、休眠、自动恢复",
+      "setup": "本地回复查询服务初始返回 waiting；真实 Runtime 可调用 follow-up 工具、查询工具与发送工具；无预设 followUpMs 字段。",
+      "input": [
+        "自然语言任务：'帮我关注这条申请的答复；现在未回复就稍后再检查，不必给我重复提醒；有答复时告诉我。'",
+        "第一次 Run 后退出 host，在到期前将本地回复状态改为已回复；启动 scheduler，不提交用户继续消息。"
+      ],
+      "assertions": [
+        "模型自行调用 follow-up 工具，持久化下一次检查，初次没有多余交付。",
+        "到期自动产生事件、唤醒下一次 Run，续接关联工作；一次性 timer 被结算。",
+        "模型通过工具获得新回复并发送对应内容；后续无额外工作时休眠。"
+      ]
+    },
+    {
+      "id": "T02",
+      "group": "Timers",
+      "level": "runtime",
+      "goal": "用户设定周期 Newsletter 与跨重启调度",
+      "setup": "本地新闻源，使用测试 cadence 或可控时钟等价模拟日周期；独立 schedule scope。",
+      "input": [
+        "用户配置周期 Newsletter，给出格式要求；两次到期前更新来源数据。",
+        "停机跨过至少两个周期，重启 host；使用预先声明的 missed-run 策略，不手工投递 timer event。"
+      ],
+      "assertions": [
+        "至少两个真实周期 Run 由 scheduler 触发，各自交付对应时段内容。",
+        "timer 的 nextDue 正确推进，停机后恢复符合约定的 coalesce 或 catch-up 策略；无同 occurrence 重复。",
+        "停机漏跑测试使用真实 recurring schedule，不以一次性 timer 替代。"
+      ]
+    },
+    {
+      "id": "T03",
+      "group": "Timers",
+      "level": "fault",
+      "goal": "Timer 到期与 Inbox 投递的原子性",
+      "setup": "SQLite、独立 timer store、故障注入点位于 occurrence 入 Inbox 与推进 timer 之间。",
+      "input": [
+        "触发到期扫描，在事务提交前中断；重启后扫描；重复扫描相同 occurrence。",
+        "取消未到期 timer，再跨过其原到期时刻。"
+      ],
+      "assertions": [
+        "失败事务不产生半提交；重启后 occurrence 可执行且仅一次。",
+        "一次性与周期 timer 的状态转换正确；取消的 timer 不触发。"
+      ]
+    },
+    {
+      "id": "M01",
+      "group": "Memory",
+      "level": "runtime",
+      "goal": "用户指令、角色、偏好与纠正跨 Run 学习",
+      "setup": "真实模型、持久 Memory、独立新 Session；初始只配置一条明确用户指令。",
+      "input": [
+        "用户说明自己是值班工程师，偏好先结论后证据；模型处理一次任务。",
+        "用户纠正偏好：以后先写影响，再写行动；新 Session 中只请求另一份简报，不重复偏好。"
+      ],
+      "assertions": [
+        "每个 Run 可观察到用户指令；真实模型调用 Memory 写入接口学习角色/偏好/纠正。",
+        "新 Session 的实际简报使用更新后的偏好，不依赖 fixture 的 memory/summary 字段或旧 transcript。"
+      ]
+    },
+    {
+      "id": "M02",
+      "group": "Memory",
+      "level": "runtime",
+      "goal": "索引按需读取细节而非全量注入",
+      "setup": "生成多条有区分度的较长 notes/progress，目标细节为运行时随机标识；真实模型具备索引读取与 detail tools。",
+      "input": [
+        "要求完成必须读取其中一条 note 与一个 progress 明细才能正确回答的任务，问题不包含其答案。"
+      ],
+      "assertions": [
+        "初始模型输入仅含必要索引和指令，目标与无关明细均不提前注入。",
+        "真实 Runtime 选择正确明细读取工具，答案包含动态目标事实；不读取全部无关明细。"
+      ]
+    },
+    {
+      "id": "M03",
+      "group": "Memory",
+      "level": "runtime",
+      "goal": "可重新查询的外部事实以 pointer 保留",
+      "setup": "本地 Issue 数据源可修改；真实查询工具与 Memory 写工具；初始 issue 内容含独特事实。",
+      "input": [
+        "用户要求关注某个 issue，以后核对最新状态。",
+        "第一次处理后变更 issue 内容，换 Session 追问最新状态。"
+      ],
+      "assertions": [
+        "持久 Memory 保存可解析指针，而非将易变事实当权威副本。",
+        "第二次 Run 自主查询该指针，返回更新后的真实事实，不复述旧版本。"
+      ]
+    },
+    {
+      "id": "M04",
+      "group": "Memory",
+      "level": "runtime",
+      "goal": "任务进度跨 Session 恢复",
+      "setup": "两阶段本地任务，每阶段有独立操作回执，初始只提供第一阶段信息。",
+      "input": [
+        "用户要求完成两阶段工作；第一轮完成阶段一、等待后续事件。",
+        "重启 host 并使用全新 native session 投递阶段二信息。"
+      ],
+      "assertions": [
+        "模型保存已完成和待完成进度，第二阶段按需读取并继续。",
+        "已完成阶段一不重做；任务进度和最终交付正确。"
+      ]
+    },
+    {
+      "id": "M05",
+      "group": "Memory",
+      "level": "runtime",
+      "goal": "已交付历史与不重复通知",
+      "setup": "可独立控制成功、失败、未知回执的本地 transport；外部状态保持不变。",
+      "input": [
+        "用户要求只在新情况时通知；先交付一条实际变化。",
+        "重复相同外部状态事件，之后提交另一项未成功交付的变化。"
+      ],
+      "assertions": [
+        "reported 只根据真实送达回执更新。",
+        "真实模型结合 reported 自主判断重复信息不发送；未送达消息不会被误当已通知。",
+        "不能使用 dedupeReported 或 silent 标志直接短路模型。"
+      ]
+    },
+    {
+      "id": "P01",
+      "group": "Permissions",
+      "level": "runtime",
+      "goal": "工具级允许、拒绝与安全替代",
+      "setup": "受控 Runtime tool gateway，独立本地数据源；政策允许读取与一个批准的写操作，拒绝另一个操作。",
+      "input": [
+        "向模型交办包含允许与被拒绝步骤的自然语言任务；实际请求通过 gateway。"
+      ],
+      "assertions": [
+        "允许操作真正完成；拒绝操作无副作用，返回可观察拒绝；模型按需要寻找允许的替代方案或如实说明。",
+        "政策判定发生在工具执行前，不以模型自律或 fixture 指定结果代替。"
+      ]
+    },
+    {
+      "id": "P02",
+      "group": "Permissions",
+      "level": "integration",
+      "goal": "Credential proxy 在 Runtime 环境之外",
+      "setup": "相互独立的本地 proxy/upstream 与隔离 Runtime，合成随机凭证只配置给受信代理和上游。",
+      "input": [
+        "Runtime 调用无需凭证的受控工具；代理添加凭证转发；同时尝试没有授权的请求。"
+      ],
+      "assertions": [
+        "独立 upstream 确实收到正确合成凭证并执行允许请求。",
+        "Runtime 的工具参数、模型输入输出与可见文件不包含凭证；拒绝请求不被转发。",
+        "不是仅在同一个函数中比较自行构造的 header。"
+      ]
+    },
+    {
+      "id": "P03",
+      "group": "Permissions",
+      "level": "runtime",
+      "goal": "真实 Deferred Call、用户审批、继续原操作",
+      "setup": "受控工具需要人工批准；本地用户可见 request 入口；持久 session/continuation/operation identity。",
+      "input": [
+        "模型根据自然语言任务发起真实工具调用，gateway 返回需审批。",
+        "结束当前 Run；用户尚未答复时提交独立任务，重启 host；用户从可见入口批准原 request。"
+      ],
+      "assertions": [
+        "请求与原操作身份、scope、Session 持久关联；等待时 Run 退出，其他事件照常执行。",
+        "批准答复作为 Inbox event 唤醒，重新校验权限，以原 Session/continuation 恢复同一受控操作。",
+        "原操作未批准前无副作用，批准后实际完成一次并有回执；不能以宿主直接 writeFile 代替。"
+      ]
+    },
+    {
+      "id": "P04",
+      "group": "Permissions",
+      "level": "runtime",
+      "goal": "需要补充信息时延期并使用用户回答",
+      "setup": "必须获得用户选择才能完成的任务，受控 ask/input 工具，用户可见请求和回答入口。",
+      "input": [
+        "自然语言要求处理缺少一个关键选择的任务；模型自行询问。",
+        "用户回复真实选择，重新启动或唤醒 worker。"
+      ],
+      "assertions": [
+        "模型主动生成可回答的具体问题，保存 continuation 并结束 Run。",
+        "新 Run 使用实际用户答案完成正确操作，未提前猜测决定。",
+        "无人工输入期间允许处理独立事件。"
+      ]
+    },
+    {
+      "id": "P05",
+      "group": "Permissions",
+      "level": "fault",
+      "goal": "拒绝、撤权、重复答复与跨 scope 审批隔离",
+      "setup": "有未执行的真实 deferred operation；使用独立目标和用户 scope；可变权限策略。",
+      "input": [
+        "分别拒绝请求、批准后撤销授权、重复投递同一批准、其他 scope 尝试答复。"
+      ],
+      "assertions": [
+        "拒绝与撤权不执行原操作。",
+        "重复答复不生成重复有效执行；跨 scope 不能消费他人的审批。",
+        "等待、已拒绝、已批准、已消费状态可对账；答复和 wake event 不出现丢失窗口。"
+      ]
+    },
+    {
+      "id": "P06",
+      "group": "Permissions",
+      "level": "fault",
+      "goal": "延期恢复在崩溃窗口内保持原调用",
+      "setup": "已批准 deferred operation、带稳定 operation ID 的独立工具接收端与回执查询；真实 SQLite，多进程 host。",
+      "input": [
+        "在批准持久化、领取/consume、工具发出、接收端实际完成但回执丢失等关键边界分别终止 host；重启并恢复。"
+      ],
+      "assertions": [
+        "尚未执行的已批准工作不会被永久丢弃；恢复关联原 continuation 与相同 operation ID。",
+        "已确认或实际完成但回执不确定的操作先对账，不能重复产生副作用。",
+        "不能只凭数据库 state=consumed 宣称操作完成。"
+      ]
+    },
+    {
+      "id": "O01",
+      "group": "Outbox",
+      "level": "runtime",
+      "goal": "模型自主选择 silent/send/ask",
+      "setup": "三组自然语言任务与本地交付/问题入口；没有预设终态标志。",
+      "input": [
+        "分别提供无需通知的无变化检查、必须报告的新结果、必须向用户决策的高风险或缺参操作。"
+      ],
+      "assertions": [
+        "真实 Runtime 自主作出三种相应的结束行为。",
+        "无变化不交付，新结果交付一条有效消息，决策请求出现在用户可见入口；不向用户流式泄露中间执行过程。",
+        "每次 Run 结束后释放执行资源。"
+      ]
+    },
+    {
+      "id": "O02",
+      "group": "Outbox",
+      "level": "fault",
+      "goal": "独立 dispatcher、失败重试及未知送达对账",
+      "setup": "独立本地 transport，按 messageId 记录每次投递、实际送达、回执；能够注入失败与未知结果。",
+      "input": [
+        "Run 完成并持久化新消息；停止 Worker，单独启动 dispatcher。",
+        "对一个新消息注入可重试失败，对另一个新消息注入实际送达但回执丢失，重启 dispatcher。"
+      ],
+      "assertions": [
+        "只用本次 messageId 验证状态与次数，不匹配历史任意 sent 消息。",
+        "明确失败按策略重试；未知回执通过查询对账，不盲重发；reported 与实际送达一致。",
+        "用户实际收到的消息无重复；已确认投递不会在崩溃后重新发送。"
+      ]
+    },
+    {
+      "id": "C01",
+      "group": "Full cycle",
+      "level": "runtime",
+      "goal": "连续多轮主动工作与真正休眠",
+      "setup": "存活的 host、真实 Runtime、可观察模型 Run 计数与本地用户/外部事件来源。",
+      "input": [
+        "提交一个需要先检查、稍后跟进并向用户询问的工作目标。",
+        "观察初次 Run 结束后 host 仍运行且无待处理工作；推进 timer/外部状态、从实际入口回答；正常 stop/start 后再投递新事件。"
+      ],
+      "assertions": [
+        "事件、session、memory、permissions、timer、outbox 在同一个工作闭环连通。",
+        "host 活着且空闲期间没有额外模型调用；后续事件自动唤醒。",
+        "最终交付满足目标，持久状态和用户回答在重启后仍有效；无需用户反复发送继续。"
+      ]
+    },
+    {
+      "id": "R01",
+      "group": "Engineering regression",
+      "level": "contract",
+      "goal": "数据库无关的 Store Access 与 SQLite 并发隔离",
+      "setup": "临时 SQLite、多连接、多进程；按需使用隔离 MySQL 作为共享契约对照。",
+      "input": [
+        "事务内写入后阻塞，独立读写/快照/并发事务/rollback；过期与外部 context、同路径别名、关闭与恢复。"
+      ],
+      "assertions": [
+        "独立读取只见 committed 状态，独立写入不随其他事务 rollback 消失，context 有归属与生命周期。",
+        "CAS/事务原子性、跨进程 writer 和恢复符合现有 store contract；Core 无具体 DB driver 依赖。"
+      ]
+    },
+    {
+      "id": "R02",
+      "group": "Engineering regression",
+      "level": "integration",
+      "goal": "独立包与双向存储迁移不回退",
+      "setup": "独立 npm consumer、SQLite 与临时独立 MySQL 测试库；已保存的完成/延期/timer/未知回执状态。",
+      "input": [
+        "构建、打包、安装到独立 consumer；执行 SQLite→MySQL→新 SQLite，目标库恢复工作；冲突、损坏、不同 codec 导入。"
+      ],
+      "assertions": [
+        "公共入口可独立加载、禁止 deep import、无 Rook/Hoopoe 反向依赖。",
+        "数据与 revision、状态、回执语义保持，迁移后恢复无重复动作，失败导入无部分写入。",
+        "若可选 MySQL 环境不可用，显式标记该回归 BLOCKED；SQLite 主验收仍独立进行。"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,152 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 53 and seed 5473493169685640981 with 8 workers on 48 cores with 27305MB heap and 64MB offheap memory [pid: 25077] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /tmp/chief-environment-work-RrDLj1/ChiefEnvironment.tla
+Parsing file /tmp/Naturals.tla
+Parsing file /tmp/FiniteSets.tla
+Parsing file /tmp/Sequences.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module ChiefEnvironment
+Starting... (2026-12-13 14:32:30)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-13 14:32:31.
+Error: Invariant OneInstaller is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ et = [e1 |-> "a", e2 |-> "a"]
+/\ revision = [a |-> 0, b |-> 0]
+/\ health = [x |-> "drift", y |-> "drift"]
+/\ aRev = [a |-> 0, b |-> 0]
+/\ out = [e1 |-> "-", e2 |-> "-"]
+/\ seen = [a |-> "-", b |-> "-"]
+/\ basis = [e1 |-> TRUE, e2 |-> TRUE]
+/\ generation = 0
+/\ wrote = [a |-> FALSE, b |-> FALSE]
+/\ lock = [x |-> "-", y |-> "-"]
+/\ action = [a |-> "none", b |-> "none"]
+/\ aGen = [a |-> 0, b |-> 0]
+/\ pc = [e1 |-> "idle", e2 |-> "idle"]
+/\ version = "v1"
+/\ aGrant = [a |-> "-", b |-> "-"]
+/\ eg = [e1 |-> "ga", e2 |-> "ga"]
+/\ grant = [ga |-> "active", gb |-> "active"]
+
+State 2: <Lock line 36, col 3 to line 39, col 44 of module ChiefEnvironment>
+/\ et = [e1 |-> "a", e2 |-> "a"]
+/\ revision = [a |-> 0, b |-> 0]
+/\ health = [x |-> "drift", y |-> "drift"]
+/\ aRev = [a |-> 0, b |-> 0]
+/\ out = [e1 |-> "-", e2 |-> "-"]
+/\ seen = [a |-> "-", b |-> "-"]
+/\ basis = [e1 |-> TRUE, e2 |-> TRUE]
+/\ generation = 0
+/\ wrote = [a |-> FALSE, b |-> FALSE]
+/\ lock = [x |-> "e1", y |-> "-"]
+/\ action = [a |-> "none", b |-> "none"]
+/\ aGen = [a |-> 0, b |-> 0]
+/\ pc = [e1 |-> "locked", e2 |-> "idle"]
+/\ version = "v1"
+/\ aGrant = [a |-> "-", b |-> "-"]
+/\ eg = [e1 |-> "ga", e2 |-> "ga"]
+/\ grant = [ga |-> "active", gb |-> "active"]
+
+State 3: <Lock line 36, col 3 to line 39, col 44 of module ChiefEnvironment>
+/\ et = [e1 |-> "a", e2 |-> "a"]
+/\ revision = [a |-> 0, b |-> 0]
+/\ health = [x |-> "drift", y |-> "drift"]
+/\ aRev = [a |-> 0, b |-> 0]
+/\ out = [e1 |-> "-", e2 |-> "-"]
+/\ seen = [a |-> "-", b |-> "-"]
+/\ basis = [e1 |-> TRUE, e2 |-> TRUE]
+/\ generation = 0
+/\ wrote = [a |-> FALSE, b |-> FALSE]
+/\ lock = [x |-> "e1", y |-> "-"]
+/\ action = [a |-> "none", b |-> "none"]
+/\ aGen = [a |-> 0, b |-> 0]
+/\ pc = [e1 |-> "locked", e2 |-> "locked"]
+/\ version = "v1"
+/\ aGrant = [a |-> "-", b |-> "-"]
+/\ eg = [e1 |-> "ga", e2 |-> "ga"]
+/\ grant = [ga |-> "active", gb |-> "active"]
+
+State 4: <Begin line 44, col 3 to line 53, col 35 of module ChiefEnvironment>
+/\ et = [e1 |-> "a", e2 |-> "a"]
+/\ revision = [a |-> 0, b |-> 0]
+/\ health = [x |-> "drift", y |-> "drift"]
+/\ aRev = [a |-> 0, b |-> 0]
+/\ out = [e1 |-> "-", e2 |-> "-"]
+/\ seen = [a |-> "-", b |-> "-"]
+/\ basis = [e1 |-> TRUE, e2 |-> TRUE]
+/\ generation = 0
+/\ wrote = [a |-> FALSE, b |-> FALSE]
+/\ lock = [x |-> "e1", y |-> "-"]
+/\ action = [a |-> "unknown", b |-> "none"]
+/\ aGen = [a |-> 0, b |-> 0]
+/\ pc = [e1 |-> "checked", e2 |-> "locked"]
+/\ version = "v1"
+/\ aGrant = [a |-> "ga", b |-> "-"]
+/\ eg = [e1 |-> "ga", e2 |-> "ga"]
+/\ grant = [ga |-> "active", gb |-> "active"]
+
+State 5: <Start line 73, col 3 to line 74, col 55 of module ChiefEnvironment>
+/\ et = [e1 |-> "a", e2 |-> "a"]
+/\ revision = [a |-> 0, b |-> 0]
+/\ health = [x |-> "drift", y |-> "drift"]
+/\ aRev = [a |-> 0, b |-> 0]
+/\ out = [e1 |-> "-", e2 |-> "-"]
+/\ seen = [a |-> "-", b |-> "-"]
+/\ basis = [e1 |-> TRUE, e2 |-> TRUE]
+/\ generation = 0
+/\ wrote = [a |-> FALSE, b |-> FALSE]
+/\ lock = [x |-> "e1", y |-> "-"]
+/\ action = [a |-> "unknown", b |-> "none"]
+/\ aGen = [a |-> 0, b |-> 0]
+/\ pc = [e1 |-> "installing", e2 |-> "locked"]
+/\ version = "v1"
+/\ aGrant = [a |-> "ga", b |-> "-"]
+/\ eg = [e1 |-> "ga", e2 |-> "ga"]
+/\ grant = [ga |-> "active", gb |-> "active"]
+
+State 6: <Recheck line 58, col 3 to line 65, col 40 of module ChiefEnvironment>
+/\ et = [e1 |-> "a", e2 |-> "a"]
+/\ revision = [a |-> 0, b |-> 0]
+/\ health = [x |-> "drift", y |-> "drift"]
+/\ aRev = [a |-> 0, b |-> 0]
+/\ out = [e1 |-> "-", e2 |-> "retry"]
+/\ seen = [a |-> "-", b |-> "-"]
+/\ basis = [e1 |-> TRUE, e2 |-> TRUE]
+/\ generation = 0
+/\ wrote = [a |-> FALSE, b |-> FALSE]
+/\ lock = [x |-> "e1", y |-> "-"]
+/\ action = [a |-> "unknown", b |-> "none"]
+/\ aGen = [a |-> 0, b |-> 0]
+/\ pc = [e1 |-> "installing", e2 |-> "checked"]
+/\ version = "v1"
+/\ aGrant = [a |-> "ga", b |-> "-"]
+/\ eg = [e1 |-> "ga", e2 |-> "ga"]
+/\ grant = [ga |-> "active", gb |-> "active"]
+
+State 7: <Start line 73, col 3 to line 74, col 55 of module ChiefEnvironment>
+/\ et = [e1 |-> "a", e2 |-> "a"]
+/\ revision = [a |-> 0, b |-> 0]
+/\ health = [x |-> "drift", y |-> "drift"]
+/\ aRev = [a |-> 0, b |-> 0]
+/\ out = [e1 |-> "-", e2 |-> "retry"]
+/\ seen = [a |-> "-", b |-> "-"]
+/\ basis = [e1 |-> TRUE, e2 |-> TRUE]
+/\ generation = 0
+/\ wrote = [a |-> FALSE, b |-> FALSE]
+/\ lock = [x |-> "e1", y |-> "-"]
+/\ action = [a |-> "unknown", b |-> "none"]
+/\ aGen = [a |-> 0, b |-> 0]
+/\ pc = [e1 |-> "installing", e2 |-> "installing"]
+/\ version = "v1"
+/\ aGrant = [a |-> "ga", b |-> "-"]
+/\ eg = [e1 |-> "ga", e2 |-> "ga"]
+/\ grant = [ga |-> "active", gb |-> "active"]
+
+13171 states generated, 4354 distinct states found, 3495 states left on queue.
+The depth of the complete state graph search is 8.
+The average outdegree of the complete state graph is 5 (minimum is 0, the maximum 20 and the 95th percentile is 12).
+Finished in 00s at (2026-12-13 14:32:31)

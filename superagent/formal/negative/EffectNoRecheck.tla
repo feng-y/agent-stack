@@ -1,0 +1,3 @@
+---- MODULE EffectNoRecheck ----
+EXTENDS Effect
+====

@@ -1,0 +1,283 @@
+import { spawn } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type {
+  AgentDefinition, AgentEvent, DeferredAnswer, EffectAuthorization, EffectExecutor, EffectIntent, EffectProbe, EffectRecord, EffectResult, RuntimeInput,
+  RuntimeOutcome, RuntimeWait, Scope, SuperAgent,
+} from '@superagent/core';
+import { isSuperAgentError, SuperAgentError } from '@superagent/core';
+import {
+  nativeDecisionExecutor, nativeOperation, nativeRequestOf, nativeWait, type NativeInteractionPort, type NativeOutcome, type NativeReceipt,
+  type NativeRequest,
+} from '@superagent/core/adapters/native-interaction';
+import type { BridgeReply } from './host.ts';
+
+export type Bridge = (request: Record<string, unknown>) => Promise<BridgeReply>;
+
+type ActionKind = 'send' | 'check' | 'update' | 'ask' | 'followup' | 'repair' | 'permission';
+export type Action = {
+  kind: ActionKind; target: string | null; text: string | null; argv: string[] | null; status: string | null;
+  nextAction: string | null; evidence: string[] | null; delivery: string | null; question: string | null; basis: string | null;
+  options: string[] | null; seconds: number | null;
+};
+export type Decision = { summary: string; actions: Action[] };
+
+const nullable = (type: object) => ({ anyOf: [type, { type: 'null' }] });
+const strings = { type: 'array', items: { type: 'string' } };
+export const DECISION_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['summary', 'actions'],
+  properties: {
+    summary: { type: 'string' },
+    actions: { type: 'array', items: {
+      type: 'object', additionalProperties: false,
+      required: ['kind', 'target', 'text', 'argv', 'status', 'nextAction', 'evidence', 'delivery', 'question', 'basis', 'options', 'seconds'],
+      properties: {
+        kind: { type: 'string', enum: ['send', 'check', 'update', 'ask', 'followup', 'repair', 'permission'] },
+        target: nullable({ type: 'string' }), text: nullable({ type: 'string' }), argv: nullable(strings),
+        status: nullable({ type: 'string', enum: ['active', 'reviewing', 'blocked', 'completed'] }),
+        nextAction: nullable({ type: 'string' }), evidence: nullable(strings), delivery: nullable({ type: 'string' }), question: nullable({ type: 'string' }),
+        basis: nullable({ type: 'string' }), options: nullable(strings), seconds: nullable({ type: 'number' }),
+      },
+    } },
+  },
+};
+
+/** A real native agent that answers one decision per turn and keeps its own conversation per session. */
+export interface NativeChief { decide(sessionId: string, prompt: string, signal: AbortSignal): Promise<Decision> }
+
+function exec(command: string, args: string[], stdin: string, signal: AbortSignal, cwd: string): Promise<string> {
+  return new Promise((done, fail) => {
+    const child = spawn(command, args, { cwd, signal, stdio: ['pipe', 'pipe', 'pipe'] });
+    let out = '';
+    let err = '';
+    child.stdout.on('data', chunk => { out += chunk; });
+    child.stderr.on('data', chunk => { err += chunk; });
+    child.on('error', fail);
+    child.on('close', code => code === 0 ? done(out) : fail(new Error(`${command} exited ${code}: ${err.slice(-500)}`)));
+    child.stdin.end(stdin);
+  });
+}
+
+function sessionMap(path: string) {
+  const read = (): Record<string, string> => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return {}; } };
+  return {
+    get: (sessionId: string): string | undefined => read()[sessionId],
+    set(sessionId: string, native: string): void {
+      writeFileSync(path + '.tmp', JSON.stringify({ ...read(), [sessionId]: native }, null, 2));
+      renameSync(path + '.tmp', path);
+    },
+  };
+}
+
+// Verified on Codex 0.177: with these off and MCP servers cleared, exec and apply_patch fail closed.
+const CODEX_ISOLATION = ['--ignore-rules', '-c', 'mcp_servers={}', '-c', 'sandbox_mode="read-only"',
+  ...['shell_tool', 'unified_exec', 'code_mode_host', 'plugins', 'remote_plugin', 'apps', 'browser_use', 'hooks',
+    'multi_agent', 'image_generation', 'goals'].flatMap(feature => ['--disable', feature])];
+
+export function codexChief(dir: string, bin = process.env.CHIEF_CODEX_BIN ?? 'codex'): NativeChief {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const schema = join(dir, 'decision.schema.json');
+  writeFileSync(schema, JSON.stringify(DECISION_SCHEMA));
+  const sessions = sessionMap(join(dir, 'chief-sessions.json'));
+  return {
+    async decide(sessionId, prompt, signal) {
+      const thread = sessions.get(sessionId);
+      const args = thread
+        ? ['exec', 'resume', '--json', '--skip-git-repo-check', '--output-schema', schema, ...CODEX_ISOLATION, thread, '-']
+        : ['exec', '--json', '--skip-git-repo-check', '--output-schema', schema, ...CODEX_ISOLATION, '-C', dir, '-'];
+      const out = await exec(bin, args, prompt, signal, dir);
+      let text = '';
+      for (const line of out.split('\n')) {
+        if (!line.startsWith('{')) continue;
+        const event = JSON.parse(line) as { type?: string; thread_id?: string; item?: { type?: string; text?: string } };
+        if (event.type === 'thread.started' && event.thread_id && !thread) sessions.set(sessionId, event.thread_id);
+        if (event.type === 'item.completed' && event.item?.type === 'agent_message' && event.item.text) text = event.item.text;
+      }
+      return JSON.parse(text) as Decision;
+    },
+  };
+}
+
+export function claudeChief(dir: string, bin = process.env.CHIEF_CLAUDE_BIN ?? 'claude'): NativeChief {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const sessions = sessionMap(join(dir, 'chief-sessions.json'));
+  return {
+    async decide(sessionId, prompt, signal) {
+      const known = sessions.get(sessionId);
+      const session = known ?? randomUUID();
+      const out = await exec(bin, ['-p', '--output-format', 'json', '--tools', '', '--strict-mcp-config', '--setting-sources', '',
+        '--json-schema', JSON.stringify(DECISION_SCHEMA), ...(known ? ['--resume', session] : ['--session-id', session])],
+      prompt, signal, dir);
+      if (!known) sessions.set(sessionId, session);
+      const parsed = JSON.parse(out) as { structured_output?: Decision } | Array<{ type?: string; structured_output?: Decision }>;
+      const result = Array.isArray(parsed) ? parsed.find(event => event.type === 'result') : parsed;
+      if (!result?.structured_output) throw new Error('claude returned no structured decision');
+      return result.structured_output;
+    },
+  };
+}
+
+const OPEN = new Set(['pending', 'claimed', 'unknown']);
+const brief = (effect: EffectRecord) => ({ operationId: effect.operationId, kind: effect.kind, target: effect.target,
+  state: effect.state, input: effect.input, receipt: effect.receipt, error: effect.error, settledBy: effect.settledBy,
+  personEvidence: effect.personEvidence });
+
+export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () => SuperAgent, soul: string): AgentDefinition {
+  async function run(input: RuntimeInput): Promise<RuntimeOutcome> {
+    const todo = input.scope.workRef!;
+    if (todo === 'profile') return { state: 'completed', summary: 'Profile-level events have no Todo Chief' };
+    const facts = await bridge({ op: 'brief', todo });
+    if (facts.code !== 0) return { state: 'failed', retryable: true, error: 'brief: ' + facts.reply.message };
+    const effects = await agent().effects.list(input.scope);
+    const prompt = [soul, '# This turn', JSON.stringify({
+      todo, events: input.events.map((event: AgentEvent) => ({ eventId: event.eventId, kind: event.kind, payload: event.payload })),
+      brief: facts.reply, effects: effects.map(brief),
+    }, null, 1)].join('\n\n');
+    let decision: Decision;
+    try { decision = await chief.decide(input.sessionId, prompt, input.signal); }
+    catch (error) { return { state: 'failed', retryable: true, error: 'chief: ' + (error as Error).message.slice(0, 500) }; }
+
+    const revision = facts.reply.inspect.todo.revision as number;
+    const intents: EffectIntent[] = [];
+    const waits: RuntimeWait[] = [];
+    const dropped: string[] = [];
+    const eventDigest = createHash('sha256').update(todo + '\0' + input.event.eventId).digest('hex').slice(0, 16);
+    for (const [index, action] of decision.actions.entries()) {
+      const operationId = `hoopoe:${todo}:${eventDigest}:${index}:${action.kind}`;
+      const authorization = { todo, revision, run: input.runId };
+      if (action.kind === 'send' && action.target && action.text) {
+        if (effects.some(effect => effect.kind === 'hoopoe.send' && effect.target === action.target && OPEN.has(effect.state))) {
+          dropped.push(`send to ${action.target} dropped: an earlier send is unresolved`);
+          continue;
+        }
+        intents.push({ operationId, kind: 'hoopoe.send', target: action.target, input: { todo, revision, text: action.text }, authorization });
+      } else if (action.kind === 'check' && action.target && action.argv?.length) {
+        intents.push({ operationId, kind: 'hoopoe.check', target: action.target, input: { todo, argv: action.argv }, authorization });
+      } else if (action.kind === 'repair' && action.target) {
+        intents.push({ operationId, kind: 'hoopoe.environment', target: action.target, input: { todo, revision }, authorization });
+      } else if (action.kind === 'permission' && action.target) {
+        const native = await bridge({ op: 'native_request', todo, target: action.target });
+        if (native.code !== 0) {
+          dropped.push(`permission for ${action.target} dropped: ${native.reply.message}`);
+          continue;
+        }
+        let wait: RuntimeWait;
+        try { wait = nativeWait(input.scope, native.reply as NativeRequest, NATIVE); }
+        catch (error) {
+          dropped.push(`permission for ${action.target} dropped: ${(error as Error).message}`);
+          continue;
+        }
+        if (waits.some(other => other.waitId === wait.waitId) || await agent().deferred.get(input.scope, wait.waitId)) {
+          dropped.push(`permission for ${action.target}: the person's decision on this request is already requested`);
+          continue;
+        }
+        waits.push(wait);
+      } else if (action.kind === 'update') {
+        intents.push({ operationId, kind: 'hoopoe.update', target: todo, authorization, input: { todo, revision,
+          status: action.status, next_action: action.nextAction, evidence: action.evidence, delivery: action.delivery } });
+      } else if (action.kind === 'ask' && action.question && action.basis) {
+        intents.push({ operationId, kind: 'hoopoe.ask', target: todo, authorization,
+          input: { todo, revision, question: action.question, basis: action.basis, options: action.options ?? [] } });
+      } else if (action.kind === 'followup' && action.seconds) {
+        await input.followUp({ scheduleId: `chief:${eventDigest}:${index}`, workRef: todo,
+          dueAt: Date.now() + Math.max(30, action.seconds) * 1000, payload: { reason: action.text ?? 'Chief follow-up' } });
+      } else {
+        dropped.push(`${action.kind} dropped: required fields missing`);
+      }
+    }
+    const ordered = [...intents.filter(intent => intent.kind !== 'hoopoe.update'), ...intents.filter(intent => intent.kind === 'hoopoe.update')];
+    return { state: 'completed', summary: [decision.summary, ...dropped].join(' | '), effects: ordered, waits };
+  }
+  return {
+    instructions: () => soul,
+    batch: (_scope, events) => [events],
+    runtime: () => ({ run }),
+  };
+}
+
+const NATIVE = 'hoopoe.native';
+
+export type PersonDecision = { decision: 'allow_once' | 'deny' | 'answer' | 'revoke'; request: NativeRequest; answers?: DeferredAnswer[] };
+
+export async function decideNative(agent: SuperAgent, scope: Scope, eventId: string, { decision, request, answers }: PersonDecision) {
+  let wait: RuntimeWait;
+  try { wait = nativeWait(scope, nativeRequestOf(nativeOperation(request)), NATIVE); }
+  catch { throw new SuperAgentError(400, 'invalid_native_decision'); }
+  const { waitId } = wait;
+  if (decision === 'revoke') {
+    const revoke = () => agent.deferred.revoke(scope, waitId, 'revoked by the person');
+    const state = await revoke();
+    if (state === 'consumed') {
+      const delivery = await agent.effects.get(scope, 'deferred:' + waitId);
+      if (delivery?.state === 'claimed') return { waitId, state, retry: true };
+      // A proven pre-key defer may have committed since the first revoke read the Wait.
+      if (delivery?.state === 'pending') return { waitId, state: await revoke() };
+    }
+    return { waitId, state };
+  }
+  // A conflict means the Chief or an earlier decision opened this wait first.
+  await agent.deferred.open(scope, { ...wait, runId: eventId, eventId }).catch((error: unknown) => {
+    if (!isSuperAgentError(error) || error.code !== 'deferred_request_conflict') throw error;
+  });
+  const text = decision === 'answer' ? 'answer' : decision === 'allow_once' ? 'approve' : 'deny';
+  return { waitId, ...(await agent.answer(scope, waitId, text, answers ? { answers } : {})) };
+}
+
+function nativePort(bridge: Bridge): NativeInteractionPort {
+  const respond = async (request: NativeRequest, choice: { decision: string } | { answers: DeferredAnswer[] }) => {
+    const { code, reply } = await bridge({ op: 'native_decide', worker: request.worker, binding: request.binding, request: request.request, ...choice });
+    if (code !== 0) throw new Error('native decision outcome unknown: ' + reply.message);
+    return reply as NativeReceipt;
+  };
+  return {
+    decide: (request, decision) => respond(request, { decision }),
+    answer: (request, answers) => respond(request, { answers }),
+    async outcome(request) {
+      const { code, reply } = await bridge({ op: 'native_outcome', worker: request.worker, call: request.call });
+      if (code !== 0) throw new Error('native outcome unavailable: ' + reply.message);
+      return reply.outcome as NativeOutcome | null;
+    },
+  };
+}
+
+function viaBridge(bridge: Bridge, op: string) {
+  return async (effect: EffectRecord) => {
+    const { code, reply } = await bridge({ op, operationId: effect.operationId, target: effect.target,
+      attempts: effect.attempts, maxAttempts: effect.maxAttempts, ...(effect.input as object) });
+    if (code !== 0 && code !== 2) throw new Error(`${op} outcome unknown: ${reply.message ?? 'bridge exited ' + code}`);
+    if (code !== 0) return { status: 'failed' as const, retryable: false, error: reply.message as string };
+    return reply as EffectResult;
+  };
+}
+
+function probe(bridge: Bridge, op: string) {
+  return async (effect: EffectRecord): Promise<EffectProbe> => {
+    const { code, reply } = await bridge({ op, operationId: effect.operationId, ...(effect.input as object) });
+    if (code !== 0) throw new Error(`${op} unavailable: ${reply.message}`);
+    return reply as EffectProbe;
+  };
+}
+
+export function hoopoeExecutors(bridge: Bridge, agent: () => SuperAgent): Record<string, EffectExecutor> {
+  const authorize = async (effect: EffectRecord): Promise<EffectAuthorization> => {
+    // A person's queued message is authorized by its own action row in human_send.
+    if (effect.kind === 'hoopoe.human') return 'allow';
+    const completionBlocked = effect.kind === 'hoopoe.update' && (effect.input as { status?: string }).status === 'completed'
+      && (await agent().effects.list(effect.scope)).some(other => other.operationId !== effect.operationId && OPEN.has(other.state));
+    const { code, reply } = await bridge({ op: 'authorize', kind: effect.kind, todo: effect.scope.workRef, target: effect.target,
+      ...(effect.wait ? { request: nativeRequestOf(effect.wait.operation) } : {}) });
+    if (code === 3) throw new Error('authorize unknown: ' + reply.message);
+    if (code === 0 && reply.decision === 'defer') return 'defer';
+    return code === 0 && reply.decision === 'allow' && !completionBlocked ? 'allow' : 'deny';
+  };
+  return {
+    'hoopoe.send': { idempotent: false, authorize, execute: viaBridge(bridge, 'send'), status: probe(bridge, 'status') },
+    'hoopoe.human': { idempotent: false, authorize, execute: viaBridge(bridge, 'human_send'), status: probe(bridge, 'human_status') },
+    'hoopoe.environment': { idempotent: true, authorize, execute: viaBridge(bridge, 'repair'), status: probe(bridge, 'repair_status') },
+    [NATIVE]: nativeDecisionExecutor(nativePort(bridge), authorize),
+    'hoopoe.update': { idempotent: true, authorize, execute: viaBridge(bridge, 'update') },
+    'hoopoe.ask': { idempotent: true, authorize, execute: viaBridge(bridge, 'ask') },
+    'hoopoe.check': { idempotent: true, authorize, execute: viaBridge(bridge, 'check') },
+  };
+}

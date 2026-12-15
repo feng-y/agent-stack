@@ -1,0 +1,127 @@
+[
+  {
+    "name": "workers report",
+    "ok": true,
+    "detail": "{\"todo-a\":{\"address\":\"t274\",\"log\":\"/tmp/sa-p1-slice-SC07uc/todo-a.log\"},\"todo-b\":{\"address\":\"t275\",\"log\":\"/tmp/sa-p1-slice-SC07uc/todo-b.log\"}}"
+  },
+  {
+    "name": "setup todo-a",
+    "ok": true,
+    "detail": "[\"send\"]"
+  },
+  {
+    "name": "setup todo-b",
+    "ok": true,
+    "detail": "[\"send\"]"
+  },
+  {
+    "name": "F1 crash after observe, before submit",
+    "ok": true,
+    "detail": "killed with no event recorded"
+  },
+  {
+    "name": "F1 crash inside todo-a Run",
+    "ok": true,
+    "detail": "killed"
+  },
+  {
+    "name": "F1 duplicate observation is one event",
+    "ok": true,
+    "detail": "[\"todo-a hc:t274:1797172171059:idle dup=false\",\"todo-a hc:t274:1797172171059:idle dup=true\",\"todo-b hc:t275:1797172171066:blocked dup=false\",\"todo-b hc:t275:1797172171066:blocked dup=true\",\"todo-a hc:t274:1797172171059:idle dup=true\",\"todo-a hc:t274:1797172171059:idle dup=true\",\"todo-b hc:t275:1797172171066:blocked dup=true\",\"todo-b hc:t275:1797172171066:blocked dup=true\"]"
+  },
+  {
+    "name": "F1 recovered Run records one intent",
+    "ok": true,
+    "detail": "{\"intents\":[{\"id\":\"hoopoe:todo-a:hc:t274:1797172171059:idle\",\"state\":\"pending\",\"attempts\":0,\"updatedAt\":1797172176825}],\"runs\":[\"hc:t274:1797172171059:idle resumed=false\",\"hc:t274:1797172171059:idle resumed=true\"]}"
+  },
+  {
+    "name": "blocked worker gets a person notice, no send",
+    "ok": true,
+    "detail": "[\"todo-b: worker blocked; Hoopoe does not type into a blocked worker\"]"
+  },
+  {
+    "name": "F2 crash after send, before receipt",
+    "ok": true,
+    "detail": "{\"marks\":1,\"effects\":[{\"id\":\"hoopoe:todo-a:hc:t274:1797172171059:idle\",\"state\":\"claimed\",\"attempts\":1,\"updatedAt\":1797172177002}]}"
+  },
+  {
+    "name": "todo-b worker becomes idle",
+    "ok": true,
+    "detail": "idle"
+  },
+  {
+    "name": "F2 status reconcile confirms without a second send",
+    "ok": true,
+    "detail": "{\"id\":\"hoopoe:todo-a:hc:t274:1797172171059:idle\",\"state\":\"confirmed\",\"attempts\":1,\"settledBy\":\"status\",\"updatedAt\":1797172209376}"
+  },
+  {
+    "name": "F7 todo-b sends while todo-a is unknown and reconciling",
+    "ok": true,
+    "detail": "{\"b1\":{\"id\":\"hoopoe:todo-b:hc:t275:1797172196067:idle\",\"state\":\"confirmed\",\"attempts\":1,\"settledBy\":\"execute\",\"updatedAt\":1797172201763},\"bSentAt\":1797172201762,\"aStatusAt\":1797172209376}"
+  },
+  {
+    "name": "both workers idle again",
+    "ok": true,
+    "detail": "[\"idle\",\"idle\"]"
+  },
+  {
+    "name": "second idle records a finish intent per Todo",
+    "ok": true,
+    "detail": "{\"opA2\":\"hoopoe:todo-a:hc:t274:1797172178567:idle\",\"opB2\":\"hoopoe:todo-b:hc:t275:1797172202747:idle\"}"
+  },
+  {
+    "name": "F3 crash before send",
+    "ok": true,
+    "detail": "killed"
+  },
+  {
+    "name": "F3 unknown inside the settle horizon is not resent",
+    "ok": true,
+    "detail": "{\"id\":\"hoopoe:todo-b:hc:t275:1797172202747:idle\",\"state\":\"unknown\",\"attempts\":1,\"updatedAt\":1797172215170}"
+  },
+  {
+    "name": "F5 revoked Todo denies the recorded send",
+    "ok": true,
+    "detail": "{\"id\":\"hoopoe:todo-a:hc:t274:1797172178567:idle\",\"state\":\"denied\",\"attempts\":1,\"updatedAt\":1797172215905}"
+  },
+  {
+    "name": "F4 denial asks the person",
+    "ok": true,
+    "detail": "[\"todo-a no longer grants send. Send \\\"finish: wrap up and report done\\\" to t274?\"]"
+  },
+  {
+    "name": "F7 todo-b unknown stays unknown while todo-a progresses",
+    "ok": true,
+    "detail": "hoopoe:todo-b:hc:t275:1797172202747:idle"
+  },
+  {
+    "name": "F4 approval after restart sends once",
+    "ok": true,
+    "detail": "[{\"id\":\"hoopoe:todo-a:approved:235ea4aa-bb6c-4d75-bc9e-5164c34e1556\",\"state\":\"confirmed\",\"attempts\":1,\"settledBy\":\"execute\",\"updatedAt\":1797172216853}]"
+  },
+  {
+    "name": "F3 absent after the horizon retries once",
+    "ok": true,
+    "detail": "{\"id\":\"hoopoe:todo-b:hc:t275:1797172202747:idle\",\"state\":\"confirmed\",\"attempts\":2,\"settledBy\":\"execute\",\"updatedAt\":1797172307360}"
+  },
+  {
+    "name": "both workers done",
+    "ok": true,
+    "detail": "[\"done\",\"done\"]"
+  },
+  {
+    "name": "done is reported, not completed",
+    "ok": true,
+    "detail": "[\"todo-a: worker reports done; acceptance \\\"worker reports done after a finish instruction\\\" not verified; Todo stays pending\",\"todo-b: worker reports done; acceptance \\\"worker reports done after a finish instruction\\\" not verified; Todo stays pending\"]"
+  },
+  {
+    "name": "F8 restart replays nothing",
+    "ok": true,
+    "detail": "{\"runs\":16}"
+  },
+  {
+    "name": "every confirmed operation reached its worker exactly once",
+    "ok": true,
+    "detail": "[\"hoopoe:todo-a:hc:t274:1797172171059:idle confirmed attempts=1 by=status marks=1\",\"hoopoe:todo-a:hc:t274:1797172178567:idle denied attempts=1 by=- marks=0\",\"hoopoe:todo-a:approved:235ea4aa-bb6c-4d75-bc9e-5164c34e1556 confirmed attempts=1 by=execute marks=1\",\"hoopoe:todo-b:hc:t275:1797172196067:idle confirmed attempts=1 by=execute marks=1\",\"hoopoe:todo-b:hc:t275:1797172202747:idle confirmed attempts=2 by=execute marks=1\"]"
+  }
+]

@@ -1,0 +1,28 @@
+---
+title: "Chief notification fencing and durable settlement"
+---
+stateDiagram-v2
+  s0: idle / wake 0
+  s1: sending / wake 1
+  s2: running / wake 1
+  s3: uncertain / wake 1
+  s4: idle / wake 1
+  s5: Settled: quiet
+  s6: Settled: visible
+  s7: sending / wake 2
+  s8: running / wake 2
+  s9: uncertain / wake 2
+  [*] --> s0
+  s0 --> s1: Take
+  s1 --> s2: Claim
+  s1 --> s3: Lost
+  s2 --> s5: Settle
+  s2 --> s6: Settle
+  s3 --> s2: Claim
+  s3 --> s4: Supersede
+  s4 --> s7: Take
+  s7 --> s8: Claim
+  s7 --> s9: Lost
+  s8 --> s5: Settle
+  s8 --> s6: Settle
+  s9 --> s8: Claim

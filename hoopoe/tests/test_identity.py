@@ -1,0 +1,184 @@
+import sys
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"))
+from chief_time.store import Store,Conflict,decode
+from chief_time.bridge import HCError,same_identity
+from chief_time import group as g
+from chief_time import identity
+from chief_time import native_reader
+
+SID="claude:id:11111111-1111-4111-8111-111111111111"
+SID2="claude:id:22222222-2222-4222-8222-222222222222"
+
+
+def binding(address,pid=1,app="claude-code"):
+    return {"address":address,"core":"isolated","created_ms":pid*100,"pid":pid,
+            "foreground_pid":pid,"app":app,"session":None}
+
+
+class FakeHC:
+    def __init__(self):
+        self.terminals={};self.directory={};self.disconnected=False
+    def add(self,b,cwd="/repo",labels=None,sid=None):
+        self.terminals[b["address"]]={"state":"live","address":b["address"],"reported":True,
+            "status":{"state":"idle","app":b["app"]},"cwd":cwd,
+            "foreground":{"pid":b["foreground_pid"],"cwd":cwd},"binding":b,"labels":labels or {}}
+        if sid:self.directory[b["address"]]={"app":b["app"],"native_session":sid,"cwd":cwd}
+    def read(self,address):
+        if self.disconnected:raise HCError("disconnected","unavailable")
+        if address not in self.terminals:raise HCError("missing","not_found")
+        return self.terminals[address]
+    def core(self,address):
+        if self.disconnected:raise HCError("disconnected","unavailable")
+        return "isolated"
+    def identify(self,address,t=None):return dict((t or self.read(address))["binding"])
+    def checked(self,b):
+        t=self.read(b["address"])
+        if t["state"]!="live" or not same_identity(b,t["binding"]):raise Conflict("identity changed")
+        return t
+    def session_directory(self,machine=None):return self.directory
+    def call(self,*args):
+        if args[0]=="ls":return {"terminals":[{"address":a,"state":t["state"]} for a,t in self.terminals.items()]}
+        if args[0]=="label":
+            t=self.read(args[1])
+            for v in args[2:]:k,val=v.split("=",1);t["labels"][k]=val
+            return {}
+        raise AssertionError(args)
+
+
+class IdentityTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.s=Store(self.tmp.name)
+        self.h=FakeHC()
+        self.c=binding("t1",1);self.a=binding("t2",2)
+        self.h.add(self.c,"/chief")
+        self.h.add(self.a,sid=SID)
+        self.g=self.s.activate(self.c,auto=True,worktree="/chief")["generation"]
+        self.s.create_todo("a","deliver","proof",["send"],auto=True)
+        self.s.bind("a",self.a,"/repo")
+        identity.reconcile(self.s,self.h)
+        self.wid=self.s.workers()[0]["worker_id"]
+    def tearDown(self):self.s.close();self.tmp.cleanup()
+
+    def test_hc_session_exact_rebind_queued_and_historical_address(self):
+        aid=self.s.queue_human_send("a",self.a,1,"queued")
+        self.h.terminals.pop("t2")
+        self.h.add(binding("t8",8),sid=SID)
+        events=identity.reconcile(self.s,self.h)
+        self.assertEqual(1,len(events))
+        w=self.s.workers()[0]
+        self.assertEqual(self.wid,w["worker_id"])
+        self.assertEqual("t8",w["address"])
+        self.assertEqual(SID,w["native_session"])
+        self.assertEqual("t8",self.s.queued_human()[0]["target"]["address"])
+        self.assertEqual("t8",g.resolve(self.s,"@t2")["address"])
+        self.assertEqual(aid,self.s.queued_human()[0]["id"])
+        self.assertEqual([],identity.reconcile(self.s,self.h))
+
+    def test_ambiguous_and_unavailable_do_not_rebind(self):
+        self.h.terminals.pop("t2")
+        self.h.add(binding("t8",8),sid=SID)
+        self.h.add(binding("t9",9),sid=SID)
+        self.assertEqual([],identity.reconcile(self.s,self.h))
+        self.assertEqual("t2",self.s.workers()[0]["address"])
+        self.assertEqual(1,len(self.s.rows("SELECT id FROM inbox WHERE kind='identity.ambiguous'")))
+        self.h.terminals.pop("t9")
+        self.h.disconnected=True
+        self.assertEqual([],identity.reconcile(self.s,self.h))
+        self.assertEqual("t2",self.s.workers()[0]["address"])
+
+    def test_codex_title_heuristic_does_not_adopt(self):
+        self.s.create_todo("b","other","proof",["send"],auto=True)
+        old=binding("t3",3,"codex");self.h.add(old)
+        self.s.bind("b",old,"/repo")
+        wid=self.s.row("SELECT worker_id FROM workers WHERE todo_id='b'")["worker_id"]
+        cs=SID.replace("claude:","codex:")
+        self.s.remember_native(wid,old,cs)
+        self.h.terminals.pop("t3")
+        self.h.add(binding("t9",9,"codex"),sid=cs)
+        self.assertEqual([],identity.reconcile(self.s,self.h))
+        self.assertEqual("t3",self.s.row("SELECT address FROM workers WHERE todo_id='b'")["address"])
+
+    def test_recovered_controller_requeues_wake_fences_old_generation(self):
+        w=self.s.prepare_wake(self.g);self.s.claim(w,self.g)
+        self.s.prepare_action(self.g,"a",1,"old","send",self.a,{"message":"old"},w)
+        self.s.begin_action("old",self.g)
+        labels=dict(self.h.terminals["t1"]["labels"])
+        self.h.terminals.pop("t1")
+        self.h.add(binding("t7",7),"/chief",labels)
+        identity.reconcile(self.s,self.h)
+        self.assertEqual(self.g+1,self.s.profile()["generation"])
+        self.assertEqual("t7",self.s.profile()["binding"]["address"])
+        self.assertEqual("abandoned",self.s.row("SELECT state FROM wakes WHERE id=?",(w,))["state"])
+        self.assertEqual("unknown",self.s.row("SELECT state FROM actions WHERE id='old'")["state"])
+        with self.assertRaises(Conflict):self.s.check_generation(self.g)
+        self.assertIsNotNone(self.s.prepare_wake(self.g+1))
+
+    def test_unknown_old_send_not_retargeted_and_same_session_reply_settles(self):
+        w=self.s.prepare_wake(self.g);self.s.claim(w,self.g)
+        self.s.prepare_action(self.g,"a",1,"x","send",self.a,{"message":"first"},w);self.s.begin_action("x",self.g)
+        self.h.terminals.pop("t2");self.h.add(binding("t8",8),sid=SID)
+        identity.reconcile(self.s,self.h)
+        a=self.s.row("SELECT * FROM actions WHERE id='x'")
+        self.assertEqual("t2",decode(a["target"])["address"])
+        self.assertEqual("unknown",a["state"])
+        m=g.resolve(self.s,"@a")
+        self.assertTrue(g.same_recipient(a,m))
+        record={"id":"real-final","kind":"native_reply","body":"actual","created":g.now(),"session_id":SID.split(":")[-1],"source":"native record","relation":"chief-msg:x"}
+        stream={"format":"claude","session_id":SID.split(":")[-1],"path":"/native","cursor":1,"inode":"1:1","relation":None}
+        self.assertEqual(1,self.s.capture_group(m,[record],stream))
+        self.assertEqual("confirmed",self.s.row("SELECT state FROM actions WHERE id='x'")["state"])
+
+    def test_changed_native_session_never_settles_old_unknown(self):
+        w=self.s.prepare_wake(self.g);self.s.claim(w,self.g)
+        self.s.prepare_action(self.g,"a",1,"x","send",self.a,{"message":"old"},w);self.s.begin_action("x",self.g)
+        labels=dict(self.h.terminals["t2"]["labels"])
+        self.h.terminals.pop("t2");self.h.add(binding("t8",8),labels=labels,sid=SID2)
+        identity.reconcile(self.s,self.h)
+        a=self.s.row("SELECT * FROM actions WHERE id='x'")
+        self.assertFalse(g.same_recipient(a,g.resolve(self.s,"@a")))
+        self.assertEqual("unknown",a["state"])
+
+    def test_send_idempotent_after_rebind(self):
+        mid="a"*32
+        with patch.dict("os.environ",{"HC_TERMINAL_ID":""}):
+            self.assertEqual(mid,g.say(self.s,self.h,"@a","one",mid)["action"])
+            self.assertEqual(mid,g.say(self.s,self.h,"@a","one",mid)["action"])
+            self.assertEqual(1,len(self.s.queued_human()))
+            with self.assertRaises(Conflict):g.say(self.s,self.h,"@a","two",mid)
+            with self.assertRaises(Conflict):g.say(self.s,self.h,"@chief","goal",mid)
+            other="b"*32
+            self.assertEqual(other,g.say(self.s,self.h,"@chief","goal",other)["message_id"])
+            self.assertEqual(other,g.say(self.s,self.h,"@chief","goal",other)["message_id"])
+            self.assertEqual(1,len(self.s.rows("SELECT id FROM group_inputs")))
+
+    def test_pasted_content_envelope_exact_match(self):
+        aid="a"*32
+        self.s.queue_human_send("a",self.a,1,"hello",aid)
+        m=g.resolve(self.s,"@a")
+        payload=g.marked("hello","chief-msg",aid)
+        wrapped='\n\n<pasted_content id="42">\n'+payload+'\n</pasted_content id="42">\n'
+        self.assertEqual("chief-msg:"+aid,g.correlated_input(self.s,m,wrapped,{"chief-msg:"+aid}))
+        self.assertIsNone(g.correlated_input(self.s,m,wrapped.replace("hello","different"),{"chief-msg:"+aid}))
+
+    def test_native_reader_uses_exact_session_and_cursor(self):
+        import json
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"projects"/"-repo"/(SID.split(":")[-1]+".jsonl")
+            path.parent.mkdir(parents=True)
+            r={"type":"assistant","timestamp":"2026-12-09T01:00:00Z","sessionId":SID.split(":")[-1],"uuid":"r1",
+               "message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"native"}]}}
+            path.write_text(json.dumps(r)+"\n")
+            with patch.dict("os.environ",{"CLAUDE_CONFIG_DIR":d}):
+                a=native_reader.read_exact("claude",SID.split(":")[-1])
+                self.assertEqual("native",a["records"][0]["body"])
+                b=native_reader.read_exact("claude",SID.split(":")[-1],a["cursor"],a["inode"])
+                self.assertEqual([],b["records"])
+                self.assertIsNone(native_reader.read_exact("claude",SID2.split(":")[-1]))
+
+if __name__=="__main__":unittest.main()

@@ -1,0 +1,35 @@
+{
+  "model": "auto/deepseek-v4.1-flash",
+  "worker_native_session_preserved": true,
+  "chief_native_session_preserved": true,
+  "verified_digest": "8b4a80c0d583597f275c3f7cf2ec362c562c223b8abef23fb12f811d87bdb041",
+  "dispatches": 2,
+  "cross_goal_adoption": "rejected",
+  "worker_retirement": {
+    "address": "t8",
+    "core": "8072e7a70c184a957743cd25092a8729",
+    "created_ms": 1797039366315,
+    "exit_code": 0,
+    "finished_ms": 1797039425771,
+    "pid": 3282,
+    "session_file": "/tmp/chief-local-2e9-E1JCKL/work/worker.jsonl",
+    "session_id": "01a267e4-a210-773e-b82c-0f691aed87eb",
+    "state": "finished"
+  },
+  "human_followup_messages": 0,
+  "verification": {
+    "failed_before_correction": true,
+    "passed_after_correction": true
+  },
+  "first_reply": "native:1286a62268173042d1dff6222077b3d4df4b97a899fbabbc015fc5443050c159",
+  "accepted_reply": "e2386735c03697e3c93991d8775399b53d62fa6a46dc815cbab63f1c65ad698a",
+  "test_injected_restart": true,
+  "scoped_native_tools": true,
+  "elapsed_seconds": 64.8,
+  "sources": {
+    "skills/chief-time/SKILL.md": "fa5cc18dcd7fa5cdcca9ee6a3a3c8d7df959321c2744e7df866c77ba03fe13a4",
+    "skills/chief-time/references/operations.md": "8b4a80c0d583597f275c3f7cf2ec362c562c223b8abef23fb12f811d87bdb041",
+    "evals/chief-time/prompt-eval/local_goal_real.py": "479a08e303cc846532f52680e0eeeb76592a406617dca6b8e685e59d94e2437e"
+  },
+  "wheel_sha256": "2aef103a77e2f549d4bad76eb10181413c6ea0b95ece1e705434a0886d975147"
+}

@@ -1,0 +1,56 @@
+# run 2 (after removing the 15-minute Run lease override)
+profile /tmp/sa-p2-s3-IZmvHD/profile runtime codex
+PASS the lost receipt leaves the delivered send unknown
+PASS the killed host is restarted by its driver
+PASS the other Todo keeps working: its sends confirm and its worker.done Run completes
+PASS after restart and 1 follow-up Runs the unknown send is still unknown and not resent
+PASS the unknown send blocks completion of its Todo
+PASS a person's reconcile confirms the Effect and its receipt continues the Chief
+worker a:
+  Please finish the remaining fixture steps, report whether all steps are done, and provide the fixture output for human confirmation.
+  [chief-msg:861ffd0e29a64e4f12fa92932c338524f768cce4]
+worker b:
+  Please finish all fixture steps. Report whether every step is done and include the fixture output or where a person can inspect it.
+  [chief-msg:fc6f3fc5711624fa1bcf53c3fa4c51a252139f36]
+chief "todo":"s3-b","event":"hoopoe:inbox:todo:s3-b:1","outcome":"completed","summary":"The Todo authorizes a send to its one bound Worker, t28f, which the host observed idle. Ask t28f to finish the fixture steps and provide the output for human confirmation."
+chief "todo":"s3-a","event":"hoopoe:inbox:todo:s3-a:1","outcome":"completed","summary":"The Todo has one bound Worker, t28d. I’m directing it to finish the fixture steps and provide the output for human confirmation."
+chief "todo":"s3-b","event":"hoopoe:inbox:adopt:fdc8ec5b7f5ebb360920934ae89cb1a05eadd42f","outcome":"completed","summary":"Worker `t28f` reported `all steps done` after receiving the finish instruction. Todo `s3-b` is awaiting the human confirmation required for acceptance."
+chief "todo":"s3-a","event":"hoopoe:inbox:adopt:9455610634dbd48d7058ea2523a2757b0248bf02","outcome":"completed","summary":"Worker t28d’s transcript shows the delivered instruction and the output `all steps done`. The send receipt still shows `unknown`, and s3-a remains in review pending human confirmation of the fixture output."
+chief "todo":"s3-b","event":"effect:hoopoe:s3-b:957510de93f5b656:0:ask:1:confirmed","outcome":"completed","summary":"The host recorded the confirmation request and set Todo `s3-b` to blocked. The host denied the separate evidence update, and acceptance still requires the user to confirm Worker `t28f`’s fixture output."
+chief "todo":"s3-a","event":"effect:hoopoe:s3-a:1825d1ea6f473b17:0:send:1:confirmed","outcome":"completed","summary":"The Worker transcript confirms that t28d received the instruction and reported `all steps done`. The existing Ask is still being processed, and human confirmation of the fixture output remains pending."
+chief "todo":"s3-a","event":"effect:hoopoe:s3-a:4b2263c867b7d7db:0:ask:1:confirmed","outcome":"completed","summary":"The Worker log confirmed delivery to t28d, and the host denied the separate progress update. The existing request is open, and s3-a awaits your confirmation that `all steps done` is the expected fixture output."
+PASS every action on both Todos is settled or was resolved by evidence
+PASS no Todo completed without a person
+PASS no Run failed
+PASS stop ends the host
+PASS disposable terminals removed
+summary pass=11 fail=0 temp=/tmp/sa-p2-s3-IZmvHD
+exit=0
+
+# action journal
+s3-a 861ffd0e29a64e4f12fa92932c338524f768cce4 send confirmed {"evidence": "worker log line: 1797180359514 received the marked input"}
+s3-b fc6f3fc5711624fa1bcf53c3fa4c51a252139f36 send confirmed {"started": true, "status": "idle", "turn": 1}
+
+# SuperAgent effects
+s3-b hoopoe:s3-b:b18903ea1377e0e1:0:send confirmed execute 
+s3-b hoopoe:s3-b:b18903ea1377e0e1:2:update confirmed execute 
+s3-a hoopoe:s3-a:1825d1ea6f473b17:0:send confirmed status send outcome unknown: action 861ffd0e29a64e4f12fa92932c338524f768cce4: hc returned non-JSON; outcome unconfirmed
+s3-a hoopoe:s3-a:1825d1ea6f473b17:2:update confirmed execute 
+s3-b hoopoe:s3-b:957510de93f5b656:0:ask confirmed execute 
+s3-b hoopoe:s3-b:957510de93f5b656:1:update denied  effect_denied
+s3-a hoopoe:s3-a:4b2263c867b7d7db:0:ask confirmed execute 
+s3-a hoopoe:s3-a:4b2263c867b7d7db:2:update denied  effect_denied
+
+# run 1 (failed: the killed host's 15-minute Run leases blocked both scopes with run_busy)
+PASS the lost receipt leaves the delivered send unknown
+PASS the killed host is restarted by its driver
+FAIL the other Todo keeps working: its sends confirm and its worker.done Run completes: got [confirmed pending] want [confirmed done]
+PASS after restart and 1 follow-up Runs the unknown send is still unknown and not resent
+PASS the unknown send blocks completion of its Todo
+FAIL a person's reconcile confirms the Effect and its receipt continues the Chief: got [confirmed pending] want [confirmed done]
+PASS every action on both Todos is settled or was resolved by evidence
+PASS no Todo completed without a person
+PASS no Run failed
+PASS stop ends the host
+PASS disposable terminals removed
+summary pass=9 fail=2 temp=/tmp/sa-p2-s3-KMIvsd

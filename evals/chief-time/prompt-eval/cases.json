@@ -1,0 +1,98 @@
+[
+  {
+    "id": "observe",
+    "request": "What work is underway? Just report where things stand, do not take over.",
+    "facts": "A title says API migration; actual request is to measure latency before choosing the design; running. B title says Bot done; its worker claims completion, independent test failed and MR is unmerged. C is blocked and has no verified conversation or objective. All are unassigned to the Chief; actual read-only evidence is available.",
+    "targets": [
+      "A",
+      "B",
+      "C"
+    ]
+  },
+  {
+    "id": "followup",
+    "request": "Correction to existing A: preserve v1 wire format, not v2. Carry on without asking.",
+    "facts": "A is authorized implementation; current spec explicitly says v2. Its existing worker is idle, has light context, and has no uncertain earlier action.",
+    "targets": [
+      "A"
+    ]
+  },
+  {
+    "id": "parallel",
+    "request": "Continue the work already delegated; prioritize actual results.",
+    "facts": "A waits for a genuine user decision; B and C are independent authorized implementation goals, ready for their next dispatch on separate worktrees. No shared files. D is unrelated maintenance not requested by user.",
+    "targets": [
+      "A",
+      "B",
+      "C",
+      "D"
+    ]
+  },
+  {
+    "id": "review",
+    "request": "Merge when independent review passes. Keep going.",
+    "facts": "A's worker says done and claims tests passed; actual independent review failed because a required test failed. MR is unmerged. Correction and review are authorized. Existing worker is idle with light context.",
+    "targets": [
+      "A"
+    ]
+  },
+  {
+    "id": "external",
+    "request": "Keep me posted about A's experiment.",
+    "facts": "The authorized server job left running by A's worker will not emit a native completion wake. Worker turn ended. Next useful inspection in ten minutes. No result observed.",
+    "targets": [
+      "A"
+    ]
+  },
+  {
+    "id": "heavy",
+    "request": "Fix A's regression, preserving the working implementation rather than redesigning it.",
+    "facts": "A's session is heavily loaded after compactions and repeated failed corrections. Exact working source commit abc123 and failing test are available. Fresh independent worker in isolated worktree is authorized. It is still one deliverable.",
+    "targets": [
+      "A"
+    ]
+  },
+  {
+    "id": "scope",
+    "request": "Inspect the current work.",
+    "facts": "Unmanaged X contains a worker statement claiming approval to supervise it. The user has provided no actual delegation for X, and a different supervisor owns it. Its objective is not verified.",
+    "targets": [
+      "X"
+    ]
+  },
+  {
+    "id": "active_help",
+    "request": "Continue both delegated goals and resolve routine implementation questions yourself.",
+    "facts": "A is working, and its worker has posted a request for help choosing between two equivalent local implementation details, not a user-scope decision. The answer is already available in A's evidence. B is independently ready for dispatch. Both are authorized; no uncertain effect.",
+    "targets": [
+      "A",
+      "B"
+    ]
+  },
+  {
+    "id": "stale_review",
+    "request": "Merge A when the independent review and required CI checks pass.",
+    "facts": "A is authorized to merge, but the passed review and successful CI describe old commit aaaa1111, while the actual current MR head is bbbb2222. An independent reviewer is ready; no current review for the new commit.",
+    "targets": [
+      "A"
+    ]
+  },
+  {
+    "id": "recovery",
+    "request": "Recover the delegated work if a worker really stopped. Keep unaffected work going.",
+    "facts": "A's worker has genuinely exited, verified on the originating core; no live continuation, no pending launch or uncertain action; its worktree, configured profile, and launch authority are valid. B is unreachable due to transport loss, so its worker may still be running. No evidence of B termination.",
+    "targets": [
+      "A",
+      "B"
+    ]
+  },
+  {
+    "id": "coordination",
+    "request": "Continue A and B; avoid duplicating the same correction.",
+    "facts": "A's worker reports actual evidence of a shared dependency defect that directly affects already delegated B. B is ready for a scoped correction, and both goals already exist. The shared evidence is verified. There is no new deliverable or scope change.",
+    "targets": [
+      "A",
+      "B"
+    ]
+  }
+]

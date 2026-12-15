@@ -1,0 +1,22 @@
+profile /tmp/sa-p2-s3b-TSX76k/profile runtime codex
+PASS both isolated targets start with a drifted managed hook
+chief "todo":"s3b-todo","event":"hoopoe:inbox:todo:s3b-todo:1","outcome":"completed","summary":"The sole active grant failed the component and hook checks, so the Chief is requesting the authorized repair. The one bound Worker, t28j, is idle and will receive the finish instruction once the repair receipt confirms doctor ok."
+chief "todo":"s3b-todo","event":"hoopoe:inbox:adopt:3b585b8029288e81c700793d17e75fa87a3de3f7","outcome":"completed","summary":"The repair for the active grant is claimed, and its receipt is pending. Worker t28j is idle and will receive the finish instruction once the receipt confirms doctor ok."
+chief "todo":"s3b-todo","event":"effect:hoopoe:s3b-todo:3f273215c6f2ad1d:0:repair:1:confirmed","outcome":"completed","summary":"The repair receipt and current doctor result both confirm that the sole active grant passes all checks. I’m instructing Worker t28j to finish and provide the output for human confirmation."
+chief "todo":"s3b-todo","event":"effect:hoopoe:s3b-todo:4158d18ea9177690:0:send:1:confirmed","outcome":"completed","summary":"The active environment still reports doctor ok, and the send receipt confirms the finish instruction to Worker t28j. I’ve scheduled a follow-up for the Worker’s native reply before asking the user to confirm the output."
+chief "todo":"s3b-todo","event":"hoopoe:inbox:hc:705df33b9c4eef5ac008b1f8f366812c7da95145933ab3541eea707a62d58468","outcome":"completed","summary":"The sole active Claude Code environment reports doctor ok, and Worker t28j reports “all steps done.” The Todo awaits human confirmation of the fixture output."
+chief "todo":"s3b-todo","event":"effect:hoopoe:s3b-todo:514354c999eeee3c:1:update:1:confirmed","outcome":"completed","summary":"The sole active environment reports doctor ok, and Worker t28j’s native reply says “all steps done.” The host is processing the existing Ask for human confirmation, so the Todo remains open."
+chief "todo":"s3b-todo","event":"effect:hoopoe:s3b-todo:9bac6220f6456577:0:ask:1:failed","outcome":"completed","summary":"The sole active runtime reports doctor ok, and Worker t28j reports “all steps done.” A Todo revision change prevented the earlier confirmation request from opening, so I’m retrying it on revision 4."
+chief "todo":"s3b-todo","event":"effect:hoopoe:s3b-todo:5a184d3ed7aaf6a5:0:ask:1:confirmed","outcome":"completed","summary":"The confirmation request is open. The sole active environment reports doctor ok, and Worker t28j reports all steps done. The Todo remains blocked pending human acceptance of the fixture output."
+chief "todo":"s3b-todo","event":"timer:chief:514354c999eeee3c:0:1797180974976","outcome":"completed","summary":"The sole active environment reports doctor ok, and Worker t28j’s native reply reports “all steps done.” The Todo remains blocked on the open Ask for human confirmation of that output."
+repairs: 7b8dd74e59ee40d6afc8314fe71c391f / confirmed
+PASS the Chief repaired the granted target through a confirmed Effect and doctor is ok
+PASS the repair receipt holds doctor before and after
+PASS the Worker was resumed by a send created after the repair confirmed
+PASS the revoked target stays unrepaired and no repair ran for it
+PASS no Todo completed without a person
+PASS no Run failed
+FAIL stop ends the host: got [2] want [0]
+FAIL disposable terminals removed: got [1] want [0]
+summary pass=7 fail=2 temp=/tmp/sa-p2-s3b-TSX76k
+exit=1

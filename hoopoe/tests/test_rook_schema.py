@@ -1,0 +1,95 @@
+"""The current schema fences the RC6 Chief: an older binary refuses the profile instead of bypassing the Rook gate."""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from chief_time.store import Store, Conflict
+from chief_time import rook
+
+REPO = Path(__file__).resolve().parents[2]
+RC6 = "acbb176c34d10aee3911fa8fca7afe3af77ba83c"
+
+
+def binding(address, pid):
+    return {"address": address, "core": "core-test", "created_ms": 1, "pid": pid, "foreground_pid": pid,
+            "app": "claude-code", "session": None}
+
+
+class RookSchema(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def rc6(self, root):
+        src = self.base / "rc6"
+        if not src.exists():
+            src.mkdir()
+            archive = subprocess.run(["git", "-C", str(REPO), "archive", RC6, "skills/chief-time/src"], capture_output=True, check=True).stdout
+            subprocess.run(["tar", "-x", "-C", str(src)], input=archive, check=True)
+        code = "import sys;sys.path.insert(0,sys.argv[1]);from chief_time.store import Store;Store(sys.argv[2]);print('opened')"
+        return subprocess.run([sys.executable, "-I", "-c", code, str(src / "skills/chief-time/src"), str(root)], capture_output=True, text=True)
+
+    def test_rc6_opens_its_own_profile_but_refuses_a_newer_schema(self):
+        old = self.rc6(self.base / "old")
+        self.assertEqual("opened", old.stdout.strip(), old.stderr)
+        migrated = Store(self.base / "old")
+        self.assertEqual(11, migrated.db.execute("PRAGMA user_version").fetchone()[0])
+        migrated.close()
+        refused = self.rc6(self.base / "old")
+        self.assertIn("state schema is newer than this Chief", refused.stderr)
+
+    def test_rook_account_does_not_gate_an_unlinked_goal(self):
+        s = Store(self.base / "p")
+        try:
+            g = s.activate(binding("t1", 1), auto=True)["generation"]
+            s.create_todo("legacy", "goal", "proof", ["launch"], auto=True)
+            s.prepare_action(g, "legacy", 1, "k1", "launch", {"cwd": "/tmp"}, {"argv": ["x"]})
+            s.cancel_action("k1", "probe")
+            s.db.execute("INSERT INTO rook_account(slot,username,script,node,machine,script_sha,interface_sha,scopes,interval,configured)"
+                         " VALUES(1,'u','/s','/n','','x','y','[]',60,0)")
+            s.prepare_action(g, "legacy", 1, "k2", "launch", {"cwd": "/tmp"}, {"argv": ["y"]})
+            self.assertIsNone(s.row("SELECT rook_spec FROM actions WHERE id='k2'")["rook_spec"])
+        finally:
+            s.close()
+
+    def test_rook_reopening_a_done_task_reopens_the_completed_todo(self):
+        # Unit coverage with rook-chat-shaped replies: the isolated Rook cannot reopen a done collaboration Task.
+        s = Store(self.base / "p")
+        try:
+            s.activate(binding("t1", 1), auto=True)
+            s.db.execute("INSERT INTO rook_account(slot,username,script,node,machine,script_sha,interface_sha,scopes,interval,configured)"
+                         " VALUES(1,'u','/s','/n','','x','y','[]',60,0)")
+            s.db.execute("INSERT INTO timers(id,todo_id,due,payload) VALUES('rook.poll',NULL,0,'{}')")
+            details = {"criteria": ["c"], "plan": "p", "priority": "", "relatedUrl": "", "projectId": "", "evidence": []}
+            remote = {"task": {"id": 7, "title": "t", "description": "", "status": "done", "revision": 5}}
+            def tr(action, **fields):
+                if action == "getTask":
+                    return {"task": dict(remote["task"])}
+                if action == "getTaskDetails":
+                    return {"task": dict(remote["task"]), "details": details, "revision": remote["task"]["revision"]}
+                return {"items": [], "next": None}
+            s.create_todo("RK-7", "goal", "proof", ["rook"])
+            with s.tx():
+                rook._link_row(s, "RK-7", remote["task"])
+                rook._observe(s, "RK-7", tr("getTaskDetails"), confirm=True)
+            s.change_todo("RK-7", 1, status="completed", evidence=["accepted in Rook"])
+            rook.poll(s, tr, force=True)
+            self.assertEqual("completed", s.todo("RK-7")["status"], "no Rook change, no reopen")
+            remote["task"] = {**remote["task"], "status": "in_progress", "revision": 6}
+            rook.poll(s, tr, force=True)
+            rook.poll(s, tr, force=True)
+            self.assertEqual("active", s.todo("RK-7")["status"])
+            self.assertEqual([{"task": "RK-7", "status": "in_progress", "revision": 6}],
+                             [__import__("json").loads(r["payload"]) for r in s.rows("SELECT payload FROM inbox WHERE kind='rook.reopened'")])
+        finally:
+            s.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

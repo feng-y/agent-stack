@@ -1,0 +1,9 @@
+candidate=7d3a720d639ee5c6e2fc4c953fc85b4bc0cbfeab
+command: npm run acceptance:ledger
+PASS L1 crash after POST: status confirms, one entry: {"l1":"confirmed","posts":[{"key":"ledger:inv-1","replay":false}]}
+PASS L2 status down: idempotent requeue replays one entry: {"l2":"confirmed","attempts":2,"posts":[{"key":"ledger:inv-1","replay":false},{"key":"ledger:inv-2","replay":false},{"key":"ledger:inv-2","replay":true}]}
+PASS L3 frozen authorization denies another account: "denied"
+PASS L4 ledger host never dispatches or resolves a Hoopoe effect: {"foreign":"pending","resolve":"effect_not_found"}
+PASS L5 a ledger intent cannot borrow the Hoopoe executor: "effect_executor_missing"
+5/5 checks passed
+exit=0

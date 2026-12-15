@@ -1,0 +1,145 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Warning: Please run the Java VM which executes TLC with a throughput optimized garbage collector by passing the "-XX:+UseParallelGC" property.
+(Use the -nowarning option to disable this warning.)
+Running breadth-first search Model-Checking with fp 2 and seed 2715537847521743997 with 4 workers on 48 cores with 30688MB heap and 64MB offheap memory [pid: 25260] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /tmp/superagent-formal-VuVC8v/EffectPauseSpends/src/EffectPauseSpends.tla
+Parsing file /tmp/superagent-formal-VuVC8v/EffectPauseSpends/src/Effect.tla
+Parsing file /tmp/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module Effect
+Semantic processing of module EffectPauseSpends
+Starting... (2026-12-14 07:57:02)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-14 07:57:03.
+Error: Invariant PauseKeepsAttempt is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ unauth = FALSE
+/\ paused = FALSE
+/\ delivered = (hc :> 0)
+/\ clock = 0
+/\ pauseSpent = FALSE
+/\ inflight = (hc :> 0)
+/\ run = (hc :> "idle")
+/\ grant = (hc :> TRUE)
+/\ eff = ( hc :>
+      [ state |-> "none",
+        attempts |-> 0,
+        worker |-> "none",
+        until |-> 0,
+        checked |-> FALSE,
+        executed |-> FALSE,
+        uncertain |-> FALSE ] )
+
+State 2: <Next line 219, col 6 to line 219, col 45 of module Effect>
+/\ unauth = FALSE
+/\ paused = FALSE
+/\ delivered = (hc :> 0)
+/\ clock = 0
+/\ pauseSpent = FALSE
+/\ inflight = (hc :> 0)
+/\ run = (hc :> "running")
+/\ grant = (hc :> TRUE)
+/\ eff = ( hc :>
+      [ state |-> "none",
+        attempts |-> 0,
+        worker |-> "none",
+        until |-> 0,
+        checked |-> FALSE,
+        executed |-> FALSE,
+        uncertain |-> FALSE ] )
+
+State 3: <Next line 219, col 6 to line 219, col 45 of module Effect>
+/\ unauth = FALSE
+/\ paused = FALSE
+/\ delivered = (hc :> 0)
+/\ clock = 0
+/\ pauseSpent = FALSE
+/\ inflight = (hc :> 0)
+/\ run = (hc :> "decided")
+/\ grant = (hc :> TRUE)
+/\ eff = ( hc :>
+      [ state |-> "none",
+        attempts |-> 0,
+        worker |-> "none",
+        until |-> 0,
+        checked |-> FALSE,
+        executed |-> FALSE,
+        uncertain |-> FALSE ] )
+
+State 4: <Next line 219, col 6 to line 219, col 45 of module Effect>
+/\ unauth = FALSE
+/\ paused = FALSE
+/\ delivered = (hc :> 0)
+/\ clock = 0
+/\ pauseSpent = FALSE
+/\ inflight = (hc :> 0)
+/\ run = (hc :> "done")
+/\ grant = (hc :> TRUE)
+/\ eff = ( hc :>
+      [ state |-> "pending",
+        attempts |-> 0,
+        worker |-> "none",
+        until |-> 0,
+        checked |-> FALSE,
+        executed |-> FALSE,
+        uncertain |-> FALSE ] )
+
+State 5: <Next line 219, col 6 to line 219, col 45 of module Effect>
+/\ unauth = FALSE
+/\ paused = FALSE
+/\ delivered = (hc :> 0)
+/\ clock = 0
+/\ pauseSpent = FALSE
+/\ inflight = (hc :> 0)
+/\ run = (hc :> "done")
+/\ grant = (hc :> TRUE)
+/\ eff = ( hc :>
+      [ state |-> "claimed",
+        attempts |-> 1,
+        worker |-> w1,
+        until |-> 1,
+        checked |-> FALSE,
+        executed |-> FALSE,
+        uncertain |-> FALSE ] )
+
+State 6: <Pause line 189, col 3 to line 191, col 82 of module Effect>
+/\ unauth = FALSE
+/\ paused = TRUE
+/\ delivered = (hc :> 0)
+/\ clock = 0
+/\ pauseSpent = FALSE
+/\ inflight = (hc :> 0)
+/\ run = (hc :> "done")
+/\ grant = (hc :> TRUE)
+/\ eff = ( hc :>
+      [ state |-> "claimed",
+        attempts |-> 1,
+        worker |-> w1,
+        until |-> 1,
+        checked |-> FALSE,
+        executed |-> FALSE,
+        uncertain |-> FALSE ] )
+
+State 7: <Next line 222, col 8 to line 224, col 123 of module Effect>
+/\ unauth = FALSE
+/\ paused = TRUE
+/\ delivered = (hc :> 0)
+/\ clock = 0
+/\ pauseSpent = TRUE
+/\ inflight = (hc :> 0)
+/\ run = (hc :> "done")
+/\ grant = (hc :> TRUE)
+/\ eff = ( hc :>
+      [ state |-> "pending",
+        attempts |-> 1,
+        worker |-> "none",
+        until |-> 0,
+        checked |-> FALSE,
+        executed |-> FALSE,
+        uncertain |-> FALSE ] )
+
+347 states generated, 157 distinct states found, 72 states left on queue.
+The depth of the complete state graph search is 8.
+The average outdegree of the complete state graph is 2 (minimum is 0, the maximum 6 and the 95th percentile is 4).
+Finished in 00s at (2026-12-14 07:57:03)

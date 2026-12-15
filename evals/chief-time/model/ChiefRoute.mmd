@@ -1,0 +1,97 @@
+---
+title: "Logical member recovery and durable mail"
+---
+stateDiagram-v2
+  s0: Live / none
+  s1: Lost / none / none
+  s2: Live / queued
+  s3: Lost / ambiguous / none
+  s4: Lost / exact / none
+  s5: Lost / member / none
+  s6: Lost / none / queued
+  s7: Live / unknown
+  s8: Rebound / none
+  s9: Live / confirmed
+  s10: Lost / ambiguous / queued
+  s11: Lost / exact / queued
+  s12: Lost / member / queued
+  s13: Lost / none / unknown
+  s14: Lost / none / confirmed
+  s15: Lost / ambiguous / unknown
+  s16: Lost / exact / unknown
+  s17: Lost / member / unknown
+  s18: Rebound / queued
+  s19: Lost / ambiguous / confirmed
+  s20: Lost / exact / confirmed
+  s21: Lost / member / confirmed
+  s22: Rebound / unknown
+  s23: Rebound / confirmed
+  [*] --> s0
+  s0 --> s1: Lose
+  s0 --> s2: Queue
+  s1 --> s3: Find
+  s1 --> s4: Find
+  s1 --> s5: Find
+  s1 --> s6: Queue
+  s2 --> s6: Lose
+  s2 --> s7: Invoke
+  s3 --> s4: Find
+  s3 --> s5: Find
+  s3 --> s10: Queue
+  s4 --> s3: Find
+  s4 --> s5: Find
+  s4 --> s8: Rebind
+  s4 --> s11: Queue
+  s5 --> s3: Find
+  s5 --> s4: Find
+  s5 --> s8: Rebind
+  s5 --> s12: Queue
+  s6 --> s10: Find
+  s6 --> s11: Find
+  s6 --> s12: Find
+  s7 --> s2: Absent
+  s7 --> s13: Lose
+  s7 --> s9: Confirm
+  s8 --> s18: Queue
+  s9 --> s14: Lose
+  s10 --> s11: Find
+  s10 --> s12: Find
+  s11 --> s10: Find
+  s11 --> s12: Find
+  s11 --> s18: Rebind
+  s12 --> s10: Find
+  s12 --> s11: Find
+  s12 --> s18: Rebind
+  s13 --> s6: Absent
+  s13 --> s15: Find
+  s13 --> s16: Find
+  s13 --> s17: Find
+  s13 --> s14: Confirm
+  s14 --> s19: Find
+  s14 --> s20: Find
+  s14 --> s21: Find
+  s15 --> s10: Absent
+  s15 --> s16: Find
+  s15 --> s17: Find
+  s15 --> s19: Confirm
+  s16 --> s11: Absent
+  s16 --> s15: Find
+  s16 --> s17: Find
+  s16 --> s22: Rebind
+  s16 --> s20: Confirm
+  s17 --> s12: Absent
+  s17 --> s15: Find
+  s17 --> s16: Find
+  s17 --> s22: Rebind
+  s17 --> s21: Confirm
+  s18 --> s22: Invoke
+  s19 --> s20: Find
+  s19 --> s21: Find
+  s20 --> s19: Find
+  s20 --> s21: Find
+  s20 --> s23: Rebind
+  s21 --> s19: Find
+  s21 --> s20: Find
+  s21 --> s23: Rebind
+  s22 --> s18: Absent
+  s22 --> s23: Confirm

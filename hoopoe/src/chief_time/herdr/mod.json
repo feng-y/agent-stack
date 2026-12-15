@@ -1,0 +1,14 @@
+{
+  "place": "none",
+  "focusable": true,
+  "palette": [
+    {
+      "title": "Chief Time · 研发协作群",
+      "command": "tab.new",
+      "args": {
+        "mod": "chief-time"
+      },
+      "words": "chief supervisor group todos"
+    }
+  ]
+}

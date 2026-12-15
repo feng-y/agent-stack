@@ -1,0 +1,3 @@
+---- MODULE EffectPauseSpends ----
+EXTENDS Effect
+====

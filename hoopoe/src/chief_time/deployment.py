@@ -1,0 +1,368 @@
+"""Portable deployment and profile transfer; no new Agent runtime."""
+from contextlib import ExitStack, contextmanager
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+import zipfile
+
+from .store import Store, Conflict, decode, encode, now, SCHEMA_VERSION, ENGINE, engine
+from .bridge import HCError
+from . import identity
+
+FORMAT=1
+from . import __version__
+from .resources import skill_path
+READONLY_AFTER_EXPORT=frozenset({"doctor","status","brief","inspect","history","group","group-members",
+                                  "group-message","notes","note-show","profiles","page","ui-state","profile-export"})
+
+def sha(path):
+    h=hashlib.sha256()
+    with Path(path).open("rb") as f:
+        for data in iter(lambda:f.read(1024*1024),b""):h.update(data)
+    return h.hexdigest()
+
+def atomic_json(path,data):
+    path=Path(path)
+    path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+    with tempfile.NamedTemporaryFile(mode="w",encoding="utf-8",dir=path.parent,delete=False) as f:
+        temp=Path(f.name)
+        json.dump(data,f,ensure_ascii=False,indent=2);f.write("\n")
+        f.flush();os.fsync(f.fileno())
+    os.replace(temp,path)
+
+@contextmanager
+def quiescent(s):
+    # Driver, identity and native capture must all be stopped before moving.
+    with ExitStack() as stack:
+        for name in ("driver.lock","identity.lock","group.lock","lifecycle.lock"):
+            f=stack.enter_context((s.root/name).open("a"))
+            try:fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except BlockingIOError:raise Conflict("profile still in use: "+name)
+        if s.profile()["mode"]!="stopped":
+            raise Conflict("stop Chief first; Worker sessions are not stopped")
+        yield
+
+def validate_db(db):
+    if db.execute("PRAGMA quick_check").fetchone()[0]!="ok":raise Conflict("invalid profile database")
+    if db.execute("PRAGMA foreign_key_check").fetchone():raise Conflict("profile has invalid references")
+    version=db.execute("PRAGMA user_version").fetchone()[0]
+    if not 1<=version<=SCHEMA_VERSION:raise Conflict("unsupported profile schema")
+    return version
+
+def export_profile(s,archive):
+    """A cutover artifact, not a live clone: the original stays fenced."""
+    dest=Path(archive).expanduser().resolve()
+    if dest.exists():raise Conflict("export archive already exists")
+    if dest.is_relative_to(s.root):raise Conflict("export outside the live profile directory")
+    dest.parent.mkdir(parents=True,exist_ok=True)
+    with quiescent(s):
+        with s.tx(allow_frozen=True):
+            p=s.profile()
+            transfer=p["transfer_id"] or uuid.uuid4().hex
+            if not p["transfer_id"]:
+                w=s.open_wake()
+                if w:
+                    s._release_wake(w["id"])
+                    s.db.execute("UPDATE wakes SET state='abandoned',summary='profile transfer',updated=? WHERE id=?",(now(),w["id"]))
+                s.db.execute("UPDATE actions SET state='cancelled',updated=? WHERE state='prepared' AND sender='chief'",(now(),))
+                s.db.execute("UPDATE chief SET generation=generation+1,transfer_id=?,health='exported; source fenced' WHERE slot=1",(transfer,))
+        # Failure leaves source fenced rather than permitting a split brain;
+        # export may be retried with the same transfer identity.
+        with tempfile.TemporaryDirectory(dir=dest.parent,prefix=".chief-export-") as d:
+            dbfile=Path(d)/"chief.db"
+            conn=sqlite3.connect(dbfile)
+            try:s.db.backup(conn);version=validate_db(conn)
+            finally:conn.close()
+            manifest={"format":"chief-time-profile","version":FORMAT,"schema":version,"profile_id":s.profile()["id"],
+                      "transfer_id":transfer,"created":now(),"database_sha256":sha(dbfile),
+                      "code_version":__version__}
+            temp=Path(d)/"profile.zip"
+            with zipfile.ZipFile(temp,"w",zipfile.ZIP_DEFLATED) as z:
+                z.write(dbfile,"chief.db")
+                z.writestr("manifest.json",json.dumps(manifest,ensure_ascii=False,indent=2))
+            os.chmod(temp,0o600)
+            # Exclusive publication, no overwrite of an existing backup.
+            os.link(temp,dest)
+    return {"archive":str(dest),"sha256":sha(dest),"profile_id":manifest["profile_id"],"transfer_id":transfer,
+            "source":"fenced","restore":"one destination only"}
+
+def import_profile(root,archive):
+    dest=Path(root).expanduser().resolve()
+    if dest.exists():raise Conflict("import requires a new, nonexistent profile directory")
+    dest.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+    with tempfile.TemporaryDirectory(dir=dest.parent,prefix=".chief-import-") as d:
+        staging=Path(d)/"profile";staging.mkdir(mode=0o700)
+        dbfile=staging/"chief.db"
+        try:
+            with zipfile.ZipFile(Path(archive).expanduser()) as z:
+                if sorted(z.namelist())!=["chief.db","manifest.json"]:
+                    raise Conflict("unexpected profile archive contents")
+                if z.getinfo("manifest.json").file_size>16384:raise Conflict("invalid profile manifest")
+                manifest=json.loads(z.read("manifest.json"))
+                if not isinstance(manifest,dict) or manifest.get("format")!="chief-time-profile" or manifest.get("version")!=FORMAT:
+                    raise Conflict("unsupported profile archive")
+                with z.open("chief.db") as src,dbfile.open("xb") as out:shutil.copyfileobj(src,out)
+        except (zipfile.BadZipFile,KeyError,TypeError) as e:raise Conflict("invalid profile archive") from e
+        os.chmod(dbfile,0o600)
+        if sha(dbfile)!=manifest.get("database_sha256"):raise Conflict("profile checksum mismatch")
+        conn=sqlite3.connect(dbfile)
+        try:
+            if validate_db(conn)!=manifest.get("schema"):raise Conflict("profile schema mismatch")
+        finally:conn.close()
+        s=Store(staging)
+        try:
+            with s.tx(allow_frozen=True):
+                p=s.profile()
+                if (not p["transfer_id"] or p["mode"]!="stopped" or
+                    p["transfer_id"]!=manifest.get("transfer_id") or p["id"]!=manifest.get("profile_id")):
+                    raise Conflict("archive is not a fenced export")
+                if p["binding"]:
+                    s._archive_binding(p["id"],None,p["binding"],p["native_session"],p["activated_at"],"profile transfer")
+                w=s.open_wake()
+                if w:
+                    s._release_wake(w["id"])
+                    s.db.execute("UPDATE wakes SET state='abandoned',summary='profile import',updated=? WHERE id=?",(now(),w["id"]))
+                for w in s.rows("SELECT * FROM workers"):
+                    b=decode(w["binding"]);wid=w["worker_id"]
+                    if w["route_state"]=="bound":
+                        s._archive_binding(wid,w["todo_id"],b,w["native_session"],w["joined_at"],"profile transfer")
+                    route={**b,"address":"detached:"+wid,"origin_core":b.get("origin_core") or b["core"],"route_epoch":uuid.uuid4().hex}
+                    s.db.execute("UPDATE workers SET address=?,binding=?,route_state='detached',observed=?,progress_at=? WHERE worker_id=?",
+                                 (route["address"],encode(route),encode({"status":"detached","reason":"profile transfer"}),now(),wid))
+                    s.db.execute("UPDATE actions SET target=?,updated=? WHERE worker_id=? AND state='prepared' AND sender='human'",
+                                 (encode(route),now(),wid))
+                s.db.execute("UPDATE actions SET state='cancelled',updated=? WHERE state='prepared' AND sender='chief'",(now(),))
+                s.db.execute("UPDATE timers SET cancelled=1 WHERE id IN ('survey.watch','rook.poll')")
+                # The Rook cache is from the source host; nothing dispatches until this host reads Rook again.
+                s.db.execute("UPDATE rook_tasks SET error='profile transfer; rook-show --refresh on this host' WHERE error IS NULL")
+                s.db.execute("UPDATE worktrees SET state='detached' WHERE state<>'removed'")
+                s.db.execute("UPDATE delivery_reviews SET state='invalidated',reason='profile transfer' WHERE state IN ('open','passed')")
+                s.db.execute("UPDATE chief SET transfer_id=NULL,binding=NULL,native_session=NULL,worktree='',generation=generation+1,mode='stopped',health='imported; activate and reconcile routes',observed_at=NULL,activated_at=NULL WHERE slot=1")
+                s._event("profile-import:"+manifest["transfer_id"],None,"profile.imported",{"previous_generation":p["generation"],"transfer_id":manifest["transfer_id"]})
+                detached=s.row("SELECT COUNT(*) n FROM workers WHERE route_state='detached'")["n"]
+                unknown=s.row("SELECT COUNT(*) n FROM actions WHERE state='unknown'")["n"]
+                result={"root":str(dest),"profile_id":p["id"],"generation":p["generation"]+1,"mode":"stopped",
+                        "detached_workers":detached,"unknown_effects":unknown}
+            s.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        finally:s.close()
+        # Atomic rename from a sibling, never merge independent databases.
+        if dest.exists():raise Conflict("destination appeared during import")
+        staging.rename(dest)
+    return result
+
+def driver_locked(s):
+    with (s.root/"driver.lock").open("a") as f:
+        try:fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:return True
+        return False
+
+START_INTENT="thread.json"
+
+def start_intent(root):
+    """The unused start authorization recorded by a Thread; absent for plain Profiles."""
+    try:return (json.loads((Path(root)/START_INTENT).read_text()) or {}).get("startIntent")
+    except (OSError,ValueError,AttributeError):return None
+
+def heartbeat(root, interval):
+    atomic_json(Path(root)/"driver.heartbeat",{"at":now(),"pid":os.getpid(),"interval":interval})
+
+def driver_health(s):
+    """A live PID is not observation: judge the last completed reconcile instead."""
+    running=driver_locked(s)
+    try:hb=json.loads((s.root/"driver.heartbeat").read_text())
+    except (OSError,ValueError):hb=None
+    limit=max(120,2*int((hb or {}).get("interval") or 300)+60)
+    age=(now()-hb["at"]) if hb and isinstance(hb.get("at"),(int,float)) else None
+    ok=bool(running and age is not None and age<=limit)
+    return {"ok":ok,"running":running,"last_reconcile":hb and hb.get("at"),"age":age,"limit":limit,
+            "reason":None if ok else ("not running" if not running else
+                                      "no completed reconcile" if age is None else "last reconcile is stale")}
+
+def runtime_environment_health():
+    """Consume the shared native-host doctor; never grant runtime permission."""
+    executable=shutil.which("superagent-environment")
+    if not executable:
+        return {"ok":False,"runtime":"claude-code","reason":"shared environment component not installed"}
+    try:
+        r=subprocess.run([executable,"doctor","--runtime","claude-code"],
+                         capture_output=True,text=True,timeout=5,check=False)
+        value=json.loads(r.stdout)
+        if (not isinstance(value,dict) or value.get("schema")!=1
+                or value.get("runtime")!="claude-code"
+                or type(value.get("ok")) is not bool
+                or (r.returncode==0)!=value["ok"]):
+            raise ValueError("invalid environment doctor result")
+        return value
+    except (OSError,ValueError,subprocess.TimeoutExpired):
+        return {"ok":False,"runtime":"claude-code","reason":"shared environment doctor unavailable or invalid"}
+
+def doctor(s,h,runtime_profile=None):
+    p=s.profile();items={}
+    items["python"]={"ok":sys.version_info>=(3,10),"version":sys.version.split()[0]}
+    items["profile"]={"ok":not p["transfer_id"],"root":str(s.root),"id":p["id"],"mode":p["mode"],"schema":s.db.execute("PRAGMA user_version").fetchone()[0],"driver_running":driver_locked(s)}
+    items["driver"]=driver_health(s)
+    items["runtime_environment"]=runtime_environment_health()
+    try:
+        core=h.call("server","status")
+        items["hc"]={"ok":bool(core.get("core")),"version":core.get("version"),"core":core.get("core",{}).get("id"),"path":h.executable}
+    except (HCError,KeyError) as e:items["hc"]={"ok":False,"reason":str(e)[:240]}
+    try:directory=h.session_directory();items["hc_session"]={"ok":True,"resolved_sessions":len(directory)}
+    except HCError as e:items["hc_session"]={"ok":False,"reason":str(e)[:240]}
+    for name in ("claude","codex"):
+        path=shutil.which(name)
+        items[name]={"installed":bool(path),"path":path,"authenticated":"not tested"}
+    if runtime_profile:
+        try:
+            argv=s.launch_profile(runtime_profile)
+            items["runtime_profile"]={"ok":bool(shutil.which(argv[0])),"name":runtime_profile,"authentication":"requires native startup test"}
+        except Conflict as e:items["runtime_profile"]={"ok":False,"reason":str(e)}
+    items["detached_workers"]=[{"member":w["worker_id"],"todo":w["todo_id"]} for w in s.workers() if w["route_state"]=="detached"]
+    items["unknown_effects"]=s.row("SELECT COUNT(*) n FROM actions WHERE state='unknown'")["n"]
+    return {"version":__version__,"skill_path":str(skill_path()),"python_executable":sys.executable,"checks":items}
+
+def native_only(s):
+    if engine(s.root)=="superagent":
+        raise Conflict("this Profile is managed by its SuperAgent host; native Chief commands are fenced")
+
+def start_superagent(s,h):
+    """Explicit user switch of this Profile's management to its SuperAgent host."""
+    with (s.root/"lifecycle.lock").open("a") as f:
+        try:fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:raise Conflict("Chief start already running")
+        previous=engine(s.root)
+        if driver_locked(s):
+            if previous=="superagent":return {"state":"already_running","engine":"superagent"}
+            raise Conflict("stop this Profile's running Driver before switching it to SuperAgent")
+        # A superagent file without any SuperAgent store is a switch that crashed before the Store committed.
+        owner=previous if (s.root/"superagent"/"superagent.db").exists() else "native"
+        # The file goes first so native Chief commands are fenced while the Store checks for in-flight native work.
+        atomic_json(s.root/ENGINE,{"engine":"superagent"})
+        try:p=s.engage_superagent(resume=owner=="superagent")
+        except Conflict:
+            atomic_json(s.root/ENGINE,{"engine":owner})
+            raise
+        return {"state":"started","engine":"superagent","chief":p,"driver":start_driver(s,h)}
+
+def supervise_superagent(s,lock):
+    """Run this Profile's SuperAgent host until stop; the inherited lock keeps it the single owner."""
+    host=Path(os.environ.get("CHIEF_SUPERAGENT_HOST") or skill_path()/"superagent-host"/"host.ts")
+    env=dict(os.environ,CHIEF_PYTHON=sys.executable,PYTHONPATH=os.pathsep.join(filter(None,[str(Path(__file__).resolve().parents[1]),os.environ.get("PYTHONPATH")])))
+    delay=1
+    while s.profile()["mode"]!="stopped" and engine(s.root)=="superagent":
+        began=time.monotonic()
+        code=subprocess.run(["node",str(host),"--root",str(s.root)],env=env,pass_fds=(lock.fileno(),)).returncode
+        if code==0:continue
+        delay=1 if time.monotonic()-began>60 else min(delay*2,30)
+        print(json.dumps({"error":"superagent host exited","code":code,"restartIn":delay}),flush=True)
+        time.sleep(delay)
+    return {"state":"stopped","engine":"superagent"}
+
+def start_driver(s,h):
+    if driver_locked(s):return {"state":"already_running"}
+    p=s.profile()
+    if engine(s.root)=="superagent":
+        if p["mode"]=="stopped":raise Conflict("start the SuperAgent engine before starting its driver")
+    elif (p["mode"]=="stopped" or not p["binding"]) and not start_intent(s.root):
+        raise Conflict("activate a Chief before starting driver")
+    return h.call("run","--json","--bg","--no-parent","--outlive-parent","--no-notify",
+                  "--name","chief-loop-"+p["id"][:16],"--cwd",str(s.root),
+                  "--",sys.executable,"-m","chief_time","--root",str(s.root),"driver",timeout=20)
+
+def start(s,h,terminal,profile,cwd,automatic,replace,pi_ref=None):
+    """Explicit user start; discover a previously launched controller before launching another."""
+    native_only(s)
+    if pi_ref and not terminal:
+        raise Conflict("--pi-ref requires an explicit Chief --terminal")
+    with (s.root/"lifecycle.lock").open("a") as f:
+        try:fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:raise Conflict("Chief start already running")
+        p=s.profile()
+        if p["transfer_id"]:raise Conflict("exported source cannot start")
+        if profile and terminal:raise Conflict("choose --terminal or --profile")
+        if not terminal:
+            if p["binding"]:
+                try:h.checked(p["binding"]);terminal=p["binding"]["address"]
+                except (HCError,Conflict):pass
+            if not terminal:
+                rows=h.call("ls","--json")["terminals"];matches=[]
+                for row in rows:
+                    addr=row.get("address","")
+                    if "/" in addr or row.get("state")!="live":continue
+                    t=h.read(addr);labels=t.get("labels") or {}
+                    if labels.get("chief.profile")==p["id"] and labels.get("chief.member")==p["id"] and labels.get("chief.role")=="controller":
+                        matches.append(addr)
+                if len(matches)>1:raise Conflict("multiple controller terminals; select explicitly")
+                if matches:terminal=matches[0]
+        if not terminal:
+            if not profile:raise Conflict("provide an existing --terminal or configured --profile")
+            argv=s.launch_profile(profile)
+            work=Path(cwd or s.root/"workspace").expanduser().resolve()
+            work.mkdir(parents=True,exist_ok=True,mode=0o700)
+            r=h.call("run","--json","--bg","--no-parent","--outlive-parent","--name","chief-ctl-"+p["id"][:16],
+                     "--cwd",str(work),"--label","chief.profile="+p["id"],"--label","chief.role=controller",
+                     "--label","chief.member="+p["id"],"--",*argv,timeout=30)
+            terminal=r["address"]
+        # A not-yet-ready native provider remains visible in hc. A later start
+        # resolves the same tagged terminal; never force sends or double launch.
+        deadline=time.monotonic()+15
+        while True:
+            try:t=h.read(terminal);b=h.identify(terminal,t);break
+            except (Conflict,HCError):
+                if time.monotonic()>=deadline:
+                    return {"state":"waiting_for_native_readiness","address":terminal,"next":"inspect hc terminal; retry start"}
+                time.sleep(.5)
+        if "/" in b["address"] or b["app"] not in ("claude-code","codex","pi"):raise Conflict("Chief must be a local native runtime")
+        m={"member_id":p["id"],"role":"controller","todo_id":None}
+        if identity.owner_conflict(t.get("labels") or {},p["id"],m):raise Conflict("controller has different ownership")
+        if p["binding"] and p["binding"]!=b and p["mode"]=="auto":
+            # An automatic replacement requires the existing verified logical mapping.
+            identity.reconcile(s,h)
+            p=s.profile()
+        if p["binding"] and p["binding"]["address"]==b["address"]:
+            from .bridge import same_identity
+            if same_identity(p["binding"],b):b=p["binding"]
+        if pi_ref:
+            from .pi_session import live
+            if b["app"]!="pi":
+                raise Conflict("--pi-ref requires a local Pi Chief")
+            pin,_=live(t,Path(pi_ref).expanduser().resolve())
+            if b.get("pi_ref") and any(b.get(k)!=v for k,v in pin.items()):
+                raise Conflict("Pi Chief reference changed; select a new terminal and explicitly replace the binding")
+            b={**b,**pin}
+        if b.get("pi_ref"):
+            h.checked(b)
+        r=s.activate(b,automatic,replace,(t.get("foreground") or {}).get("cwd") or t.get("cwd") or "")
+        identity.tag(h,s,m,b,t)
+        identity.reconcile(s,h)
+        # Explicit start is the wake source, so a newly selected Chief loads
+        # the installed skill even when no external event has yet occurred.
+        if automatic:s.event("product-start:"+uuid.uuid4().hex,None,"chief.started",{"generation":r["generation"]})
+        driver=start_driver(s,h)
+        return {"state":"started","chief":s.profile(),"driver":driver}
+
+def service_spec(s,platform,out):
+    """Render host-specific Driver supervision config. Does not enable a service."""
+    path=Path(out).expanduser().resolve()
+    if path.exists():raise Conflict("service specification already exists")
+    args=[sys.executable,"-m","chief_time","--root",str(s.root),"driver"]
+    if platform=="linux":
+        def q(v):return '"'+v.replace("\\","\\\\").replace('"','\\"').replace("%","%%")+'"'
+        body="[Unit]\nDescription=Chief Time driver\n\n[Service]\nType=simple\nExecStart="+" ".join(q(v) for v in args)+"\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n"
+        data=body.encode()
+    elif platform=="macos":
+        data=plistlib.dumps({"Label":"local.chief-time."+s.profile()["id"],"ProgramArguments":args,
+                             "RunAtLoad":True,"KeepAlive":{"SuccessfulExit":False},"ThrottleInterval":5})
+    else:raise Conflict("unsupported service platform")
+    path.parent.mkdir(parents=True,exist_ok=True)
+    with path.open("xb") as f:f.write(data)
+    return {"path":str(path),"enabled":False,"scope":"driver only; native controller recovery remains hc-owned"}

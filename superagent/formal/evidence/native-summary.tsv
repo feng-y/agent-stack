@@ -1,0 +1,7 @@
+kind	spec	sany	tlc	distinct	generated	depth	expected	actual
+positive	component/NativeDecision	0	0	2200	6971	13	no error/no error
+negative	negative/NativeNoClaim	0	12	46	72	7	invariant violation/invariant violation
+negative	negative/NativeResendUnknown	0	12	76	112	11	invariant violation/invariant violation
+negative	negative/NativeConfirmUnproven	0	12	27	40	7	invariant violation/invariant violation
+negative	negative/NativeReanswer	0	12	78	137	7	invariant violation/invariant violation
+negative	negative/NativeAbsentOnUnproven	0	12	27	40	7	invariant violation/invariant violation

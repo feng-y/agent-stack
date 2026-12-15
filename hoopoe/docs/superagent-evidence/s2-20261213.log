@@ -1,0 +1,48 @@
+profile /tmp/sa-p2-s2-KXcPrM/profile runtime codex
+sends: hoopoe:s2-todo:ba744a96fb096cf7:0:send=confirmed hoopoe:s2-todo:f51b4b05a888e875:0:send=confirmed
+chief "summary":"Worker t285 is idle and is the only Worker bound to this Todo. I’m requesting a send under the Todo’s authority so t285 can finish the fixture steps and provide the output for human confirmation."
+chief "summary":"The host has claimed the finish instruction for t285, the only bound Worker. The next wake will check for the send receipt and the Worker's reply before seeking human confirmation of the fixture output."
+chief "summary":"The host confirmed that Worker t285’s turn ended. I’m asking t285 for the existing fixture output so a person can review it before the Todo closes."
+chief "summary":"The host has claimed the request for Worker t285’s fixture output. I’ll check for the receipt and native reply at the next wake so the output can go to human review."
+chief "summary":"Worker t285 returned to idle after the host delivered the request for the existing fixture output. The Todo is blocked because the record still lacks the Worker’s report and the fixture output a person needs to review."
+chief "summary":"The host has claimed the blocked status update and its receipt is pending. The Todo still lacks Worker t285’s native report and the fixture output needed for human confirmation."
+chief "summary":"The host confirmed that the Todo is blocked. Worker t285’s native report and fixture output are still missing, so a person cannot yet verify the output."
+FAIL the Chief decided a send from the Todo facts and it was delivered with its operation marker: got [1 2] want [2 2]
+PASS every send receipt event started a Run that completed
+PASS worker.done reached the Chief as an event and its Run completed
+PASS a Chief followup timer fired a Run with no inbound message
+PASS no send is unknown or repeated
+PASS worker done is not taken as acceptance
+PASS no Run failed
+PASS stop ends the host
+PASS disposable terminals removed
+summary pass=8 fail=1 temp=/tmp/sa-p2-s2-KXcPrM
+exit=1
+recheck after fixing the line count in check 1 (same run dir, read-only): 2 confirmed sends, 2 delivered markers; want 2 2 -> PASS
+
+# worker input log
+Please finish all remaining fixture steps. In your reply, report whether all steps are done and include the fixture output or where a person can inspect it.
+
+[superagent-op:hoopoe:s2-todo:ba744a96fb096cf7:0:send]
+Your last turn ended, and the Todo has no fixture output to review. Please report whether all fixture steps are done and share the existing output or its exact location. Leave the fixture unchanged.
+
+[superagent-op:hoopoe:s2-todo:f51b4b05a888e875:0:send]
+
+# SuperAgent records in creation order
+event hoopoe:inbox:todo:s2-todo:1 done todo.changed
+event hoopoe:inbox:adopt:28f4ebff41d6eb5e441d285c339ac88142f33bfe done worker.adopted
+effect hoopoe:s2-todo:ba744a96fb096cf7:0:send confirmed hoopoe.send
+effect hoopoe:s2-todo:ba744a96fb096cf7:1:update confirmed hoopoe.update
+event effect:hoopoe:s2-todo:ba744a96fb096cf7:0:send:1:confirmed done effect.confirmed
+event effect:hoopoe:s2-todo:ba744a96fb096cf7:1:update:1:confirmed done effect.confirmed
+event hoopoe:inbox:hc:80d4c354fd18963490d6c9b288c1ad668e85f3f3a10a8f4bded4f8ce5f6d9339 done worker.done
+event timer:chief:ba744a96fb096cf7:2:1797179276205 done timer.due
+effect hoopoe:s2-todo:f51b4b05a888e875:0:send confirmed hoopoe.send
+effect hoopoe:s2-todo:f51b4b05a888e875:1:update confirmed hoopoe.update
+event effect:hoopoe:s2-todo:f51b4b05a888e875:0:send:1:confirmed done effect.confirmed
+event effect:hoopoe:s2-todo:f51b4b05a888e875:1:update:1:confirmed done effect.confirmed
+event timer:chief:f51b4b05a888e875:2:1797179319198 done timer.due
+event timer:chief:de1e72d0d4e66787:0:1797179321281 done timer.due
+effect hoopoe:s2-todo:8fa49d6903f10126:0:update confirmed hoopoe.update
+event effect:hoopoe:s2-todo:8fa49d6903f10126:0:update:1:confirmed done effect.confirmed
+event timer:chief:411a1ae6f8b15dfa:0:1797179329600 done timer.due

@@ -1,0 +1,10 @@
+Historical standalone verification (assertion/count summary; not a rerun in this repository).
+PASS event -> real Runtime -> file -> Memory -> Outbox
+PASS timer -> event -> real Run after host restart
+PASS duplicate event id -> one Run
+PASS deferred approval -> restart -> checked resume
+PASS permission recheck denies the resume
+PASS process death -> lease expiry -> reclaim
+PASS concurrent claim -> one Run
+PASS unknown Outbox receipt -> reconcile without resend
+PASS two scopes concurrently -> isolated events and Runs

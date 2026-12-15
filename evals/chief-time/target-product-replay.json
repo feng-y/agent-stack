@@ -1,0 +1,49 @@
+{
+  "native_worker_replies": [
+    {
+      "body": "TARGET_ALPHA_OK",
+      "speaker": "t2",
+      "logical_member": "w-fc696eaf621a4fd18f483994eaa20396",
+      "relation": "chief-msg:44cfb033055b076d959b70d74f27b0f52c54c4da"
+    },
+    {
+      "body": "TARGET_BETA_OK",
+      "speaker": "t3",
+      "logical_member": "w-4c6032e57dff47c5a5f4a099f74ea73d",
+      "relation": "chief-msg:113d10806fba4412339d853e32037272c367df30"
+    },
+    {
+      "body": "TARGET_REBOUND_OK",
+      "speaker": "t5",
+      "logical_member": "w-fc696eaf621a4fd18f483994eaa20396",
+      "relation": "chief-msg:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ],
+  "chief_recovered": true,
+  "chief_generation": 2,
+  "alpha_mode": "manual",
+  "beta_status": "completed",
+  "history": [
+    {
+      "role": "worker",
+      "previous": "t2",
+      "reason": "persistent chief.member label"
+    },
+    {
+      "role": "chief",
+      "previous": "t1",
+      "reason": "persistent chief.member label"
+    }
+  ],
+  "native_reparse_records": 7,
+  "repeat_reparse_inserted": 0,
+  "unresolved_actions": 0,
+  "message_id_retry_single_action": true,
+  "state_machine": {
+    "reachable": 41,
+    "steps": 115,
+    "rules_passed": 9
+  },
+  "focused_tests": 50,
+  "limitations": "Replacement sessions and driver restart supplied by isolated test operator; automatic binding/continuation, not autonomous host reboot or production workload."
+}

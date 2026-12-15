@@ -1,0 +1,162 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 47 and seed -4670994179785543549 with 4 workers on 48 cores with 27305MB heap and 64MB offheap memory [pid: 28314] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /tmp/chief-environment-work-BuKs60/ChiefArtifact.tla
+Parsing file /tmp/Naturals.tla
+Parsing file /tmp/FiniteSets.tla
+Parsing file /tmp/Sequences.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module ChiefArtifact
+Starting... (2026-12-13 14:39:46)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-13 14:39:46.
+Error: Invariant OneWriter is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ pending = [p1 |-> FALSE, p2 |-> FALSE]
+/\ result = [p1 |-> "none", p2 |-> "none"]
+/\ source = "A"
+/\ refused = [p1 |-> FALSE, p2 |-> FALSE]
+/\ lock = [p1 |-> FALSE, p2 |-> FALSE]
+/\ swaps = 0
+/\ pc = [p1 |-> "idle", p2 |-> "idle"]
+/\ snap = [p1 |-> "-", p2 |-> "-"]
+/\ writer = [p1 |-> "none", p2 |-> "none"]
+/\ settled = "never"
+/\ ran = [p1 |-> "-", p2 |-> "-"]
+
+State 2: <Swap line 26, col 12 to line 27, col 82 of module ChiefArtifact>
+/\ pending = [p1 |-> FALSE, p2 |-> FALSE]
+/\ result = [p1 |-> "none", p2 |-> "none"]
+/\ source = "B"
+/\ refused = [p1 |-> FALSE, p2 |-> FALSE]
+/\ lock = [p1 |-> FALSE, p2 |-> FALSE]
+/\ swaps = 1
+/\ pc = [p1 |-> "idle", p2 |-> "idle"]
+/\ snap = [p1 |-> "-", p2 |-> "-"]
+/\ writer = [p1 |-> "none", p2 |-> "none"]
+/\ settled = "never"
+/\ ran = [p1 |-> "-", p2 |-> "-"]
+
+State 3: <Swap line 26, col 12 to line 27, col 82 of module ChiefArtifact>
+/\ pending = [p1 |-> FALSE, p2 |-> FALSE]
+/\ result = [p1 |-> "none", p2 |-> "none"]
+/\ source = "A"
+/\ refused = [p1 |-> FALSE, p2 |-> FALSE]
+/\ lock = [p1 |-> FALSE, p2 |-> FALSE]
+/\ swaps = 2
+/\ pc = [p1 |-> "idle", p2 |-> "idle"]
+/\ snap = [p1 |-> "-", p2 |-> "-"]
+/\ writer = [p1 |-> "none", p2 |-> "none"]
+/\ settled = "never"
+/\ ran = [p1 |-> "-", p2 |-> "-"]
+
+State 4: <Lock line 29, col 12 to line 30, col 87 of module ChiefArtifact>
+/\ pending = [p1 |-> FALSE, p2 |-> FALSE]
+/\ result = [p1 |-> "none", p2 |-> "none"]
+/\ source = "A"
+/\ refused = [p1 |-> FALSE, p2 |-> FALSE]
+/\ lock = [p1 |-> TRUE, p2 |-> FALSE]
+/\ swaps = 2
+/\ pc = [p1 |-> "locked", p2 |-> "idle"]
+/\ snap = [p1 |-> "-", p2 |-> "-"]
+/\ writer = [p1 |-> "none", p2 |-> "none"]
+/\ settled = "never"
+/\ ran = [p1 |-> "-", p2 |-> "-"]
+
+State 5: <Lock line 29, col 12 to line 30, col 87 of module ChiefArtifact>
+/\ pending = [p1 |-> FALSE, p2 |-> FALSE]
+/\ result = [p1 |-> "none", p2 |-> "none"]
+/\ source = "A"
+/\ refused = [p1 |-> FALSE, p2 |-> FALSE]
+/\ lock = [p1 |-> TRUE, p2 |-> TRUE]
+/\ swaps = 2
+/\ pc = [p1 |-> "locked", p2 |-> "locked"]
+/\ snap = [p1 |-> "-", p2 |-> "-"]
+/\ writer = [p1 |-> "none", p2 |-> "none"]
+/\ settled = "never"
+/\ ran = [p1 |-> "-", p2 |-> "-"]
+
+State 6: <Snapshot line 31, col 16 to line 32, col 91 of module ChiefArtifact>
+/\ pending = [p1 |-> FALSE, p2 |-> FALSE]
+/\ result = [p1 |-> "none", p2 |-> "none"]
+/\ source = "A"
+/\ refused = [p1 |-> FALSE, p2 |-> FALSE]
+/\ lock = [p1 |-> TRUE, p2 |-> TRUE]
+/\ swaps = 2
+/\ pc = [p1 |-> "snapped", p2 |-> "locked"]
+/\ snap = [p1 |-> "A", p2 |-> "-"]
+/\ writer = [p1 |-> "none", p2 |-> "none"]
+/\ settled = "never"
+/\ ran = [p1 |-> "-", p2 |-> "-"]
+
+State 7: <Check line 34, col 3 to line 38, col 73 of module ChiefArtifact>
+/\ pending = [p1 |-> FALSE, p2 |-> FALSE]
+/\ result = [p1 |-> "none", p2 |-> "none"]
+/\ source = "A"
+/\ refused = [p1 |-> FALSE, p2 |-> FALSE]
+/\ lock = [p1 |-> TRUE, p2 |-> TRUE]
+/\ swaps = 2
+/\ pc = [p1 |-> "checked", p2 |-> "locked"]
+/\ snap = [p1 |-> "A", p2 |-> "-"]
+/\ writer = [p1 |-> "none", p2 |-> "none"]
+/\ settled = "never"
+/\ ran = [p1 |-> "-", p2 |-> "-"]
+
+State 8: <Snapshot line 31, col 16 to line 32, col 91 of module ChiefArtifact>
+/\ pending = [p1 |-> FALSE, p2 |-> FALSE]
+/\ result = [p1 |-> "none", p2 |-> "none"]
+/\ source = "A"
+/\ refused = [p1 |-> FALSE, p2 |-> FALSE]
+/\ lock = [p1 |-> TRUE, p2 |-> TRUE]
+/\ swaps = 2
+/\ pc = [p1 |-> "checked", p2 |-> "snapped"]
+/\ snap = [p1 |-> "A", p2 |-> "A"]
+/\ writer = [p1 |-> "none", p2 |-> "none"]
+/\ settled = "never"
+/\ ran = [p1 |-> "-", p2 |-> "-"]
+
+State 9: <Check line 34, col 3 to line 38, col 73 of module ChiefArtifact>
+/\ pending = [p1 |-> FALSE, p2 |-> FALSE]
+/\ result = [p1 |-> "none", p2 |-> "none"]
+/\ source = "A"
+/\ refused = [p1 |-> FALSE, p2 |-> FALSE]
+/\ lock = [p1 |-> TRUE, p2 |-> TRUE]
+/\ swaps = 2
+/\ pc = [p1 |-> "checked", p2 |-> "checked"]
+/\ snap = [p1 |-> "A", p2 |-> "A"]
+/\ writer = [p1 |-> "none", p2 |-> "none"]
+/\ settled = "never"
+/\ ran = [p1 |-> "-", p2 |-> "-"]
+
+State 10: <Run line 40, col 3 to line 44, col 64 of module ChiefArtifact>
+/\ pending = [p1 |-> FALSE, p2 |-> TRUE]
+/\ result = [p1 |-> "none", p2 |-> "none"]
+/\ source = "A"
+/\ refused = [p1 |-> FALSE, p2 |-> FALSE]
+/\ lock = [p1 |-> TRUE, p2 |-> TRUE]
+/\ swaps = 2
+/\ pc = [p1 |-> "checked", p2 |-> "waiting"]
+/\ snap = [p1 |-> "A", p2 |-> "A"]
+/\ writer = [p1 |-> "none", p2 |-> "running"]
+/\ settled = "never"
+/\ ran = [p1 |-> "-", p2 |-> "A"]
+
+State 11: <Run line 40, col 3 to line 44, col 64 of module ChiefArtifact>
+/\ pending = [p1 |-> TRUE, p2 |-> TRUE]
+/\ result = [p1 |-> "none", p2 |-> "none"]
+/\ source = "A"
+/\ refused = [p1 |-> FALSE, p2 |-> FALSE]
+/\ lock = [p1 |-> TRUE, p2 |-> TRUE]
+/\ swaps = 2
+/\ pc = [p1 |-> "waiting", p2 |-> "waiting"]
+/\ snap = [p1 |-> "A", p2 |-> "A"]
+/\ writer = [p1 |-> "running", p2 |-> "running"]
+/\ settled = "never"
+/\ ran = [p1 |-> "A", p2 |-> "A"]
+
+1682 states generated, 581 distinct states found, 232 states left on queue.
+The depth of the complete state graph search is 11.
+The average outdegree of the complete state graph is 2 (minimum is 0, the maximum 4 and the 95th percentile is 4).
+Finished in 00s at (2026-12-13 14:39:47)

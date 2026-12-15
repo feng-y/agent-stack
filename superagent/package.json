@@ -1,0 +1,56 @@
+{
+  "name": "@superagent/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Reusable Always-on Agent component: durable events, timers, runs, memory, deferred permissions and outbox.",
+  "engines": {
+    "node": ">=22.20.0 <23"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "import": "./dist/testing.js"
+    },
+    "./adapters/sqlite": {
+      "types": "./dist/adapters/sqlite.d.ts",
+      "import": "./dist/adapters/sqlite.js"
+    },
+    "./adapters/mysql": {
+      "types": "./dist/adapters/mysql.d.ts",
+      "import": "./dist/adapters/mysql.js"
+    },
+    "./adapters/native-interaction": {
+      "types": "./dist/adapters/native-interaction.d.ts",
+      "import": "./dist/adapters/native-interaction.js"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --import tsx --test test/*.test.ts",
+    "acceptance": "node --import tsx scripts/anthropic-suite.ts",
+    "acceptance:legacy": "node --import tsx scripts/superagent-acceptance.ts",
+    "acceptance:suite": "node --import tsx scripts/anthropic-suite.ts",
+    "acceptance:case": "node --import tsx scripts/anthropic-suite.ts --case",
+    "boundary": "node --import tsx scripts/superagent-boundary-check.ts",
+    "package:check": "node --import tsx scripts/superagent-package-check.ts",
+    "check": "npm run typecheck && npm run test && npm run boundary",
+    "acceptance:migration": "node --import tsx scripts/superagent-migration-acceptance.ts",
+    "verify:formal": "bash formal/verify-formal.sh",
+    "acceptance:ledger": "node --no-warnings --import tsx acceptance/ledger/ledger.ts"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "source": "actual read-only native observation, no dispatch/adoption",
+  "sessions": 10,
+  "goals": 10,
+  "source_counts": {
+    "hc": 10,
+    "native": 9,
+    "git": 10,
+    "screen": 5
+  },
+  "states": {
+    "waiting": 5,
+    "unknown": 1,
+    "working": 3,
+    "needs_review": 1
+  },
+  "all_sessions_covered": true,
+  "authority": "observation_only",
+  "initial_defect": "partial observation was classified as settled",
+  "correction": "mechanical validation rejects partial settled observations",
+  "replay": "model corrected classification and resubmitted the same snapshot"
+}

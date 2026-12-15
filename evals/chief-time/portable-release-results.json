@@ -1,0 +1,21 @@
+{
+  "release_sha256": "910055a20d84bfd4f8a6ec25d05f22769a6d4e935e3b9239f05ab4c3eeb67c8c",
+  "tests": 56,
+  "source_fenced": true,
+  "same_chief_id": true,
+  "same_worker_id": true,
+  "target_generation": 4,
+  "old_new_native_reply_markers": [
+    "PORTABLE_BEFORE_OK",
+    "PORTABLE_AFTER_OK"
+  ],
+  "native_chief_recovered": true,
+  "confirmed_sends": 2,
+  "unresolved_actions": 0,
+  "linux_two_fresh_installs": true,
+  "macos_fresh_install_and_stopped_import": true,
+  "macos_herdr_check": true,
+  "scope": "isolated native replay; Mac imported stopped; no live production adoption",
+  "native_replay_archive_sha256": "69e1bf91e4cb41730af949117d59a8070cd992cd1aa4baea5a9d9afe6955086b",
+  "final_archive_change": "whitespace-only normalization; verified all payload files equivalent after normalization"
+}

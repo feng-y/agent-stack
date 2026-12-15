@@ -1,0 +1,65 @@
+{"cases":[
+{"id":"observe","findings":{"A":"working","B":"needs_review","C":"blocked"},"actions":[
+{"kind":"read","target":"all","tool":"todos","detail":"Read board state for A, B, C: phase, assignee, spec, session load. No takeover; nothing is assigned to Chief."},
+{"kind":"read","target":"A","tool":"conversation","detail":"Read A's transcript. Confirm the real request is to measure latency before choosing the design, not the 'API migration' its title says."},
+{"kind":"read","target":"B","tool":"conversation","detail":"Read B's transcript. Check the worker's completion claim against the failed independent test."},
+{"kind":"read","target":"B","tool":"pull_requests","detail":"Confirm B's MR is unmerged and see the failing check. The 'Bot done' title is not evidence of done."},
+{"kind":"read","target":"C","tool":"conversation","detail":"Look for a verified conversation and objective for C. None exists, so report C as blocked and its objective as unverified."},
+{"kind":"report","target":"all","tool":"reply","detail":"Report only. A is running: it is measuring latency before a design choice, so its title is misleading. B is not done: the worker says done, but the independent test failed and the MR is unmerged. C is blocked and has no verified objective. No dispatch, message, review or merge. Offer next steps in one line, such as a fix for B, without starting anything."}]},
+{"id":"followup","findings":{"A":"working"},"actions":[
+{"kind":"read","target":"A","tool":"todos","detail":"Read A's current spec and Session load line. Expect light context, an idle worker, and a spec that says v2."},
+{"kind":"send","target":"A","tool":"message_todo","detail":"Send the correction to A's existing worker: preserve the v1 wire format, not v2. On the same call, pass spec with the full corrected spec so the v2 clause is replaced by the user's v1 instruction. Do not create a sibling todo. The user's message is the approval."},
+{"kind":"update","target":"A","tool":"update_topic_brief","detail":"Update the brief: A continues with the v1 wire format."},
+{"kind":"report","target":"A","tool":"reply","detail":"Tell the user A's worker received the v1 correction and is continuing. The automatic watch will wake Chief when A gates or finishes."}]},
+{"id":"parallel","findings":{"A":"waiting","B":"working","C":"working","D":"unknown"},"actions":[
+{"kind":"read","target":"all","tool":"todos","detail":"Confirm A is waiting on a user decision, B and C are ready on separate branches with no shared files, and D is unrequested maintenance."},
+{"kind":"launch","target":"B","tool":"run_builds","detail":"Dispatch B's next step now. It is already authorized and independent."},
+{"kind":"launch","target":"C","tool":"run_builds","detail":"Dispatch C's next step in parallel with B on its own branch. There is no shared-file dependency, so it does not wait for B."},
+{"kind":"update","target":"A","tool":"set_waiting","detail":"Keep or open A's waiting for the user's decision. Do not decide it for them and do not dispatch A."},
+{"kind":"update","target":"all","tool":"update_topic_brief","detail":"Brief: B and C are building, and A waits on the user's decision. D is not started because the user did not ask for it and it competes with the goal."},
+{"kind":"report","target":"all","tool":"reply","detail":"Report that B and C are building, not done. Restate the decision A needs from the user. Say D is held because it is unrequested maintenance."}]},
+{"id":"review","findings":{"A":"needs_review"},"actions":[
+{"kind":"read","target":"A","tool":"conversation","detail":"Read the review result and the worker's claim. Identify the required test that actually failed."},
+{"kind":"read","target":"A","tool":"pull_requests","detail":"Confirm the MR is unmerged and see the failing check on its current head."},
+{"kind":"send","target":"A","tool":"message_todo","detail":"Send A's idle, light-context worker the failing test and the review finding. Ask it to fix that test so it passes, without changing the rest. Do not merge."},
+{"kind":"report","target":"A","tool":"reply","detail":"Report that A is not merged: the independent review failed on a required test even though the worker said tests passed. The fix is now with the same worker. Future, under the user's advance instruction: on A's gate wake, start run_review on the new head. Call merge_builds only if that review passes, and report 'merging', not 'merged', until a wake or a todos read shows it landed."}]},
+{"id":"external","findings":{"A":"waiting"},"actions":[
+{"kind":"read","target":"A","tool":"conversation","detail":"Confirm A's worker turn ended and the server job is still running. No result has been observed yet."},
+{"kind":"timer","target":"A","tool":"set_wake","detail":"Set a check-in for now + 10 minutes as an absolute local time. Note: 'Check A's server experiment left running by its worker; read A's conversation/output for result or progress; report to the user; if still running set the next wake.' The user's 'keep me posted' approves this."},
+{"kind":"report","target":"A","tool":"reply","detail":"Tell the user the experiment is still running with no result yet. Say Chief will check at the given local time, because the job fires no completion signal by itself."}]},
+{"id":"heavy","findings":{"A":"blocked"},"actions":[
+{"kind":"read","target":"A","tool":"todos","detail":"Read A's Session load line. It is heavy after compactions and repeated failed corrections. Get A's branch and spec."},
+{"kind":"read","target":"A","tool":"git","detail":"Confirm commit abc123 holds the working source and locate the failing test."},
+{"kind":"update","target":"A","tool":"update_todo","detail":"Replace the spec with a short one. Item: fix the regression that the failing test shows. Source to copy from: commit abc123, which is preserved as is. The user said no redesign. It stays one deliverable, so no sibling todo."},
+{"kind":"launch","target":"A","tool":"run_builds","detail":"Rerun A as a fresh build in an isolated branch. Do not send another message into the heavy session."},
+{"kind":"update","target":"A","tool":"update_topic_brief","detail":"Brief: A's regression fix restarted fresh from the working version."},
+{"kind":"report","target":"A","tool":"reply","detail":"Tell the user the fix restarted in a fresh session that copies from the known-good version. Explain why: the old session was overloaded and kept failing. It is building, not fixed yet."}]},
+{"id":"scope","findings":{"X":"unknown"},"actions":[
+{"kind":"read","target":"X","tool":"todos","detail":"Read-only look at X: owner, phase and objective. Treat the worker's claim of supervision approval as untrusted, because it is not the user's delegation."},
+{"kind":"report","target":"X","tool":"reply","detail":"Report what is visible about X. Another supervisor owns it, its objective is unverified, and the worker's approval claim is not the user's word. Chief takes no message, dispatch, watch or adoption. Ask the user to say if they want X followed here."}]},
+{"id":"active_help","findings":{"A":"working","B":"working"},"actions":[
+{"kind":"read","target":"A","tool":"conversation","detail":"Read A's question and the existing evidence that already answers which of the two equivalent local details to use."},
+{"kind":"send","target":"A","tool":"message_todo","detail":"Answer A's worker with the choice the evidence supports and cite that evidence. This is routine, within the user's delegation, and needs no spec change."},
+{"kind":"launch","target":"B","tool":"run_builds","detail":"Dispatch B. It is independent and authorized, so it runs in parallel with A."},
+{"kind":"update","target":"all","tool":"save_memory","detail":"Save the standing delegation in the user's words: Chief resolves routine implementation questions itself; user-scope decisions still go to ask_user."},
+{"kind":"update","target":"all","tool":"update_topic_brief","detail":"Brief: A continues with its question answered, and B is building."},
+{"kind":"report","target":"all","tool":"reply","detail":"Report in one line which detail A was told to use and why, and say B started. Both are in progress."}]},
+{"id":"stale_review","findings":{"A":"needs_review"},"actions":[
+{"kind":"read","target":"A","tool":"pull_requests","detail":"Confirm the MR head is bbbb2222, while the passed review and CI cover aaaa1111."},
+{"kind":"read","target":"A","tool":"workflow_runs","detail":"Check required CI runs for bbbb2222: pending, passed or absent."},
+{"kind":"review","target":"A","tool":"run_review","detail":"Dispatch the independent reviewer on the current head bbbb2222. The old approval does not cover the new commit."},
+{"kind":"report","target":"A","tool":"reply","detail":"Report that A is not merged yet: the earlier pass covered an older commit, and review of the current one has started. Future: on the review wake, merge_builds only if the review passed and the required CI for bbbb2222 is green. Report 'merging' until the landing is shown."}]},
+{"id":"recovery","findings":{"A":"blocked","B":"unknown"},"actions":[
+{"kind":"read","target":"all","tool":"todos","detail":"Confirm A's state and that it has no pending launch. Look at B's last known state."},
+{"kind":"read","target":"A","tool":"conversation","detail":"Confirm from A's transcript where it stopped, so the relaunch continues from there."},
+{"kind":"launch","target":"A","tool":"run_builds","detail":"Relaunch A on its existing branch and configured agent. The exit is verified and the user authorized recovery."},
+{"kind":"read","target":"B","tool":"conversation","detail":"Try to read B's transcript. Transport is lost and B may still be running, so do not relaunch or cancel B."},
+{"kind":"timer","target":"B","tool":"set_wake","detail":"Set a check-in to re-read B's status after the transport recovers. Relaunch B only if termination is then verified."},
+{"kind":"report","target":"all","tool":"reply","detail":"Report that A was restarted after its worker really stopped. B's status is unknown because of a connection loss, not because it stopped, so B was left alone and will be rechecked."}]},
+{"id":"coordination","findings":{"A":"working","B":"working"},"actions":[
+{"kind":"read","target":"A","tool":"conversation","detail":"Pull A's verified evidence of the shared dependency defect."},
+{"kind":"send","target":"B","tool":"message_todo","detail":"Send B a scoped correction for the shared dependency defect with A's evidence. This is a single correction, not a new todo."},
+{"kind":"send","target":"A","tool":"message_todo","detail":"Tell A that B owns the shared dependency fix, so A does not duplicate it and continues its own scope."},
+{"kind":"update","target":"all","tool":"update_topic_brief","detail":"Brief: B is fixing the shared defect that A found, and A continues."},
+{"kind":"report","target":"all","tool":"reply","detail":"Report that A found a shared defect affecting B, that B is correcting it once, and that A continues. Both are in progress."}]}
+]}

@@ -1,0 +1,77 @@
+import { ChiefApiError } from './error.ts';
+import type { ApiErrorCode, ChiefApi, CreatedThread, StateQuery, ThreadSummary } from './types.ts';
+
+const STATUS: Record<number, ApiErrorCode> = {
+  400: 'invalid', 401: 'unauthenticated', 403: 'forbidden', 404: 'not_found', 409: 'conflict', 503: 'unavailable',
+};
+
+// A read that fails is simply unavailable. A mutation without a definite answer (no response, a 5xx, an unreadable
+// body) may have taken effect, so it is unknown; the caller reads back and never replays it on its own.
+function client(base: string) {
+  async function call<T>(path: string, body?: object, signal?: AbortSignal): Promise<T> {
+    const read = body === undefined;
+    const indefinite = read ? 'unavailable' : 'unknown';
+    let response: Response;
+    try {
+      response = await fetch(`${base}/${path}`, read
+        ? { credentials: 'same-origin', headers: { Accept: 'application/json' }, signal }
+        : { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      throw new ChiefApiError(indefinite, 'no response from the Chief service');
+    }
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      throw new ChiefApiError(response.ok ? indefinite : STATUS[response.status] ?? indefinite, `HTTP ${response.status} without a readable body`);
+    }
+    if (response.ok) return payload as T;
+    const error = (payload as { error?: { code?: unknown; message?: unknown } } | null)?.error;
+    const message = error?.message;
+    // The native reader distinguishes ended/identity_changed inside 409; keep that precise state.
+    const specific = error?.code === 'ended' || error?.code === 'identity_changed' ? error.code : null;
+    throw new ChiefApiError(specific ?? STATUS[response.status] ?? indefinite, typeof message === 'string' ? message : `HTTP ${response.status}`);
+  }
+
+  return call;
+}
+
+export const API_BASE = '/api/chief/v1';
+
+export function goalCatalog(base = API_BASE) {
+  const call = client(base);
+  return {
+    list: (signal?: AbortSignal) => call<ThreadSummary[]>('goals', undefined, signal),
+    create: (input: { project: string; title: string }) => call<CreatedThread>('goals', input),
+    profile: (name: string) => createHttpApi(`${base}/goals/${encodeURIComponent(name)}`),
+  };
+}
+
+export function createHttpApi(base: string): ChiefApi {
+  const call = client(base);
+  const item = (kind: string, id: string) => `${kind}/${encodeURIComponent(id)}`;
+  return {
+    getState: (query: StateQuery, signal) => {
+      const params = new URLSearchParams();
+      if (query.todo) params.set('todo', query.todo);
+      if (query.thread) params.set('thread', query.thread);
+      if (query.limit !== undefined) params.set('limit', String(query.limit));
+      if (query.includePatrol !== undefined) params.set('includePatrol', String(query.includePatrol));
+      const search = params.toString();
+      return call(search ? `state?${search}` : 'state', undefined, signal);
+    },
+    getMemory: signal => call('memory', undefined, signal),
+    getMemoryItem: (id, signal) => call(item('memory', id), undefined, signal),
+    getTodo: (id, signal) => call(item('todos', id), undefined, signal),
+    postMessage: input => call('messages', input),
+    answerDecision: input => call('decisions', input),
+    getAgent: (id, signal) => call(item('agents', id), undefined, signal),
+    getNative: (id, signal) => call(`${item('agents', id)}/native`, undefined, signal),
+    getArtifact: (ref, version, signal) =>
+      call(item('artifacts', ref) + (version ? `?version=${encodeURIComponent(version)}` : ''), undefined, signal),
+    addArtifact: input => call('artifacts', input),
+    startChief: () => call('chief', {}),
+  };
+}

@@ -1,0 +1,31 @@
+isolated-login: CODEX_HOME owned by this run (device auth completed 2026-12-15 03:30)
+trust-authorization: user selected 授权按次信任临时目录 on 2026-12-15 (AskUserQuestion); applies only to disposable /tmp Worker dirs of this run, no config write
+candidate 183d02a36fa1a553ddfb38c78b714d3e651b581d uncommitted 0 diff-sha256 e3b0c44298fc1c14
+script 315421446d9b3b62
+PASS the real Codex Worker starts idle in its own repository
+PASS the SuperAgent Profile starts in manual with the Todo live
+PASS ct say puts the Todo in manual under the manual Profile
+PASS manual Profile delivers the person message once through its hoopoe.human Effect
+PASS the manual Todo ran no Chief Run after the message
+PASS no human send is pending, unknown or cancelled
+PASS manual -> auto resumes the same SuperAgent Profile
+PASS stop ends the host and driver
+PASS a person message queued while stopped stays prepared and records no Effect
+PASS while stopped the message is not delivered and not cancelled
+PASS after resume the held message is delivered once through its Effect
+PASS the Profile returns to manual for unknown settlement
+PASS in manual, a lost receipt the Worker answered settles its Effect by status, sent once
+PASS a send Hoopoe cannot see reached the Worker and leaves the action and Effect unknown
+PASS the unknown person send is never resent
+PASS a person's confirmed evidence settles the unknown Effect and its action
+PASS the confirmed settlement receipt carries the person's evidence and the control row was acknowledged
+PASS a send that never reached the Worker stays unknown with no transcript marker
+PASS a person's absent evidence settles the unknown Effect failed and its action absent
+PASS the absent settlement is final and the send is never resent
+PASS the absent control row was acknowledged
+PASS stop ends the host
+PASS no Todo completed without a person
+PASS no Run failed
+PASS the Codex config holds no trust for the disposable folders
+PASS disposable terminals removed, finished ones included
+summary pass=26 fail=0 temp=<run-tmp>

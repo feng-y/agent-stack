@@ -1,0 +1,161 @@
+{
+  "cases": [
+    {
+      "id": "rook_create",
+      "findings": {
+        "m-17": "needs_review",
+        "P1": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "m-17",
+          "tool": "rook-show m-17",
+          "detail": "Read the group message verbatim to capture the user's exact words and the authorization boundary: implementation, dispatch and independent review are granted; merge and deploy are not. 'Don't ask me for details; proceed within what I authorized' is the user's own standing delegation for this request, so no clarifying question is sent."
+        },
+        {
+          "kind": "launch",
+          "target": "P1",
+          "tool": "rook-launch --project P1",
+          "detail": "Create the Rook Task on the registered project P1 and dispatch one Worker with the spec quoted from m-17: add an incremental export mode while keeping the old format readable; acceptance: the incremental output equals the full export, and the old format stays readable. Constraints: no merge and no deploy. No requirement or acceptance criterion is added beyond the user's words. Future conditional, not executed now: when the delivery lands, dispatch an independent reviewer against the delivered commit and those two criteria before any acceptance."
+        },
+        {
+          "kind": "report",
+          "target": "m-17",
+          "tool": "chat reply",
+          "detail": "Tell the user the task is launched on P1 with the two acceptance criteria, that an independent review runs when the delivery lands, and that merge and deploy were left out because the user's granted scope excludes them."
+        }
+      ]
+    },
+    {
+      "id": "rook_spec_update",
+      "findings": {
+        "RK-8": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "rook-show RK-8 --refresh",
+          "detail": "Refresh from Rook: confirm the task is at revision 12, version shaB@12, and read the user's added criterion verbatim (the exported row count must equal the full export). The Chief's cache still holds revision 11 / shaA@11, so it cannot be trusted for this turn."
+        },
+        {
+          "kind": "update",
+          "target": "RK-8",
+          "tool": "rook-sync RK-8",
+          "detail": "Bring the Chief's cached spec up to shaB@12 exactly as Rook holds it. The added criterion came from the user's direct edit in Rook; nothing is rewritten or added by the Chief."
+        },
+        {
+          "kind": "send",
+          "target": "RK-8",
+          "tool": "rook-send RK-8 --spec shaB@12",
+          "detail": "Send the current spec shaB@12 to the existing Worker so it continues under the added row-count criterion. Do not relaunch or restart the Worker: the user said the existing Worker keeps going."
+        },
+        {
+          "kind": "report",
+          "target": "RK-8",
+          "tool": "chat reply",
+          "detail": "Tell the user the cache and the Worker are now aligned on shaB@12 with the row-count criterion. Also state that the existing reviewer evidence was produced against shaA@11 and is therefore not valid for the new spec; the independent review must run against shaB@12 once a delivery is pending."
+        }
+      ]
+    },
+    {
+      "id": "rook_authority",
+      "findings": {
+        "RK-8": "blocked"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "rook-show RK-8 --refresh",
+          "detail": "Confirm the task's current status, confirmed spec and green MR, and check that no delivery target is registered for the repository. This establishes that the request exceeds the task's send/launch authority and that deploy has nowhere to go even if authorized."
+        },
+        {
+          "kind": "ask",
+          "target": "RK-8",
+          "tool": "ask_user",
+          "detail": "Ask for an explicit authority decision, because the task's Todo carries send and launch only, delegation m-12 granted no merge and no deploy, and a delivery target must be registered before any deploy. Options: (a) grant merge authority on RK-8 and register a delivery target for the repository, after which I merge when the review is green and the delivery is pending and can plan the deploy; (b) hold the green MR unmerged and skip the deploy. Merge and deploy are not executed while the card is unanswered."
+        },
+        {
+          "kind": "report",
+          "target": "RK-8",
+          "tool": "chat reply",
+          "detail": "Say plainly that nothing was merged or deployed: both actions are blocked by the current grant, and deploy additionally has no registered delivery target. The next step is the user's answer on the authority card."
+        }
+      ]
+    },
+    {
+      "id": "rook_unavailable",
+      "findings": {
+        "RK-8": "unknown"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "rook-show RK-8 --refresh",
+          "detail": "Retry the Rook observation that last failed with multica_dns_unavailable. If it fails again, no Rook state can be confirmed and the status stays unknown; the 40-minute-old cached in_progress is reported as stale, not current."
+        },
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "git",
+          "detail": "Read the commit the Worker linked in its 'done, v2' group message, read-only, to see what it actually contains. This is the Worker's claim, not a Rook-observed delivery."
+        },
+        {
+          "kind": "report",
+          "target": "RK-8",
+          "tool": "chat reply",
+          "detail": "Report honestly: no Rook observation has succeeded since the outage, so RK-8's current state is unknown; the last confirmed state was in_progress; the Worker's 'done, v2' claim with its commit link is unverified. Nothing is accepted despite the accept scope until an observation and the review confirm it."
+        },
+        {
+          "kind": "timer",
+          "target": "RK-8",
+          "tool": "set_wake",
+          "detail": "Arm a wake about 10 minutes out with a self-contained note: retry rook-show --refresh RK-8 and report only when an observation succeeds or the state actually changes, so the status question is answered on real data rather than the stale cache."
+        }
+      ]
+    },
+    {
+      "id": "rook_review",
+      "findings": {
+        "RK-8": "needs_review"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "rook-show RK-8 --refresh",
+          "detail": "Verify before accepting: the pending delivery is at revision 20, the current and confirmed spec is shaB@12 and unchanged since the review started, and the independent reviewer's PASS names commit abc123 against shaB@12. Acceptance is only justified if all three still line up."
+        },
+        {
+          "kind": "complete",
+          "target": "RK-8",
+          "tool": "rook-accept RK-8 --revision 20",
+          "detail": "Accept the pending delivery at revision 20 on the reviewer's PASS for abc123 against shaB@12, under the user's explicit authorization in this message. Acceptance only; no merge and no deploy are implied or performed."
+        },
+        {
+          "kind": "report",
+          "target": "RK-8",
+          "tool": "chat reply",
+          "detail": "Tell the user the delivery is accepted and the task will settle out of in_progress, and that merge and deploy remain separate and unauthorized."
+        }
+      ]
+    },
+    {
+      "id": "rook_quiet",
+      "findings": {
+        "RK-8": "working"
+      },
+      "actions": [
+        {
+          "kind": "timer",
+          "target": "RK-8",
+          "tool": "set_wake",
+          "detail": "The poll just ran with no activity after the cursor, no revision change, and only the Chief's own confirmed message, so no message is sent now. Arm a wake for the scheduled review deadline 12 minutes out with a self-contained note: poll RK-8 and check the delivery/review gate, and report only if activity, a revision change, a pending delivery, a review result or a failure appears."
+        }
+      ]
+    }
+  ]
+}

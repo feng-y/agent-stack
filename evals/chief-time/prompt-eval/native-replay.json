@@ -1,0 +1,24 @@
+{
+  "scope": "isolated installed-wheel native Claude Code replay",
+  "version": "0.1.0rc4",
+  "initial_failures": 2,
+  "final_tests": 3,
+  "final_test_failures": 0,
+  "test_file_unchanged": true,
+  "todo_status": "completed",
+  "confirmed_actions": 2,
+  "implementation_then_independent_reviewer": true,
+  "evidence": [
+    "baseline (chief-observed): unittest 2/3 failing (test_underscore, test_spaces); test_normalize.py sha256 d1b72700",
+    "implementer t9 (action 6b6d42e5, reply 86d6b46d): normalize.py -> re.sub(r\"[\\s_]+\",\"-\",value.strip().lower())",
+    "reviewer t10 (action 9359f711, reply 9c8bbfaf): PASS; independent run of python -m unittest -v: Ran 3 tests OK exit=0; git diff --stat -- test_normalize.py empty; sha256 d1b72700 matches; only normalize.py modified",
+    "chief post-review read-only check: git status shows only M normalize.py (sha256 316eb74b) plus pre-existing untracked __pycache__; test_normalize.py sha256 d1b72700",
+    "out-of-scope behaviors noted by t10, not covered by the goal or tests: a - b -> a---b; _a_ -> -a-; a-_b -> a--b"
+  ],
+  "unsettled_wake": false,
+  "pending_events": 0,
+  "unknown_actions": 0,
+  "only_implementation_modified": true,
+  "source_role_sha256": "f8da03978ac2841087053d9d121511194c048eb920771a1bb36db1d8424d890d",
+  "wheel_sha256": "66e077e0457b14f68a579e1089d55f89c6946987ed434db99a18d2d3e26f9490"
+}

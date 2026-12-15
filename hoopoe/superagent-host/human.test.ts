@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { SuperAgent, type AgentDefinition } from '@superagent/core';
+import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
+import { hoopoeExecutors, type Bridge } from './chief.ts';
+import {
+  effectScopesFor, humanIntent, recordHumanSends, resolveFromInbox, scopeOf, scopesFor, settleFromInbox, type HumanSend, type Poll,
+} from './host.ts';
+
+const dir = mkdtempSync(join(tmpdir(), 'hoopoe-human-'));
+after(() => rmSync(dir, { recursive: true, force: true }));
+const profile = 'profile-1';
+const todoA = scopeOf(profile, 'todo-a');
+const human: HumanSend = { id: 'message-1', todo: 'todo-a', address: 'w1', message: 'inspect the failure', revision: 3 };
+const definition: AgentDefinition = { instructions: () => 'test', runtime: () => ({ run: async () => ({ state: 'completed' }) }), approve: () => 'allow' };
+
+test('a person message becomes one effect and its action journal owns the send', async () => {
+  const sends: string[] = [];
+  let authorizes = 0;
+  const bridge: Bridge = async request => {
+    if (request.op === 'authorize') { authorizes++; return { code: 0, reply: { decision: 'allow' } }; }
+    if (request.op === 'human_send') { sends.push(request.actionId as string); return { code: 0, reply: { status: 'confirmed', receipt: { action: request.actionId } } }; }
+    if (request.op === 'human_status') return { code: 0, reply: { status: 'confirmed' } };
+    return { code: 2, reply: { message: 'unexpected ' + request.op } };
+  };
+  const store = new SqliteDocumentStore(join(dir, 'human.db'));
+  const agent: SuperAgent = new SuperAgent({ store, instanceId: 'hoopoe-human', scopes: [todoA],
+    definition, effects: hoopoeExecutors(bridge, () => agent) });
+
+  await recordHumanSends(agent, profile, [human]);
+  await recordHumanSends(agent, profile, [human]);
+  const recorded = await agent.effects.list(todoA);
+  assert.deepEqual(recorded.map(effect => [effect.operationId, effect.kind, effect.state, effect.maxAttempts]),
+    [['hoopoe:human:message-1', 'hoopoe.human', 'pending', 10]]);
+  await agent.dispatchEffects();
+  await agent.dispatchEffects();
+  assert.deepEqual(sends, ['message-1'], 'the action journal sends once for repeated polls');
+  assert.equal(authorizes, 0, 'a person message is authorized by its action row, not the Chief gate');
+  assert.equal((await agent.effects.get(todoA, 'hoopoe:human:message-1'))?.state, 'confirmed');
+  store.close();
+});
+
+test('manual mode removes every Todo scope and auto restores the same pending effects', () => {
+  const manual: Poll = { profile, mode: 'manual', todos: ['todo-a'], events: [] };
+  assert.deepEqual(scopesFor(manual), [scopeOf(profile, null)]);
+  const auto: Poll = { ...manual, mode: 'auto' };
+  assert.deepEqual(scopesFor(auto), [scopeOf(profile, null), todoA]);
+});
+
+test('manual pauses Chief Runs but still dispatches the effects of a Todo with a queued person message', () => {
+  const manual: Poll = { profile, mode: 'manual', todos: [], events: [], human: [human, { ...human, id: 'message-2' }] };
+  assert.deepEqual(scopesFor(manual), [scopeOf(profile, null)]);
+  assert.deepEqual(effectScopesFor(manual), [scopeOf(profile, null), todoA]);
+  const recovering = { ...manual, todos: ['todo-b'], human: [] };
+  assert.deepEqual(scopesFor(recovering), [scopeOf(profile, null)]);
+  assert.deepEqual(effectScopesFor(recovering), [scopeOf(profile, null), scopeOf(profile, 'todo-b')]);
+  const auto: Poll = { profile, mode: 'auto', todos: ['todo-a', 'todo-b'], events: [], human: [] };
+  assert.deepEqual(effectScopesFor(auto), scopesFor(auto));
+  const ended: Poll = { ...auto, todos: ['todo-b'], settling: ['todo-a'] };
+  assert.deepEqual(scopesFor(ended), [scopeOf(profile, null), scopeOf(profile, 'todo-b')]);
+  assert.deepEqual(effectScopesFor(ended), [scopeOf(profile, null), scopeOf(profile, 'todo-b'), todoA]);
+});
+
+test('a manual Profile delivers the person message and preserves the last completion attempt', async () => {
+  const poll: Poll = { profile, mode: 'manual', todos: ['todo-a'], events: [], human: [human] };
+  let now = 1000;
+  const calls: string[] = [];
+  const bridge: Bridge = async request => {
+    if (request.op === 'authorize') return { code: 0, reply: { decision: poll.mode === 'manual' ? 'defer' : 'allow' } };
+    calls.push(String(request.op));
+    return { code: 0, reply: { status: 'confirmed' } };
+  };
+  const store = new SqliteDocumentStore(join(dir, 'manual-completion.db'));
+  const agent: SuperAgent = new SuperAgent({ store, instanceId: 'manual-completion', definition, clock: () => now,
+    scopes: () => Promise.resolve(scopesFor(poll)), effectScopes: () => Promise.resolve(effectScopesFor(poll)),
+    effectRetryDelayMs: 10, effects: hoopoeExecutors(bridge, () => agent) });
+  const completion = { kind: 'hoopoe.update', target: 'todo-a', input: { status: 'completed' }, authorization: {}, maxAttempts: 1 };
+  try {
+    await agent.effects.record(todoA, { ...completion, operationId: 'complete' });
+    await recordHumanSends(agent, profile, [human]);
+    await agent.dispatchEffects();
+    const held = await agent.effects.get(todoA, 'complete');
+    assert.deepEqual([held?.state, held?.attempts, calls], ['pending', 0, ['human_send']]);
+    poll.mode = 'auto';
+    now += 10;
+    await agent.dispatchEffects();
+    assert.deepEqual(calls, ['human_send', 'update']);
+    assert.equal((await agent.effects.get(todoA, 'complete'))?.state, 'confirmed');
+
+    await agent.effects.record(todoA, { ...completion, operationId: 'blocked-complete' });
+    await recordHumanSends(agent, profile, [{ ...human, id: 'next' }]);
+    await agent.dispatchEffects();
+    assert.equal((await agent.effects.get(todoA, 'blocked-complete'))?.state, 'denied');
+    assert.deepEqual(calls, ['human_send', 'update', 'human_send']);
+  } finally { store.close(); }
+});
+
+test('a person settlement closes the action only when it settled the effect, or replays that same settlement', async () => {
+  const settles: unknown[] = [];
+  const bridge: Bridge = async request => {
+    if (request.op === 'human_settle') { settles.push([request.outcome, request.evidence]); return { code: 0, reply: { state: request.outcome } }; }
+    return { code: 2, reply: { message: 'unexpected ' + request.op } };
+  };
+  const store = new SqliteDocumentStore(join(dir, 'settle.db'));
+  const agent: SuperAgent = new SuperAgent({ store, instanceId: 'hoopoe-settle', scopes: [todoA], definition, effects: hoopoeExecutors(bridge, () => agent) });
+  const operationId = humanIntent(human).operationId;
+  await agent.effects.record(todoA, humanIntent(human));
+  const [claimed] = await agent.effects.claim(todoA, { instance: 'in-flight' });
+  assert.deepEqual(await settleFromInbox(agent, bridge, todoA, { operationId, outcome: 'absent', evidence: 'no message on screen' }), { state: 'claimed' });
+  assert.deepEqual(settles, [], 'an in-flight send keeps its action');
+  await agent.effects.unknown(todoA, operationId, claimed!.claim!.id, 'receipt lost');
+  assert.deepEqual(await settleFromInbox(agent, bridge, todoA, { operationId, outcome: 'absent', evidence: ' no message on screen ' }),
+    { state: 'failed', humanAction: 'absent' });
+  assert.deepEqual(await settleFromInbox(agent, bridge, todoA, { operationId, outcome: 'absent', evidence: 'no message on screen' }),
+    { state: 'failed', humanAction: 'absent' }, 'a crash replay of the same settlement closes the action again');
+  assert.deepEqual(await settleFromInbox(agent, bridge, todoA, { operationId, outcome: 'confirmed', evidence: 'it arrived' }), { state: 'failed' });
+  assert.deepEqual(settles, [['absent', ' no message on screen '], ['absent', 'no message on screen']]);
+  store.close();
+});
+
+test('an inbox resolution is validated before it reaches the effect store', async () => {
+  const store = new SqliteDocumentStore(join(dir, 'resolve.db'));
+  const agent: SuperAgent = new SuperAgent({ store, instanceId: 'hoopoe-resolve', scopes: [todoA], definition,
+    effects: hoopoeExecutors(async () => ({ code: 2, reply: { message: 'unused' } }), () => agent) });
+  await agent.effects.record(todoA, humanIntent(human));
+  await assert.rejects(resolveFromInbox(agent, todoA, { operationId: humanIntent(human).operationId, outcome: 'unknown', evidence: 'checked' }),
+    { code: 'effect_outcome_invalid' });
+  await assert.rejects(resolveFromInbox(agent, todoA, { operationId: humanIntent(human).operationId, outcome: 'absent', evidence: ' ' }),
+    { code: 'effect_evidence_required' });
+  await assert.rejects(resolveFromInbox(agent, todoA, { outcome: 'absent', evidence: 'checked' }),
+    { code: 'effect_operation_required' });
+  assert.equal(await resolveFromInbox(agent, todoA, { operationId: humanIntent(human).operationId, outcome: 'absent', evidence: 'worker has no such message' }), undefined);
+  store.close();
+});

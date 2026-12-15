@@ -1,0 +1,45 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Warning: Please run the Java VM which executes TLC with a throughput optimized garbage collector by passing the "-XX:+UseParallelGC" property.
+(Use the -nowarning option to disable this warning.)
+Running breadth-first search Model-Checking with fp 84 and seed 2063439210484431299 with 4 workers on 48 cores with 30688MB heap and 64MB offheap memory [pid: 21867] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /tmp/superagent-formal-VuVC8v/OutboxExpiredReclaim/src/OutboxExpiredReclaim.tla
+Parsing file /tmp/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module OutboxExpiredReclaim
+Starting... (2026-12-14 07:56:48)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-14 07:56:48.
+Error: Invariant OneEffect is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ state = "pending"
+/\ effects = 0
+/\ claimUntil = 0
+/\ delivered = FALSE
+/\ clock = 0
+
+State 2: <Claim line 7, col 10 to line 8, col 78 of module OutboxExpiredReclaim>
+/\ state = "claimed"
+/\ effects = 0
+/\ claimUntil = 1
+/\ delivered = FALSE
+/\ clock = 0
+
+State 3: <Send line 9, col 9 to line 10, col 49 of module OutboxExpiredReclaim>
+/\ state = "claimed"
+/\ effects = 1
+/\ claimUntil = 1
+/\ delivered = TRUE
+/\ clock = 0
+
+State 4: <Send line 9, col 9 to line 10, col 49 of module OutboxExpiredReclaim>
+/\ state = "claimed"
+/\ effects = 2
+/\ claimUntil = 1
+/\ delivered = TRUE
+/\ clock = 0
+
+52 states generated, 29 distinct states found, 9 states left on queue.
+The depth of the complete state graph search is 6.
+The average outdegree of the complete state graph is 2 (minimum is 2, the maximum 2 and the 95th percentile is 2).
+Finished in 00s at (2026-12-14 07:56:48)

@@ -1,0 +1,41 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Warning: Please run the Java VM which executes TLC with a throughput optimized garbage collector by passing the "-XX:+UseParallelGC" property.
+(Use the -nowarning option to disable this warning.)
+Running breadth-first search Model-Checking with fp 3 and seed 1847654353571116015 with 4 workers on 48 cores with 30688MB heap and 64MB offheap memory [pid: 22789] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /tmp/superagent-formal-VuVC8v/RunReleaseExpired/src/RunReleaseExpired.tla
+Parsing file /tmp/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module RunReleaseExpired
+Starting... (2026-12-14 07:56:52)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-14 07:56:52.
+Error: Invariant SettledLive is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ state = "running"
+/\ settledAt = 0
+/\ claimUntil = 1
+/\ clock = 0
+
+State 2: <Tick line 7, col 9 to line 7, col 88 of module RunReleaseExpired>
+/\ state = "running"
+/\ settledAt = 0
+/\ claimUntil = 1
+/\ clock = 1
+
+State 3: <Tick line 7, col 9 to line 7, col 88 of module RunReleaseExpired>
+/\ state = "running"
+/\ settledAt = 0
+/\ claimUntil = 1
+/\ clock = 2
+
+State 4: <Release line 8, col 12 to line 9, col 45 of module RunReleaseExpired>
+/\ state = "completed"
+/\ settledAt = 2
+/\ claimUntil = 1
+/\ clock = 2
+
+20 states generated, 11 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 5.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 2 and the 95th percentile is 2).
+Finished in 00s at (2026-12-14 07:56:52)

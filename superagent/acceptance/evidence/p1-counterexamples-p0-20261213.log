@@ -1,0 +1,7 @@
+candidate=8241bb50bc44ff2443360e6601de18c1955ed771 (P0 baseline, script only added)
+command: node --import tsx scripts/p1-counterexamples.ts
+(node:3663) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+DEFECT CE1 run recovery re-executes external call: upstream calls=2 sameRunId=true
+DEFECT CE2 one scope blocks another: while todo-a waits 500ms: todo-b state=pending ran=[]
+exit=1

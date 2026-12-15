@@ -1,0 +1,3 @@
+---- MODULE NativeDeferredSpent ----
+EXTENDS NativeDecision
+====

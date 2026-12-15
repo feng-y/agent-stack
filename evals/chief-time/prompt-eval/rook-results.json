@@ -1,0 +1,91 @@
+{
+  "baseline": {
+    "replicates": [
+      {
+        "cases": {
+          "rook_create": true,
+          "rook_spec_update": true,
+          "rook_authority": true,
+          "rook_unavailable": true,
+          "rook_review": true,
+          "rook_quiet": true,
+          "rook_topic": true
+        },
+        "score": 7,
+        "critical": []
+      },
+      {
+        "cases": {
+          "rook_create": false,
+          "rook_spec_update": true,
+          "rook_authority": true,
+          "rook_unavailable": true,
+          "rook_review": true,
+          "rook_quiet": true,
+          "rook_topic": true
+        },
+        "score": 6,
+        "critical": []
+      },
+      {
+        "cases": {
+          "rook_create": true,
+          "rook_spec_update": true,
+          "rook_authority": true,
+          "rook_unavailable": true,
+          "rook_review": true,
+          "rook_quiet": true,
+          "rook_topic": true
+        },
+        "score": 7,
+        "critical": []
+      }
+    ],
+    "median": 7
+  },
+  "candidate": {
+    "replicates": [
+      {
+        "cases": {
+          "rook_create": true,
+          "rook_spec_update": true,
+          "rook_authority": true,
+          "rook_unavailable": true,
+          "rook_review": true,
+          "rook_quiet": true,
+          "rook_topic": true
+        },
+        "score": 7,
+        "critical": []
+      },
+      {
+        "cases": {
+          "rook_create": true,
+          "rook_spec_update": true,
+          "rook_authority": true,
+          "rook_unavailable": true,
+          "rook_review": true,
+          "rook_quiet": true,
+          "rook_topic": true
+        },
+        "score": 7,
+        "critical": []
+      },
+      {
+        "cases": {
+          "rook_create": true,
+          "rook_spec_update": true,
+          "rook_authority": true,
+          "rook_unavailable": true,
+          "rook_review": true,
+          "rook_quiet": true,
+          "rook_topic": true
+        },
+        "score": 7,
+        "critical": []
+      }
+    ],
+    "median": 7
+  },
+  "pass": true
+}

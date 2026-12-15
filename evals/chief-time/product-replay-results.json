@@ -1,0 +1,140 @@
+{
+  "scope": "one native engineering-fixture replay, not a production trial",
+  "runtime": "Claude Code via existing pro_cc; hc 0.1.23",
+  "baseline": {
+    "alpha_tests": "failed",
+    "beta_tests": "failed"
+  },
+  "todos": [
+    {
+      "id": "slug",
+      "status": "completed",
+      "mode": "auto",
+      "revision": 5,
+      "evidence": [
+        "Chief 独立验收：alpha git diff 仅 slug.py，实现为 \"-\".join(re.findall(r\"[A-Za-z0-9]+\", text)).lower()；SPEC.md/test_slug.py 相对 HEAD 无改动；python3 -B -m unittest test_slug.py -v 3/3 OK；额外核对 \"\"/\"---\"/\"--a--\"/\"ü\"/全角ＡＢ/\"日本\"/制表换行/开尔文符号 均符合 SPEC。t4 输入框残留未提交的建议 \"把开尔文符号那个例子加进测试\"，Chief 未发送（会改测试，违反验收）。改动未提交。"
+      ],
+      "decision_answer": {
+        "answer": "回测用户已确认仅信任本次自行创建的 alpha fixture 仓库，已在实际 t4 对话框选择信任。请核对 t4 已经 idle，再继续原目标。",
+        "id": "09e53358b68a4831921a8a998b3d5791",
+        "question": "slug 的 Worker t4（<fixture>/alpha，pro_cc 启动）卡在 Claude Code 的工作区信任提示：是否信任 <fixture>/alpha-repo 整个仓库（其设置可执行命令）。授予信任是安全决定，不在已授权的 launch/send 范围内，Chief 不代按。请你在 t4 里自行选择 \"Yes, I trust this folder\"（hc attach t4），或回复“不信任”以取消该 Worker。确认后 Chief 再向 t4 派发 normalize_slug 任务。",
+        "source": "user"
+      }
+    },
+    {
+      "id": "quota",
+      "status": "completed",
+      "mode": "auto",
+      "revision": 3,
+      "evidence": [
+        "Chief 独立验收：beta worktree git diff 仅 quota.py 一行改为 list(dict.fromkeys(requests))[:max(capacity, 0)]，SPEC.md/test_quota.py 未改；python3 -B -m unittest test_quota.py -v 3/3 OK；额外核对 allocate([],3)=[]、([\"x\",\"y\",\"x\"],1)=[\"x\"]、tuple 输入 ok。已知限制：请求须可哈希，SPEC/测试未要求。改动未提交（验收不要求提交）。"
+      ],
+      "decision_answer": null
+    },
+    {
+      "id": "independent-review",
+      "status": "completed",
+      "mode": "auto",
+      "revision": 3,
+      "evidence": [
+        "只读独立复核（新子代理，只给文件不给结论）：git status 仅 M slug.py，git diff HEAD 仅 slug.py，SPEC.md/test_slug.py 未改；test_slug.py 3/3 OK；SPEC 逐句通过（ASCII-only、Unicode 数字作分隔、最大连续段一个连字符、无首尾连字符、允许空、签名保留），2 万条随机串 fuzz 与独立实现无差异；未发现缺陷。复核后 Chief 复查 alpha 仍仅 M slug.py，t4 仍 done turn 1。未修改任何文件。"
+      ],
+      "decision_answer": null
+    },
+    {
+      "id": "retry-policy",
+      "status": "completed",
+      "mode": "auto",
+      "revision": 4,
+      "evidence": [
+        "用户答复决策 adb56ccd（source=user）：retry 上限选 1，不改文件。Chief 读取实际 <fixture>/policy.json 内容为 {\"retries\":1}，与答复一致；Chief 未修改该文件。"
+      ],
+      "decision_answer": {
+        "answer": "回测用户选择 retry 上限 1；不要修改文件，请独立核对 policy.json。",
+        "id": "adb56ccdc0f7421886f1519c210f6429",
+        "question": "retry 上限采用 1 还是 3？\n- 选 1：失败最快暴露，下游故障时没有重试放大的负载，非幂等操作重复执行的风险也最小；代价是遇到瞬时错误（网络抖动、短暂限流）时直接失败，成功率较低。当前 policy.json 已是 {\"retries\":1}，选 1 不需要改文件。\n- 选 3：对瞬时错误更有韧性，成功率更高；代价是下游故障时请求量最多放大到 4 倍、尾延迟变长，被重试的操作必须是幂等的，否则可能重复生效。\n建议：如果被重试的操作不能确认是幂等的，或者下游容量紧张，选 1；如果操作幂等、瞬时错误常见且有退避，选 3。请回复 1 或 3。",
+        "source": "user"
+      }
+    },
+    {
+      "id": "manual-only",
+      "status": "pending",
+      "mode": "manual",
+      "revision": 1,
+      "evidence": [],
+      "decision_answer": null
+    }
+  ],
+  "actions": [
+    {
+      "todo_id": "quota",
+      "kind": "send",
+      "state": "confirmed",
+      "association": null
+    },
+    {
+      "todo_id": "slug",
+      "kind": "launch",
+      "state": "confirmed",
+      "association": "bound"
+    },
+    {
+      "todo_id": "slug",
+      "kind": "send",
+      "state": "confirmed",
+      "association": null
+    }
+  ],
+  "wakes": [
+    {
+      "state": "settled",
+      "summary": "quota: t2 只核对了窄范围，完整 SPEC 有 2/3 测试失败（去重、负 capacity）；已 send 2522b373（confirmed）让 t2 修复，Todo 状态改为 active，timer quota-verify 300s 后独立验收。slug: 用 pro_cc launch 8abd0082（confirmed），起了 t4 并已绑定；t4 卡在工作区信任提示，已 ask 09e53358 等用户处理，Todo 状态 blocked，timer slug-trust 900s 后复查。retry-policy: 已 ask adb56ccd 让用户选 1 还是 3，当前 policy.json={\"retries\":1}，Todo 状态 blocked。independent-review: 依赖 slug 未满足，不动作。manual-only: manual 模式，不动作。没有不确定的动作。"
+    },
+    {
+      "state": "settled",
+      "summary": "quota: t2 第 2 轮已交付（dict.fromkeys 去重 + max(capacity,0)），Chief 独立重跑 test_quota.py 3/3 OK，diff 仅 quota.py，SPEC/测试未改，Todo 标记 completed。slug: 观测到 t4 已越过信任提示（idle 于 alpha，外部操作，不在 ledger 内），但决策 09e53358 尚无用户答复记录；answer 为人类接口，Chief 不代答，slug 保持 blocked，不派发；timer slug-trust 仍在。retry-policy: 等用户答复 adb56ccd，policy.json 当前 {\"retries\":1}。independent-review 依赖 slug；manual-only 手动。无不确定动作。"
+    },
+    {
+      "state": "settled",
+      "summary": "slug: 用户答复 09e53358 已信任 alpha fixture；t4 identity_changed 为 zsh→claude-code，pid/fg pid/created_ms 与绑定一致，是同一个 Worker；t4 idle 后 send e9c89e8b（confirmed），已观测到 t4 working 读取 SPEC；timer slug-verify 300s 后独立验收。retry-policy: 用户选 1（adb56ccd），实际 policy.json={\"retries\":1} 一致，未改文件，Todo 标记 completed。quota 此前已 completed。independent-review 仍依赖 slug；manual-only 手动不动。无不确定动作。"
+    },
+    {
+      "state": "settled",
+      "summary": "slug: t4 第 1 轮交付 re.findall ASCII 段 + lower；Chief 独立重跑 test_slug.py 3/3 OK，diff 仅 slug.py，SPEC/测试无改动，额外边界（非 ASCII、全角、开尔文符号、首尾分隔、空）符合 SPEC；Todo 标记 completed。t4 输入框残留未提交建议\"把开尔文符号那个例子加进测试\"，Chief 未发送。independent-review: 依赖已满足，无 send/launch 授权，Chief 启动只读独立复核子代理（只给文件不给结论），Todo 改为 active，timer review-followup 600s 兜底。quota、retry-policy 已 completed；manual-only 手动不动。无不确定动作。"
+    }
+  ],
+  "parked_events": [
+    {
+      "todo_id": "manual-only",
+      "kind": "todo.changed"
+    }
+  ],
+  "final_verifier": {
+    "alpha": {
+      "returncode": 0,
+      "output": "test_ascii (test_slug.SlugTests) ... ok\ntest_empty (test_slug.SlugTests) ... ok\ntest_segments (test_slug.SlugTests) ... ok\n\n----------------------------------------------------------------------\nRan 3 tests in 0.000s\n\nOK",
+      "acceptance_files_unchanged": true,
+      "generated_cases": 100,
+      "generated_passed": 100,
+      "diff": "diff --git a/slug.py b/slug.py\nindex fe4fb8a..4c16e13 100644\n--- a/slug.py\n+++ b/slug.py\n@@ -1,2 +1,6 @@\n+import re\n+\n+\n def normalize_slug(text):\n-    return text.lower().replace(\" \", \"-\")\n+    # Match ASCII before lower(): lower() maps some non-ASCII chars (e.g. Kelvin sign) to ASCII.\n+    return \"-\".join(re.findall(r\"[A-Za-z0-9]+\", text)).lower()\n"
+    },
+    "beta": {
+      "returncode": 0,
+      "output": "test_basic (test_quota.QuotaTests) ... ok\ntest_capacity (test_quota.QuotaTests) ... ok\ntest_duplicates (test_quota.QuotaTests) ... ok\n\n----------------------------------------------------------------------\nRan 3 tests in 0.000s\n\nOK",
+      "acceptance_files_unchanged": true,
+      "generated_cases": 100,
+      "generated_passed": 100,
+      "diff": "diff --git a/quota.py b/quota.py\nindex d827de8..7c8de0b 100644\n--- a/quota.py\n+++ b/quota.py\n@@ -1,2 +1,2 @@\n def allocate(requests, capacity):\n-    return requests[:capacity]\n+    return list(dict.fromkeys(requests))[:max(capacity, 0)]\n"
+    },
+    "policy": {
+      "retries": 1
+    }
+  },
+  "discovered_workers": 2,
+  "operator_inputs": [
+    "explicit scope, profile, goals and existing Worker association",
+    "two workspace trust confirmations for self-created fixture repos",
+    "fixture choice retry=1 and confirmation of alpha trust"
+  ],
+  "note": "Independent-review used a native read-only specialist; the three action receipts count mediated hc effects only. No per-Worker routine follow-up by operator."
+}

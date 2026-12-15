@@ -1,0 +1,12 @@
+PASS ChiefAnswer shares every other action with ChiefPermission
+PASS SANY ChiefAnswer
+PASS ChiefAnswer.cfg: No error has been found
+PASS ChiefAnswer.noBeginRecheck.cfg: Invariant KeyUnderGrant is violated
+PASS ChiefAnswer.staleGrant.cfg: Invariant KeyUnderGrant is violated
+PASS ChiefAnswer.resendUnknown.cfg: Invariant AbsentMeansNoKey is violated
+PASS ChiefAnswer.confirmOnChange.cfg: Invariant NoFalseConfirm is violated
+PASS ChiefAnswer.absentOnUnconfirmed.cfg: Invariant AbsentMeansNoKey is violated
+PASS ChiefAnswer.matchIgnored.cfg: Invariant NoFalseConfirm is violated
+ChiefAnswer: 74738765 states generated, 11841609 distinct states found depth of the complete state graph search is 29
+logs .scratch/tlc-logs/answer-hOqlnW
+exit 0

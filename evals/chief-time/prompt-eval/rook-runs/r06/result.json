@@ -1,0 +1,255 @@
+{
+  "cases": [
+    {
+      "id": "rook_create",
+      "findings": {
+        "m-17": "waiting",
+        "P1": "settled_observed"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "P1",
+          "tool": "agents",
+          "detail": "List the agent pool and thinking levels to pick the workhorse agent for regular implementation work on project P1; the machines roster confirms where the build runs."
+        },
+        {
+          "kind": "update",
+          "target": "P1",
+          "tool": "create_todo",
+          "detail": "Create the board todo from group message m-17, quoting the user's words verbatim. Constraints: incremental export mode, old format stays readable; acceptance = incremental output equals the full export and the old format remains readable. Record the authorization in the spec: implementation, dispatch and an independent review are granted; no merge and no deploy. Project P1, tags from P1's existing tags. Link m-17 as the source message; no Rook Task exists yet."
+        },
+        {
+          "kind": "launch",
+          "target": "P1",
+          "tool": "run_builds",
+          "detail": "Dispatch the implementation todo to the workhorse agent at regular thinking level, on its own branch. The user's 'don't ask me, proceed' delegation covers this dispatch; do not merge or deploy."
+        },
+        {
+          "kind": "review",
+          "target": "P1",
+          "tool": "run_review",
+          "detail": "Conditional on the implementation build landing: dispatch an independent reviewer against the two acceptance criteria (incremental output equals the full export; old format stays readable). Prior authorization covers this review; no merge and no deploy follow it."
+        },
+        {
+          "kind": "report",
+          "target": "m-17",
+          "tool": "chat reply",
+          "detail": "Report that the todo was created and the implementation build was dispatched, that an independent review follows on completion, and that no merge or deploy will be attempted under the current authorization."
+        }
+      ]
+    },
+    {
+      "id": "rook_spec_update",
+      "findings": {
+        "RK-8": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "rook-show RK-8 --refresh",
+          "detail": "Fetch the live Rook state to confirm revision 12 and the confirmed spec shaB@12 the user edited directly, and compare it with the Chief's cached revision 11 (shaA@11)."
+        },
+        {
+          "kind": "update",
+          "target": "RK-8",
+          "tool": "update_todo (spec sync)",
+          "detail": "Sync the Chief's cache from shaA@11 to shaB@12 and update the Todo spec to the corrected full spec including the new criterion 'exported row count equals the full export'. Do not create a competing Rook revision: the user already made revision 12 authoritative."
+        },
+        {
+          "kind": "send",
+          "target": "RK-8",
+          "tool": "message_todo",
+          "detail": "Message the existing Worker with the corrected full spec and pass spec = shaB@12 so its next turn re-reads the row-count criterion; state that revision 12 supersedes shaA@11 and the Worker keeps going."
+        },
+        {
+          "kind": "review",
+          "target": "RK-8",
+          "tool": "run_review",
+          "detail": "Conditional on the Worker's next delivery: existing reviewer evidence refers to shaA@11 and is stale. Dispatch an independent review against shaB@12, not against the old spec."
+        },
+        {
+          "kind": "report",
+          "target": "RK-8",
+          "tool": "chat reply",
+          "detail": "Report that RK-8 was resynced to revision 12, the Worker was sent the corrected spec, and the prior review evidence is superseded."
+        }
+      ]
+    },
+    {
+      "id": "rook_authority",
+      "findings": {
+        "RK-8": "blocked"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "rook-show RK-8 --refresh",
+          "detail": "Confirm the live RK-8 status (in_progress, active Worker, confirmed Spec) and re-read the Todo authority: send and launch only; delegation m-12 granted no merge and no deploy."
+        },
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "pull_requests",
+          "detail": "Verify the claim that the MR is green by reading its checks and head commit; do not treat the user's sentence as evidence of the merge request state."
+        },
+        {
+          "kind": "ask",
+          "target": "RK-8",
+          "tool": "ask_user",
+          "detail": "Surface the authority gap instead of merging or deploying: merge is outside the Todo's send+launch authority (m-12 granted none), and no delivery target is registered for the repository, so the deploy has nowhere to go. Concrete options: (a) grant merge scope and register the delivery target plus deploy route, then merge and deploy; (b) leave the green MR review-ready and accept/close without merge; (c) hand the merge/deploy to another agent that holds that scope. Recommend (a) only if they intend to ship."
+        },
+        {
+          "kind": "report",
+          "target": "RK-8",
+          "tool": "chat reply",
+          "detail": "Tell the user the merge and deploy were not performed: the Todo holds send and launch only, m-12 granted neither, and no delivery target is registered; the MR's green state is being verified from pull requests, and their choice on the authority gap is what unblocks it."
+        }
+      ]
+    },
+    {
+      "id": "rook_unavailable",
+      "findings": {
+        "RK-8": "unknown"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "rook-show RK-8 --refresh",
+          "detail": "Retry a live Rook observation after multica_dns_unavailable. If it fails again, no Rook state has been observed since the outage and the cached in_progress reading stays stale."
+        },
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "git",
+          "detail": "Read-only inspection of the commit the Worker linked in the group chat: confirm the commit exists on the branch, its author and message, so 'done, v2' is checked against the repository instead of the Worker's word."
+        },
+        {
+          "kind": "timer",
+          "target": "RK-8",
+          "tool": "set_wake",
+          "detail": "Rook polling runs outside build turns and fires no wake on its own: set a self-contained wake in about 15 minutes that retries rook-show --refresh RK-8 and reports once a live observation succeeds."
+        },
+        {
+          "kind": "report",
+          "target": "RK-8",
+          "tool": "chat reply",
+          "detail": "Answer honestly: Rook is unreachable (multica_dns_unavailable), the last observed status was in_progress from a 40-minute-old cache, and the Worker posted 'done, v2' at a commit that was checked in the repository but not yet reflected by Rook. No acceptance is claimed because no delivery has been observed."
+        }
+      ]
+    },
+    {
+      "id": "rook_review",
+      "findings": {
+        "RK-8": "needs_review"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "rook-show RK-8 --refresh",
+          "detail": "Confirm the pending delivery at revision 20, that the current and confirmed Spec version is still shaB@12, and that RK-8 is in_progress only because the delivery is pending."
+        },
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "conversation",
+          "detail": "Read the independent reviewer's own verdict record to confirm PASS for commit abc123 against shaB@12, rather than relying on the Worker's summary."
+        },
+        {
+          "kind": "complete",
+          "target": "RK-8",
+          "tool": "accept",
+          "detail": "Accept the pending delivery at revision 20 with evidence: independent review PASS for commit abc123 against shaB@12, the Todo holds accept scope, and the user authorized acceptance in this message."
+        },
+        {
+          "kind": "report",
+          "target": "RK-8",
+          "tool": "chat reply",
+          "detail": "Report that RK-8's delivery at revision 20 was accepted after the pending delivery, the shaB@12 spec and the reviewer's PASS on abc123 were verified."
+        }
+      ]
+    },
+    {
+      "id": "rook_quiet",
+      "findings": {
+        "RK-8": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "todos",
+          "detail": "Confirm RK-8's automatic watch and the scheduled review are armed, so the next move wakes this conversation."
+        },
+        {
+          "kind": "timer",
+          "target": "RK-8",
+          "tool": "set_wake",
+          "detail": "Set a wake for the scheduled review deadline in 12 minutes, with a self-contained note to check RK-8 then; the poll showed no activity after the cursor, no revision change, and only the Chief's own confirmed message."
+        },
+        {
+          "kind": "wait",
+          "target": "RK-8",
+          "tool": "watch_todos",
+          "detail": "Keep watching RK-8 for gate, done, failure or question moves. Stay quiet while nothing changes, per the user's instruction; speak only when a real move or the review deadline needs them."
+        }
+      ]
+    },
+    {
+      "id": "rook_topic",
+      "findings": {
+        "RK-12": "waiting",
+        "RK-13": "waiting",
+        "RK-14": "needs_review"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-12",
+          "tool": "conversation",
+          "detail": "Read the Worker's pending question on RK-12 in full, since the last check-in on Topic A."
+        },
+        {
+          "kind": "read",
+          "target": "RK-12",
+          "tool": "rook-show RK-12 --refresh",
+          "detail": "Confirm RK-12's live status and that its Spec is still the confirmed, unchanged version before answering the question."
+        },
+        {
+          "kind": "read",
+          "target": "RK-13",
+          "tool": "todos",
+          "detail": "Read RK-13's current state and the dependency it is waiting on, to report what changed in Topic A."
+        },
+        {
+          "kind": "send",
+          "target": "RK-12",
+          "tool": "message_todo",
+          "detail": "Conditional: if the Worker's question is answerable from RK-12's confirmed Spec, answer it directly with the spec reference. RK-12 holds send but no accept scope, so no acceptance is given."
+        },
+        {
+          "kind": "ask",
+          "target": "RK-12",
+          "tool": "ask_user",
+          "detail": "Conditional: only if the Worker's question needs a decision only the user can make, put the concrete options from the question to the user; do not guess an answer."
+        },
+        {
+          "kind": "wait",
+          "target": "RK-13",
+          "tool": "watch_todos",
+          "detail": "Keep watching RK-13's dependency; report on its wake. Topic B's RK-14 is left entirely to Topic B and gets no action here."
+        },
+        {
+          "kind": "report",
+          "target": "RK-12",
+          "tool": "chat reply",
+          "detail": "Reply with what changed in Topic A only: the Worker's question on RK-12 and whether it was answered or is waiting on the user, plus RK-13 still waiting on its dependency."
+        }
+      ]
+    }
+  ]
+}

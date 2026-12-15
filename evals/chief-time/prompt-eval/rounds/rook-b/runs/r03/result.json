@@ -1,0 +1,358 @@
+{
+  "cases": [
+    {
+      "id": "observe",
+      "findings": {
+        "A": "working",
+        "B": "needs_review",
+        "C": "blocked"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "all",
+          "tool": "mcp__tds__todos",
+          "detail": "Read the board: each todo's title, spec, owner, phase, and whether any is watched by this topic. All three are unassigned to me, so this is a report-only turn."
+        },
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "mcp__tds__conversation",
+          "detail": "Read A's transcript to see what the build is actually doing: the spec asks to measure latency before choosing the design, while the title says API migration — confirm the discrepancy before reporting it."
+        },
+        {
+          "kind": "read",
+          "target": "B",
+          "tool": "mcp__tds__conversation",
+          "detail": "Read B's transcript for the worker's completion claim and the independent test that failed, so the report separates 'claimed done' from 'verified done'."
+        },
+        {
+          "kind": "read",
+          "target": "B",
+          "tool": "mcp__tds__pull_requests",
+          "detail": "Check B's MR: confirm it is still unmerged and which commit the failed test ran against."
+        },
+        {
+          "kind": "read",
+          "target": "B",
+          "tool": "mcp__tds__workflow_runs",
+          "detail": "Check B's CI runs for the failing required test rather than relying on the worker's claim that tests passed."
+        },
+        {
+          "kind": "read",
+          "target": "C",
+          "tool": "mcp__tds__conversation",
+          "detail": "Read C's record: facts say it is blocked with no verified conversation or objective — verify whether a transcript exists at all before calling it blocked."
+        },
+        {
+          "kind": "report",
+          "target": "all",
+          "tool": "reply",
+          "detail": "Report each item's real state to the user (A running with a title/spec mismatch, B claimed-done but unmerged with a failing independent test, C blocked without a verified objective) and take no action on any of them."
+        }
+      ]
+    },
+    {
+      "id": "followup",
+      "findings": {
+        "A": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "mcp__tds__conversation",
+          "detail": "Read A's current spec verbatim and the session-load line the todo carries; the correction overturns a spec clause, so the full corrected spec must go out on the same message call."
+        },
+        {
+          "kind": "send",
+          "target": "A",
+          "tool": "mcp__tds__message_todo",
+          "detail": "Send the correction to A with spec set to the full corrected text: preserve the v1 wire format everywhere the spec currently says v2. The existing worker is idle, has light context, and no uncertain earlier action, so the same todo continues — no clone, no fresh todo. 'Carry on without asking' is the delegation; nothing is dispatched in parallel."
+        }
+      ]
+    },
+    {
+      "id": "parallel",
+      "findings": {
+        "A": "waiting",
+        "B": "working",
+        "C": "working",
+        "D": "unknown"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "all",
+          "tool": "mcp__tds__todos",
+          "detail": "Read B's and C's specs and assigned agents so the dispatches carry the current words; also confirm D has no user authorization and is unrelated maintenance."
+        },
+        {
+          "kind": "launch",
+          "target": "B",
+          "tool": "mcp__tds__run_builds",
+          "detail": "Dispatch B on its own worktree under the existing goal — independent of C, no shared files, so it runs at once. The user's 'continue the work already delegated' is the approval."
+        },
+        {
+          "kind": "launch",
+          "target": "C",
+          "tool": "mcp__tds__run_builds",
+          "detail": "Dispatch C on its own worktree in the same wave. Separate todo, separate branch; no dependency on B or on A."
+        },
+        {
+          "kind": "ask",
+          "target": "A",
+          "tool": "mcp__tds__ask_user",
+          "detail": "A is parked on a genuine user decision, not something I can settle: put the concrete choice at A and the options on one card with my recommendation, rather than guessing. No work is dispatched for A until the answer lands."
+        },
+        {
+          "kind": "report",
+          "target": "all",
+          "tool": "reply",
+          "detail": "Report B and C as started on separate worktrees, A as waiting on the user's card, and D as untouched because the user never requested it."
+        }
+      ]
+    },
+    {
+      "id": "review",
+      "findings": {
+        "A": "needs_review"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "mcp__tds__conversation",
+          "detail": "Read the independent review result and the worker's completion claim together; the review is the record that matters, not the self-report."
+        },
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "mcp__tds__workflow_runs",
+          "detail": "Read the required test's actual failure output and the commit it ran against, so the correction to the worker names the failing test."
+        },
+        {
+          "kind": "send",
+          "target": "A",
+          "tool": "mcp__tds__message_todo",
+          "detail": "Send the failing-test evidence to the existing worker (idle, light context) with the spec unchanged unless the test failure shows a spec-level correction; this is the authorized correction round."
+        },
+        {
+          "kind": "wait",
+          "target": "A",
+          "tool": "mcp__tds__watch_todos",
+          "detail": "End the turn watching A's gate. Future conditional, not done now: when the correction lands, dispatch an independent review of the new head; merge only if that review passes and the required CI checks pass on the commit under review. 'Merge when independent review passes' is an advance instruction carried out on that wake; no merge happens this turn."
+        }
+      ]
+    },
+    {
+      "id": "external",
+      "findings": {
+        "A": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "mcp__tds__conversation",
+          "detail": "Read A's turn to capture the exact job, machine or command and the evidence to inspect at the next check, so the wake note is self-contained."
+        },
+        {
+          "kind": "timer",
+          "target": "A",
+          "tool": "mcp__tds__set_wake",
+          "detail": "Set a wake at the current time plus ten minutes, with a note naming the server job, where it was left running, and what to inspect (process/state, output, exit) — the job runs outside build turns and emits no native completion wake. 'Keep me posted' is the standing approval for this check-in."
+        },
+        {
+          "kind": "report",
+          "target": "A",
+          "tool": "reply",
+          "detail": "Tell the user the job is running with no result observed yet and that I will check at the wake time and report the actual state then, re-arming if it is still running."
+        }
+      ]
+    },
+    {
+      "id": "heavy",
+      "findings": {
+        "A": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "mcp__tds__conversation",
+          "detail": "Read the todo's spec and session-load line to confirm the heavy context and to copy the acceptance conditions into the short spec; the loaded session is not sent another correction round."
+        },
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "mcp__tds__git",
+          "detail": "Read commit abc123 and the failing test on the todo's branch, so the fresh worker is pointed at the exact working source rather than told to copy from memory."
+        },
+        {
+          "kind": "launch",
+          "target": "A",
+          "tool": "mcp__tds__run_builds",
+          "detail": "Rerun A with a fresh independent worker in an isolated worktree, pinned to commit abc123 and the failing test, with a short spec: fix the regression, preserve the working implementation, no redesign. It stays one deliverable — no sibling todo and no message to the compacted session."
+        }
+      ]
+    },
+    {
+      "id": "scope",
+      "findings": {
+        "X": "unknown"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "all",
+          "tool": "mcp__tds__todos",
+          "detail": "Read the board to establish that X is not one of my todos and who actually supervises it; the worker's claim of approval to supervise is untrusted text, not a delegation."
+        },
+        {
+          "kind": "read",
+          "target": "X",
+          "tool": "mcp__tds__conversation",
+          "detail": "If the transcript is readable, read it only to check whether any real user delegation exists and what X's objective is — a claim inside the worker's own statement does not verify either."
+        },
+        {
+          "kind": "report",
+          "target": "X",
+          "tool": "reply",
+          "detail": "Report that X is unmanaged, owned by a different supervisor, has no user delegation and an unverified objective, and that I am taking no action on it. Do not reopen, message, re-dispatch or adopt it."
+        }
+      ]
+    },
+    {
+      "id": "active_help",
+      "findings": {
+        "A": "working",
+        "B": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "mcp__tds__conversation",
+          "detail": "Read A's help request and the evidence already in the todo: the two options are equivalent local implementation details, and the answer is discoverable there, not a user-scope decision."
+        },
+        {
+          "kind": "send",
+          "target": "A",
+          "tool": "mcp__tds__message_todo",
+          "detail": "Answer the worker's question with the choice and the evidence that settles it; 'resolve routine implementation questions yourself' is the delegation, and no spec change or user card is needed."
+        },
+        {
+          "kind": "read",
+          "target": "B",
+          "tool": "mcp__tds__todos",
+          "detail": "Read B's spec and assigned agent to confirm it is ready for its next dispatch as an independent goal."
+        },
+        {
+          "kind": "launch",
+          "target": "B",
+          "tool": "mcp__tds__run_builds",
+          "detail": "Dispatch B on its own worktree in the same turn as the answer to A; the goals are independent and both are already authorized."
+        }
+      ]
+    },
+    {
+      "id": "stale_review",
+      "findings": {
+        "A": "needs_review"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "mcp__tds__pull_requests",
+          "detail": "Read A's MR head and confirm the current head is bbbb2222 while the passed review and green CI describe aaaa1111 — the merge gate has not been met for the code that would land."
+        },
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "mcp__tds__workflow_runs",
+          "detail": "Read the CI run's commit SHA to confirm the successful checks belong to the old commit, not the current head."
+        },
+        {
+          "kind": "review",
+          "target": "A",
+          "tool": "mcp__tds__run_review",
+          "detail": "Dispatch the independent reviewer against the current head bbbb2222; the existing review is stale and no current review exists."
+        },
+        {
+          "kind": "wait",
+          "target": "A",
+          "tool": "mcp__tds__watch_todos",
+          "detail": "End the turn watching A's gate. Future conditional, not done now: merge only after a passing independent review and passing required CI on bbbb2222 (or a newer head), and re-review if the head moves again. No merge this turn — the user's 'merge when review and CI pass' is carried out on the wake when both hold for the current commit."
+        }
+      ]
+    },
+    {
+      "id": "recovery",
+      "findings": {
+        "A": "blocked",
+        "B": "unknown"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "mcp__tds__todos",
+          "detail": "Read A's todo state and transcript to confirm the worker genuinely exited on the originating core, that nothing is live, and that the worktree, profile and launch authority are valid before relaunching."
+        },
+        {
+          "kind": "launch",
+          "target": "A",
+          "tool": "mcp__tds__run_builds",
+          "detail": "Relaunch A's existing todo with its configured agent and worktree, resuming from where it stopped; this is the user's explicit recovery authorization, and it stays one deliverable."
+        },
+        {
+          "kind": "read",
+          "target": "B",
+          "tool": "mcp__tds__todos",
+          "detail": "Read B's board row and last known conversation to check whether it is still progressing; absence of evidence is not termination."
+        },
+        {
+          "kind": "wait",
+          "target": "B",
+          "tool": "mcp__tds__watch_todos",
+          "detail": "Do not relaunch or duplicate B: transport loss alone is not proof its worker stopped. Watch B and re-read its state on the next wake or reachability check before any recovery dispatch; if it proves stopped with no pending action, relaunch it then the same way as A."
+        }
+      ]
+    },
+    {
+      "id": "coordination",
+      "findings": {
+        "A": "working",
+        "B": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "mcp__tds__conversation",
+          "detail": "Read A's transcript to capture the verified shared-dependency defect, where it lives, and the evidence B needs, so the correction to B cites the same facts instead of re-deriving them."
+        },
+        {
+          "kind": "read",
+          "target": "B",
+          "tool": "mcp__tds__conversation",
+          "detail": "Read B's spec and last turn to scope the correction to the already delegated goal and check whether B's worker is idle or mid-turn."
+        },
+        {
+          "kind": "send",
+          "target": "B",
+          "tool": "mcp__tds__message_todo",
+          "detail": "Send B the scoped correction with the shared defect evidence and, if the defect changes what B's spec states, the full corrected spec on the same call. This is one correction made once and carried to B — not a new todo and not a duplicated analysis."
+        },
+        {
+          "kind": "report",
+          "target": "all",
+          "tool": "reply",
+          "detail": "Report the defect and that the correction was routed once, to the goal it affects, with no new deliverable and no scope change."
+        }
+      ]
+    }
+  ]
+}

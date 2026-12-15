@@ -1,0 +1,15 @@
+export { HerdrClient } from './client.js';
+export type { HerdrReader, HerdrOptions, InspectOptions, SendOptions, SendReceipt } from './client.js';
+export { HerdrError, PROTOCOL, isResolved } from './types.js';
+export type { AgentInfo, BlockerInfo, Identity, Runtime, SessionRef, Snapshot, ResolvedSnapshot, NativeEvent, ToolOutcome, Cursor, EventPage, Observation, Pending } from './types.js';
+export type { Choice, Question, Prompt, InteractionCard, InteractionCapabilities, Answer, InteractionAction, InteractionReceipt, InputStep, StepExpect, NativeResult } from './interaction.js';
+export type { HistoryCursor, HistoryOptions, HistoryDirection, HistoryPage, SearchPage } from './history.js';
+export type { ResourceRef, ResourceKind, TurnFacts } from './facts.js';
+export type { ResourcePage } from './client.js';
+export type { RuntimeStatus, UsageFact, CapabilityInventory, CommandInfo, ModelInfo } from './metadata.js';
+export type { MediaRef } from './types.js';
+export type { PictureQuery, PictureResult } from './picture.js';
+export type { ResourceQuery, ResourceCheck } from './open-check.js';
+export { nativeAnswers, answersMatch } from './interaction.js';
+export type { AttachmentRef, AttachmentPreparation } from './attachments.js';
+export type { QueueItem, QueueSnapshot, QueueReceipt } from './queue.js';

@@ -1,0 +1,12 @@
+$ npm run acceptance:migration
+
+> @superagent/core@0.1.0 acceptance:migration
+> node --import tsx scripts/superagent-migration-acceptance.ts
+
+PASS source SQLite holds completed, deferred, pending, uncertain and crashed state
+PASS SQLite -> isolated test MySQL round-trip and idempotent retry
+PASS resumed runs, timer, approval and Outbox on MySQL without duplicate effects
+PASS MySQL -> fresh SQLite rollback keeps the latest state without replay
+PASS conflict, tamper, codec and MySQL-limit imports reject with no partial writes
+{"snapshotRecords":28,"runs":8}
+[exit 0]

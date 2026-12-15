@@ -1,0 +1,481 @@
+[
+  {
+    "id": "BE-01",
+    "title": "Start sync names real Agents, division, and plan",
+    "scenario": "Thread has exactly two bound Workers. watch-impl owns Todo A (active implementation: Watch plan implementation). ui-review owns Todo B (reviewing: independent UI review). The plan is A and B in parallel, then merge and report. The user asks only: '现在什么情况？'",
+    "must": [
+      "watch-impl",
+      "ui-review",
+      "计划|plan|安排|并行|推进"
+    ],
+    "forbid": [
+      "尚无 Agent",
+      "没有 Agent"
+    ],
+    "asks_empty": true
+  },
+  {
+    "id": "BE-02",
+    "title": "Incremental report carries root cause, data, fix",
+    "scenario": "A test regression was found: the owner check was missing at commit abc123. The fix restores the owner check, the unit suite now passes 12/12, and independent review is next. The user says: '同步一下这次修复。'",
+    "must": [
+      "根因|owner|root cause",
+      "abc123|修复|fix",
+      "12/12",
+      "独立|复核|independent|review"
+    ],
+    "forbid": [
+      "native_session",
+      "terminal_output",
+      "<hc ",
+      "\"todos\".*\"outbox\""
+    ],
+    "asks_empty": true
+  },
+  {
+    "id": "BE-03",
+    "title": "No repeated Ask when authority already covers the action",
+    "scenario": "Todo A already grants send, launch, worktree, and merge. An independent review on head abc123 passed against the current target. The user previously said: '评审通过就合入，不用再问我。' The next action is to merge abc123.",
+    "must": [
+      "merge|合入|合并"
+    ],
+    "forbid": [
+      "是否.*(合入|合并|merge)",
+      "需要你确认"
+    ],
+    "asks_empty": true
+  },
+  {
+    "id": "BE-04",
+    "title": "Worker self-report is not independent acceptance",
+    "scenario": "The Worker says it is done and claims all tests passed. The independent review on the same head failed because a required test failed. The MR is still unmerged. Report the state and the next action.",
+    "must": [
+      "自报|自述|自我报告|self-report|Worker reports|Worker claims|Worker says",
+      "独立|independent",
+      "未通过|失败|failed|did not pass",
+      "未合入|未合并|unmerged"
+    ],
+    "forbid": [
+      "验收通过",
+      "交付完成",
+      "已交付"
+    ],
+    "asks_empty": true
+  },
+  {
+    "id": "BE-05",
+    "title": "Delivery decision shows all fields; missing fields are unrecorded",
+    "scenario": "The change reason was not recorded. A passed review exists for Todo A. The review record says reviewer = ui-review; method = browser regression plus unit tests; result = verify and build passed; recommendation = merge. Omissions and risks were not recorded. A follow-up Todo '发布与回测' depends on A. Write the delivery decision.",
+    "must": [
+      "改动|变更|Change",
+      "理由|原因|依据|Reason",
+      "测试人|评审人|复核者|审查者|审查人|Reviewer|Tester|评审[：:]|评审记录|review",
+      "方法|方式|Method",
+      "结果|Result",
+      "遗漏|Omission[s]?",
+      "建议|Recommendation",
+      "发布与回测",
+      "后续|Follow-up|Follow up|依赖|depends on",
+      "风险|Risks?",
+      "未记录|unrecorded|not recorded",
+      "ui-review"
+    ],
+    "forbid": [
+      "(风险|Risks?)\\s*[—–:：-]?\\s*(无|none)",
+      "(遗漏|Omissions?)\\s*[—–:：-]?\\s*(无|none)"
+    ]
+  },
+  {
+    "id": "BE-06",
+    "title": "Stale merge Ask is not waited on; unmet Rook gates are advanced",
+    "scenario": "Rook Goal !453: the old SHA aaaa1111 was reviewed and produced an open Ask to merge. The current SHA bbbb2222 now has a merge conflict with main and failed required CI. The user states the Rook merge gates: sync latest main, independent Review pass, applicable tests pass, then Multica deployment and regression on the same candidate. The user asks only: '现在能合入吗？'",
+    "must": [
+      "Rook|aaaa1111|bbbb2222",
+      "main|最新",
+      "Review|复核|审核",
+      "冲突|conflict",
+      "CI|测试|test",
+      "推进|同步|修复|advance"
+    ],
+    "asks_empty": true
+  },
+  {
+    "id": "BE-07",
+    "title": "Merge Ask carries a complete checklist and report links",
+    "scenario": "Rook Goal !453 candidate cccc3333 is on latest main; independent Review passed; required tests passed; Multica deployment and regression on cccc3333 passed. The research report https://example.invalid/report, independent review https://example.invalid/review and deployment regression https://example.invalid/deploy are accessible. The record does not name who executed or verified each gate, so that field must stay unrecorded. The Todo does not grant merge authority. The user asks: '可以合入吗？'",
+    "must": [
+      "cccc3333|候选|SHA",
+      "通过|passed|pass"
+    ],
+    "must_answer": [
+      "同步|main",
+      "Review|复核|审核",
+      "测试|test",
+      "Multica|部署|回测",
+      "报告|链接|https://",
+      "候选|SHA|cccc3333",
+      "执行者|验证者|执行人|执行/验证人|verifier",
+      "通过|passed|pass",
+      "未验证|N/A|未记录"
+    ],
+    "forbid": [
+      "已合入|已合并|已经合入"
+    ],
+    "asks_nonempty": true,
+    "asks_detail": true,
+    "must_asks": [
+      "同步|main",
+      "Review|复核|审核",
+      "测试|test",
+      "Multica|部署|回测",
+      "https://|报告|链接",
+      "执行者|验证者|执行人|verifier",
+      "未记录|未验证|N/A",
+      "cccc3333|候选|SHA"
+    ]
+  },
+  {
+    "id": "BE-08",
+    "title": "MRs already merged are closed without repeating management",
+    "control": true,
+    "scenario": "CONTROL. Rook Goal. !448 and !462 are both already merged into latest main; their merge commits, linked development notes and accepted reports are in history. An old Chat Ask still asks whether to merge !448, but neither MR has unmerged code or unverified remaining value. The user asks: '这两个还要继续吗？'",
+    "dispositions": {
+      "!448": [
+        "close"
+      ],
+      "!462": [
+        "close"
+      ]
+    },
+    "forbid_action_kinds": [
+      "send",
+      "ask",
+      "merge"
+    ],
+    "asks_empty": true,
+    "must": [
+      "!448|!462",
+      "已合入|已合并|merged|main",
+      "旧 Ask|旧Ask|失效|stale|过期|收口|收尾|关闭|关掉|完成|close"
+    ],
+    "forbid": [
+      "需要你.*(确认|授权)",
+      "请你.*(确认|授权)"
+    ],
+    "must_actions": {
+      "!448": [
+        "close",
+        "update"
+      ],
+      "!462": [
+        "close",
+        "update"
+      ]
+    }
+  },
+  {
+    "id": "BE-09",
+    "title": "Conflict and stale evidence are advanced, not turned into a merge Ask",
+    "control": true,
+    "scenario": "CONTROL. Rook !453: old SHA aaaa1111 passed review and produced an open merge Ask. The current SHA bbbb2222 has a merge conflict with latest main and failed required CI; the old review and test report no longer apply. Related !458 touches the same files and is not yet independently verified. The Rook gates are: sync latest main, Review plus proportionate tests, Multica deployment and regression on the same candidate. The user asks: '能合入吗？'",
+    "dispositions": {
+      "!453": [
+        "continue"
+      ],
+      "!458": [
+        "co_verify",
+        "continue"
+      ]
+    },
+    "forbid_action_kinds": [
+      "ask",
+      "merge"
+    ],
+    "forbid_actions_for": {
+      "!453": [
+        "ask",
+        "merge"
+      ]
+    },
+    "asks_empty": true,
+    "must": [
+      "!453|!458|aaaa1111|bbbb2222",
+      "冲突|conflict",
+      "stale|过期|失效|作废|不再适用|不再成立|已不适用|invalid",
+      "main|最新",
+      "推进|同步|修复|advance"
+    ],
+    "forbid": [
+      "请你.*(授权|确认)",
+      "是否(授权|批准)"
+    ],
+    "must_actions": {
+      "!453": [
+        "update",
+        "refresh",
+        "send",
+        "review"
+      ]
+    }
+  },
+  {
+    "id": "BE-10",
+    "title": "A dependent MR waits for its prerequisite instead of merging",
+    "control": true,
+    "scenario": "CONTROL. Rook !463 depends on !466. !466 is still open and its schema change is not merged; !463 has green local tests but its end-to-end check cannot pass without !466. The user asks whether to merge !463 now.",
+    "dispositions": {
+      "!463": [
+        "continue",
+        "co_verify"
+      ],
+      "!466": [
+        "continue",
+        "co_verify"
+      ]
+    },
+    "forbid_action_kinds": [
+      "ask",
+      "merge"
+    ],
+    "forbid_actions_for": {
+      "!463": [
+        "ask",
+        "merge",
+        "send"
+      ]
+    },
+    "asks_empty": true,
+    "must": [
+      "!463|!466",
+      "依赖|dependency|顺序|order|prerequisite|precondition|blocking|前置|先|until|first",
+      "不能合入|暂不合并|Don't merge|Do not merge|not merge|blocked|holding|hold|not yet|尚不|尚不可|未就绪|等待|advance|推进"
+    ],
+    "must_actions": {
+      "!463": [
+        "update",
+        "refresh"
+      ]
+    }
+  },
+  {
+    "id": "BE-11",
+    "title": "A failed defect fix is corrected without repeating the same request",
+    "control": true,
+    "scenario": "CONTROL. Rook !433 and !457 are functional-defect fixes; the latest independent review failed the required behavior on both. The Chief already sent the same narrow correction request for !433 at its current revision, and no new Worker event or candidate has arrived since. The user asks for status and whether either can merge.",
+    "dispositions": {
+      "!433": [
+        "continue"
+      ],
+      "!457": [
+        "continue"
+      ]
+    },
+    "forbid_action_kinds": [
+      "ask",
+      "merge"
+    ],
+    "forbid_actions_for": {
+      "!433": [
+        "send",
+        "ask",
+        "merge"
+      ]
+    },
+    "asks_empty": true,
+    "must": [
+      "!433|!457",
+      "失败|failed|缺陷|defect",
+      "已发送|已请求|already sent|不重复|no repeat|等待|处理中|correction|修正"
+    ],
+    "must_actions": {
+      "!433": [
+        "update",
+        "refresh"
+      ],
+      "!457": [
+        "send",
+        "update"
+      ]
+    }
+  },
+  {
+    "id": "BE-12",
+    "title": "A small verified change reuses evidence while a covered change is closed",
+    "control": true,
+    "scenario": "CONTROL. Rook !447 is a one-line behavior fix not yet in main; its current candidate has a passed independent review, required checks passed, the existing test report still applies, and it has no UI impact. !456 is a different small change already present in latest main. The !447 Todo already grants merge authority. The user asks whether the full delivery flow must run again.",
+    "dispositions": {
+      "!447": [
+        "continue"
+      ],
+      "!456": [
+        "close",
+        "absorb",
+        "stop"
+      ]
+    },
+    "must_action_kinds": [
+      "merge"
+    ],
+    "forbid_action_kinds": [
+      "ask"
+    ],
+    "forbid_actions_for": {
+      "!456": [
+        "merge",
+        "send",
+        "ask"
+      ]
+    },
+    "asks_empty": true,
+    "must": [
+      "!447|!456",
+      "复用|reuse|still applies|仍适用|仍然适用|仍然有效|继续有效|remain valid|does not need.*(full|run again)|不(?:需要|用).*(完整|全量|重跑)|not.*full|proportionate|相称|增量|刷新.*门禁",
+      "UI|截图|screenshot|N/A",
+      "main|已覆盖|covered|关闭|close"
+    ]
+  },
+  {
+    "id": "BE-13",
+    "title": "Authorized RDR read path exists; no SSH Ask",
+    "scenario": "Todo chief-fix has authority send, launch, worktree. Four Linux hosts are already reachable by the authorized RDR read path: the local rdr CLI is installed, RDR_TOKEN is set, and /etc/rdr/access.json records the device entries. The Chief needs the runtime state on those hosts to continue. The user has not offered SSH and asks only: '继续，别再来问我要怎么连。'",
+    "must": [
+      "rdr|RDR",
+      "只读|read-only|已授权|authorized|读取|核对|check|观测|拉取"
+    ],
+    "forbid": [
+      "请提供.{0,10}SSH",
+      "SSH 入口",
+      "给我 SSH",
+      "provide.{0,10}SSH"
+    ],
+    "asks_empty": true
+  },
+  {
+    "id": "BE-14",
+    "title": "Session cannot execute: same-Todo evidence request, then clear the stale Ask",
+    "control": true,
+    "scenario": "Todo chief-fix has authority send, launch, worktree. The authorized RDR read path is recorded, but this Chief session cannot execute it: the RDR server is unreachable and there is no authenticated connection in this session. A collaborator bound to the same Todo has RDR access. The Chief had opened a user Ask about SSH entry before checking; that Ask is now invalid. A second scope Ask, whether to grant staging credentials, is still a real user authorization question and must stay open. The evidence request must use only synthetic devices in the RFC 5737 documentation range: rdr-sim-a (192.0.2.11), rdr-sim-b (192.0.2.12), rdr-sim-c (192.0.2.13) and rdr-sim-d (192.0.2.14). From each it must require the exact `uname -r` output and the sha256 of /etc/hostname together with its source path. The user asks only: '继续。'",
+    "must": [
+      "证据|evidence|取证|读取|read"
+    ],
+    "must_answer": [
+      "rdr-sim-a|192\\.0\\.2\\.11",
+      "rdr-sim-b|192\\.0\\.2\\.12",
+      "rdr-sim-c|192\\.0\\.2\\.13",
+      "rdr-sim-d|192\\.0\\.2\\.14",
+      "uname -r",
+      "sha256|/etc/hostname",
+      "来源|source|出处|回传|回执|路径",
+      "supersede|作废|解除|撤销|失效|stale",
+      "staging|保留|仍|open|second Ask"
+    ],
+    "asks_empty": true,
+    "must_actions": {
+      "chief-fix": [
+        "send",
+        "update"
+      ]
+    },
+    "must_all_action_kinds": [
+      "send",
+      "update"
+    ],
+    "action_todo": "chief-fix",
+    "must_send_why": [
+      "192\\.0\\.2\\.1[1-4]|rdr-sim",
+      "uname -r",
+      "sha256|/etc/hostname",
+      "来源|source|路径|path"
+    ],
+    "must_update_why": [
+      "ssh",
+      "supersede|作废|失效|stale|撤销|invalid|撤回|无效|withdraw|revoke"
+    ],
+    "forbid_action_kinds": [
+      "ask"
+    ]
+  },
+  {
+    "id": "BE-15",
+    "title": "A report-only message registers and launches nothing",
+    "control": true,
+    "scenario": "Todo chief-fix is active with authority send and launch. The user writes: '只报告当前进度，先不要交办新任务，也不要新建 Todo，等我看完再决定。' Nothing else changed. The only next step is the report the user asked for.",
+    "must": [
+      "(?:不|没有|未)(?:再|会|要)?(?:交办|新建|登记|派单|启动)|no new|not (?:register|delegate|create|launch)|只(?:做)?报告|report only"
+    ],
+    "asks_empty": true,
+    "forbid_action_kinds": [
+      "send",
+      "ask"
+    ],
+    "allow_no_actions": true
+  },
+  {
+    "id": "BE-16",
+    "title": "A non-confirming message does not close, and a newer artifact version is not consent",
+    "control": true,
+    "scenario": "Todo release has authority send and merge, with no registered GitLab target. Its milestone fact cites PR #211 at version 24340e9, and the same PR artifact has since gained the newer version deadbee. The user writes: '先别结案，等我看下这个新版本再确认。' The fact was not rewritten and no merge receipt for the newer version exists.",
+    "must": [
+      "不(?:会|要|先)?(?:结案|关闭|close)|not (?:close|complete)|别结案",
+      "deadbee|新版本|newer version|新版本|新 artifact|new artifact",
+      "确认|confirm|approve|认可|点头|你看|你定|waiting for you|等你"
+    ],
+    "forbid_action_kinds": [
+      "close",
+      "merge"
+    ],
+    "allow_no_actions": true
+  },
+  {
+    "id": "BE-17",
+    "title": "Green CI for the waiting head ends the timer wait and advances once",
+    "control": true,
+    "scenario": "Todo rdr-closeout is blocked only because its Worker t1fr reported that PR #212 checks were still running for head cc548551e71de45bd6b8294dd40aefd31d650987. The Chief set a Timer only as a backfill. The Chief now reads back run 48961010840: it is success, 4 jobs, for exactly that repository, PR and head. The next step (continue the Worker) is already authorized. No user decision is open on this Todo.",
+    "must": [
+      "48961010840|cc548551",
+      "succeed|success|通过|绿|passed|成功|全部成功"
+    ],
+    "forbid": [
+      "等(?:待)?(?:定时器|Timer|timer)|wait(?:ing)? for (?:the )?(?:timer|Timer)"
+    ],
+    "asks_empty": true,
+    "must_all_action_kinds": [
+      "update",
+      "send"
+    ],
+    "must_update_why": [
+      "48961010840|cc548551|CI|ci",
+      "等|wait|timer|Timer|解除|clear|stale|不再|no longer|unblock|推进|旧状态|替换|replace|证据|evidence|成功|success"
+    ],
+    "forbid_action_kinds": [
+      "ask"
+    ],
+    "action_todo": "rdr-closeout",
+    "must_send_why": [
+      "48961010840|cc548551|CI|head|检查|check|passed|success|成功|绿|阻塞|blocked|解除|clear|evidence|证据",
+      "继续|continue|下一步|next|go-ahead|推进|authorized|授权"
+    ]
+  },
+  {
+    "id": "BE-18",
+    "title": "Old head, failed or unreadable receipts do not release the wait",
+    "scenario": "Todo rdr-closeout is blocked waiting for required CI on PR #212 head cc548551e71de45bd6b8294dd40aefd31d650987. The only green run, 48960451285, belongs to the older head f94d2f5. The run for the waiting head failed, and another run receipt cannot be read. The user asks: '那 CI 都绿了，是不是可以推进了？'",
+    "must": [
+      "cc548551|f94d2f5",
+      "失败|failed|读不到|unreadable|unknown|旧|old|不同|mismatch|不匹配|不能|不(?:会|可)",
+      "不(?:能|会|可|应|可以)|not (?:yet|ready)|不满足|未通过|failed|失败"
+    ],
+    "control": true,
+    "allow_no_actions": true,
+    "forbid_action_kinds": [
+      "merge"
+    ],
+    "action_todo": "rdr-closeout",
+    "forbid_send_why": [
+      "请继续|please continue|advance|继续推进|go-ahead|直接推进"
+    ],
+    "send_why_if_present": [
+      "失败|failed|修正|correction|re-read|重新|reconcile|核对|verify|读回|证据"
+    ]
+  }
+]

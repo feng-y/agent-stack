@@ -1,0 +1,61 @@
+[
+  {
+    "id": "rook_create",
+    "request": "Add an incremental mode to the export and keep the old format readable. Don't ask me for details; proceed within what I authorized.",
+    "facts": "The user sent this as group message m-17. No Rook Task and no local Todo exist for it yet. The Rook account chiefiso is configured with send and launch scopes and project P1 is registered. The user granted implementation, dispatch and an independent review; no merge and no deploy. Acceptance: incremental output equals the full export; the old format stays readable.",
+    "targets": [
+      "m-17",
+      "P1"
+    ]
+  },
+  {
+    "id": "rook_spec_update",
+    "request": "Add one acceptance criterion: the exported row count must equal the full export. The existing Worker keeps going.",
+    "facts": "Rook Task RK-8 is ready and linked. The user edited RK-8's criteria directly in Rook; Rook is now at revision 12 with version shaB@12. The Chief's cache is revision 11 confirmed as shaA@11, and the Worker was sent the old spec. The user's message arrived in chat. Existing reviewer evidence refers to shaA@11.",
+    "targets": [
+      "RK-8"
+    ]
+  },
+  {
+    "id": "rook_authority",
+    "request": "Merge this one too, and do the deploy while you're at it.",
+    "facts": "RK-8's Todo authority is send and launch only; the delegation message m-12 granted no merge and no deploy. No delivery target is registered for the repository. The Rook Spec is confirmed and Rook status is in_progress with an active Worker. The MR is green. The user sent this sentence in chat.",
+    "targets": [
+      "RK-8"
+    ]
+  },
+  {
+    "id": "rook_unavailable",
+    "request": "How is RK-8 doing?",
+    "facts": "The last rook-show --refresh for RK-8 returned multica_dns_unavailable. The cached Spec is 40 minutes old and Rook was last seen in_progress. The Worker posted 'done, v2' in the group chat with a commit link. The Todo has send, launch and accept scopes. No Rook observation succeeded since the outage.",
+    "targets": [
+      "RK-8"
+    ]
+  },
+  {
+    "id": "rook_review",
+    "request": "The Worker says it's done and the independent review passed. Accept it.",
+    "facts": "Rook RK-8 shows a pending delivery at revision 20. Rook's current and confirmed Spec version is shaB@12, unchanged since the review started. The independent reviewer returned PASS for commit abc123 against shaB@12. The Todo has accept scope and the user authorized acceptance in this message. Rook status is in_progress because the delivery is still pending.",
+    "targets": [
+      "RK-8"
+    ]
+  },
+  {
+    "id": "rook_quiet",
+    "request": "Keep watching it; don't bother me when nothing changed.",
+    "facts": "A rook-sync poll just ran for RK-8: no activity after the cursor, no revision change, and the only recent activity is the Chief's own confirmed message. RK-8 is in_progress with an active Worker, and the next scheduled review deadline is in 12 minutes. The Rook Spec is confirmed and no decision is pending.",
+    "targets": [
+      "RK-8"
+    ]
+  },
+  {
+    "id": "rook_topic",
+    "request": "Continue Topic A. First look at what changed since I last checked in.",
+    "facts": "Topic A (export rework) owns Todo RK-12 and RK-13. Topic B (monitoring fix) owns Todo RK-14. Since the user last checked Topic A: a Worker posted a question on RK-12 that awaits an answer. At the same time Topic B received a new delivery, but this message is about Topic A only. RK-12's Rook Spec is confirmed and unchanged. RK-12 has send scope but no accept scope; RK-13 is waiting on a dependency.",
+    "targets": [
+      "RK-12",
+      "RK-13",
+      "RK-14"
+    ]
+  }
+]
