@@ -4,7 +4,7 @@ Agent-facing, low-change infrastructure shared by RDR and Hoopoe. One TypeScript
 
 ## Build and joint release
 
-Build once from the release commit used by RDR/Hoopoe:
+Build once from the Agent Stack release commit used by Hoopoe and distributed alongside the pinned RDR wheel:
 
     bash herdr-tools/build-release.sh
 

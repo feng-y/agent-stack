@@ -2,10 +2,10 @@
 
 - [Hoopoe](hoopoe/README.md) owns goal delegation, supervision and acceptance. The installed command stays `chief-time`; use `chief-time install-skill` for its native Agent instructions.
 - [SuperAgent](superagent/README.md) provides reusable durable Agent execution.
-- [RDR](rdr/README.md) provides remote execution and transport.
+- [RDR](https://github.com/feng-y/rdr) provides remote execution and transport.
 - [Herdr Tools](herdr-tools/README.md) is the shared Herdr library and CLI.
 
-The [release guide](scripts/README.md) builds the coordinated artifacts from one committed tree. This move does not change installed commands, configuration, profile paths, or running services.
+The [release guide](scripts/README.md) builds the coordinated artifacts from the committed Agent Stack tree and the pinned standalone RDR source. This move does not change installed commands, configuration, profile paths, or running services.
 
 Direct Skill installation (Northstar, Verify, To Pages, etc.) stays in [feng-y/skill](https://github.com/feng-y/skill). For historical commits, reviews, and pre-move source paths, start at the [original source revision](https://github.com/feng-y/skill/tree/041d8a23ce7f0a753b0c2328fdd8a05e43db51d7). The verified history inputs used by the migration tests are fetched at their exact SHAs, not rerecorded or rebased onto the new tree.
 
