@@ -744,6 +744,21 @@ export class InteractionClaims {
   }
 }
 
+export interface SendLookupReceipt {
+  terminal: string;
+  binding: string;
+  request_id: string;
+  delivery_stage: 'accepted'|'queued'|'unknown';
+}
+
+export function parseSendLookupReceipt(raw: unknown, terminal: string, binding: string,
+  request: string): SendLookupReceipt|null {
+  const r=obj(raw);
+  if(r.terminal!==terminal || r.binding!==binding || r.request_id!==request ||
+    (r.delivery_stage!=='accepted' && r.delivery_stage!=='queued' && r.delivery_stage!=='unknown'))return null;
+  return {terminal,binding,request_id:request,delivery_stage:r.delivery_stage};
+}
+
 /** A request is claimed before dispatch. Neither a crash, an unreadable claim,
  * a timeout nor elapsed wall time authorizes another send. Retain the final
  * delivery fact so a retry cannot turn a confirmed input into a second input. */
@@ -753,7 +768,20 @@ export class SendClaims {
     if(!/^[0-9a-f]{64}$/.test(id))throw new HerdrError('invalid','invalid send id');
     return join(this.dir,id+'.json');
   }
-  async claim(id:string,payload:string):Promise<{claimed:boolean;stage:'accepted'|'queued'|'unknown'}>{
+  async lookup(ids:string[],terminal:string,binding:string,request:string):Promise<SendLookupReceipt|null>{
+    for(const id of ids){
+      try{
+        const r=parseSendLookupReceipt(JSON.parse(await readFile(this.path(id),'utf8')),terminal,binding,request);
+        if(r)return r;
+      }catch(e){
+        if((e as NodeJS.ErrnoException).code!=='ENOENT' && !(e instanceof SyntaxError))
+          throw new HerdrError('unavailable','send receipt unavailable');
+      }
+    }
+    return null; // Legacy, absent or interrupted claim is not proof of absence.
+  }
+  async claim(id:string,payload:string,receipt:Omit<SendLookupReceipt,'delivery_stage'>):
+    Promise<{claimed:boolean;stage:'accepted'|'queued'|'unknown'}>{
     await mkdir(this.dir,{recursive:true,mode:0o700});
     let f;
     try{f=await open(this.path(id),'wx',0o600);}
@@ -766,15 +794,15 @@ export class SendClaims {
       const stage=state.stage==='accepted'||state.stage==='queued'?state.stage:'unknown';
       return {claimed:false,stage};
     }
-    try{await f.writeFile(JSON.stringify({state:'sending',payload,at:Date.now()}));await f.sync();}
+    try{await f.writeFile(JSON.stringify({state:'sending',payload,...receipt,delivery_stage:'unknown',at:Date.now()}));await f.sync();}
     finally{await f.close();}
     return {claimed:true,stage:'unknown'};
   }
-  async finish(id:string,payload:string,stage:'accepted'|'queued'|'unknown'):Promise<void>{
+  async finish(id:string,payload:string,receipt:SendLookupReceipt):Promise<void>{
     const path=this.path(id),temp=path+'.'+randomUUID();
     try{
       const f=await open(temp,'wx',0o600);
-      try{await f.writeFile(JSON.stringify({state:'finished',payload,stage,at:Date.now()}));await f.sync();}finally{await f.close();}
+      try{await f.writeFile(JSON.stringify({state:'finished',payload,...receipt,stage:receipt.delivery_stage,at:Date.now()}));await f.sync();}finally{await f.close();}
       await rename(temp,path);
     }finally{await unlink(temp).catch(()=>{});}
   }

@@ -24,8 +24,8 @@ import { stageFiles, validateAttachmentInput } from './attachments.js';
 import type { AttachmentPreparation } from './attachments.js';
 import { readClaudeQueue, queueView, claudeBox, clearedRows, QueueClaims } from './queue.js';
 import type { QueueSnapshot, QueueReceipt } from './queue.js';
-import { InteractionClaims, SendClaims, parsePrompt, requestId, claimKey, inputSteps, textKeys, nativeAnswers, answersMatch, parseInteractionLookupReceipt } from './interaction.js';
-import type { InteractionCard, InteractionAction, InteractionReceipt, InteractionLookupReceipt, Answer, InputStep, Prompt, StepExpect, NativeResult, Parsed } from './interaction.js';
+import { InteractionClaims, SendClaims, parsePrompt, requestId, claimKey, inputSteps, textKeys, nativeAnswers, answersMatch, parseInteractionLookupReceipt, parseSendLookupReceipt } from './interaction.js';
+import type { InteractionCard, InteractionAction, InteractionReceipt, InteractionLookupReceipt, SendLookupReceipt, Answer, InputStep, Prompt, StepExpect, NativeResult, Parsed } from './interaction.js';
 
 export interface InspectOptions {cursor?: unknown; limit?: number}
 export interface SendOptions {queue?: boolean; requestId?: string}
@@ -92,7 +92,7 @@ export class HerdrClient implements HerdrReader {
   async version(){
     const packageInfo=obj(JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8')));
     return {protocol:PROTOCOL,version:str(packageInfo.version)??null,
-      commands:['version','doctor','list','inspect','history','search','glance','resources','status','commands','picture','open-check','attach','card','answer','approve','interaction-receipt','send','queue','pull-queue','queue-receipt']};
+      commands:['version','doctor','list','inspect','history','search','glance','resources','status','commands','picture','open-check','attach','card','answer','approve','interaction-receipt','send','send-receipt','queue','pull-queue','queue-receipt']};
   }
   async doctor() { return {...await this.version(), core: await this.hc.core()}; }
   listAgents(options: {local?: boolean} = {}) { return this.hc.listAgents(options.local); }
@@ -679,6 +679,21 @@ export class HerdrClient implements HerdrReader {
     }
     return stage;
   }
+  async sendReceipt(addr:string,binding:string,request:string):Promise<SendLookupReceipt|null>{
+    const {machine,local}=split(addr);
+    if(!/^[0-9a-f]{64}$/.test(binding)||!/^[A-Za-z0-9._:-]{1,128}$/.test(request))
+      throw new HerdrError('invalid','exact binding and send request id required');
+    if(machine){
+      const v=await this.hc.remote(machine,['send-receipt',local,'--binding='+binding,'--request='+request]);
+      if(v.receipt===null)return null;
+      const received=parseSendLookupReceipt(v.receipt,local,binding,request);
+      if(!received)throw new HerdrError('unavailable','remote send receipt malformed');
+      return {...received,terminal:addr};
+    }
+    const explicit=digest({binding,requestId:request});
+    const keys=/^[0-9a-f]{64}$/.test(request)?[explicit,request]:[explicit];
+    return this.sendClaims.lookup(keys,local,binding,request);
+  }
   async send(addr: string, expected: string, message: string, options: SendOptions = {}): Promise<SendReceipt> {
     const {machine,local}=split(addr),queue=options.queue===true,explicit=options.requestId;
     if(typeof expected!=='string'||!/^[0-9a-f]{64}$/.test(expected)||typeof message!=='string'||
@@ -709,7 +724,8 @@ export class HerdrClient implements HerdrReader {
       return {state,ref,binding};
     };
     await check(false);
-    const claim=await this.sendClaims.claim(key,payload);
+    const scope={terminal:local,binding:expected,request_id};
+    const claim=await this.sendClaims.claim(key,payload,scope);
     const result=(submission:SendReceipt['submission'],stage:SendReceipt['delivery_stage'],receipt:RecordValue={},duplicate=false):SendReceipt=>({
       submission,binding:expected,receipt,native_delivery:stage==='unknown'?'unconfirmed':'confirmed',
       atomic_session_check:false,duplicate,queue,request_id,delivery_stage:stage});
@@ -730,7 +746,7 @@ export class HerdrClient implements HerdrReader {
     const stage=cursor?await this.delivered(local,before,cursor,message):'unknown';
     // The claim is retained even on a confirmed send. A caller deliberately
     // repeating text must provide a new request id, not retry the old one.
-    await this.sendClaims.finish(key,payload,stage).catch(()=>{});
+    await this.sendClaims.finish(key,payload,{...scope,delivery_stage:stage}).catch(()=>{});
     return result(submission,stage,receipt);
   }
 }
