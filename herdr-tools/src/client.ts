@@ -706,23 +706,27 @@ export class HerdrClient implements HerdrReader {
       if(!r)throw new HerdrError('unavailable','remote send wait receipt malformed');
       const state=r.delivery_stage==='unknown'?'unproven':r.delivery_stage;
       if(obj(v.receipt).state!==state)throw new HerdrError('unavailable','remote send wait receipt malformed');
-      return {...r,terminal:addr,state};
+      const observed=obj(v.receipt).observed_stage;
+      return {...r,terminal:addr,state,...(observed==='accepted'||observed==='queued'?{observed_stage:observed}:{})};
     }
     const explicit=digest({binding,requestId:request});
     const keys=/^[0-9a-f]{64}$/.test(request)?[explicit,request]:[explicit];
     const raw=await this.sendClaims.checkpoint(keys,local,binding,request), r=parseSendLookupReceipt(raw,local,binding,request);
     if(!r||!raw)return null;
-    let stage=r.delivery_stage;
+    const stage=r.delivery_stage;
+    let observedStage:'accepted'|'queued'|undefined;
     if(stage!=='accepted'&&typeof raw.message==='string'&&raw.cursor){
       try{
         const t=await this.hc.terminal(local),id=await this.hc.identity(t,local),ref=await this.resolve(t,id), b=await bound(id,ref);
         if(ref.source!=='pid_bound_label'&&sendToken(b,ref)===binding){
           const observed=await this.delivered(local,{ref,binding:b},raw.cursor as Cursor,raw.message);
-          if(observed==='accepted'||stage==='unknown')stage=observed;
+          // A late same-text row could belong to other input. Until the
+          // runtime records a request marker, this is not a settlement.
+          if(observed==='accepted'||observed==='queued')observedStage=observed;
         }
       }catch{ /* unavailable evidence is never proof of rejection or delivery */ }
     }
-    return {...r,delivery_stage:stage,state:stage==='unknown'?'unproven':stage};
+    return {...r,state:stage==='unknown'?'unproven':stage,...(observedStage?{observed_stage:observedStage}:{})};
   }
   async send(addr: string, expected: string, message: string, options: SendOptions = {}): Promise<SendReceipt> {
     const {machine,local}=split(addr),queue=options.queue===true,explicit=options.requestId;
