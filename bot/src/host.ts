@@ -25,6 +25,7 @@ type Native = { thread?: string; pending?: string; blocked?: string };
 type TurnRecord = Pick<BotTurnResult, 'discoveredSkills' | 'discoveredMcp' | 'mcpCalls'> & { outcome: RuntimeOutcome };
 const localOwner = 'local-bot-host';
 const registry = 'bot-configuration';
+const directory = 'bot-directory';
 const works = 'bot-work';
 const native = 'bot-native-session';
 const turns = 'bot-native-turn';
@@ -61,11 +62,25 @@ export class BotHost {
     const version = versionOf(bundle);
     return await this.store.transaction(async db => {
       const row = await this.store.readForUpdate<Installed | null>(registry, digest(bundle.bot.id), localOwner, () => null, db);
+      if (row.value?.version !== version && (row.value ? row.value.version !== replaceVersion : replaceVersion !== undefined)) {
+        throw new Error('bot_version_conflict');
+      }
+      const catalog = await this.store.readForUpdate<string[]>(directory,'installed',localOwner,() => [],db);
+      if (!catalog.value.includes(bundle.bot.id)) {
+        await this.store.write(directory,'installed',localOwner,catalog.revision,[...catalog.value,bundle.bot.id].sort(),db);
+      }
       if (row.value?.version === version) return { version, duplicate: true };
-      if (row.value ? row.value.version !== replaceVersion : replaceVersion !== undefined) throw new Error('bot_version_conflict');
       await this.store.write(registry, digest(bundle.bot.id), localOwner, row.revision, { version, bundle }, db);
       return { version, duplicate: false };
     });
+  }
+
+  async listInstalled() {
+    const ids = (await this.store.read<string[]>(directory,'installed',localOwner,() => [])).value;
+    return await Promise.all(ids.map(async id => {
+      const {version,bundle:{bot}} = await this.installed(id);
+      return {id,version,name:bot.name,agent:bot.agent,paused:bot.paused};
+    }));
   }
 
   async installed(botId: string) {
@@ -160,7 +175,7 @@ export class BotHost {
     let runtime: BotRuntime | undefined;
     let runtimeIssue: string | undefined;
     try { runtime = this.runtimeFor(bundle.bot); await runtime.check(bundle.bot); } catch (error) {
-      runtimeIssue = error instanceof Error && /^(?:bot_runtime_unsupported:[a-z0-9_-]+$|bot_launch_option_unsupported:|bot_launch_model_unsupported$|(?:codex|claude|pi)_unavailable$|(?:claude|pi)_runtime_version_unsupported$)/.test(error.message)
+      runtimeIssue = error instanceof Error && /^(?:bot_runtime_unsupported:[a-z0-9_-]+$|bot_codex_requires_host_execution:(?:caller_network_disabled|codex_home_not_writable)$|bot_launch_option_unsupported:|bot_launch_model_unsupported$|(?:codex|claude|pi)_unavailable$|(?:claude|pi)_runtime_version_unsupported$)/.test(error.message)
         ? error.message : 'runtime_check_failed';
     }
     const missing = this.missingDependencies(bundle, runtime);
@@ -387,6 +402,8 @@ export class BotHost {
     try {
       const request = await agent.deferred.get(scope, waitId);
       if (request?.kind !== 'input') throw new Error('bot_input_wait_not_found');
+      // Replaying an already recorded answer remains a read/idempotency path.
+      if (request.state === 'open') await this.checkRunnable((await this.work(scope)).bundle);
       return await agent.answer(scope, waitId, inputText(text));
     } finally { await agent.stop(); }
   }

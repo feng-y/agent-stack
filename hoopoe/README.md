@@ -1,10 +1,15 @@
-# Chief Time
+# Hoopoe
 
-Chief Time 是本地研发 Goal 管理 Agent。每个独立 Goal 有自己的原生 Chief
+Hoopoe 是本地研发 Goal 管理 Agent。每个独立 Goal 有自己的原生 Chief
 Session 和持久 Profile。CLI 和 Herdr 读取同一份状态。Rook Kanban 可按 Goal
 显式链接，已链接 Task 的 Spec 和状态继续由 Rook 管理。
 
 ## 安装：Python Package + 原生 Skill
+
+`hoopoe-cli` 是正式命令。`chief-time` 已废弃，只保留为旧部署的兼容入口；
+请把新指令和新脚本切到 `hoopoe-cli`。Wheel 文件名、已有 Profile、状态路径及
+Chief Skill 标识在此迁移中不变。已通过实测评估的旧 Chief Skill 与操作手册也保留原样，
+其 `chief-time` 指令继续通过兼容入口执行；新 Bot Skill 使用 `hoopoe-cli`。
 
 Python 3.10+、hc、用户已经配置的 Agent Provider 是运行前提。
 使用标准 Python 包安装方式（推荐 pipx 或独立 venv）：
@@ -14,14 +19,14 @@ Python 3.10+、hc、用户已经配置的 Agent Provider 是运行前提。
 pipx install ./chief_time-0.1.0rc8-py3-none-any.whl
 # 或者在已激活的 venv 内：
 python -m pip install ./chief_time-0.1.0rc8-py3-none-any.whl
-chief-time --version
-chief-time doctor
+hoopoe-cli --version
+hoopoe-cli doctor
 ```
 
 原生 Skill 由已安装的 Python Package 直接分发，无需 Node.js：
 
 ```sh
-chief-time install-skill
+hoopoe-cli install-skill
 ```
 
 默认安装到 Codex 的 `~/.agents/skills/chief-time` 和 Claude Code
@@ -31,7 +36,7 @@ chief-time install-skill
 pip 本身只安装包资源，不隐式更改 Agent 用户目录。
 Hoopoe 的 Skill 只随应用分发，不从通用 Skill 仓安装。
 Skill 仅定义角色和操作契约；所有执行、状态读写均调用已安装的
-`chief-time` CLI。不要从 Skill 目录运行另一份 Python 代码。
+`hoopoe-cli`。不要从 Skill 目录运行另一份 Python 代码。
 Wheel 及 sdist 由本目录的标准 pyproject 构建：
 `python -m pip wheel --no-deps .`。
 不依赖自定义 tar 安装器、开发 worktree 或 PyPI 已发布的假设。
@@ -47,20 +52,20 @@ hc run --bg --keep --name chief-package-fix \
   --label "herdr.space=$HERDR_SPACE" --label "herdr.tab=$HERDR_TAB" \
   -- pi --session /private/package-fix-chief.jsonl
 
-chief-time --goal package-fix discover --project /path/to/checkout
-chief-time --goal package-fix add work '修复包安装失败' \
+hoopoe-cli --goal package-fix discover --project /path/to/checkout
+hoopoe-cli --goal package-fix add work '修复包安装失败' \
   --acceptance '原始安装命令通过，保存对应提交和命令输出' --auto --allow send
-chief-time --goal package-fix bind work <明确移交的-worker-hc-address>
-chief-time --goal package-fix start --terminal <chief-hc-address>
-chief-time --goal package-fix chat
-chief-time goals
-chief-time --goal package-fix inspect work
+hoopoe-cli --goal package-fix bind work <明确移交的-worker-hc-address>
+hoopoe-cli --goal package-fix start --terminal <chief-hc-address>
+hoopoe-cli --goal package-fix chat
+hoopoe-cli goals
+hoopoe-cli --goal package-fix inspect work
 ```
 
 把一个已存在的 Todo 连同原 Worker 移交给另一个 Thread：
 
 ```sh
-chief-time --goal old-thread transfer-todo work --to new-thread \
+hoopoe-cli --goal old-thread transfer-todo work --to new-thread \
   --revision 7 --request move-work-20261212 \
   --authorization '用户指定 new-thread 接管'
 ```
@@ -75,7 +80,7 @@ Action、原生回报、方案、Artifact 引用后，源 Thread 不再派发。
 
 要托管到正常退出，交办时再加 `--allow retire`，绑定时再加
 `--pi-ref /private/pinned-worker.ref`。该 Worker 需要通过
-`pi --session /private/worker.jsonl --extension "$(chief-time pi-extension-path)"`
+`pi --session /private/worker.jsonl --extension "$(hoopoe-cli pi-extension-path)"`
 运行，并在其环境中设置
 `CHIEF_PI_SESSION_REF=/private/pinned-worker.ref`。可以用原 Pi Session 文件和
 工作目录继续已经开始的工作。真实研发终端沿用 hc 的 keep 和 Herdr 归属。
@@ -83,7 +88,7 @@ Action、原生回报、方案、Artifact 引用后，源 Thread 不再派发。
 只有指定原生回复经过实际验证和验收，Chief 才能发正常退出并读回归档。
 
 关闭 Chat 或 Herdr 面板不停止管理。若需更换 Chief 终端，先执行
-`chief-time --goal package-fix stop`，在新 hc 终端打开原 Runtime Session，
+`hoopoe-cli --goal package-fix stop`，在新 hc 终端打开原 Runtime Session，
 再 `start --terminal ADDRESS --replace`。Goal、进展、证据、待处理事件均留在
 原 Profile。保留不确定动作并先核对回执。停止 Chief 不关闭 Worker。
 
@@ -93,10 +98,10 @@ Action、原生回报、方案、Artifact 引用后，源 Thread 不再派发。
 
 ```sh
 # 本机，固定到一个 Goal
-chief-time --goal package-fix install-herdr
+hoopoe-cli --goal package-fix install-herdr
 # 远程 Chief host（使用目标机器实际 CLI 路径）
-chief-time install-herdr --machine <hc-machine-alias> \
-  --remote-cli /absolute/path/to/chief-time
+hoopoe-cli install-herdr --machine <hc-machine-alias> \
+  --remote-cli /absolute/path/to/hoopoe-cli
 ```
 
 更新已有本产品 Mod 时追加 `--update`。默认 Profile 由远程 CLI
@@ -107,13 +112,13 @@ Mod 直接调用 pip 安装的 console entry point，使用其解释器，不调
 
 ## 从 ChatGPT 交办到 Thread
 
-ChatGPT 或其他外部会话通过 `chief-time handoff` 交办。同一个
+ChatGPT 或其他外部会话通过 `hoopoe-cli handoff` 交办。同一个
 `source.system` + `source.conversation` 始终映射到同一个 Thread。首次交办创建
 Thread、启动它的 Chief 并投递交办消息。后续交办追加到同一 Thread。
 
 ```sh
-chief-time handoff request.json
-chief-time thread-status <thread> --request <requestId>
+hoopoe-cli handoff request.json
+hoopoe-cli thread-status <thread> --request <requestId>
 ```
 
 `request.json` 的字段：
@@ -133,7 +138,7 @@ chief-time thread-status <thread> --request <requestId>
 输出包含：
 
 - `thread` 和 `link`：Web 入口 + `/?thread=…`，不含启动凭据。Web 入口依次取
-  `CHIEF_TIME_WEB_URL`、`chief-time serve` 写入 catalog 的 `.web.json`。两者都没有时
+  `CHIEF_TIME_WEB_URL`、`hoopoe-cli serve` 写入 catalog 的 `.web.json`。两者都没有时
   `link` 为 `null`，`web` 为 `not_configured`，`note` 说明如何配置。
 - `web`：链接可达状态，为 `open`、`login_required`、`unavailable`、`unreachable`
   或 `not_configured`。
@@ -164,7 +169,7 @@ Chief 未就绪时交办消息仍持久入队并出现在 Thread，只是不会�
 
 ## 本机 Web
 
-`chief-time serve` 在浏览器打开本机 Thread 工作台。一个 Thread 就是 catalog
+`hoopoe-cli serve` 在浏览器打开本机 Thread 工作台。一个 Thread 就是 catalog
 里的一个 Goal Profile。左侧按项目列出 Thread，徽标是有待决事项的 Agent 数。
 中间是与 Chief 的对话，Chief 的待决事项以卡片出现在对话中，答复写回同一对话
 并显示 Chief 的回执。右侧 Agents 面板列出待处理和活跃的 Agent 及其时间轴。
@@ -178,7 +183,7 @@ Chief 未就绪时交办消息仍持久入队并出现在 Thread，只是不会�
 在用户 shell 中启动。保留现有 Chief 使用的 `XDG_STATE_HOME`。
 
 ```sh
-chief-time serve --port 8768
+hoopoe-cli serve --port 8768
 ```
 
 打开打印的启动 URL。页面会用 URL fragment 换取 HttpOnly Cookie，
@@ -194,9 +199,9 @@ Pi 的原生助手回复，给新的专用 Pi Chief 使用现有 Session 扩展�
 
 ```sh
 CHIEF_PI_SESSION_REF=/private/chief.ref \
-  pi --session /private/chief.jsonl --extension "$(chief-time pi-extension-path)"
+  pi --session /private/chief.jsonl --extension "$(hoopoe-cli pi-extension-path)"
 # 上面的 Pi 命令在专用 hc 终端中运行。下面在用户 shell 中运行。
-chief-time --goal package-fix start --terminal <chief-hc-address> --pi-ref /private/chief.ref
+hoopoe-cli --goal package-fix start --terminal <chief-hc-address> --pi-ref /private/chief.ref
 ```
 
 Web 监听 `127.0.0.1`。返回的 `link` 里的 `127.0.0.1` 是服务所在机器的 loopback，
@@ -237,13 +242,13 @@ python -m pip wheel --no-deps .
 停止源 Profile 并确认 Driver 退出后：
 
 ```sh
-chief-time stop
-chief-time profile-export /private/chief-profile.zip
+hoopoe-cli stop
+hoopoe-cli profile-export /private/chief-profile.zip
 
 # 目标机：先安装同版或兼容新版 Python package 和 Skill
-chief-time --root /new/private/profile profile-import /private/chief-profile.zip
-chief-time --root /new/private/profile doctor
-chief-time --root /new/private/profile start --profile native
+hoopoe-cli --root /new/private/profile profile-import /private/chief-profile.zip
+hoopoe-cli --root /new/private/profile doctor
+hoopoe-cli --root /new/private/profile start --profile native
 ```
 
 目标目录必须不存在。源端导出后封存；目标端导入为 stopped，
@@ -255,7 +260,7 @@ chief-time --root /new/private/profile start --profile native
 
 包升级由 pip/pipx 负责。先停止所有使用该环境的 Profile 和 Driver，
 再安装新版本；SQLite schema 与迁移协议独立于代码路径。升级后重新执行
-`chief-time install-skill` 安装匹配 wheel 的 Skill，更新 Herdr Mod。不要在旧 Driver
+`hoopoe-cli install-skill` 安装匹配 wheel 的 Skill，更新 Herdr Mod。不要在旧 Driver
 运行期间升级 Python 包。旧 tar 发行保留为历史证据，不作为主安装入口。
 
 schema 9（rc7）升到 10（rc8）时，新包在该 Profile 的 Driver 持有 `driver.lock`
@@ -263,8 +268,8 @@ schema 9（rc7）升到 10（rc8）时，新包在该 Profile 的 Driver 持有 
 
 ```sh
 hc kill <chief-loop-…>                       # 只停该 Profile 的 Driver 终端，Chief 终端保留
-/new/venv/bin/chief-time --goal NAME status   # 迁移到 schema 10，历史 Ask 转入 decisions
-/new/venv/bin/chief-time --goal NAME start-driver
+/new/venv/bin/hoopoe-cli --goal NAME status   # 迁移到 schema 10，历史 Ask 转入 decisions
+/new/venv/bin/hoopoe-cli --goal NAME start-driver
 ```
 
 Chief 终端、原生会话、已发送动作和未结束的 Worker 不变；新 Driver 从数据库继续，
@@ -302,3 +307,27 @@ Driver 每完成一次事实对账写入 `driver.heartbeat`；`doctor` 的 `driv
 ## Herdr Tools 共享发布
 
 当前 Web/CLI 宿主仍为兼容实现；目标 TypeScript Core 的 Herdr 读取模块位于 [`core/`](core/README.md)，直接 import 共享包。RDR 和 Hoopoe 使用[同一发布包](../../scripts/README.md)，旧 Python 宿主通过 `CHIEF_HERDR_TOOLS` 调用其中的 CLI。没有独立的 Herdr 服务，也不在 Web 前端读取本机日志。
+
+### Bot 对话：从 Codex / Claude Code 使用 Hoopoe
+
+`hoopoe-cli` 是主入口；旧 `chief-time` 仅用于兼容。
+Chief Profile 和既有 Skill 均保持不变。Bot 对话不要求配置 Rook、Herdr 或
+一个已启动的 Goal。已有 Rook / Hoopoe 工作仍使用原入口。
+
+安装联合发布里的 Bot + SuperAgent 制品，并把对应前缀的
+`node_modules/.bin` 加到 PATH（或设置 `HOOPOE_BOT_CLI` 为该前缀内
+`agent-stack-bot` 的绝对路径）。随后运行：
+
+    hoopoe-cli bot doctor
+    hoopoe-cli install-skill --bot
+
+在普通 Codex 中用 `$hoopoe-bot`，在普通 Claude Code 中用
+`/hoopoe-bot`。可以要求它预览一个 Orca 分享链接，或找已安装的 Bot 对话；
+Skill 会先读 `hoopoe-cli bot guide`，只使用所安装版本支持的命令。
+安装分享包后默认暂停。Skill 安装不会启动 Bot 或安装其他程序。
+Bot 的执行 runtime 由它的配置决定，不由调用它的 TUI 决定。
+
+Bot Registry 位于本机 Hoopoe 用户状态目录的 `bots/`，不是当前
+Goal 的状态库。这里只接 Bot 对话，暂不将 Bot 回复当作 Todo 验收，
+也不派发 Rook 或 Hoopoe 外部工作。旧版直接通过底层 CLI 安装的记录，
+需要在其原有状态目录重新确认后才纳入对应目录的 Bot 列表。

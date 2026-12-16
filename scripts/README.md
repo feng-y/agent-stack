@@ -9,6 +9,7 @@ The release contains:
 - `herdr-tools/`: the shared tarball (library + CLI) and its provenance.
 - `hoopoe-core/`: the first TypeScript application module, linked against that exact tarball; **not** the complete migrated runtime.
 - `superagent/`: private `@superagent/core` tarball, checked from an offline consumer. This is the reusable engine; it does not install or activate a Hoopoe or Rook host.
+- `bot/`: internal Bot CLI tarball pinned to the same SuperAgent artifact; used by the Hoopoe CLI Bot entry point.
 - `rdr/`: the RDR wheel; no Node dependency in Python core.
 - `hoopoe-legacy/`: the runnable current Python host/Web wheel, transitional until the TS Core migration completes.
 - `manifest.json`: Agent Stack commit, protocol version, SHA-256 for every artifact, and the source repository and exact commit for the RDR wheel.
@@ -27,7 +28,40 @@ Both the TS application and the CLI use the same installed `@feng-y/herdr-tools`
 
 For a separate SuperAgent consumer, run `node scripts/agent-release.mjs path /absolute/path/to/release superagent_core` to obtain the SHA-verified tarball. Install that file in the consumer with `npm install --offline /absolute/path/to/superagent-core-0.1.0.tgz` (Node 22.20 or newer in the 22.x series). Existing schema 1 release manifests remain readable.
 
+The existing Node-prefix installer also supports an internal Bot-only profile:
+`bash scripts/install-agent-release-node.sh --bot-only RELEASE_DIRECTORY NEW_NODE_PREFIX`.
+It verifies schema 3 release hashes, installs only Bot and SuperAgent from local
+tarballs. The Bot profile works with the manifest plus just its two artifacts;
+it does not require the other release files. It exposes `NEW_NODE_PREFIX/node_modules/.bin/agent-stack-bot` to the
+Hoopoe launcher. This does not change the default Herdr/Hoopoe Core profile or
+install a runtime, accounts or global commands. Older manifests without Bot
+are still readable and only the Bot profile requires schema 3.
+
 The installer creates a **new** prefix, uses only local tarballs, and never changes active services. Switch the deployment configuration after validation. Do not publish private profile data, credentials or native logs in this release. The complete Hoopoe runtime migration is separate; do not declare it complete on the basis of this observation module.
+
+## First-time Hoopoe CLI setup
+
+Use a verified coordinated release with Python 3.10+ (including `venv`) and
+Node 22.20–22.x already installed. Choose a fresh versioned prefix whose
+parent exists and an existing user bin directory already on the PATH used
+by the terminal:
+
+    bash RELEASE/install/install-hoopoe-release.sh RELEASE "$HOME/.local/hoopoe-RELEASE_ID" --link-bin "$HOME/.local/bin"
+
+This one explicit setup command installs the wheel and the matching Bot and
+SuperAgent tarballs offline, verifies the CLI speaks the Bot protocol,
+installs the `hoopoe-bot` Skill into the current user's native Codex and
+Claude Code Skill locations, and publishes a `hoopoe-cli` symlink. It does
+not replace an existing CLI, edit shell config, start a service, install a
+model runtime, or log in. `--link-bin` may be omitted to keep the launcher
+inside the new prefix; setup then prints the exact PATH command. The normal
+CLI and model runtime can retain their existing accounts and configuration.
+In Codex use `$hoopoe-bot`; in Claude Code use `/hoopoe-bot`.
+
+The setup can also run against a subset of the same verified release:
+`manifest.json`, `install/`, and `hoopoe-legacy/`, `bot/`, and
+`superagent/`. It does not require Herdr, RDR, Rook, or a running Hoopoe
+Web process. Installing only the CLI does not deploy Web or create a Goal.
 
 ## Inspect, upgrade and remove the shared helper
 

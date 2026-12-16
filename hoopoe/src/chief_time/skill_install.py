@@ -31,7 +31,7 @@ def atomic_write(path,content):
         tmp.unlink(missing_ok=True)
 
 
-def preflight(dst,payload,replace):
+def preflight(dst,payload,replace,product):
     if dst.is_symlink() or (dst.exists() and not dst.is_dir()):
         raise ValueError("unmanaged skill path: "+str(dst))
     old={}
@@ -40,7 +40,7 @@ def preflight(dst,payload,replace):
     if marker.exists():
         try:
             m=json.loads(marker.read_text())
-            if m["product"]!="chief-time" or not isinstance(m["files"],dict):raise ValueError()
+            if m["product"]!=product or not isinstance(m["files"],dict):raise ValueError()
             old=m["files"]
         except (ValueError,KeyError,TypeError):raise ValueError("invalid skill installation manifest: "+str(marker))
     # An exact existing native installation can be adopted without a rewrite.
@@ -53,24 +53,26 @@ def preflight(dst,payload,replace):
             if not p.is_file():raise ValueError("unmanaged skill resource: "+str(p))
             current=digest(p.read_bytes())
             if current not in (digest(body),old.get(name)) and not replace:
-                raise ValueError("local or foreign skill content: "+str(p)+"; use --replace only to replace Chief Time resources")
+                raise ValueError("local or foreign skill content: "+str(p)+"; use --replace only to replace the selected Skill resources")
 
 
-def install_skill(home=None,replace=False):
+def install_skill(home=None,replace=False,*,bot=False):
+    product="hoopoe-bot" if bot else "chief-time"
     home=Path(home).expanduser().resolve() if home else Path.home().resolve()
-    canonical=home/".agents/skills/chief-time"
+    canonical=home/".agents/skills"/product
     claude_root=Path(os.environ.get("CLAUDE_CONFIG_DIR",str(home/".claude"))).expanduser() if home==Path.home().resolve() else home/".claude"
-    claude=claude_root.resolve()/"skills/chief-time"
-    payload={name:(skill_path()/name).read_bytes() for name in FILES}
-    preflight(canonical,payload,replace)
+    claude=claude_root.resolve()/"skills"/product
+    payload=({"SKILL.md":(skill_path()/"skills"/product/"SKILL.md").read_bytes()} if bot else
+             {name:(skill_path()/name).read_bytes() for name in FILES})
+    preflight(canonical,payload,replace,product)
     # Keep the normal native Claude symlink. Also support an existing direct
     # Claude installation without deleting other resources in that directory.
     copy_to_claude=claude.exists() and not claude.is_symlink()
     if claude.is_symlink():
         if claude.resolve()!=canonical.resolve():
             raise ValueError("Claude Skill points to a different owner: "+str(claude))
-    elif copy_to_claude:preflight(claude,payload,replace)
-    manifest={"product":"chief-time","version":__version__,"files":{n:digest(b) for n,b in payload.items()}}
+    elif copy_to_claude:preflight(claude,payload,replace,product)
+    manifest={"product":product,"version":__version__,"files":{n:digest(b) for n,b in payload.items()}}
     for dst in [canonical]+([claude] if copy_to_claude else []):
         for name,body in payload.items():
             p=dst/name
