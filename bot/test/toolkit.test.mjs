@@ -68,3 +68,17 @@ test('a requested toolkit binds only exact-commit Markdown; pauses and pinned wo
   await host.setPaused(id,true);
   await assert.rejects(host.bindToolkit(id,'sample',workspace,unsafe,['start']),/invalid_toolkit_asset/);
 });
+
+test('published role links require exactly their pinned commit and only then rewrite to local', async () => {
+  const { roleToolkitReferences, checkToolkitEntrypoints, toolkitInstructions } = await import('../dist/toolkit.js');
+  const sha = 'a'.repeat(40), path = 'skills/first/SKILL.md';
+  const role = 'Read https://github.com/owner/method/blob/' + sha + '/' + path + ' now.';
+  const ref = roleToolkitReferences(role)[0];
+  assert.deepEqual([ref.name,ref.revision,ref.path],['method',sha,path]);
+  const file = 'vendor/toolkits/method/' + path;
+  const bound = {name:'method',revision:sha,skills:['first'],files:{[file]:'reference'}};
+  assert.throws(()=>checkToolkitEntrypoints(role,{...bound,revision:'b'.repeat(40)}),/toolkit_role_revision_mismatch/);
+  assert.doesNotThrow(()=>checkToolkitEntrypoints(role,bound));
+  assert.match(toolkitInstructions(role,[bound]),/^Read vendor\/toolkits\/method\/skills\/first\/SKILL\.md now/);
+  assert.equal(roleToolkitReferences(role.replace('/blob/'+sha,'/blob/main')).length,0);
+});

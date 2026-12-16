@@ -1,8 +1,8 @@
 # Shared Bot (v1)
 
 A local, standalone Bot definition and runtime binding on SuperAgent. No Rook or Hoopoe
-dependency. This slice runs one native adapter, Codex CLI, using the host's existing login
-and read-only sandbox. It does not globally install Skills, connect accounts, schedule triggers,
+dependency. Codex uses the host's existing login and read-only sandbox. Claude Code and Pi
+also support tool-free native Bot sessions. It does not globally install Skills, connect accounts, schedule triggers,
 grant permissions or replace the host's authorization. See the [Bot design](../docs/bot-v1-design.md).
 
 Build with Node 22.20–22.x and a signed-in Codex CLI on PATH:
@@ -251,13 +251,17 @@ For imports declaring a toolkit (for example, Orca community templates declaring
 checkout and full commit SHA while the Bot is paused:
 
 ```sh
-agent-stack-bot STATE bind-toolkit BOT pstack CHECKOUT COMMIT poteto-mode architect
+agent-stack-bot STATE bind-toolkit BOT pstack CHECKOUT COMMIT poteto-mode architect --references docs/harness
 agent-stack-bot STATE readiness BOT
 ```
 
 The toolkit is part of the Bot/work version. Selected Markdown is staged beneath
 `vendor/toolkits/pstack/` with its source-relative Skill hierarchy and
-`docs/harness` references; `<pstack>/skills/...` in its role points there.
+explicitly selected references such as `docs/harness`. Local placeholders and
+recognized GitHub `blob/<SHA>/skills/<name>/SKILL.md` role links point there
+only after the referenced Skill and exact commit are verified. A public
+Orca share containing such a link declares the GitHub repo name as the
+toolkit alias (such as `pstack-orca`); the share link alone does not bind it.
 Unlike Orca's checkout/portable-link substitution, this runs without fetching
 the referenced source at execution time. Approval/configuration, launch scripts,
 workflow execution, and unselected Skill branches are not imported. This does

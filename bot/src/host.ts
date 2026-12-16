@@ -92,11 +92,11 @@ export class BotHost {
       skills: skillSnapshot.names };
   }
 
-  async bindToolkit(botId: string, name: string, checkout: string, revision: string, skills: string[]) {
+  async bindToolkit(botId: string, name: string, checkout: string, revision: string, skills: string[], references: string[] = []) {
     const current = await this.installed(botId);
     if (!current.bundle.bot.paused) throw new Error('bot_toolkit_requires_paused_source');
     if (!current.bundle.dependencies?.required.includes('toolkit:' + name)) throw new Error('bot_toolkit_not_requested');
-    const binding = await loadToolkit(name, checkout, revision, skills);
+    const binding = await loadToolkit(name, checkout, revision, skills, references);
     const toolkits = [...(current.bundle.toolkits ?? []).filter(b => b.name !== name), binding]
       .sort((a,b) => a.name.localeCompare(b.name));
     return { ...(await this.install({ ...current.bundle, toolkits }, current.version)), name, revision, skills: binding.skills };
@@ -160,7 +160,7 @@ export class BotHost {
     let runtime: BotRuntime | undefined;
     let runtimeIssue: string | undefined;
     try { runtime = this.runtimeFor(bundle.bot); await runtime.check(bundle.bot); } catch (error) {
-      runtimeIssue = error instanceof Error && /^(?:bot_runtime_unsupported:[a-z0-9_-]+$|bot_launch_option_unsupported:|(?:codex|claude|pi)_unavailable$|(?:claude|pi)_runtime_version_unsupported$)/.test(error.message)
+      runtimeIssue = error instanceof Error && /^(?:bot_runtime_unsupported:[a-z0-9_-]+$|bot_launch_option_unsupported:|bot_launch_model_unsupported$|(?:codex|claude|pi)_unavailable$|(?:claude|pi)_runtime_version_unsupported$)/.test(error.message)
         ? error.message : 'runtime_check_failed';
     }
     const missing = this.missingDependencies(bundle, runtime);

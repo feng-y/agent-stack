@@ -56,7 +56,7 @@ export class ClaudeBotRuntime implements BotRuntime {
     if (!/^[0-9a-f]{64}$/.test(input.key) || (input.thread && !uuid.test(input.thread))) {
       throw new Error('invalid_native_binding');
     }
-    if (input.skillSnapshot?.names.length || input.mcpBindings?.length) throw new Error('claude_bot_tools_unsupported');
+    if (input.skillSnapshot || input.mcpBindings?.length) throw new Error('claude_bot_tools_unsupported');
     await this.check(input.bot);
     const workspace = resolve(this.workspaceRoot, 'claude', input.key);
     await mkdir(workspace, { recursive: true, mode: 0o700 });
@@ -87,9 +87,12 @@ export class ClaudeBotRuntime implements BotRuntime {
       let init = false, invalid = false, authError = false;
       let result: BotTurnResult | undefined;
       let bytes = 0;
+      child.stdout.on('data', chunk => {
+        bytes += chunk.length;
+        if (bytes > 2 * 1024 * 1024) { invalid = true; child.kill('SIGKILL'); }
+      });
       lines.on('line', line => {
-        bytes += Buffer.byteLength(line);
-        if (bytes > 2 * 1024 * 1024) { invalid = true; child.kill('SIGKILL'); return; }
+        if (invalid) return;
         try {
           const row = JSON.parse(line);
           if (row.session_id !== thread || result) invalid = true;

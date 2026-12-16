@@ -79,8 +79,8 @@ to a real MCP server.
   The script uses a temporary checkout projection and saves the test turn's native
   stdout only long enough to verify the command outputs.
 - This closes the tested Skill binding/discovery/read path, not every Engineering
-  Lead workflow. Benny's pstack toolkit, ShotAI's MCP, Orca share URLs, and
-  automatic execution of third-party workflow side effects remain out of scope.
+  Lead workflow. ShotAI's MCP and automatic execution of third-party workflow
+  side effects remain out of scope.
 
 ## Repository-relative references
 
@@ -90,8 +90,8 @@ same pinned commit as the Skill. The loader preserves the path and bytes; it
 does not fetch references at runtime or silently enable the pstack toolkit.
 Missing selections, symlinks, non-Markdown files, and direct missing Skill links
 fail at binding. For Benny the 4 Skills now bind; the unmodified template remains
-paused and rejects enable because `toolkit:pstack` is not implemented. Two
-automations remain inactive.
+paused until its `toolkit:pstack` dependency is explicitly bound. The original
+Bot then reads the pinned pstack methodology locally; two automations remain inactive.
 
 Run `node bot/acceptance/benny-references.mjs PSTACK_REPO [CODEX_BINARY]` after
 building. Without a binary it checks the imported template and exact reference
@@ -109,9 +109,8 @@ The tracker fixture is not a live webhook. The operator confirms the unit; the
 Bot does not autonomously launch external workers, check CI or merge code.
 
 For the original Benny, binding a triage event route does not clear its
-`toolkit:pstack` blocker. The source-thread reader, tracker query/mutations and
-outbound replies still need configured adapters; imported automations remain
-inactive.
+`toolkit:pstack` blocker. The live source-thread reader and tracker query still need configured read-only
+credentials and a sample. Mutations, outbound replies and imported automations remain inactive.
 
 ## Engineering Lead: manual PR follow-up
 

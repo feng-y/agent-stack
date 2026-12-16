@@ -1,3 +1,4 @@
+import { roleToolkitReferences } from './toolkit.js';
 import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { parseOrcaRecord, type BotBundle } from './orca.js';
@@ -253,7 +254,8 @@ export async function loadOrcaShare(link: string, expectedSha256?: string, fetch
   const bundle: BotBundle = { bot, files, review, format: 'orca-share',
     share: { shareId, versionId: resolved.versionId, archiveSha256: resolved.archiveSha256 },
     dependencies: { required: [...names.map(name => 'skill:' + name), ...tools.map(name => 'tool:' + name),
-      ...connectors.map(name => 'connector:' + name)].sort(), inactiveAutomations: routines },
+      ...connectors.map(name => 'connector:' + name),
+      ...new Set(roleToolkitReferences(soul).map(ref => 'toolkit:' + ref.name))].sort(), inactiveAutomations: routines },
     ...(bound.names.length ? { skillSnapshot: bound } : {}) };
   return { bundle, shareId, ...resolved };
 }

@@ -88,7 +88,7 @@ try {
     console.log('read-only triage profile: real Codex read both refs and produced a no-write verdict');
   }
   await assert.rejects(call('bind-toolkit',id,'pstack',checkout,sha,'architect'), /toolkit_role_reference_missing:poteto-mode/);
-  const pack = await call('bind-toolkit',id,'pstack',checkout,sha,'poteto-mode','architect');
+  const pack = await call('bind-toolkit',id,'pstack',checkout,sha,'poteto-mode','architect','--references','docs/harness');
   assert.deepEqual(pack.skills,['architect','poteto-mode']);
   const loaded = await call('export',id);
   const path = 'vendor/toolkits/pstack/skills/poteto-mode/SKILL.md';
