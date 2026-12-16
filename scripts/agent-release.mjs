@@ -22,13 +22,14 @@ function verify(root, profile = 'full') {
   if (![1, 2, 3].includes(m.schema) || !/^[0-9a-f]{40}$/.test(m.sourceCommit) || m.herdrProtocol !== 1) throw new Error('invalid release manifest');
   const expectedRoles = m.schema === 1 ? legacyRoles : m.schema === 2 ? coreRoles : roles;
   if (Object.keys(m.artifacts ?? {}).length !== expectedRoles.length) throw new Error('invalid artifact roles');
-  if (profile === 'bot' && m.schema !== 3) throw new Error('artifact missing from this release: bot');
-  const checkedRoles = profile === 'bot' ? ['superagent_core', 'bot'] : expectedRoles;
+  if (profile !== 'full' && m.schema !== 3) throw new Error('artifact missing from this release: bot');
+  const botRoles = ['superagent_core', 'bot'];
+  const checkedRoles = profile === 'bot' ? botRoles : profile === 'hoopoe-cli' ? [...botRoles, 'hoopoe_legacy'] : expectedRoles;
   for (const role of checkedRoles) {
     const a = m.artifacts[role];
     if (!a || !/^[0-9a-f]{64}$/.test(a.sha256) || sha(inside(root, a.file)) !== a.sha256) throw new Error('artifact digest mismatch: ' + role);
   }
-  if (profile === 'bot') return m;
+  if (profile !== 'full') return m;
   // Older bundles predate the split and have no external-source metadata.
   if (m.artifacts.rdr.source !== undefined &&
       (m.artifacts.rdr.source?.repository !== 'https://github.com/feng-y/rdr' ||
@@ -42,7 +43,7 @@ function verify(root, profile = 'full') {
 }
 const [op, directory, arg, rdrCommit] = process.argv.slice(2);
 try {
-  if (!directory) throw new Error('usage: agent-release.mjs write|verify|path|bot-path DIRECTORY [STACK_COMMIT RDR_COMMIT|ROLE]');
+  if (!directory) throw new Error('usage: agent-release.mjs write|verify|path|bot-path|hoopoe-cli-path DIRECTORY [STACK_COMMIT RDR_COMMIT|ROLE]');
   const root = realpathSync(resolve(directory));
   if (op === 'write') {
     if (!/^[0-9a-f]{40}$/.test(arg ?? '')) throw new Error('expected full Git commit');
@@ -72,6 +73,9 @@ try {
   } else if (op === 'bot-path') {
     if (arg !== 'bot' && arg !== 'superagent_core') throw new Error('unknown Bot artifact role');
     console.log(inside(root, verify(root, 'bot').artifacts[arg].file));
+  } else if (op === 'hoopoe-cli-path') {
+    if (arg !== 'hoopoe_legacy') throw new Error('unknown Hoopoe CLI artifact role');
+    console.log(inside(root, verify(root, 'hoopoe-cli').artifacts[arg].file));
   } else throw new Error('unknown operation');
 } catch (e) {
   console.error('agent release: ' + e.message);

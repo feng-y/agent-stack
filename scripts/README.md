@@ -39,6 +39,30 @@ are still readable and only the Bot profile requires schema 3.
 
 The installer creates a **new** prefix, uses only local tarballs, and never changes active services. Switch the deployment configuration after validation. Do not publish private profile data, credentials or native logs in this release. The complete Hoopoe runtime migration is separate; do not declare it complete on the basis of this observation module.
 
+## First-time Hoopoe CLI setup
+
+Use a verified coordinated release with Python 3.10+ (including `venv`) and
+Node 22.20–22.x already installed. Choose a fresh versioned prefix whose
+parent exists and an existing user bin directory already on the PATH used
+by the terminal:
+
+    bash RELEASE/install/install-hoopoe-release.sh RELEASE "$HOME/.local/hoopoe-RELEASE_ID" --link-bin "$HOME/.local/bin"
+
+This one explicit setup command installs the wheel and the matching Bot and
+SuperAgent tarballs offline, verifies the CLI speaks the Bot protocol,
+installs the `hoopoe-bot` Skill into the current user's native Codex and
+Claude Code Skill locations, and publishes a `hoopoe-cli` symlink. It does
+not replace an existing CLI, edit shell config, start a service, install a
+model runtime, or log in. `--link-bin` may be omitted to keep the launcher
+inside the new prefix; setup then prints the exact PATH command. The normal
+CLI and model runtime can retain their existing accounts and configuration.
+In Codex use `$hoopoe-bot`; in Claude Code use `/hoopoe-bot`.
+
+The setup can also run against a subset of the same verified release:
+`manifest.json`, `install/`, and `hoopoe-legacy/`, `bot/`, and
+`superagent/`. It does not require Herdr, RDR, Rook, or a running Hoopoe
+Web process. Installing only the CLI does not deploy Web or create a Goal.
+
 ## Inspect, upgrade and remove the shared helper
 
 `node scripts/agent-release-node.mjs status PREFIX` reports the installed package version, protocol and recorded Git/tarball provenance. An upgrade installs the newly verified release into a new prefix using the existing installer; switch the consumer's explicit path after verification. It never replaces the active prefix. On an authorized host, after consumers have switched away from the old prefix, `node scripts/agent-release-node.mjs remove PREFIX` uninstalls only the two managed Node packages; the prefix and unrelated files are retained. The removal refuses a prefix without the installer marker and refuses a different installed package version. Remote distribution uses RDR's existing file transfer and execution, not a new download service.

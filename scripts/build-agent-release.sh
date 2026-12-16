@@ -75,6 +75,9 @@ npm --prefix "$src/hoopoe/web" run build
 
 # Test the actual installed packages together; never rebuild Herdr Tools.
 node "$src/scripts/agent-release.mjs" write "$bundle" "$commit" "$rdr_commit"
+mkdir "$bundle/install"
+cp "$src/scripts/"{install-hoopoe-release.sh,install-agent-release-node.sh,agent-release.mjs,agent-release-bot-install.mjs} "$bundle/install/"
+bash "$src/scripts/smoke-install-hoopoe-release.sh" "$bundle" "$work/hoopoe-setup"
 bash "$src/scripts/install-agent-release-node.sh" "$bundle" "$work/node-check"
 "$work/node-check/node_modules/.bin/herdr-tools" --help
 (
