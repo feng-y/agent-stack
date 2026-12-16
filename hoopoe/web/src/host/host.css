@@ -234,3 +234,30 @@ body { min-width: 320px; }
 .peer-next-detail summary { display:flex; align-items:baseline; gap:8px; cursor:pointer; }
 .peer-next-detail summary b { flex:none; margin:0; }
 .peer-next-detail:not([open]) summary span { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+
+/* The report is a reading surface, not a dashboard. History remains one level down. */
+.peer-report { max-width:720px; margin:0 auto; padding:30px 0 12px; overflow-wrap:anywhere; }
+.peer-report-by { color:var(--peer-muted); font-size:12px; display:flex; gap:10px; align-items:baseline; }
+.peer-report-by b { color:var(--peer-green); font-size:14px; }
+.peer-report h1 { margin:7px 0 6px; font-size:clamp(23px,2.4vw,34px); line-height:1.24; letter-spacing:-.035em; }
+.peer-lead { margin:5px 0 0; font-size:17px; line-height:1.55; }
+.peer-report h2 { margin:0 0 5px; font-size:15px; font-weight:680; }
+.peer-report-section,.peer-report-next { margin-top:17px; }
+.peer-report-section p,.peer-report-next p { margin:3px 0; }
+.peer-report-next { padding:10px 12px; border-inline-start:3px solid light-dark(#82a28b,#6fa67e); background:var(--peer-side); border-radius:0 8px 8px 0; }
+.peer-report-next summary { cursor:pointer; }
+.peer-report-next > p,.peer-report-gap { color:var(--peer-muted); font-size:12px; }
+.peer-report-section time,.peer-report-section h2 span { margin-inline-start:5px; color:var(--peer-muted); font-size:12px; font-weight:400; }
+.peer-report-section ul { margin:3px 0; padding-inline-start:19px; }
+.peer-evidence-list li { margin:2px 0; }
+.peer-evidence-list small { color:var(--peer-muted); margin-inline-start:5px; }
+.peer-fold summary,.peer-chat-history > summary { cursor:pointer; color:var(--peer-green); }
+.peer-report-meta,.peer-chat-history { border-top:1px solid var(--peer-line); padding-top:9px; }
+.peer-report-meta { margin-top:15px; color:var(--peer-muted); font-size:13px; }
+.peer-chat-history { max-width:720px; margin:0 auto; font-size:13px; padding-top:9px; }
+.peer-chat-history[open] > summary { margin-bottom:14px; }
+.peer-agent-history { color:var(--peer-muted); margin-top:12px; }
+.peer-agent-history .peer-agent { margin-top:8px; }
+.peer-agent-head b { font-size:13px; overflow-wrap:anywhere; }
+.peer-agent-head code { font-size:11px; color:var(--peer-muted); font-weight:500; }
+@media(max-width:580px) { .peer-report { padding-top:17px; } .peer-lead { font-size:15px; } }

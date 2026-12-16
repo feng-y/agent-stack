@@ -1,0 +1,46 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { agentGroups, deliveryReport, evidenceLink } from '../src/host/report.ts';
+import type { AgentDto, StateDto, TodoDto } from '../src/api/types.ts';
+
+const base = () => ({
+  thread: { workStatus: 'active', asks: [], artifacts: [], progress: {total: 0} },
+  todos: [], messages: [],
+}) as unknown as StateDto;
+const todo = (patch: Partial<TodoDto>) => ({ id: 'todo', goal: '验证一次', status: 'pending', evidence: [], updated: 100, ...patch }) as TodoDto;
+test('a user decision is reported before readiness even when the native worker is done', () => {
+  const s = base();
+  s.thread.asks = [{ id:'check', question:'是否合入？' }] as StateDto['thread']['asks'];
+  s.todos = [todo({status:'completed'})];
+  const r = deliveryReport(s);
+  assert.equal(r.status,'待你决定');
+  assert.equal(r.completion.length,1);
+  assert.deepEqual(r.tests,[]);
+  assert(r.times.every(t=>!t));
+});
+test('a stale review is not current test evidence; actual Todo references are deduplicated', () => {
+  const s = base();
+  s.thread.artifacts = [{title:'回测', url:'https://example.test/check', requests:[], version:'', current:null}];
+  const old = { id:'old', current:false, state:'passed' } as TodoDto['latestReview'];
+  const current = { id:'new', current:true, state:'failed' } as TodoDto['latestReview'];
+  s.todos = [todo({ id:'first', evidence:['https://example.test/check','abc123'], latestReview:old }),
+    todo({ id:'second', evidence:['abc123'], latestReview:current })];
+  const r=deliveryReport(s);
+  assert.equal(r.evidence.length,2);
+  assert.equal(r.evidence[1]?.href,null);
+  assert.deepEqual(r.tests.map(t=>t.result.id),['new']);
+});
+test('no URL is inferred for files, credentials or executable schemes', () => {
+  for (const value of ['/tmp/report','file:///report','javascript:alert(1)','https://name:secret@example.test','missing']) assert.equal(evidenceLink(value),null);
+  assert.equal(evidenceLink('https://example.test/run/3'),'https://example.test/run/3');
+});
+test('current work never counts retired sessions a second time', () => {
+  const agents = [
+    {group:'active',address:'t123',updated:1,id:'live'},
+    {group:'ended',address:'t123',updated:2,id:'old'},
+    {group:'retiring',address:'t124',updated:3,id:'retiring'},
+  ] as AgentDto[];
+  const r = agentGroups(agents);
+  assert.deepEqual(r.live.map(a=>a.id),['live']);
+  assert.deepEqual(r.history.map(a=>a.id),['retiring','old']);
+});
