@@ -112,3 +112,18 @@ For the original Benny, binding a triage event route does not clear its
 `toolkit:pstack` blocker. The source-thread reader, tracker query/mutations and
 outbound replies still need configured adapters; imported automations remain
 inactive.
+
+## Engineering Lead: manual PR follow-up
+
+Use `node bot/acceptance/github-pr-followup.mjs OWNER/REPO PR EVENT_PATH` to
+collect public read-only PR facts through GitHub CLI. Save its stdout separately
+as FACTS_JSON. The collector rechecks head SHA after check-run and review
+reads, records coverage, and does not infer required checks, review policy,
+worker state or mergeability. To run the original Bot with the live evidence:
+
+    node bot/acceptance/engineering-lead-followup.mjs PSTACK_CHECKOUT CODEX_BINARY EVENT_PATH FACTS_JSON
+
+An unchanged snapshot retains the same event ID and is processed once, not
+once per poll. Unit tests use a controlled failing check for fingerprint,
+coverage and stale-head cases; the live PR observation need not have a failure.
+There is no scheduler, review request, CI rerun, peer dispatch or merge here.
