@@ -496,3 +496,32 @@ test('one late native event cannot settle two different same-text send IDs',asyn
   }
   assert.equal(sends,2);
 });
+
+test('recoverable send settles a lost response only with its own wire correlation',async t=>{
+  const {dir,path,ref}=await fixture(t);
+  await writeFile(path,lines([claude('user','before','prior message')]));
+  let wire,sends=0,release,started;
+  const held=new Promise(r=>{release=r;}), ready=new Promise(r=>{started=r;});
+  const options={resolve:async()=>ref,sendClaimsDir:join(dir,'claims'),hc:async args=>{
+    if(args[0]==='server')return {core:{id:'c'}};
+    if(args[0]==='get')return {state:'live',reported:true,created_ms:1,pid:11,foreground:{pid:12},status:{app:'claude-code',state:'idle'}};
+    if(args[0]==='send'){wire=args.at(-1);sends++;started();await held;throw Error('lost response');}
+    throw Error('unexpected call');
+  }};
+  const first=new HerdrClient(options),binding=(await first.inspect('t1')).native.binding;
+  await assert.rejects(first.send('t1',binding,'/help',{requestId:'slash',recoverable:true}),isCode('invalid'));
+  const pending=first.send('t1',binding,'ordinary text',{requestId:'opaque',recoverable:true});
+  try {
+    await ready;
+    assert.match(wire,/^ordinary text\n\n\[Herdr delivery: [0-9a-f-]+\]$/);
+    await appendFile(path,lines([claude('user','wrong','ordinary text')]));
+    const fresh=new HerdrClient(options);
+    assert.equal((await fresh.sendWait('t1',binding,'opaque')).state,'unproven');
+    await appendFile(path,lines([claude('user','right',wire)]));
+    assert.equal((await fresh.sendWait('t1',binding,'opaque')).state,'accepted');
+    assert.equal((await fresh.sendReceipt('t1',binding,'opaque')).delivery_stage,'accepted');
+    assert.equal(sends,1);
+  }finally{release();await pending;}
+  assert.equal((await first.send('t1',binding,'ordinary text',{requestId:'opaque',recoverable:true})).duplicate,true);
+  assert.equal(sends,1);
+});
