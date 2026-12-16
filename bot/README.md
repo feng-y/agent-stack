@@ -39,8 +39,9 @@ Codex when the selection is missing, and installs paused. It preserves the role 
 memory files. Explicitly listed Skills, tools, pstack, or an MCP config are surfaced in
 dependencies.required and block enable and execution until actually supported. Declared
 automations are listed separately and never activated; their presence alone does not
-block manual input. No installer, connector or third-party script is run. An Orca share
-URL is not a local template.json and is still not an input to this CLI.
+block manual input. No installer, connector or third-party script is run. For an Orca
+share URL, use `inspect-share` and `install-share` below instead of the local
+`inspect` and `install` template commands.
 
 A named Skill may be bound from an explicitly selected local Git checkout and full commit:
 
