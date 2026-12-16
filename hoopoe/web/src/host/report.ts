@@ -39,7 +39,13 @@ export function deliveryReport(state: StateDto) {
     }
   }
   for (const t of recent) taskEvidence(t);
-  const lastChief = rows(state).filter(r => r.kind === 'chief' && !!r.m.body.trim()).at(-1)?.m;
+  // A recent chat answer is not a task report. Promote only a wake settlement bound to a Todo
+  // in this task; unmatched conversation remains readable in the history.
+  const taskIds = new Set(todos.map(t => t.id));
+  const lastChief = rows(state).filter(r => r.kind === 'chief' && !!r.m.body.trim()
+    && (r.m.relation?.startsWith('chief-wake:') || r.m.id.startsWith('outbox:wake:'))
+    && (r.m.deliveryTodoIds?.some(id => taskIds.has(id)) || (r.m.todoId && taskIds.has(r.m.todoId))))
+    .at(-1)?.m;
   const nextTodo = current || recent.find(t => t.status === 'pending');
   const times = [thread.createdAt, thread.deliveryDueAt, thread.deliveredAt];
   const status = asks.length ? '待你决定' : thread.workStatus === 'completed' ? '已完成' :

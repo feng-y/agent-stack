@@ -152,7 +152,7 @@ function TaskReport({ state, goal, deepLink }: { state: StateDto; goal: string; 
   const phases = [...thread.phases].sort((a,b)=>a.ordinal-b.ordinal);
   return <article className="peer-report" aria-label="Hoopoe 进展汇报">
     <header className="peer-report-header">
-      <div className="peer-report-by"><b>Hoopoe</b>{date(thread.updated) && <time dateTime={new Date(thread.updated*1000).toISOString()}>截至 {date(thread.updated)} · 北京时间</time>}</div>
+      <div className="peer-report-by"><b>Hoopoe</b>{date(thread.updated) && <time dateTime={new Date(thread.updated*1000).toISOString()}>任务状态记录于 {date(thread.updated)} · 北京时间</time>}</div>
       <h1>{thread.title || thread.goal || goal}</h1>
       <p className="peer-lead"><strong>{r.status}。</strong>{thread.progress.total > 0 && <span> {thread.progress.total} 项里，{r.completion.length} 项标记完成。</span>}
         {r.current?.status === 'blocked' && !ask && <span> 当前卡在「{r.current.goal}」。</span>}</p>
@@ -167,7 +167,7 @@ function TaskReport({ state, goal, deepLink }: { state: StateDto; goal: string; 
       <p>这里能查看问题；正式决定仍在任务所属机器处理。</p>
     </section>}
     {latest && <section className="peer-report-section">
-      <h2>上次汇报 <time dateTime={new Date(latest.created * 1000).toISOString()}>{date(latest.created)}</time></h2>
+      <h2>已记录的交付结论 <time dateTime={new Date(latest.created * 1000).toISOString()}>{date(latest.created)}</time></h2>
       {preview && <Markdown text={preview}/>}
       {full && <details className="peer-fold"><summary>查看完整汇报</summary><Markdown text={full}/></details>}
     </section>}

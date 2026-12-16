@@ -44,3 +44,15 @@ test('current work never counts retired sessions a second time', () => {
   assert.deepEqual(r.live.map(a=>a.id),['live']);
   assert.deepEqual(r.history.map(a=>a.id),['retiring','old']);
 });
+test('an ordinary Chief reply is not this task’s progress report', () => {
+  const s=base();
+  s.todos=[todo({ id:'mine' })];
+  const reply=(id:string, relation:string|null, deliveryTodoIds:string[])=>({
+    id, kind:'native_reply', speaker:'Chief', body:'真实记录', relation, deliveryTodoIds
+  }) as StateDto['messages'][number];
+  const own=reply('native:own','chief-wake:1',['mine']);
+  s.messages=[own,reply('native:other','chief-wake:2',['somewhere-else']),reply('native:chat',null,[])];
+  assert.equal(deliveryReport(s).lastChief?.id,'native:own');
+  s.messages=s.messages.slice(1);
+  assert.equal(deliveryReport(s).lastChief,undefined);
+});
