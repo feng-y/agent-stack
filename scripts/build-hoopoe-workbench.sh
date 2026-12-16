@@ -12,11 +12,14 @@ node -e 'const [m,n]=process.versions.node.split(".").map(Number);if(m!==22||n<2
 commit="$(git rev-parse HEAD)"
 build="$(mktemp -d)"
 trap 'rm -rf -- "$build"' EXIT
-mkdir -p "$build/bundle/wheel" "$build/bundle/core"
+mkdir -p "$build/bundle/wheel" "$build/bundle/core" "$build/source"
 (cd hoopoe/web && npm run typecheck && npm run build)
-(cd hoopoe/core && npm run build)
-"$python" -m pip wheel --no-index --no-build-isolation --no-deps --wheel-dir "$build/bundle/wheel" ./hoopoe
-cp -R hoopoe/core/dist "$build/bundle/core/"
+(cd hoopoe/core && npm run build -- --outDir "$build/bundle/core/dist")
+# Install only committed sources and the just-built Web bundle. Old setuptools build/
+# trees can otherwise reinsert a previous version's hashed assets into a new wheel.
+git archive "$commit" hoopoe | tar -x -C "$build/source"
+cp -R hoopoe/src/chief_time/web_dist "$build/source/hoopoe/src/chief_time/"
+"$python" -m pip wheel --no-index --no-build-isolation --no-deps --wheel-dir "$build/bundle/wheel" "$build/source/hoopoe"
 cp hoopoe/core/package.json "$build/bundle/core/"
 "$python" - "$build/bundle" "$commit" <<'PY'
 import hashlib, json, sys, zipfile
@@ -28,10 +31,14 @@ with zipfile.ZipFile(wheel) as z:
     if not required.issubset(z.namelist()):
         raise SystemExit("wheel missing Web/Pipeline/Core sources")
     entries=json.loads(z.read("chief_time/web_dist/.vite/manifest.json"))
+    assets={"chief_time/web_dist/assets/"+item for item in ("hoopoe-pwa.svg","hoopoe-sw.js","hoopoe.webmanifest")}
     for entry in entries.values():
         for item in [entry["file"],*entry.get("css",[])]:
+            assets.add("chief_time/web_dist/"+item)
             if "chief_time/web_dist/"+item not in z.namelist():
                 raise SystemExit("missing Web build asset: "+item)
+    if assets != {item for item in z.namelist() if item.startswith("chief_time/web_dist/assets/")}:
+        raise SystemExit("unexpected stale Web asset")
 if not (bundle/"core/dist/peer-cli.js").is_file():
     raise SystemExit("missing Core binary")
 files={p.relative_to(bundle).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(bundle.rglob("*")) if p.is_file()}
