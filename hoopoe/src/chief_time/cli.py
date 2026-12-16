@@ -358,6 +358,9 @@ def parser():
     cmd("survey-status")
     p=cmd("survey-assess","file");p.add_argument("--generation",type=int)
 
+    p=cmd("worker-inbox"); sub_inbox=p.add_subparsers(dest="inbox_op",required=True)
+    q=sub_inbox.add_parser("observe"); q.add_argument("todo"); q.add_argument("worker")
+    q=sub_inbox.add_parser("receipt"); q.add_argument("id")
     p=cmd("group");p.add_argument("--limit",type=int,default=120);p.add_argument("--todo");p.add_argument("--thread");p.add_argument("--include-patrol",action="store_true")
     cmd("group-sync");cmd("group-members");cmd("group-message","id")
     p=cmd("say","mention","message");p.add_argument("--message-id")
@@ -619,6 +622,12 @@ def main():
                 report=json.load(sys.stdin) if a.file=="-" else json.loads(Path(a.file).read_text())
                 out(survey.save_assessment(s,report));page(s)
 
+        elif c=="worker-inbox":
+            from . import worker_inbox
+            if a.inbox_op=="observe":
+                out({"receipt":worker_inbox.checked_signal(s,h,a.todo,a.worker)})
+            else:
+                out({"receipt":worker_inbox.receipt(s,a.id)})
         elif c=="group":out(group_chat.timeline(s,max(1,min(a.limit,500)),a.todo,a.thread,a.include_patrol))
         elif c=="group-sync":out({"rebound":identity.reconcile(s,h),"captured":group_chat.sync(s,h),"page":page(s)})
         elif c=="group-members":out(group_chat.members(s))

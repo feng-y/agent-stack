@@ -421,6 +421,9 @@ def timeline(s,limit=120,todo=None,thread=None,include_patrol=False):
     # One canonical copy of each direction: human input, action, native record,
     # management disposition. No model-generated imitation of Worker speech.
     rows=[]
+    from .store import engine
+    from .worker_inbox import receipt as worker_receipt
+    superagent=engine(s.root)=="superagent"
     visible_native="" if include_patrol else " AND NOT ("+PATROL_RECORD+")"
     if thread and thread.startswith("post:"):
         post_id=thread.removeprefix("post:")
@@ -473,7 +476,22 @@ def timeline(s,limit=120,todo=None,thread=None,include_patrol=False):
         if r["kind"]=="worker_post":
             event=s.row("SELECT settled FROM inbox WHERE id=?",("post:"+r["id"],))
             item.update(target="Chief",state="processed" if event and event["settled"] else "queued",thread_id="post:"+r["id"])
+        if superagent and r["role"]=="worker" and r["kind"] in ("worker_post","native_reply"):
+            ref=("post:" if r["kind"]=="worker_post" else "reply:")+r["id"]
+            status=worker_receipt(s,ref)
+            if status:
+                item.update(worker_receipt=status,target="Chief",state=status["state"])
         rows.append(item)
+    if superagent and not thread:
+        signals=s.rows("SELECT id,todo_id,payload,created FROM inbox WHERE kind='worker.native_waiting'"
+                       + (" AND todo_id=?" if todo else "")+" ORDER BY created DESC LIMIT ?",(todo,limit) if todo else (limit,))
+        for r in signals:
+            signal=decode(r["payload"])
+            status=worker_receipt(s,r["id"])
+            rows.append({"id":r["id"],"kind":"management_record","speaker":"Herdr","target":"Chief","todo":r["todo_id"],
+                         "body":"Worker 请求"+("补充输入" if signal["purpose"]=="ask" else "单次审批"),
+                         "created":r["created"],"source":"verified native request "+signal["request"],
+                         "state":status["state"],"worker_receipt":status})
     for r in outbox_rows:
         rows.append({"id":"outbox:"+r["id"],"kind":"decision" if r["kind"]=="decision" else "management_record",
                      "speaker":"Human decision" if r["kind"]=="decision.answered" else "Chief record",

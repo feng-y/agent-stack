@@ -206,7 +206,7 @@ class Store:
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=FULL")
-        from . import lifecycle, delivery, rook, schema11
+        from . import lifecycle, delivery, rook, schema11, worker_inbox
         self.migration = None
         self.cache_error = None
         current = self.db.execute("PRAGMA user_version").fetchone()[0]
@@ -228,7 +228,7 @@ class Store:
                 lock.close()
                 raise
         try:
-            self.db.executescript(SCHEMA+lifecycle.DDL+delivery.DDL+rook.DDL)
+            self.db.executescript(SCHEMA+lifecycle.DDL+delivery.DDL+rook.DDL+worker_inbox.DDL)
             with self.tx(allow_frozen=True):
                 version=self.db.execute("PRAGMA user_version").fetchone()[0]
                 if version>SCHEMA_VERSION:
@@ -1355,7 +1355,11 @@ class Store:
             self.db.execute("UPDATE workers SET observed=?,progress_at=? WHERE todo_id=? AND address=?",
                             (encode(observed),stamp or now(),todo_id,address))
             kind=None
-            if status in ("done","blocked","error","finished","missing","identity_changed","unavailable"):
+            if engine(self.root)=="superagent":
+                # Raw idle/done/blocked is useful in the Viewer, not a durable business transition.
+                if status in ("error","finished","missing","identity_changed","unavailable"):
+                    kind="worker.inspect"
+            elif status in ("done","blocked","error","finished","missing","identity_changed","unavailable"):
                 kind="worker."+status
             elif status in ("idle","working") and (old or {}).get("status") in ("blocked","error","unavailable","identity_changed","missing"):
                 kind="worker.resumed"

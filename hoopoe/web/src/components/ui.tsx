@@ -19,7 +19,7 @@ const LABELS: Record<string, string> = {
   auto: '自动', manual: '人工', paused: '暂停', stopped: '停止',
   pending: '待推进', active: '推进中', reviewing: '验收中', blocked: '阻塞', completed: '已完成', cancelled: '已取消',
   working: '执行中', done: '已完成本轮', idle: '就绪', error: '错误', unavailable: '不可达', identity_changed: '等待关联',
-  unobserved: '未观测', queued: '排队', processed: '已处理', delivered: '已送达', replied: '已回复', unknown: '待核对',
+  unobserved: '未观测', received: '已入箱', submitted: '已交执行', processing: '处理中', waiting: '等待答复', not_dispatched: '未派发', queued: '排队', processed: '已处理', delivered: '已送达', replied: '已回复', unknown: '待核对',
   absent: '未送达', prepared: '待发送', unbound: '未启动', started: '已启动', running: '运行中', failed: '失败',
   waiting_for_native_readiness: '等待原生就绪', not_queued: '未入队',
 };
