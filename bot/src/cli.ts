@@ -1,0 +1,50 @@
+#!/usr/bin/env node
+import { mkdir, readFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
+import { BotHost, CodexBotRuntime, loadOrcaBundle, versionOf } from './index.js';
+
+const usage = 'usage: agent-stack-bot STATE_DIR inspect RECORD HOME | install RECORD HOME [PREVIOUS_VERSION] | send BOT WORK EVENT TEXT | answer BOT WORK WAIT TEXT | drain BOT WORK | status BOT WORK EVENT | pause BOT | enable BOT | export BOT';
+
+async function main([directory, command, ...args]: string[]) {
+  const [a, b, c, d] = args;
+  if (!directory || !command) throw new Error(usage);
+  if (command === 'inspect' && args.length === 2) {
+    const bundle = await loadOrcaBundle(a, b);
+    return { version: versionOf(bundle), preserves: Object.keys(bundle.bot), files: Object.keys(bundle.files), needsReview: bundle.review };
+  }
+  const root = resolve(directory);
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  const store = new SqliteDocumentStore(join(root, 'bot.sqlite'));
+  const bot = new BotHost(store, new CodexBotRuntime(join(root, 'work'), process.env.BOT_CODEX_BIN));
+  let text = d;
+  if (d === '-') text = await readFile('/dev/stdin', 'utf8');
+  try {
+    switch (command) {
+      case 'install': if (args.length === 2 || args.length === 3) {
+        const bundle = await loadOrcaBundle(a, b);
+        return { ...(await bot.install(bundle, c)), needsReview: bundle.review };
+      } break;
+      case 'send': if (args.length === 4 && text !== undefined) {
+        const receipt = await bot.submit(a, b, c, text);
+        return { eventId: receipt.record.eventId, state: receipt.record.state, duplicate: receipt.duplicate };
+      } break;
+      case 'answer': if (args.length === 4 && text !== undefined) return await bot.answer(a, b, c, text); break;
+      case 'drain': if (args.length === 2) return { runs: await bot.drain(a, b) }; break;
+      case 'status': if (args.length === 3) return await bot.status(a, b, c); break;
+      case 'pause':
+      case 'enable': if (args.length === 1) {
+        const current = await bot.installed(a);
+        return await bot.install({ ...current.bundle,
+          bot: { ...current.bundle.bot, paused: command === 'pause' } }, current.version);
+      } break;
+      case 'export': if (args.length === 1) return await bot.installed(a); break;
+    }
+    throw new Error(usage);
+  } finally { store.close(); }
+}
+
+main(process.argv.slice(2)).then(result => console.log(JSON.stringify(result)), (error: unknown) => {
+  console.error(error instanceof Error ? error.message : 'bot_error');
+  process.exitCode = 1;
+});

@@ -1,0 +1,53 @@
+# Shared Bot (v1)
+
+A local, standalone Bot definition and runtime binding on SuperAgent. No Rook or Hoopoe
+dependency. This slice runs one native adapter, Codex CLI, using the host's existing login
+and read-only sandbox. It does not install Skills, connect accounts, schedule triggers,
+grant permissions or replace the host's authorization. See the [Bot design](../docs/bot-v1-design.md).
+
+Build with Node 22.20–22.x and a signed-in Codex CLI on PATH:
+
+    (cd superagent && npm ci && npm run build)
+    (cd bot && npm ci && npm test)
+
+Use a private state directory, not the original Orca Home. An Orca Home mirror has fewer
+fields than the app's full record, so when used directly it installs paused. Enable explicitly
+after reviewing the plan. A complete record retains its explicit pause setting.
+
+    cli=bot/dist/cli.js
+    node "$cli" "$STATE" inspect "$ORCA_HOME/bot.json" "$ORCA_HOME"
+    node "$cli" "$STATE" install "$ORCA_HOME/bot.json" "$ORCA_HOME"
+    node "$cli" "$STATE" enable "$BOT_ID"
+    node "$cli" "$STATE" send "$BOT_ID" work-1 event-1 'Your task'
+    node "$cli" "$STATE" drain "$BOT_ID" work-1
+    node "$cli" "$STATE" status "$BOT_ID" work-1 event-1
+    node "$cli" "$STATE" answer "$BOT_ID" work-1 "$WAIT_ID" 'Your answer'
+    node "$cli" "$STATE" drain "$BOT_ID" work-1
+    node "$cli" "$STATE" status "$BOT_ID" work-1 "$ANSWER_EVENT_ID"
+
+Send and answer return durable ingress receipts, not model outcomes. Drain explicitly
+runs named work; there is no always-on service or external channel in this slice. Status
+reads the committed reply from the SuperAgent Outbox without delivering it to a connector.
+Native sessions are retained for explicit resume; the CLI process exits after the turn.
+Use separate work refs for independent jobs. A configuration update requires the current
+version returned by installation; existing work keeps its version and native session.
+Pause stops new submissions, not already accepted work or answers to existing Waits.
+
+The portable projection keeps the Orca identity and launch fields, SOUL.md, MEMORY.md and
+Markdown from memory/. Unknown record fields and unsupported files are reported and not
+activated. Export returns the portable definition and files as JSON; it is not an Orca desktop
+import protocol. Do not share an export with private role or memory contents. Project, channel,
+scheduler, credential, session and permission migration are not in v1. Explicit unsupported
+runtime/launch options block admission rather than silently changing models. The adapter
+recognizes Codex's effort option; model availability remains a provider check.
+
+Native correlation is keyed by work and event. If a native reply is confirmed, its outcome is
+persisted before SuperAgent completes the event. If a process disappears before that evidence
+is recorded, status shows native_outcome_unknown and the work stops sending to that native
+session instead of retrying blindly. Automatic reconciliation of interrupted in-flight turns is
+not part of this first slice. A clean restart while waiting for input is supported.
+
+    (cd bot && npm run test:real)
+
+That opt-in test uses synthetic content, three real Codex turns, two work refs, separate CLI
+processes, and an isolated SQLite state directory. CI only runs the credential-free tests.
