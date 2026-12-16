@@ -2,7 +2,7 @@
 
 A local, standalone Bot definition and runtime binding on SuperAgent. No Rook or Hoopoe
 dependency. This slice runs one native adapter, Codex CLI, using the host's existing login
-and read-only sandbox. It does not install Skills, connect accounts, schedule triggers,
+and read-only sandbox. It does not globally install Skills, connect accounts, schedule triggers,
 grant permissions or replace the host's authorization. See the [Bot design](../docs/bot-v1-design.md).
 
 Build with Node 22.20–22.x and a signed-in Codex CLI on PATH:
@@ -41,6 +41,20 @@ dependencies.required and block enable and execution until actually supported. D
 automations are listed separately and never activated; their presence alone does not
 block manual input. No installer, connector or third-party script is run. An Orca share
 URL is not a local template.json and is still not an input to this CLI.
+
+A named Skill may be bound from an explicitly selected local Git checkout and full commit:
+
+    node "$cli" "$STATE" bind-skills "$BOT_ID" "$CHECKOUT" "$COMMIT_SHA" docs/harness
+    node "$cli" "$STATE" enable "$BOT_ID"
+
+The binding reads only declared skills/<name>/ and explicitly supplied docs/ roots from
+Git objects (Markdown-only in v1), checks literal relative Markdown links from the Skill,
+and pins the bytes in the Bot revision. The Codex adapter stages the canonical layout in
+the work directory, uses its native .agents/skills discovery path, and checks the native
+catalog for exact resolved files before submitting the prompt. Status records the
+discovered names; it does not by itself prove the model read every reference or ran the
+workflow. No installer or global configuration is touched. Toolkits, MCP, scripts and
+automations are not enabled by this binding, and unavailable dependencies still block.
 
 Send and answer return durable ingress receipts, not model outcomes. Drain explicitly
 runs named work; there is no always-on service or external channel in this slice. Status

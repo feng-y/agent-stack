@@ -61,3 +61,23 @@ to a real MCP server.
 2. The gate reports and blocks missing dependencies; it does not install Skills,
    turn on automations, connect MCP providers or migrate channel permissions.
    The ShotAI cases still use static source extraction and never touch a live library.
+
+## Native Skill binding follow-up
+
+- Source: the same pinned pstack-orca commit above. Real Engineering Lead imported
+  unmodified with its five declared Skills. Before binding, enable failed; binding
+  without the reference directory failed on the relative runtime.md link.
+- With the selected commit and docs/harness bound, Codex's native catalog reported
+  all five exact files. In the read-only run on lemon_hnsw, independently captured
+  Codex command receipts showed successful reads of the decompose Skill, runtime.md
+  and codex.md. The reply produced the separate API/UI plan, the Skill's completion
+  rule, and the referenced Codex fallback. No worktree, worker, PR or scheduler was
+  created by the Bot. The same input on lemon_32t proved discovery only: bwrap
+  blocked the reads, and we did not relax the sandbox.
+- Reproduce on a host that can run read-only shell commands in Codex:
+  `node bot/acceptance/engineering-lead.mjs /path/to/pstack-orca /path/to/codex`.
+  The script uses a temporary checkout projection and saves the test turn's native
+  stdout only long enough to verify the command outputs.
+- This closes the tested Skill binding/discovery/read path, not every Engineering
+  Lead workflow. Benny's pstack toolkit, ShotAI's MCP, Orca share URLs, and
+  automatic execution of third-party workflow side effects remain out of scope.

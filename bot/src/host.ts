@@ -2,18 +2,20 @@ import { randomUUID } from 'node:crypto';
 import { SuperAgent, checkedScope, scopeId, type DocumentStore, type RuntimeOutcome,
   type RuntimeInput, type Scope } from '@superagent/core';
 import { digest, validId, versionOf, type BotBundle, type OrcaBot } from './orca.js';
+import { readSkillSnapshot, type SkillSnapshot } from './skills.js';
 
 export type BotTurn = { instructions: string; data: unknown; signal: AbortSignal;
-  key: string; thread?: string; bot: OrcaBot };
-export type BotTurnResult = { thread: string; kind: 'reply' | 'ask'; text: string };
+  key: string; thread?: string; bot: OrcaBot; skillSnapshot?: SkillSnapshot };
+export type BotTurnResult = { thread: string; kind: 'reply' | 'ask'; text: string; discoveredSkills?: string[] };
 export interface BotRuntime {
   check(bot: OrcaBot): Promise<void> | void;
+  supportsNativeSkills?: boolean;
   turn(input: BotTurn): Promise<BotTurnResult>;
 }
 type Installed = { version: string; bundle: BotBundle };
 type Work = Installed & { session: string };
 type Native = { thread?: string; pending?: string; blocked?: string };
-type TurnRecord = { outcome: RuntimeOutcome; thread?: string };
+type TurnRecord = { outcome: RuntimeOutcome; discoveredSkills?: string[] };
 const localOwner = 'local-bot-host';
 const registry = 'bot-configuration';
 const works = 'bot-work';
@@ -54,11 +56,23 @@ export class BotHost {
     return this.install({ ...current.bundle, bot: { ...current.bundle.bot, paused } }, current.version);
   }
 
+  async bindSkills(botId: string, checkout: string, revision: string, referenceRoots?: string[]) {
+    const current = await this.installed(botId);
+    const names = (current.bundle.dependencies?.required ?? [])
+      .filter(item => item.startsWith('skill:') && item !== 'skill:bundled').map(item => item.slice(6));
+    const skillSnapshot = await readSkillSnapshot(checkout, revision, names, referenceRoots);
+    const bundle = { ...current.bundle, skillSnapshot };
+    return { ...(await this.install(bundle, current.version)), sourceRevision: skillSnapshot.revision,
+      skills: skillSnapshot.names };
+  }
+
   private async checkRunnable(bundle: BotBundle) {
-    // No imported tool or Skill has a verified binding in this slice. An automation
-    // is merely an inactive suggestion; it does not prevent a manual turn.
-    const required = bundle.dependencies?.required ?? [];
-    if (required.length) throw new Error('bot_dependencies_missing:' + JSON.stringify(required));
+    // Binding a Skill doesn't bind MCP, toolkits, or automations. The runtime must
+    // support native discovery and confirm the exact files before sending the first input.
+    const names = new Set(this.runtime.supportsNativeSkills ? bundle.skillSnapshot?.names : []);
+    const missing = (bundle.dependencies?.required ?? []).filter(item =>
+      !item.startsWith('skill:') || !names.has(item.slice(6)));
+    if (missing.length) throw new Error('bot_dependencies_missing:' + JSON.stringify(missing));
     await this.runtime.check(bundle.bot);
   }
 
@@ -134,10 +148,13 @@ export class BotHost {
         ({ id: w.waitId, question: w.question, state: w.state }));
       const messageId = 'bot-reply:' + digest(eventId);
       const reply = (await agent.outbox.list(scope)).find(m => m.messageId === messageId);
+      const turn = (await this.store.read<TurnRecord | null>(turns,
+        digest([scopeId(scope), eventId]), scope.owner, () => null)).value;
       const binding = (await this.store.read<Native>(native, scopeId(scope), scope.owner, () => ({}))).value;
       return { version: work.version, session: work.session, thread: binding.thread,
         event: event ? { state: event.state, ack: event.ack } : null, waits,
         reply: reply ? { id: reply.messageId, text: reply.body } : null,
+        discoveredSkills: turn?.discoveredSkills,
         blocked: binding.blocked ?? (binding.pending ? 'native_outcome_unknown' : undefined) };
     } finally { await agent.stop(); }
   }
@@ -175,6 +192,7 @@ export class BotHost {
       const original = answer && payload.waitId ? await agent.deferred.get(scope, payload.waitId) : undefined;
       if (answer && (!original || original.sourceSessionId !== work.session)) throw new Error('answer_session_mismatch');
       result = await this.runtime.turn({ bot: work.bundle.bot, key, thread: reserved.thread, signal: input.signal,
+        skillSnapshot: work.bundle.skillSnapshot,
         instructions: input.instructions, data: {
           work: { kind: answer ? 'answer' : 'message', text: inputText(payload.text),
             ...(original ? { question: original.question } : {}) },
@@ -184,10 +202,14 @@ export class BotHost {
       if (!validId(result.thread) || (reserved.thread && result.thread !== reserved.thread)) throw new Error('native_session_mismatch');
       if (result.kind !== 'reply' && result.kind !== 'ask') throw new Error('invalid_native_result');
       inputText(result.text);
-    } catch {
+      if (work.bundle.skillSnapshot?.names.some(name => !result?.discoveredSkills?.includes(name))) {
+        throw new Error('native_skill_discovery_unconfirmed');
+      }
+    } catch (error) {
       // Input may have reached the provider. Do not pretend failure is proof of non-delivery.
       result = undefined;
-      failure = 'native_outcome_unknown';
+      failure = error instanceof Error && error.message.startsWith('native_skills_unavailable')
+        ? error.message : 'native_outcome_unknown';
     }
     const outcome: RuntimeOutcome = !result ? { state: 'failed', error: failure } : result.kind === 'ask'
       ? { state: 'deferred', kind: 'input', question: result.text }
@@ -196,7 +218,8 @@ export class BotHost {
     await this.store.transaction(async db => {
       const row = await this.store.readForUpdate<Native>(native, key, scope.owner, () => ({}), db);
       if (row.value.pending !== turnId) throw new Error('native_turn_binding_lost');
-      await this.store.write(turns, turnId, scope.owner, 0, { outcome }, db);
+      await this.store.write(turns, turnId, scope.owner, 0,
+        { outcome, ...(result?.discoveredSkills ? { discoveredSkills: result.discoveredSkills } : {}) }, db);
       await this.store.write(native, key, scope.owner, row.revision, {
         thread: result?.thread ?? row.value.thread, ...(failure ? { blocked: failure } : {})
       }, db);
