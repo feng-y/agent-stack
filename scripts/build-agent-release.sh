@@ -13,10 +13,10 @@ work="$(mktemp -d "$(dirname "$out")/.agent-release.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 src="$work/source"
 bundle="$work/bundle"
-mkdir -p "$src" "$bundle"/{herdr-tools,hoopoe-core,rdr,hoopoe-legacy,superagent}
+mkdir -p "$src" "$bundle"/{herdr-tools,hoopoe-core,rdr,hoopoe-legacy,superagent,bot}
 
 # Archive only committed files so an unrelated worktree edit cannot enter a release.
-git -C "$root" archive "$commit" herdr-tools hoopoe scripts superagent | tar -xf - -C "$src"
+git -C "$root" archive "$commit" bot herdr-tools hoopoe scripts superagent | tar -xf - -C "$src"
 python="${AGENT_RELEASE_PYTHON:-python3}"
 
 echo "== RDR wheel from the pinned standalone repository =="
@@ -63,6 +63,9 @@ echo "== SuperAgent core: private tarball and installed public contract =="
   npm run package:check -- "${wheels[0]}"
 )
 
+echo "== Bot: pin the same SuperAgent Core tarball =="
+bash "$src/scripts/pack-agent-release-bot.sh" "$src" "$bundle/bot" "$work/bot-pkg"
+
 echo "== current Hoopoe Web/legacy host wheel (transition only) =="
 npm --prefix "$src/hoopoe/web" ci --no-audit --no-fund
 npm --prefix "$src/hoopoe/web" run typecheck
@@ -78,6 +81,9 @@ bash "$src/scripts/install-agent-release-node.sh" "$bundle" "$work/node-check"
   cd "$work/node-check"
   node --input-type=module -e "import { HerdrClient, PROTOCOL } from '@feng-y/herdr-tools'; import { HoopoeHerdr } from '@feng-y/hoopoe-core'; const r=await new HoopoeHerdr().handle({method:'GET',url:new URL('http://localhost/api/chief/v1/herdr/agents'),authenticated:false}); if(PROTOCOL!==1 || typeof new HerdrClient().inspect!=='function' || r.status!==401) process.exit(1)"
 )
+# Install only Bot and Core in an independent prefix and exercise the installed CLI.
+bash "$src/scripts/install-agent-release-node.sh" --bot-only "$bundle" "$work/bot check"
+bash "$src/scripts/smoke-agent-release-bot.sh" "$work/bot check" "$work/bot-smoke"
 # The offline installed Core contains the pinned Web Push transport.
 "$work/node-check/node_modules/.bin/hoopoe-push" status "$work/push-state" </dev/null >"$work/push-status.json"
 node -e 'const s=require(process.argv[1]); if(!s.ok||!s.result.enabled||!s.result.publicKey)process.exit(1)' "$work/push-status.json"

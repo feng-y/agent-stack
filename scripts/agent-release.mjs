@@ -3,7 +3,8 @@ import { readFileSync, readdirSync, writeFileSync, realpathSync } from 'node:fs'
 import { join, resolve, relative, isAbsolute, basename } from 'node:path';
 
 const legacyRoles = ['herdr_tools', 'hoopoe_core', 'rdr', 'hoopoe_legacy'];
-const roles = [...legacyRoles, 'superagent_core'];
+const coreRoles = [...legacyRoles, 'superagent_core'];
+const roles = [...coreRoles, 'bot'];
 const sha = path => createHash('sha256').update(readFileSync(path)).digest('hex');
 function inside(root, file) {
   if (typeof file !== 'string' || isAbsolute(file) || file.split('/').some(p => p === '..' || !p)) throw new Error('invalid artifact path');
@@ -18,8 +19,8 @@ function only(root, dir, match) {
 }
 function verify(root) {
   const m = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8'));
-  if (![1, 2].includes(m.schema) || !/^[0-9a-f]{40}$/.test(m.sourceCommit) || m.herdrProtocol !== 1) throw new Error('invalid release manifest');
-  const expectedRoles = m.schema === 1 ? legacyRoles : roles;
+  if (![1, 2, 3].includes(m.schema) || !/^[0-9a-f]{40}$/.test(m.sourceCommit) || m.herdrProtocol !== 1) throw new Error('invalid release manifest');
+  const expectedRoles = m.schema === 1 ? legacyRoles : m.schema === 2 ? coreRoles : roles;
   if (Object.keys(m.artifacts ?? {}).length !== expectedRoles.length) throw new Error('invalid artifact roles');
   for (const role of expectedRoles) {
     const a = m.artifacts[role];
@@ -49,11 +50,12 @@ try {
       hoopoe_core: only(root, 'hoopoe-core', /^feng-y-hoopoe-core-.*\.tgz$/),
       rdr: only(root, 'rdr', /^rdr_runtime-.*\.whl$/),
       hoopoe_legacy: only(root, 'hoopoe-legacy', /^chief_time-.*\.whl$/),
-      superagent_core: only(root, 'superagent', /^superagent-core-.*\.tgz$/)
+      superagent_core: only(root, 'superagent', /^superagent-core-.*\.tgz$/),
+      bot: only(root, 'bot', /^feng-y-bot-.*\.tgz$/)
     };
     for (const role of roles) artifacts[role] = {file: paths[role], sha256: sha(inside(root, paths[role]))};
     artifacts.rdr.source = {repository: 'https://github.com/feng-y/rdr', commit: rdrCommit};
-    const m = {schema: 2, sourceCommit: arg, herdrProtocol: 1, artifacts};
+    const m = {schema: 3, sourceCommit: arg, herdrProtocol: 1, artifacts};
     writeFileSync(join(root, 'manifest.json'), JSON.stringify(m, null, 2) + '\n', {flag: 'wx'});
     verify(root);
     console.log(join(root, 'manifest.json'));
