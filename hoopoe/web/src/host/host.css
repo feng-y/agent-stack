@@ -436,3 +436,7 @@ body { min-width: 320px; }
   .peer-v3 .peer-progress-bar .peer-status { display:inline-block; }
 }
 @media(max-width:460px) { .peer-v3 .peer-topbar .peer-machine,.peer-v3 .peer-brand span { display:none; } .peer-v3 .peer-top-actions {gap:3px} }
+
+.peer-v3 .peer-delivery-overview h3 { margin:8px 0 3px; font-size:12px; color:var(--peer-muted); }
+.peer-v3 .peer-delivery-overview p { margin:0 0 7px; font-size:13px; line-height:1.5; overflow-wrap:anywhere; }
+@media(max-width:940px) { .peer-v3 .peer-agents .peer-mobile-toggle { display:inline-flex; } }

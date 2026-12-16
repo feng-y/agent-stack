@@ -291,7 +291,12 @@ function FixedTaskProgress({ state, goal, deepLink, machine, opened, close, fold
         <button type="button" onClick={() => dialog.current?.showModal()} aria-haspopup="dialog">进展与证据</button>
       </div>
     </div>
-    {thread.title && thread.goal && thread.title !== goal && <p className="peer-delivery-goal" title={thread.goal}>{excerpt(thread.goal,95)}</p>}
+    <section className="peer-delivery-overview" aria-label="交付摘要">
+      <h3>交付摘要</h3>
+      <p>{brief.progress?.result ? excerpt(brief.progress.result,115)
+        : thread.goal && thread.goal !== goalName(goal,thread.title,thread.goal) ? excerpt(thread.goal,115)
+        : thread.workStatus === 'completed' ? '任务已标完成。' : '尚未记录交付摘要。'}</p>
+    </section>
     <div className="peer-progress-facts">
       {deepLink ? <a href={deepLink}>{displayId}</a> : <code>{displayId}</code>}
       {date(thread.updated) && <time dateTime={new Date(thread.updated * 1000).toISOString()}>最后记录 {date(thread.updated)} · 北京时间</time>}
@@ -305,7 +310,7 @@ function FixedTaskProgress({ state, goal, deepLink, machine, opened, close, fold
           <div className="peer-stage-label"><span title={p.title}>{p.title}</span><small>{p.id === active?.id ? '当前 · ' : ''}{p.status === 'unverified' ? '待核对' : phaseLabels[p.status] || p.status}</small></div>
           {p.id === active?.id && <div className="peer-current-stage">
             <strong>当前阶段 · {p.title}</strong><p>{p.acceptance}</p>
-            <p>{exactEvidence.length ? `已绑定 ${exactEvidence.length} 条证据` : '当前阶段未记录已核验证据'}</p>
+            <p>{exactEvidence.length ? <button type="button" onClick={()=>dialog.current?.showModal()}>查看 {exactEvidence.length} 条阶段证据</button> : '当前阶段未记录已核验证据'}</p>
             {p.todoId && p.todoId === brief.decision?.todoId
               ? <button type="button" onClick={()=>decisionDialog.current?.showModal()}>{brief.action} ↗</button>
               : <p>{p.todoId && p.todoId === brief.currentTodoId ? excerpt(brief.action,118) : '阶段下一步未记录'}</p>}

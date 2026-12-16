@@ -35,8 +35,6 @@ def identity(catalog, create=False):
 
 
 def execute(catalog, req):
-    from . import __version__, group, web_api as web
-    from .store import Conflict
     if not isinstance(req, dict) or not isinstance(req.get("id"), str) or not HEX.fullmatch(req["id"]):
         return {"v": VERSION, "status": 400, "error": "invalid request id"}
     reply = {"v": VERSION, "id": req["id"]}
@@ -51,7 +49,16 @@ def execute(catalog, req):
         return fail(400, "invalid request")
     if req["node"] != node:
         return fail(409, "peer identity changed")
-    op, args = req["op"], req["args"]
+    return {**reply, **local_call(catalog, req["op"], req["args"])}
+
+
+def local_call(catalog, op, args):
+    """The owning Core's work; share it with the authenticated local Web path."""
+    from . import __version__, group, web_api as web
+    from .store import Conflict
+    def fail(status, error):
+        return {"status": status, "error": error}
+
     try:
         if op in ("status", "goals"):
             if args:
@@ -75,7 +82,7 @@ def execute(catalog, req):
                 else:
                     store.db.execute("BEGIN")
                     data = web.get_state(store, "") if op == "state" else web.get_agent(store, args["agent"])
-        return {**reply, "status": 200, "data": data}
+        return {"status": 200, "data": data}
     except web.ApiError as e:
         return fail(e.status, str(e))
     except Conflict as e:

@@ -44,7 +44,11 @@ def route(handler, method, parts, query):
             op, args = "message", {**args, **handler.body({"profile": str, "messageId": str, "body": str})}
     if not op:
         raise ApiError(404, "not_found", "no such peer route")
-    reply = run("call", key, op, body=args)
+    if key == "local":
+        from .core_peer import local_call
+        reply = local_call(handler.server.catalog, op, args)
+    else:
+        reply = run("call", key, op, body=args)
     if not isinstance(reply, dict) or reply.get("status") not in (200, 400, 403, 404, 409, 502, 503):
         reply = {"status": 502 if op == "message" else 503, "error": "no Core receipt"}
     status = reply["status"]
