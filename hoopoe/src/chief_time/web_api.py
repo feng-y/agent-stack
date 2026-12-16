@@ -1,4 +1,5 @@
 """Local loopback HTTP surface for the Chief Web: allowlisted DTOs over the existing core."""
+from . import pipeline
 from contextlib import closing
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -436,7 +437,9 @@ def thread_summary(root):
     # A blank Thread whose Chief has not started yet is new, not ended.
     ended = p["mode"] == "stopped" and bool(statuses) and all(x in TERMINAL for x in statuses) and not v["counts"]["asks"]
     asks = v["asks"]
-    return {"thread": root.name, "project": project or "其他", "title": m.get("title") or root.name,
+    binding = m.get("pipeline")
+    return {"pipeline": {k: binding[k] for k in ("id", "name")} if isinstance(binding, dict) and binding.get("id") in pipeline.TEMPLATES else None,
+            "thread": root.name, "project": project or "其他", "title": m.get("title") or root.name,
             "source": m.get("source"), "goal": thread_goal(m),
             "chief": {"mode": p["mode"], "health": p["health"], "bound": bool(p["binding"])},
             "chiefStart": m.get("chiefStart"), "counts": v["counts"], "progress": prog,
@@ -625,6 +628,7 @@ def get_state(s, q):
                        "deliveredAt": explicit_epoch(m, "deliveredAt"),
                        "progress": progress(s), "artifacts": state_artifacts(s, m),
                        "phases": phases, "planState": "recorded" if phases else "none",
+                       "pipeline": pipeline.project(s, m.get("pipeline")),
                        "managementFacts": management_fact_list(s),
                        "workStatus": work["status"], "stalled": work["stalled"],
                        **projected},

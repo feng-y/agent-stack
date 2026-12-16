@@ -138,7 +138,7 @@ export function StandaloneHost() {
   if (error === 'unauthenticated' && !threads) {
     content = <Notice onRail={() => setRailOpen(true)}>未登录。请在本机打开 <code>chief-time serve</code> 打印的启动链接，再重新打开此链接。</Notice>;
   } else if (page.view === 'peer') {
-    content = <PeerView key={page.machine} machine={page.machine} goal={page.goal} onMachine={machine => go(machine === 'local' ? { view: 'overview' } : { view: 'peer', machine, goal: null })}
+    content = <PeerView key={page.machine} machine={page.machine} goal={page.goal} onMachine={machine => go({ view: 'peer', machine, goal: null })}
       onOpen={goal => go({ ...page, goal })} draftStore={draftStore} />;
   } else if (page.view === 'herdr') {
     content = <HerdrViewer onRail={() => setRailOpen(true)} />;

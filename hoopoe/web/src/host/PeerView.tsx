@@ -1,6 +1,6 @@
 
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Menu, Paperclip, Settings, Sparkles, X } from 'lucide-react';
+import { ArrowUp, ChevronLeft, ChevronRight, Menu, Paperclip, Settings, Sparkles, X } from 'lucide-react';
 import { agentGroups, deliveryReport } from './report.ts';
 import { peers } from '../api/http.ts';
 import type { AgentDetailDto, StateDto, ThreadSummary } from '../api/types.ts';
@@ -40,15 +40,51 @@ function PeerHealth({ id }: { id: string }) {
   return <small>{down ? '暂不可用' : data ? `已连接 · v${data.version}` : '正在检查…'}</small>;
 }
 
-export function MachineSettings({ machine, onSelect }: { machine: string; onSelect: (id: string) => void }) {
+type WorkbenchSettings = {
+  catalogFolded: boolean; progressFolded: boolean;
+  toggle: (panel: 'catalog' | 'progress') => void;
+  pipeline?: string | null;
+  task?: string | null;
+};
+
+function useFolded() {
+  const [folded, setFolded] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('hoopoe.workbench.layout.v3') ?? '{}');
+      return { catalog: saved?.catalog === true, progress: saved?.progress === true };
+    } catch { return { catalog: false, progress: false }; }
+  });
+  const toggle = (panel: 'catalog' | 'progress') => setFolded(old => ({...old,[panel]:!old[panel]}));
+  useEffect(() => {
+    try { localStorage.setItem('hoopoe.workbench.layout.v3',JSON.stringify(folded)); } catch { /* storage optional */ }
+  },[folded]);
+  return { ...folded, toggle };
+}
+
+function FoldControl({ folded, name, toggle }: { folded: boolean; name: string; toggle: () => void }) {
+  return <button type="button" className="peer-fold-control" aria-label={(folded ? '展开' : '折叠')+name}
+    aria-expanded={!folded} onClick={toggle}>{folded ? <ChevronRight size={15}/> : <ChevronLeft size={15}/>}</button>;
+}
+
+export function MachineSettings({ machine, onSelect, workbench }: { machine: string; onSelect: (id: string) => void; workbench?: WorkbenchSettings }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
   function show() { dialog.current?.showModal(); setOpen(true); }
   return <>
-    <button type="button" className="host-nav" onClick={show}><span className="host-nav-label"><Settings size={16} aria-hidden /> 设置 · 机器</span></button>
+    <button type="button" className="host-nav" onClick={show}><span className="host-nav-label"><Settings size={16} aria-hidden /> {workbench ? '设置' : '设置 · 机器'}</span></button>
     <dialog ref={dialog} className="host-machines" onClose={() => setOpen(false)} aria-labelledby="machine-title">
-      <div className="ct-row"><h2 className="ct-grow" id="machine-title">机器</h2>
+      <div className="ct-row"><h2 className="ct-grow" id="machine-title">{workbench ? '设置' : '机器'}</h2>
         <button type="button" className="ct-icon-button" onClick={() => dialog.current?.close()} aria-label="关闭设置"><X size={16} /></button></div>
+      {open && workbench && <div className="peer-settings-body">
+        <section aria-label="布局"><h3>布局</h3>
+          <label>显示任务列表 <input type="checkbox" checked={!workbench.catalogFolded} onChange={() => workbench.toggle('catalog')}/></label>
+          <label>显示任务进展 <input type="checkbox" checked={!workbench.progressFolded} onChange={() => workbench.toggle('progress')}/></label>
+        </section>
+        <section aria-label="任务配置"><h3>任务配置</h3><p>{workbench.task || '尚未选中任务'}</p>
+          {workbench.task && <small>Pipeline：{workbench.pipeline || '未绑定'}</small>}
+        </section>
+        <h3>机器连接</h3>
+      </div>}
       {open && <MachineList machine={machine} onSelect={id => { dialog.current?.close(); onSelect(id); }} />}
     </dialog>
   </>;
@@ -79,7 +115,9 @@ export function PeerView({ machine, goal, onOpen, onMachine, draftStore }: {
   const [read] = useState(() => (signal: AbortSignal) => peers.goals(machine, signal));
   const { data, down } = useRead(read, 0, 15000);
   const [tab, setTab] = useState<'attention' | 'active' | 'history' | null>(null);
-  const [mobile, showMobile] = useState(false);
+  const [mobile, showMobile] = useState<'tasks' | 'progress' | 'agents' | null>(null);
+  const folded = useFolded();
+  const toggleMobile = (panel: 'tasks' | 'progress' | 'agents') => showMobile(old => old === panel ? null : panel);
   const tasks = (data ?? []).filter((t): t is Exclude<ThreadSummary, {unavailable: true}> => !t.unavailable);
   const history = tasks.filter(t => t.ended || t.workStatus === 'completed');
   const attention = tasks.filter(t => !history.includes(t) && (t.counts.asks > 0 || t.counts.pending > 0));
@@ -88,16 +126,23 @@ export function PeerView({ machine, goal, onOpen, onMachine, draftStore }: {
   const current = tab ?? (history.includes(selected!) ? 'history' : active.includes(selected!) ? 'active' : attention.length ? 'attention' : 'active');
   const visible = current === 'attention' ? attention : current === 'active' ? active : history;
   const selectedId = goal || selected?.thread;
-  return <div data-chief-time="" className="ct-root peer-root">
+  return <div data-chief-time="" className="ct-root peer-root peer-v3" data-fold-catalog={folded.catalog || undefined} data-fold-progress={folded.progress || undefined}>
     <header className="peer-topbar">
       <div className="peer-brand"><strong>H</strong> Hoopoe <span>工作台</span></div>
       <div className="peer-top-actions">
-        <button type="button" className="peer-mobile-toggle" onClick={() => showMobile(!mobile)} aria-expanded={mobile}><Menu size={16} /> 任务</button>
+        <button type="button" className="peer-mobile-toggle" onClick={() => toggleMobile('tasks')} aria-expanded={mobile === 'tasks'}><Menu size={16} /> 任务</button>
+        <button type="button" className="peer-mobile-toggle" onClick={() => toggleMobile('progress')} aria-expanded={mobile === 'progress'}>进展</button>
+        <button type="button" className="peer-mobile-toggle" onClick={() => toggleMobile('agents')} aria-expanded={mobile === 'agents'}>Agent</button>
         <span className="peer-machine" data-down={down || undefined}><i />{machine}{down ? ' · 暂不可用' : ''}</span>
-        <MachineSettings machine={machine} onSelect={onMachine} />
+        <MachineSettings machine={machine} onSelect={id => { showMobile(null); onMachine(id); }}
+          workbench={{catalogFolded:folded.catalog,progressFolded:folded.progress,toggle:folded.toggle,
+            task:selected && goalName(selected.thread,selected.title,selected.goal),pipeline:selected?.pipeline?.name}} />
       </div>
     </header>
-    <section className="peer-tasks" data-mobile-open={mobile || undefined} aria-label="远端任务">
+    <section className="peer-tasks" data-mobile-open={mobile === 'tasks' || undefined} aria-label="远端任务">
+      <FoldControl folded={folded.catalog} name="任务列表" toggle={() => folded.toggle('catalog')}/>
+      <span className="peer-fold-name" aria-hidden="true">任务</span>
+      <button type="button" className="peer-mobile-toggle peer-mobile-close" onClick={() => showMobile(null)} aria-label="关闭任务列表"><X size={15}/></button>
       <div className="peer-side-head"><h2>我的任务</h2><small>{tasks.length} 项</small></div>
       <div className="peer-filters" aria-label="任务分类">
         {([['attention','待我决定',attention.length],['active','进行中',active.length],['history','历史',history.length]] as const)
@@ -106,7 +151,7 @@ export function PeerView({ machine, goal, onOpen, onMachine, draftStore }: {
       <div className="peer-task-list">
         {down && <p role="status">列表暂不可用{data ? '，显示上次读取的结果' : ''}。</p>}
         {visible.map(t => <button type="button" className="peer-task" key={t.thread}
-          aria-current={selectedId === t.thread ? 'true' : undefined} onClick={() => { onOpen(t.thread); showMobile(false); }}>
+          aria-current={selectedId === t.thread ? 'true' : undefined} onClick={() => { onOpen(t.thread); showMobile(null); }}>
           <b>{goalName(t.thread, t.title, t.goal)}</b><small>{t.counts.asks ? '待你决定' : workStatusText(t.workStatus)}{date(t.updated) ? ` · ${date(t.updated)}` : ''}{t.counts.asks ? ` · ${t.counts.asks} 待决策` : ''}</small>
         </button>)}
         {!down && !visible.length && <p className="peer-muted">{data ? '暂无这一类任务' : '正在读取…'}</p>}
@@ -114,7 +159,8 @@ export function PeerView({ machine, goal, onOpen, onMachine, draftStore }: {
       </div>
     </section>
     {selectedId ? <PeerThread key={JSON.stringify([machine, selectedId])} machine={machine} goal={selectedId}
-      title={selected && goalName(selected.thread, selected.title, selected.goal)} deepLink={goal ? undefined : `?machine=${encodeURIComponent(machine)}&thread=${encodeURIComponent(selectedId)}`} draftStore={draftStore} /> :
+      title={selected && goalName(selected.thread, selected.title, selected.goal)} deepLink={goal ? undefined : `?machine=${encodeURIComponent(machine)}&thread=${encodeURIComponent(selectedId)}`} draftStore={draftStore} mobile={mobile} closeMobile={() => showMobile(null)}
+      folded={folded.progress} toggleFold={() => folded.toggle('progress')} /> :
       <main className="ct-main peer-empty"><h2>{data ? '没有可显示的任务' : '正在连接任务目录'}</h2><p>任务详情会显示当前阶段、对话、交付证据和执行 Agent。</p></main>}
   </div>;
 }
@@ -149,7 +195,8 @@ function TaskReport({ state, goal, deepLink }: { state: StateDto; goal: string; 
   // Only display a real paragraph verbatim. Do not turn an arbitrary log excerpt into a new conclusion.
   const preview = first.length > 12 && first.length <= 240 && !first.startsWith('```') ? first : '';
   const full = preview && raw !== preview ? raw.slice(first.length).trim() : preview ? '' : raw;
-  const phases = [...thread.phases].sort((a,b)=>a.ordinal-b.ordinal);
+  const phases = [...(thread.pipeline?.stages || thread.phases)].sort((a,b)=>a.ordinal-b.ordinal);
+  const phaseHeading = thread.pipeline ? '流水线' : '历史检查清单';
   const milestones = thread.managementFacts.filter(f=>f.kind==='milestone').sort((a,b)=>b.at-a.at);
   const launch = state.management.filter(a=>['dispatch','review','merge'].includes(a.kind) && ['confirmed','passed','failed'].includes(a.state));
   const times = [['接管时间',r.times[0]], ['约定交付',r.times[1]], ['实际交付',r.times[2]]] as const;
@@ -161,7 +208,7 @@ function TaskReport({ state, goal, deepLink }: { state: StateDto; goal: string; 
       <div className="peer-title-row"><h1>{goalName(goal, thread.title, thread.goal)}</h1><span className="peer-status" data-state={thread.workStatus}>{r.status}</span></div>
       <p className="peer-report-by">{deepLink ? <a href={deepLink}>{goal}</a> : goal}{date(thread.updated) && <time dateTime={new Date(thread.updated*1000).toISOString()}>任务状态记录于 {date(thread.updated)} · 北京时间</time>}</p>
       <dl className="peer-metrics" data-known={r.times.some(Boolean) || undefined}>{times.map(([key,value])=><div key={key}><dt>{key}</dt><dd>{date(value) || '未记录'}</dd></div>)}</dl>
-      {phases.length ? <ol className="peer-phases" aria-label="流水线">{phases.map(p=><li key={p.id} data-state={p.status}><b>{p.title}{p.status==='completed' ? ' ✓' : ''}</b><small>{phaseLabels[p.status] || p.status}</small></li>)}</ol>
+      {phases.length ? <ol className="peer-phases" aria-label={phaseHeading}>{phases.map(p=><li key={p.id} data-state={p.status}><b>{p.title}{p.status==='completed' ? ' ✓' : ''}</b><small>{phaseLabels[p.status] || p.status}</small></li>)}</ol>
         : <p className="peer-report-gap">未记录流水线阶段。</p>}
       <p className="peer-report-next-line"><b>下一步</b> {next}</p>
     </header>
@@ -212,8 +259,8 @@ function TaskReport({ state, goal, deepLink }: { state: StateDto; goal: string; 
 
 
 
-function FixedTaskProgress({ state, goal, deepLink, machine, drawer, onAgents }: {
-  state: StateDto; goal: string; deepLink?: string; machine: string; drawer: boolean; onAgents: () => void;
+function FixedTaskProgress({ state, goal, deepLink, machine, opened, close, folded, toggle }: {
+  state: StateDto; goal: string; deepLink?: string; machine: string; opened: boolean; close: () => void; folded: boolean; toggle: () => void;
 }) {
   const { thread } = state;
   const r = deliveryReport(state);
@@ -221,22 +268,27 @@ function FixedTaskProgress({ state, goal, deepLink, machine, drawer, onAgents }:
   const dialog = useRef<HTMLDialogElement>(null);
   const decisionDialog = useRef<HTMLDialogElement>(null);
   const times = [['接管时间',r.times[0]], ['约定交付',r.times[1]], ['实际交付',r.times[2]]] as const;
-  const phases = [...thread.phases].sort((a,b) => a.ordinal-b.ordinal);
+  const phases = thread.pipeline?.stages ?? [];
+  const active = phases.find(p=>p.id===thread.pipeline?.currentId);
+  const activeArtifacts = new Set(active?.evidence.map(ref=>ref.replace(/^artifact:/,'')) ?? []);
+  const exactEvidence = thread.artifacts.filter(a=>a.versionId && activeArtifacts.has(a.versionId));
   const rookIds = [...new Set(state.todos.flatMap(t => t.rook?.task ? [t.rook.task] : []))];
   const displayId = rookIds.length === 1 ? rookIds[0] : goal;
   const taskStatus = brief.decision?.kind === 'merge' ? '等你确认合入' : r.status;
   const owner = brief.owner === '你' ? '你' : brief.owner ? nativeId(machine,brief.owner) || brief.owner : '未记录责任人';
   const review = brief.review;
   const proof = brief.evidence?.title || (review ? '独立验收：'+(review.state === 'passed' ? '通过' : review.state === 'failed' ? '未通过' : '未完成')+(review.sha ? ' · '+review.sha.slice(0,10) : '') : null);
-  return <header className="peer-fixed-progress" aria-label="任务进展">
+  return <aside className="peer-fixed-progress peer-progress-rail" aria-label="任务进展" data-mobile-open={opened || undefined}>
+    <FoldControl folded={folded} name="任务进展" toggle={toggle}/>
+    <span className="peer-fold-name" aria-hidden="true">进展</span>
+    <button type="button" className="peer-mobile-toggle peer-mobile-close" aria-label="关闭任务进展" onClick={close}><X size={15}/></button>
     <div className="peer-progress-bar">
       <div className="peer-progress-name">
         <div className="peer-breadcrumb">交付 · {machine}</div>
-        <div className="peer-title-row"><h1>{goalName(goal, thread.title, thread.goal)}</h1><span className="peer-status" data-state={thread.workStatus}>{taskStatus}</span></div>
+        <div className="peer-title-row"><h2>任务进展</h2><span className="peer-status" data-state={thread.workStatus}>{taskStatus}</span></div>
       </div>
       <div className="peer-progress-actions">
         <button type="button" onClick={() => dialog.current?.showModal()} aria-haspopup="dialog">进展与证据</button>
-        <button type="button" className="peer-mobile-toggle" onClick={onAgents} aria-expanded={drawer}>Agent · {thread.counts.active}</button>
       </div>
     </div>
     {thread.title && thread.goal && thread.title !== goal && <p className="peer-delivery-goal" title={thread.goal}>{excerpt(thread.goal,95)}</p>}
@@ -249,13 +301,20 @@ function FixedTaskProgress({ state, goal, deepLink, machine, drawer, onAgents }:
     </dl>
     <section className="peer-tracking-pipeline" aria-label="任务流水线">
       {phases.length
-        ? <ol aria-label="流水线">{phases.map(p=><li key={p.id} data-state={p.status}>
-          <span title={p.title}>{p.title}</span><small>{p.status === 'completed' ? '✓ 已完成' : phaseLabels[p.status] || p.status}</small>
-        </li>)}</ol>
-        : <p>未记录流水线阶段</p>}
+        ? <><h3>交付 Pipeline <small>{thread.pipeline?.name}</small></h3><ol aria-label="流水线">{phases.map(p=><li key={p.id} data-state={p.status} aria-current={p.id === active?.id ? 'step' : undefined}>
+          <div className="peer-stage-label"><span title={p.title}>{p.title}</span><small>{p.id === active?.id ? '当前 · ' : ''}{p.status === 'unverified' ? '待核对' : phaseLabels[p.status] || p.status}</small></div>
+          {p.id === active?.id && <div className="peer-current-stage">
+            <strong>当前阶段 · {p.title}</strong><p>{p.acceptance}</p>
+            <p>{exactEvidence.length ? `已绑定 ${exactEvidence.length} 条证据` : '当前阶段未记录已核验证据'}</p>
+            {p.todoId && p.todoId === brief.decision?.todoId
+              ? <button type="button" onClick={()=>decisionDialog.current?.showModal()}>{brief.action} ↗</button>
+              : <p>{p.todoId && p.todoId === brief.currentTodoId ? excerpt(brief.action,118) : '阶段下一步未记录'}</p>}
+          </div>}
+        </li>)}</ol></>
+        : <p>未绑定 Pipeline。{thread.phases.length ? '原工作清单保留在「进展与证据」。' : ''}</p>}
     </section>
     <div className="peer-tracking-next">
-      <b>下一步</b>
+      <b>任务下一步</b>
       {brief.decision
         ? <button className="peer-decision-open" type="button" aria-haspopup="dialog" onClick={()=>decisionDialog.current?.showModal()}>{brief.action} <span aria-hidden="true">↗</span></button>
         : <span title={brief.action}>{thread.workStatus !== 'completed' && <small>{owner}：</small>}{excerpt(brief.action,118)}</span>}
@@ -279,15 +338,17 @@ function FixedTaskProgress({ state, goal, deepLink, machine, drawer, onAgents }:
       </section>)}
       <p className="peer-muted">正式决定仍在任务所属机器处理。</p></div>
     </dialog>
-  </header>;
+  </aside>;
 }
 
-function PeerThread({ machine, goal, title, deepLink, draftStore }: { machine: string; goal: string; title?: string; deepLink?: string; draftStore: DraftStore }) {
+function PeerThread({ machine, goal, title, deepLink, draftStore, mobile, closeMobile, folded, toggleFold }: {
+  machine: string; goal: string; title?: string; deepLink?: string; draftStore: DraftStore;
+  mobile: 'tasks' | 'progress' | 'agents' | null; closeMobile: () => void; folded: boolean; toggleFold: () => void;
+}) {
   const [read] = useState(() => (signal: AbortSignal) => peers.state(machine, goal, signal));
   const [refresh, reload] = useState(0);
   const { data: state, down } = useRead(read, refresh);
   const [agent, selectAgent] = useState<string | null>();
-  const [drawer, showDrawer] = useState(false);
   const log = useRef<HTMLDivElement>(null);
   const [fullHistory, showHistory] = useState(false);
   const [sent, rememberSent] = useState<ReadonlySet<string>>(() => new Set());
@@ -310,10 +371,17 @@ function PeerThread({ machine, goal, title, deepLink, draftStore }: { machine: s
     }
   }, [last, fullHistory]);
   return <>
+    {state
+      ? <FixedTaskProgress state={state} goal={goal} deepLink={deepLink} machine={machine}
+         opened={mobile==='progress'} close={closeMobile} folded={folded} toggle={toggleFold} />
+      : <aside className="peer-progress-rail" aria-label="任务进展" data-mobile-open={mobile==='progress' || undefined}>
+        <button type="button" className="peer-mobile-toggle peer-mobile-close" onClick={closeMobile} aria-label="关闭任务进展"><X size={15}/></button>
+        <p className="peer-muted">{down ? '任务进展暂不可用。' : '正在读取任务…'}</p>
+      </aside>}
     <main className="ct-main peer-thread">
       {down && <p className="peer-offline" role="status">远端暂不可用{state ? '，下方为上次读取的状态' : ''}。<button className="ct-button" type="button" onClick={() => reload(x => x + 1)}>重试</button></p>}
       {state ? <>
-        <FixedTaskProgress state={state} goal={goal} deepLink={deepLink} machine={machine} drawer={drawer} onAgents={()=>showDrawer(!drawer)} />
+        <header className="peer-chat-heading"><h1>{goalName(goal,state.thread.title,state.thread.goal)}</h1><small>监管对话</small></header>
         <div className="ct-chat peer-chat" aria-label="Hoopoe 对话">
           <div className="peer-chat-bar">
             <span>{fullHistory ? '近期对话记录' : '监管对话'}</span>
@@ -337,9 +405,9 @@ function PeerThread({ machine, goal, title, deepLink, draftStore }: { machine: s
         </div>
       </> : <div className="peer-empty"><h2>{title || goal}</h2><p>{down ? '目前无法读取该任务。' : '正在读取任务…'}</p></div>}
     </main>
-    <aside className="peer-agents" data-mobile-open={drawer || undefined} aria-label="远端 Agent 状态">
+    <aside className="peer-agents" data-mobile-open={mobile === 'agents' || undefined} aria-label="远端 Agent 状态">
       <div className="peer-side-head peer-agents-title"><h2>当前分工</h2><small>{state ? groups.live.length : '—'}</small>
-        <button type="button" className="peer-mobile-toggle" aria-label="关闭执行 Agent" onClick={() => showDrawer(false)}><X size={16} /></button></div>
+        <button type="button" className="peer-mobile-toggle" aria-label="关闭执行 Agent" onClick={closeMobile}><X size={16} /></button></div>
       {state && !groups.live.length && <p className="peer-muted">没有正在推进的分工</p>}
       {state && assignmentSections(state, groups.live).map(group => <section className="peer-assignment" key={group.key}>
         <h3 title={group.name}>{excerpt(group.name,64)}</h3>

@@ -118,7 +118,7 @@ export function taskBrief(state: StateDto) {
       a.id === decision.reportRef && a.versionId === decision.reportVersionId && a.state !== 'invalid')
     : thread.artifacts.find(a=>current && a.taskId === current.id && a.state !== 'invalid');
   const progress = (thread.managementFacts || []).filter(f=>f.kind==='milestone').sort((a,b)=>b.at-a.at)[0];
-  return { decision, focus, action, owner, progress, evidence,
+  return { decision, focus, action, owner, progress, evidence, currentTodoId: current?.id,
     review: review ? { state: review.state, sha: review.headSha, result: review.result } : null };
 }
 

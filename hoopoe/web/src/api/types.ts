@@ -139,6 +139,17 @@ export interface AskDto {
   reportVersionId: string | null; // the version bound when the Ask was written; null if not recorded
 }
 
+export interface PipelineDto {
+  id: string;
+  name: string;
+  currentId: string | null;
+  stages: Array<Omit<PhaseDto,'status'> & {
+    status: PhaseDto['status'] | 'unverified';
+    todoId: string | null;
+    updated: Epoch | null;
+  }>;
+}
+
 export interface WorkItemDto {
   id: string;
   title: string;
@@ -283,6 +294,7 @@ export interface ManagementActionDto {
 }
 
 export interface ThreadDto {
+  pipeline?: PipelineDto | null;
   createdAt?: Epoch | null; // recorded handoff time; do not infer from updated
   deliveryDueAt?: Epoch | null;
   deliveredAt?: Epoch | null;
@@ -435,6 +447,7 @@ export interface ChiefStart {
 }
 
 export type ThreadSummary = { thread: string; unavailable: true } | {
+  pipeline?: Pick<PipelineDto, "id" | "name"> | null;
   thread: string;
   unavailable?: false;
   project: string;

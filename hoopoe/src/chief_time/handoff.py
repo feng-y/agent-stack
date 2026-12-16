@@ -10,7 +10,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
-from . import group
+from . import group, pipeline
 from .bridge import HCError
 from .deployment import atomic_json, sha, start, start_driver
 from .store import AUTHORITY, Conflict, Store, decode, now
@@ -132,7 +132,7 @@ def validate(b):
     if not isinstance(b, dict):
         raise Conflict("handoff must be a JSON object")
     unknown = set(b) - {"requestId", "source", "project", "thread", "title", "summary", "authorization",
-                        "openQuestions", "progress", "remaining", "artifacts", "workers", "delegate"}
+                        "openQuestions", "progress", "remaining", "artifacts", "workers", "delegate", "pipeline"}
     if unknown:
         raise Conflict("unknown handoff fields: " + ", ".join(sorted(unknown)))
     rid = b.get("requestId")
@@ -165,7 +165,9 @@ def validate(b):
     thread = b.get("thread")
     if thread is not None and (not isinstance(thread, str) or not valid_goal_name(thread)):
         raise Conflict("thread must use lowercase letters, digits, - or _")
-    return {"requestId": rid, "source": source, "thread": thread, "project": text(b, "project", True, 80),
+    if "pipeline" in b:
+        pipeline.bind(b["pipeline"])
+    return {"requestId": rid, "pipeline": b.get("pipeline"), "source": source, "thread": thread, "project": text(b, "project", True, 80),
             "title": text(b, "title", limit=200), "summary": text(b, "summary", True),
             "authorization": text(b, "authorization"), "openQuestions": [q.strip() for q in qs if q.strip()],
             "progress": text(b, "progress"), "remaining": text(b, "remaining"),
@@ -208,8 +210,9 @@ def find(catalog, key):
     return hits[0] if hits else None
 
 
-def create(catalog, name, project, title, source=None, chief_argv=None):
+def create(catalog, name, project, title, source=None, chief_argv=None, pipeline_id=None, owner_todo_id=None):
     """Publish a Profile with no Todo; a blank Thread is not an executable task."""
+    binding = pipeline.bind(pipeline_id, owner_todo_id, os.environ.get("HOOPOE_DEFAULT_PIPELINE"))
     root = catalog / name
     if root.exists():
         raise Conflict("Thread name already exists")
@@ -220,7 +223,7 @@ def create(catalog, name, project, title, source=None, chief_argv=None):
         group.human_only(s)
         s.save_launch_profile(CHIEF_PROFILE, chief_argv or json.loads(os.environ.get("CHIEF_TIME_CHIEF_ARGV") or "null")
                               or DEFAULT_CHIEF_ARGV)
-    atomic_json(staged / META, {"project": project, "title": title, "source": source, "created": now(), "artifacts": []})
+    atomic_json(staged / META, {"project": project, "title": title, "source": source, "created": now(), "artifacts": [], "pipeline": binding})
     staged.rename(root)
     return root
 
@@ -439,11 +442,15 @@ def handoff(catalog, h, body, chief_argv=None, herdr=None):
             name = r["thread"] or "t-" + hashlib.sha256(key.encode()).hexdigest()[:10]
             if (catalog / name).exists():
                 raise Conflict("Thread %s exists for another source" % name)
-            root = create(catalog, name, r["project"], r["title"], key, chief_argv)
+            root = create(catalog, name, r["project"], r["title"], key, chief_argv, r["pipeline"],
+                          r["delegate"]["id"] if r["delegate"] else None)
             created = True
             if r["summary"]:
                 atomic_json(root / META, {**meta(root), "summary": r["summary"]})
         else:
+            existing = meta(root).get("pipeline") or {}
+            if r["pipeline"] and r["pipeline"] != existing.get("id"):
+                raise Conflict("existing Task keeps its original Pipeline; do not switch on handoff retry")
             created = False
     mid = message_id(root.name, r["requestId"])
     body_text = message(r)
