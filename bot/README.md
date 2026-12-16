@@ -227,3 +227,19 @@ The connector tests use actual HTTP against local Slack/GitHub protocol fixtures
 and verify negative scopes. To also use native Codex, run
 `BOT_EVIDENCE_REAL_CODEX=/path/to/codex node --test bot/test/triage-evidence.test.mjs`.
 A fixture pass does not substitute for a live workspace/thread/repository check.
+
+### Claude Code and Pi runtimes
+
+The Orca record's `agent` selects `codex`, `claude`, or `pi`. The latter
+two initially implement tool-free chat and durable Ask/Answer over the
+same native session after a Bot host restart. They do not silently inherit
+host Skills, MCP, extensions or writable tools. A Bot requiring any of those
+capabilities must use a supporting runtime and explicitly bind them rather
+than silently dropping the dependency. No model credentials are imported.
+
+Use `BOT_CLAUDE_BIN` or `BOT_PI_BIN` for a host-installed executable;
+defaults are `claude` and `pi` on PATH. Claude requires a CLI supporting
+restricted/safe mode and structured headless results. Pi speaks native RPC.
+The CLI availability check is not a provider login check. Use
+`BOT_ACCEPTANCE_AGENT=claude node --test test/real-runtime.mjs` (or `pi`)
+from `bot/` after building, using an already configured model account.
