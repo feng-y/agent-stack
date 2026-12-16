@@ -150,7 +150,11 @@ async function main() {
       scopes = scopesFor(poll);
       effectScopes = effectScopesFor(poll);
       if (!started) { agent.start(); started = true; }
-      await ingestInbox(agent, bridge, poll, log);
+      // Intake and its ack are separate durable steps. A failed ack leaves the
+      // source row pending; the next poll retries the same ID, not the work.
+      // Keep the host and independent timers/effects running in the meantime.
+      try { await ingestInbox(agent, bridge, poll, log); }
+      catch (error) { log({ workerInbox: 'intake_retry_pending', error: String(error) }); }
       // A temporary receipt read/write failure must not stop unrelated Todo work.
       try { await reconcileWorkerInbox(agent, bridge, poll); }
       catch (error) { log({ workerInbox: 'receipt_recheck_pending', error: String(error) }); }
