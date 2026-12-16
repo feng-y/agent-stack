@@ -11,7 +11,7 @@ async function main([directory, command, ...args]: string[]) {
   if (!directory || !command) throw new Error(usage);
   if (command === 'inspect' && args.length === 2) {
     const bundle = await loadOrcaBundle(a, b);
-    return { version: versionOf(bundle), preserves: Object.keys(bundle.bot), files: Object.keys(bundle.files), needsReview: bundle.review };
+    return { version: versionOf(bundle), preserves: Object.keys(bundle.bot), files: Object.keys(bundle.files), launchSelection: bundle.bot.launch ?? null, needsReview: bundle.review };
   }
   const root = resolve(directory);
   await mkdir(root, { recursive: true, mode: 0o700 });

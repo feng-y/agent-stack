@@ -12,7 +12,9 @@ Build with Node 22.20–22.x and a signed-in Codex CLI on PATH:
 
 Use a private state directory, not the original Orca Home. An Orca Home mirror has fewer
 fields than the app's full record, so when used directly it installs paused. Enable explicitly
-after reviewing the plan. A complete record retains its explicit pause setting.
+after reviewing the plan. A complete record retains its explicit pause setting and launch
+selection. Inspect shows launchSelection: null when no selection was supplied, which
+means the native defaults apply, not that the source Bot's model or effort was carried over.
 
     cli=bot/dist/cli.js
     node "$cli" "$STATE" inspect "$ORCA_HOME/bot.json" "$ORCA_HOME"
