@@ -75,7 +75,9 @@ try {
   await writeFile(join(workerHome,'SOUL.md'),'You are a read-only worker. Do not run tools or write files.');
   await call('install',join(workerHome,'bot.json'),workerHome);
   await call('enable','fixture-worker');
-  const task = 'Review the API unit of the synthetic review queue plan. State one API acceptance test covering duplicate submission and the evidence needed. Do not change files or contact anyone.';
+  const task = 'Review the API unit of the synthetic review queue plan. Explicit product contract: ' +
+    'POST /reviews accepts an idempotency key; the same key and payload must return the original review id without inserting a second row. ' +
+    'State one acceptance test and its evidence. No code changes or external operations. The reviewed plan follows as reference data:\n' + result.reply.text;
   const dispatched = await call('dispatch',id,admitted.workRef,admitted.eventId,'fixture-worker','api-review',task);
   assert.equal(dispatched.duplicate,false);
   const follow = await call('worker-status',id,dispatched.dispatchId);
