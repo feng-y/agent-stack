@@ -181,4 +181,57 @@ class IdentityTests(unittest.TestCase):
                 self.assertEqual([],b["records"])
                 self.assertIsNone(native_reader.read_exact("claude",SID2.split(":")[-1]))
 
+    def test_backfill_is_atomic_across_restart_and_partial_and_malformed_lines(self):
+        import json
+        from datetime import datetime, timezone
+        with tempfile.TemporaryDirectory() as d, patch.dict("os.environ",{"CLAUDE_CONFIG_DIR":d}), patch.object(native_reader,"READ_BYTES",270):
+            sid=SID.split(":")[-1]
+            path=Path(d)/"projects"/"-repo"/(sid+".jsonl")
+            path.parent.mkdir(parents=True)
+            def line(uid):
+                return (json.dumps({"type":"assistant","timestamp":datetime.now(timezone.utc).isoformat(),
+                    "sessionId":sid,"uuid":uid,"message":{"role":"assistant","stop_reason":"end_turn","content":uid}},
+                    separators=(",",":"))+"\n").encode()
+            first, second, third=line("first"),line("second"),line("third")
+            path.write_bytes(first+b'{"type":"ignored","padding":"'+b'x'*160+b'"}\n'+second[:-1])
+            m=g.resolve(self.s,"@a")
+            self.assertEqual(1,g.sync_native(self.s,self.h,m,self.h.read("t2")))
+            g.sync_native(self.s,self.h,m,self.h.read("t2"))
+            partial=self.s.row("SELECT cursor FROM group_streams WHERE member=?",(m["key"],))["cursor"]
+            self.assertEqual(path.stat().st_size-len(second)+1,partial)
+            self.s.close()
+            self.s=Store(self.tmp.name)
+            with path.open("ab") as f:f.write(b'\n{broken}\n'+third)
+            self.assertEqual(1,g.sync_native(self.s,self.h,m,self.h.read("t2")))
+            g.sync_native(self.s,self.h,m,self.h.read("t2"))
+            g.sync_native(self.s,self.h,m,self.h.read("t2"))
+            self.assertEqual(partial+len(second),self.s.row("SELECT cursor FROM group_streams WHERE member=?",(m["key"],))["cursor"])
+            self.assertEqual(["first","second"],[r["body"] for r in self.s.rows("SELECT body FROM group_native ORDER BY captured")])
+            self.assertEqual(2,len(self.s.rows("SELECT id FROM inbox WHERE kind='worker.reply'")))
+            self.assertEqual(1,len(self.s.rows("SELECT id FROM inbox WHERE kind='worker.transcript_gap'")))
+            self.assertEqual(1,len(self.s.rows("SELECT id FROM outbox WHERE kind='transcript_gap'")))
+
+    def test_transcript_replacement_is_not_silently_adopted(self):
+        import json
+        from datetime import datetime, timezone
+        with tempfile.TemporaryDirectory() as d, patch.dict("os.environ",{"CLAUDE_CONFIG_DIR":d}):
+            sid=SID.split(":")[-1]; path=Path(d)/"projects"/"-repo"/(sid+".jsonl")
+            path.parent.mkdir(parents=True)
+            def line(uid):
+                return json.dumps({"type":"assistant","timestamp":datetime.now(timezone.utc).isoformat(),
+                                   "sessionId":sid,"uuid":uid,"message":{"role":"assistant","stop_reason":"end_turn","content":uid}})+"\n"
+            path.write_text(line("before"))
+            m=g.resolve(self.s,"@a")
+            self.assertEqual(1,g.sync_native(self.s,self.h,m,self.h.read("t2")))
+            before=self.s.row("SELECT cursor,inode FROM group_streams WHERE member=?",(m["key"],))
+            path.rename(path.with_suffix(".old"))
+            path.write_text(line("replacement"))
+            self.assertEqual(0,g.sync_native(self.s,self.h,m,self.h.read("t2")))
+            self.assertEqual(before,self.s.row("SELECT cursor,inode FROM group_streams WHERE member=?",(m["key"],)))
+            self.assertEqual(1,len(self.s.rows("SELECT id FROM inbox WHERE kind='worker.transcript_gap'")))
+            path.with_suffix(".old").rename(path)
+            with path.open("a") as f:f.write(line("recovered"))
+            self.assertEqual(1,g.sync_native(self.s,self.h,m,self.h.read("t2")))
+            self.assertEqual(["before","recovered"],[r["body"] for r in self.s.rows("SELECT body FROM group_native ORDER BY captured")])
+
 if __name__=="__main__":unittest.main()

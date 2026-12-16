@@ -355,15 +355,25 @@ def sync_native(s,h,m,t):
     batch=native_request(h,m["address"],{"op":"read","format":fmt,"session_id":sid,
                                         "cursor":old["cursor"] if old else None,
                                         "inode":old["inode"] if old else None})
-    if not batch:return 0
+    if not batch:
+        if not old or m.get("archive_id"):return 0
+        return s.capture_group(m,[],gap={"reason":"source_unavailable","offset":old["cursor"],
+                                        "session":sid,"format":fmt})
     path=batch["path"];inode=batch["inode"];cursor=batch["cursor"];rs=batch["records"]
-    if old and not rs and not batch["reset"] and cursor==old["cursor"]:return 0
-    relation=old["relation"] if old and not batch["reset"] else None
+    issue=batch.get("gap")
+    if old and batch["reset"]:
+        # A replacement or truncation is not proof that the old cursor is complete.
+        if m.get("archive_id"):return 0
+        return s.capture_group(m,[],gap={"reason":"source_replaced_or_truncated","offset":old["cursor"],
+                                        "session":sid,"format":fmt})
+    if old and not rs and cursor==old["cursor"] and not issue:return 0
+    relation=old["relation"] if old else None
+    gap={**issue,"session":sid,"format":fmt} if issue and not m.get("archive_id") else None
     return capture_records(s,m,fmt,sid,rs,relation,{"format":fmt,"session_id":sid,"path":str(path),
-                                                    "cursor":cursor,"inode":inode})
+                                                    "cursor":cursor,"inode":inode},gap)
 
 
-def capture_records(s,m,fmt,sid,rs,relation=None,stream=None):
+def capture_records(s,m,fmt,sid,rs,relation=None,stream=None,gap=None):
     allowed=known_markers(s,m);records=[]
     for r in rs:
         if r["kind"]=="boundary":
@@ -381,7 +391,7 @@ def capture_records(s,m,fmt,sid,rs,relation=None,stream=None):
         records.append({"id":rid,"kind":kind,"body":r["body"],"created":r["created"],"session_id":sid,
                         "source":fmt+" native transcript / "+r["native_id"],"relation":relation})
         if fmt in ("codex","pi") and kind=="native_reply":relation=None
-    return s.capture_group(m,records,{**stream,"relation":relation} if stream else None)
+    return s.capture_group(m,records,{**stream,"relation":relation} if stream else None,gap=gap)
 
 
 def sync(s,h):

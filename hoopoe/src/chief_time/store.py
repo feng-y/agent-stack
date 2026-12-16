@@ -1923,7 +1923,7 @@ class Store:
             self._publish(ident,target,"coordination","From "+src["todo_id"]+" / "+source_id+": "+note)
             return ident
 
-    def capture_group(self,member,records,stream=None):
+    def capture_group(self,member,records,stream=None,*,gap=None):
         """Atomically persist actual native records and their worker wake events."""
         with self.tx():
             # Fence a scan against a concurrent membership replacement or release.
@@ -1956,6 +1956,12 @@ class Store:
                 else:
                     if p["native_session"] not in (None,native):return 0
                     self.db.execute("UPDATE chief SET native_session=? WHERE slot=1",(native,))
+            if gap and not archive:
+                from .group import key
+                ident="transcript-gap:"+key(member["key"],gap)
+                self._event(ident,member["todo_id"],"worker.transcript_gap" if member["role"]=="worker" else "chief.transcript_gap",gap)
+                self._publish(ident,member["todo_id"],"transcript_gap",
+                              "Native transcript recovery is incomplete: "+gap["reason"]+" at byte "+str(gap["offset"]))
             added=0
             for r in records:
                 n=self.db.execute("INSERT OR IGNORE INTO group_native(id,member,todo_id,role,address,session_id,kind,body,source,relation,created,captured,worker_id)"
