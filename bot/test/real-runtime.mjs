@@ -17,7 +17,9 @@ test('real native Bot CLI: separate work, Ask, fresh process resumes, repeated A
   const env = { ...process.env };
   const cli = async (...args) => JSON.parse((await exec(process.execPath,
     [new URL('../dist/cli.js', import.meta.url).pathname, state, ...args], { timeout: 165_000, env })).stdout);
-  await writeFile(record, JSON.stringify({ ...value, agent, paused: true }));
+  const model = process.env.BOT_ACCEPTANCE_MODEL;
+  await writeFile(record, JSON.stringify({ ...value, agent, paused: true,
+    ...(model ? {launch:{model}} : {}) }));
   await writeFile(join(home,'SOUL.md'), [
     'If a task supplies a secret and says a value is missing, ask only for the value.',
     'Retain the secret in that native conversation. When answered, return both the previously supplied secret and the new value.',
