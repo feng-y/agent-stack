@@ -11,8 +11,8 @@ prefix="$2"
 [[ ! -e "$prefix" && ! -L "$prefix" ]] || { echo "Node prefix already exists: $prefix" >&2; exit 1; }
 if $bot_only; then
   node -e 'const [m,n]=process.versions.node.split(".").map(Number); if(m!==22 || n<20){ console.error("Node >=22.20.0 <23 is required"); process.exit(1) }'
-  core="$(node "$here/agent-release.mjs" path "$bundle" superagent_core)"
-  bot="$(node "$here/agent-release.mjs" path "$bundle" bot)"
+  core="$(node "$here/agent-release.mjs" bot-path "$bundle" superagent_core)"
+  bot="$(node "$here/agent-release.mjs" bot-path "$bundle" bot)"
   mkdir -m 700 -- "$prefix"
   npm install --prefix "$prefix" --offline --ignore-scripts --package-lock=false --no-audit --no-fund "$core" "$bot"
   node "$here/agent-release-bot-install.mjs" "$bundle" "$prefix"

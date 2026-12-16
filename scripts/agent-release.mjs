@@ -17,15 +17,18 @@ function only(root, dir, match) {
   if (names.length !== 1) throw new Error('expected exactly one artifact in ' + dir);
   return dir + '/' + names[0];
 }
-function verify(root) {
+function verify(root, profile = 'full') {
   const m = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8'));
   if (![1, 2, 3].includes(m.schema) || !/^[0-9a-f]{40}$/.test(m.sourceCommit) || m.herdrProtocol !== 1) throw new Error('invalid release manifest');
   const expectedRoles = m.schema === 1 ? legacyRoles : m.schema === 2 ? coreRoles : roles;
   if (Object.keys(m.artifacts ?? {}).length !== expectedRoles.length) throw new Error('invalid artifact roles');
-  for (const role of expectedRoles) {
+  if (profile === 'bot' && m.schema !== 3) throw new Error('artifact missing from this release: bot');
+  const checkedRoles = profile === 'bot' ? ['superagent_core', 'bot'] : expectedRoles;
+  for (const role of checkedRoles) {
     const a = m.artifacts[role];
     if (!a || !/^[0-9a-f]{64}$/.test(a.sha256) || sha(inside(root, a.file)) !== a.sha256) throw new Error('artifact digest mismatch: ' + role);
   }
+  if (profile === 'bot') return m;
   // Older bundles predate the split and have no external-source metadata.
   if (m.artifacts.rdr.source !== undefined &&
       (m.artifacts.rdr.source?.repository !== 'https://github.com/feng-y/rdr' ||
@@ -39,7 +42,7 @@ function verify(root) {
 }
 const [op, directory, arg, rdrCommit] = process.argv.slice(2);
 try {
-  if (!directory) throw new Error('usage: agent-release.mjs write|verify|path DIRECTORY [STACK_COMMIT RDR_COMMIT|ROLE]');
+  if (!directory) throw new Error('usage: agent-release.mjs write|verify|path|bot-path DIRECTORY [STACK_COMMIT RDR_COMMIT|ROLE]');
   const root = realpathSync(resolve(directory));
   if (op === 'write') {
     if (!/^[0-9a-f]{40}$/.test(arg ?? '')) throw new Error('expected full Git commit');
@@ -66,6 +69,9 @@ try {
       if (!m.artifacts[arg]) throw new Error('artifact missing from this release: ' + arg);
       console.log(inside(root, m.artifacts[arg].file));
     } else console.log(JSON.stringify(m, null, 2));
+  } else if (op === 'bot-path') {
+    if (arg !== 'bot' && arg !== 'superagent_core') throw new Error('unknown Bot artifact role');
+    console.log(inside(root, verify(root, 'bot').artifacts[arg].file));
   } else throw new Error('unknown operation');
 } catch (e) {
   console.error('agent release: ' + e.message);

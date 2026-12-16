@@ -82,7 +82,12 @@ bash "$src/scripts/install-agent-release-node.sh" "$bundle" "$work/node-check"
   node --input-type=module -e "import { HerdrClient, PROTOCOL } from '@feng-y/herdr-tools'; import { HoopoeHerdr } from '@feng-y/hoopoe-core'; const r=await new HoopoeHerdr().handle({method:'GET',url:new URL('http://localhost/api/chief/v1/herdr/agents'),authenticated:false}); if(PROTOCOL!==1 || typeof new HerdrClient().inspect!=='function' || r.status!==401) process.exit(1)"
 )
 # Install only Bot and Core in an independent prefix and exercise the installed CLI.
-bash "$src/scripts/install-agent-release-node.sh" --bot-only "$bundle" "$work/bot check"
+bot_assets="$work/bot-assets"
+mkdir -p "$bot_assets"/{bot,superagent}
+cp "$bundle/manifest.json" "$bot_assets/"
+cp "$(node "$src/scripts/agent-release.mjs" bot-path "$bundle" bot)" "$bot_assets/bot/"
+cp "$(node "$src/scripts/agent-release.mjs" bot-path "$bundle" superagent_core)" "$bot_assets/superagent/"
+bash "$src/scripts/install-agent-release-node.sh" --bot-only "$bot_assets" "$work/bot check"
 bash "$src/scripts/smoke-agent-release-bot.sh" "$work/bot check" "$work/bot-smoke"
 # The offline installed Core contains the pinned Web Push transport.
 "$work/node-check/node_modules/.bin/hoopoe-push" status "$work/push-state" </dev/null >"$work/push-status.json"

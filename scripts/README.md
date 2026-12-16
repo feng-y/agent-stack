@@ -31,7 +31,8 @@ For a separate SuperAgent consumer, run `node scripts/agent-release.mjs path /ab
 The existing Node-prefix installer also supports an internal Bot-only profile:
 `bash scripts/install-agent-release-node.sh --bot-only RELEASE_DIRECTORY NEW_NODE_PREFIX`.
 It verifies schema 3 release hashes, installs only Bot and SuperAgent from local
-tarballs, and exposes `NEW_NODE_PREFIX/node_modules/.bin/agent-stack-bot` to the
+tarballs. The Bot profile works with the manifest plus just its two artifacts;
+it does not require the other release files. It exposes `NEW_NODE_PREFIX/node_modules/.bin/agent-stack-bot` to the
 Hoopoe launcher. This does not change the default Herdr/Hoopoe Core profile or
 install a runtime, accounts or global commands. Older manifests without Bot
 are still readable and only the Bot profile requires schema 3.
