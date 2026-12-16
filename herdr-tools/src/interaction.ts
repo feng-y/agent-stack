@@ -70,6 +70,28 @@ export interface InteractionReceipt {
   native_answer: Record<string, string[]> | null;
   native_answer_match: boolean | null;
 }
+/** Recovery projects evidence only; native answer text and prompt/key material never leave this lookup. */
+export type InteractionLookupReceipt = Pick<InteractionReceipt, 'request_id' | 'action' | 'submission' |
+  'native_result' | 'native_outcome' | 'native_answer_match'> & {binding: string};
+
+export function parseInteractionLookupReceipt(raw: unknown, binding: string, request: string): InteractionLookupReceipt {
+  const r = obj(raw);
+  if (r.binding !== binding || r.request_id !== request ||
+      (r.action !== 'approval' && r.action !== 'question') ||
+      (r.submission !== 'hc_returned' && r.submission !== 'unconfirmed') ||
+      (r.native_result !== 'confirmed' && r.native_result !== 'declined' &&
+       r.native_result !== 'pending' && r.native_result !== 'unknown') ||
+      (r.native_outcome !== null && r.native_outcome !== 'ran' && r.native_outcome !== 'rejected' &&
+       r.native_outcome !== 'aborted' && r.native_outcome !== 'unknown') ||
+      (r.native_answer_match !== null && typeof r.native_answer_match !== 'boolean') ||
+      (r.action === 'approval' && r.native_answer_match !== null) ||
+      (r.action === 'approval' && r.native_result === 'confirmed' && r.native_outcome !== 'ran') ||
+      (r.native_result === 'declined' && (r.action !== 'approval' || r.native_outcome !== 'rejected')) ||
+      (r.action === 'question' && r.native_result === 'confirmed' && (r.native_answer_match !== true || r.native_outcome !== 'ran')))
+    throw new HerdrError('unavailable', 'interaction receipt malformed');
+  return {binding, request_id: request, action:r.action, submission:r.submission,
+    native_result:r.native_result, native_outcome:r.native_outcome, native_answer_match:r.native_answer_match};
+}
 export type Parsed = {prompt: Prompt; stable: unknown};
 
 const textLines = (screen: string) => screen.replace(/\r\n/g, '\n').split('\n').map(x => x.trimEnd());
@@ -686,8 +708,30 @@ export class InteractionClaims {
     return true;
   }
   async release(id: string): Promise<void> { await unlink(this.path(id)); }
+  private lookupPath(local: string, binding: string, request: string): string {
+    return join(this.dir, 'receipt-' + digest({local, binding, request}) + '.json');
+  }
+  async recordLookup(local: string, binding: string, receipt: InteractionReceipt): Promise<void> {
+    const r = parseInteractionLookupReceipt({ ...receipt, binding,
+      native_result: receipt.action === 'question' && receipt.native_result === 'confirmed' &&
+        receipt.native_answer_match !== true ? 'unknown' : receipt.native_result
+    }, binding, receipt.request_id);
+    await this.write(this.lookupPath(local, binding, receipt.request_id), r);
+  }
+  async lookup(local: string, binding: string, request: string): Promise<InteractionLookupReceipt|null> {
+    try {
+      const raw = JSON.parse(await readFile(this.lookupPath(local, binding, request), 'utf8'));
+      return parseInteractionLookupReceipt(raw, binding, request);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw new HerdrError('unavailable', 'interaction receipt unavailable or malformed');
+    }
+  }
   async finish(id: string, receipt: InteractionReceipt): Promise<void> {
-    const path = this.path(id), temp = path + '.' + randomUUID();
+    await this.write(this.path(id), receipt);
+  }
+  private async write(path: string, receipt: InteractionReceipt|InteractionLookupReceipt): Promise<void> {
+    const temp = path + '.' + randomUUID();
     try {
       const f = await open(temp, 'wx', 0o600);
       try { await f.writeFile(JSON.stringify(receipt)); await f.sync(); } finally { await f.close(); }

@@ -24,8 +24,8 @@ import { stageFiles, validateAttachmentInput } from './attachments.js';
 import type { AttachmentPreparation } from './attachments.js';
 import { readClaudeQueue, queueView, claudeBox, clearedRows, QueueClaims } from './queue.js';
 import type { QueueSnapshot, QueueReceipt } from './queue.js';
-import { InteractionClaims, SendClaims, parsePrompt, requestId, claimKey, inputSteps, textKeys, nativeAnswers, answersMatch } from './interaction.js';
-import type { InteractionCard, InteractionAction, InteractionReceipt, Answer, InputStep, Prompt, StepExpect, NativeResult, Parsed } from './interaction.js';
+import { InteractionClaims, SendClaims, parsePrompt, requestId, claimKey, inputSteps, textKeys, nativeAnswers, answersMatch, parseInteractionLookupReceipt } from './interaction.js';
+import type { InteractionCard, InteractionAction, InteractionReceipt, InteractionLookupReceipt, Answer, InputStep, Prompt, StepExpect, NativeResult, Parsed } from './interaction.js';
 
 export interface InspectOptions {cursor?: unknown; limit?: number}
 export interface SendOptions {queue?: boolean; requestId?: string}
@@ -92,7 +92,7 @@ export class HerdrClient implements HerdrReader {
   async version(){
     const packageInfo=obj(JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8')));
     return {protocol:PROTOCOL,version:str(packageInfo.version)??null,
-      commands:['version','doctor','list','inspect','history','search','glance','resources','status','commands','picture','open-check','attach','card','answer','approve','send','queue','pull-queue','queue-receipt']};
+      commands:['version','doctor','list','inspect','history','search','glance','resources','status','commands','picture','open-check','attach','card','answer','approve','interaction-receipt','send','queue','pull-queue','queue-receipt']};
   }
   async doctor() { return {...await this.version(), core: await this.hc.core()}; }
   listAgents(options: {local?: boolean} = {}) { return this.hc.listAgents(options.local); }
@@ -358,6 +358,14 @@ export class HerdrClient implements HerdrReader {
     }
     return (await this.captureCard(local)).card;
   }
+  async interactionReceipt(addr: string, binding: string, request: string): Promise<InteractionLookupReceipt|null> {
+    const {machine, local} = split(addr);
+    if (!/^[0-9a-f]{64}$/.test(binding) || !/^[0-9a-f]{64}$/.test(request))
+      throw new HerdrError('invalid', 'exact binding and request id required');
+    if (!machine) return this.claims.lookup(local, binding, request);
+    const v = await this.hc.remote(machine, ['interaction-receipt', local, '--binding=' + binding, '--request=' + request]);
+    return v.receipt === null ? null : parseInteractionLookupReceipt(v.receipt, binding, request);
+  }
   private async respond(addr: string, binding: string, request: string, action: InteractionAction): Promise<InteractionReceipt> {
     const {machine,local}=split(addr);
     if(!/^[0-9a-f]{64}$/.test(binding) || !/^[0-9a-f]{64}$/.test(request))
@@ -399,6 +407,12 @@ export class HerdrClient implements HerdrReader {
       throw e;
     }
     let receipt=result('hc_returned');
+    const persist = async () => {
+      // Keep the dispatch claim independent of a lost/stale-readable lookup.
+      await this.claims.recordLookup(local,binding,receipt).catch(()=>{});
+      await this.claims.finish(first.claim,receipt).catch(()=>{});
+      return receipt;
+    };
     let ref=fresh.ref, sessionBinding=fresh.binding;
     let sent=0;
     const recordNative=async(prompt:Prompt)=>{
@@ -441,8 +455,7 @@ export class HerdrClient implements HerdrReader {
         else if(after.card.state==='ready' && after.card.request_id===request)
           receipt.prompt_state='still_pending';
       }catch{ /* a failed read is not a confirmed prompt transition */ }
-      await this.claims.finish(first.claim,receipt).catch(()=>{});
-      return receipt;
+      return persist();
     }
     receipt.steps_sent=sent;
     try {
@@ -454,8 +467,7 @@ export class HerdrClient implements HerdrReader {
     }catch{ /* a failed read is not a confirmed prompt transition */ }
     // A prompt transition does not prove the native result or model reply.
     await recordNative(first.card.prompt);
-    await this.claims.finish(first.claim,receipt).catch(()=>{});
-    return receipt;
+    return persist();
   }
   async approve(addr: string,binding: string,request: string,decision: 'allow_once' | 'deny'):Promise<InteractionReceipt>{
     if(decision!=='allow_once' && decision!=='deny')throw new HerdrError('invalid','explicit allow_once or deny required');

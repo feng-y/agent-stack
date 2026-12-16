@@ -13,10 +13,10 @@ work="$(mktemp -d "$(dirname "$out")/.agent-release.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 src="$work/source"
 bundle="$work/bundle"
-mkdir -p "$src" "$bundle"/{herdr-tools,hoopoe-core,rdr,hoopoe-legacy}
+mkdir -p "$src" "$bundle"/{herdr-tools,hoopoe-core,rdr,hoopoe-legacy,superagent}
 
 # Archive only committed files so an unrelated worktree edit cannot enter a release.
-git -C "$root" archive "$commit" herdr-tools hoopoe scripts | tar -xf - -C "$src"
+git -C "$root" archive "$commit" herdr-tools hoopoe scripts superagent | tar -xf - -C "$src"
 python="${AGENT_RELEASE_PYTHON:-python3}"
 
 echo "== RDR wheel from the pinned standalone repository =="
@@ -48,6 +48,19 @@ echo "== Hoopoe TS Core: consume the exact tarball =="
   npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund "$shared"
   npm test
   npm pack --ignore-scripts --pack-destination "$bundle/hoopoe-core"
+)
+
+
+echo "== SuperAgent core: private tarball and installed public contract =="
+(
+  cd "$src/superagent"
+  npm ci --no-audit --no-fund
+  npm run check
+  npm run build
+  npm pack --ignore-scripts --pack-destination "$bundle/superagent"
+  wheels=("$bundle/superagent"/superagent-core-*.tgz)
+  [[ ${#wheels[@]} -eq 1 && -f "${wheels[0]}" ]]
+  npm run package:check -- "${wheels[0]}"
 )
 
 echo "== current Hoopoe Web/legacy host wheel (transition only) =="

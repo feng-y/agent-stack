@@ -506,6 +506,16 @@ test('lost transport receipt after native Answer is correlated without redispatc
   assert.equal(receipt.native_result, 'confirmed');
   assert.equal(receipt.native_answer_match, true);
   const reconnect = f.create();
+  f.setStatus('working');
+  assert.equal((await reconnect.card('t1')).state, 'none');
+  assert.deepEqual(await reconnect.interactionReceipt('t1', card.binding, card.request_id), {
+    binding:card.binding, request_id:card.request_id, action:'question', submission:'unconfirmed',
+    native_result:'confirmed', native_outcome:'ran', native_answer_match:true,
+  });
+  assert.equal(await reconnect.interactionReceipt('t1', '0'.repeat(64), card.request_id), null);
+  assert.equal(await reconnect.interactionReceipt('t1', card.binding, '0'.repeat(64)), null);
+  assert.equal(await reconnect.interactionReceipt('t2', card.binding, card.request_id), null);
+  await assert.rejects(reconnect.interactionReceipt('t1','short',card.request_id),isCode('invalid'));
   // The native result closes the request; reconnect cannot replay it.
   await assert.rejects(reconnect.answer('t1', card.binding, card.request_id, answers), isCode('changed'));
   assert.equal(f.sends(), 1);
@@ -523,6 +533,10 @@ test('lost approval receipt after native completion retains the executed result'
   assert.equal(receipt.native_outcome, 'ran');
   const fresh = f.create();
   f.setStatus('working');
+  assert.deepEqual(await fresh.interactionReceipt('t1', card.binding, card.request_id), {
+    binding:card.binding, request_id:card.request_id, action:'approval', submission:'unconfirmed',
+    native_result:'confirmed', native_outcome:'ran', native_answer_match:null,
+  });
   await assert.rejects(fresh.approve('t1', card.binding, card.request_id, 'allow_once'), isCode('changed'));
   assert.equal(f.sends(), 1);
 });
@@ -552,8 +566,10 @@ test('multi-question receipt loss retains partial progress and forbids replay', 
   const fresh = f.create(), remaining = await fresh.card('t1');
   assert.equal(remaining.request_id, card.request_id);
   assert.equal(remaining.prompt.current, 1);
+  assert.equal((await fresh.interactionReceipt('t1', card.binding, card.request_id)).native_result, 'pending');
   const duplicate = await fresh.answer('t1', remaining.binding, remaining.request_id, answers);
   assert.equal(duplicate.submission, 'already_claimed');
+  assert.equal((await fresh.interactionReceipt('t1', card.binding, card.request_id)).native_result, 'pending');
   assert.equal(f.sends(), 2);
 });
 
@@ -572,4 +588,23 @@ test('inspection connection loss before dispatch permits a newly verified reques
   const receipt = await fresh.approve('t1', current.binding, current.request_id, 'allow_once');
   assert.equal(receipt.native_result, 'confirmed');
   assert.equal(f.sends(), 1);
+});
+
+test('remote recovery uses only the read-only helper and rejects mismatched receipts', async () => {
+  const binding = 'a'.repeat(64), request = 'b'.repeat(64);
+  const receipt = {binding, request_id:request, action:'question', submission:'unconfirmed',
+    native_result:'confirmed', native_outcome:'ran', native_answer_match:true};
+  let value = {...receipt, native_answer:{color:['private']}, keys:['1'], prompt:'private'};
+  const c = new HerdrClient({hc:async args => {
+    assert.deepEqual(args, ['exec','--json','--timeout','90','--on','worker','--','herdr-tools',
+      'interaction-receipt','t1','--binding='+binding,'--request='+request]);
+    return {code:0, stdout:Buffer.from(JSON.stringify({protocol:1,ok:true,result:{receipt:value}})).toString('base64')};
+  }});
+  assert.deepEqual(await c.interactionReceipt('worker/t1',binding,request),receipt);
+  value = {...receipt, binding:'c'.repeat(64)};
+  await assert.rejects(c.interactionReceipt('worker/t1',binding,request),isCode('unavailable'));
+  value = {...receipt, native_answer_match:false};
+  await assert.rejects(c.interactionReceipt('worker/t1',binding,request),isCode('unavailable'));
+  value = null;
+  assert.equal(await c.interactionReceipt('worker/t1',binding,request),null);
 });
