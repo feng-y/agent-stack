@@ -8,6 +8,7 @@ import { summaryText, threadName, workStatusText } from '../components/coreText.
 import { ChiefModule, type ChiefTheme, type DraftStore, type ThreadRoute, type ThreadTab } from '../module/index.ts';
 import { draftKey, newMessageId, startKey } from '../module/send.ts';
 import { HerdrViewer } from '../features/agents/HerdrViewer.tsx';
+import { MachineSettings, PeerView } from './PeerView.tsx';
 import { PushControl } from './PushControl.tsx';
 
 // localStorage can throw (private mode, blocked storage); drafts then live only for this page.
@@ -27,7 +28,7 @@ export const localDraftStore = (storage = safeStorage()): DraftStore => ({
 
 const catalog = goalCatalog();
 type Live = Extract<ThreadSummary, { unavailable?: false }>;
-type Page = { view: 'thread'; thread: string; route: ThreadRoute } | { view: 'overview' } | { view: 'herdr' } | { view: 'new'; project: string };
+type Page = { view: 'peer'; machine: string; goal: string | null } | { view: 'thread'; thread: string; route: ThreadRoute } | { view: 'overview' } | { view: 'herdr' } | { view: 'new'; project: string };
 
 const wide = () => !window.matchMedia('(max-width: 900px)').matches;
 const TABS = new Set<ThreadTab>(['chat', 'progress', 'artifacts', 'management']);
@@ -43,6 +44,8 @@ function projectLabel(project: string): string {
 function readPage(): Page {
   const q = new URLSearchParams(location.search);
   const thread = q.get('thread');
+  const machine = q.get('machine');
+  if (machine && machine !== 'local') return { view: 'peer', machine, goal: thread };
   if (q.get('view') === 'herdr') return { view: 'herdr' };
   if (q.get('view') === 'new') return { view: 'new', project: q.get('project') ?? '' };
   if (!thread) return { view: 'overview' };
@@ -52,6 +55,7 @@ function readPage(): Page {
 
 function writePage(page: Page, push: boolean) {
   const q = new URLSearchParams();
+  if (page.view === 'peer') { q.set('machine', page.machine); if (page.goal) q.set('thread', page.goal); }
   if (page.view === 'herdr') q.set('view', 'herdr');
   if (page.view === 'new') { q.set('view', 'new'); if (page.project) q.set('project', page.project); }
   if (page.view === 'thread') {
@@ -112,7 +116,7 @@ export function StandaloneHost() {
   }, []);
 
   function go(next: Page, push = true) {
-    writePage(next, push && (next.view !== page.view || (next.view === 'thread' && page.view === 'thread' && next.thread !== page.thread)));
+    writePage(next, push && (next.view !== page.view || (next.view === 'thread' && page.view === 'thread' && next.thread !== page.thread) || (next.view === 'peer' && page.view === 'peer' && (next.goal !== page.goal || next.machine !== page.machine))));
     setPage(next);
     setRailOpen(false);
   }
@@ -133,6 +137,9 @@ export function StandaloneHost() {
   let content: ReactNode;
   if (error === 'unauthenticated' && !threads) {
     content = <Notice onRail={() => setRailOpen(true)}>未登录。请在本机打开 <code>chief-time serve</code> 打印的启动链接，再重新打开此链接。</Notice>;
+  } else if (page.view === 'peer') {
+    content = <PeerView key={page.machine} machine={page.machine} goal={page.goal} onRail={() => setRailOpen(true)}
+      onOpen={goal => go({ ...page, goal })} draftStore={draftStore} />;
   } else if (page.view === 'herdr') {
     content = <HerdrViewer onRail={() => setRailOpen(true)} />;
   } else if (page.view === 'overview') {
@@ -153,6 +160,7 @@ export function StandaloneHost() {
   return (
     <div className="host" data-theme={theme} data-rail={railOpen || undefined}>
       <Rail threads={merged} error={error} page={page} onOverview={() => go({ view: 'overview' })}
+        onMachine={machine => go(machine === 'local' ? { view: 'overview' } : { view: 'peer', machine, goal: null })}
         onHerdr={() => go({ view: 'herdr' })} onNew={project => go({ view: 'new', project })} onOpen={openThread} onClose={() => setRailOpen(false)} />
       {railOpen ? <div className="host-scrim" onClick={() => setRailOpen(false)} aria-hidden /> : null}
       <div className="host-module">{content}</div>
@@ -168,9 +176,9 @@ function groups(threads: ThreadSummary[]) {
   return { projects, unavailable: threads.filter(t => t.unavailable) };
 }
 
-function Rail({ threads, error, page, onOverview, onHerdr, onNew, onOpen, onClose }: {
+function Rail({ threads, error, page, onOverview, onHerdr, onMachine, onNew, onOpen, onClose }: {
   threads: ThreadSummary[]; error: ApiErrorCode | null; page: Page;
-  onOverview: () => void; onHerdr: () => void; onNew: (project: string) => void; onOpen: (thread: string, patch?: Partial<ThreadRoute>) => void; onClose: () => void;
+  onOverview: () => void; onMachine: (id: string) => void; onHerdr: () => void; onNew: (project: string) => void; onOpen: (thread: string, patch?: Partial<ThreadRoute>) => void; onClose: () => void;
 }) {
   const { projects, unavailable } = groups(threads);
   const pending = [...projects.values()].flat().reduce((n, t) => n + t.counts.pending, 0);
@@ -187,6 +195,7 @@ function Rail({ threads, error, page, onOverview, onHerdr, onNew, onOpen, onClos
       <button type="button" className="host-nav" aria-current={page.view === 'herdr' ? 'page' : undefined} onClick={onHerdr}>
         <span className="host-nav-label"><Monitor size={16} aria-hidden /> Herdr Agents</span>
       </button>
+      <MachineSettings machine={page.view === 'peer' ? page.machine : 'local'} onSelect={onMachine} />
       <PushControl />
       <p className="host-section">项目</p>
       {error && error !== 'unauthenticated' ? <p className="host-small" role="status">列表读取失败，正在重试。</p> : null}
