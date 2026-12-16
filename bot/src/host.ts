@@ -175,7 +175,7 @@ export class BotHost {
     let runtime: BotRuntime | undefined;
     let runtimeIssue: string | undefined;
     try { runtime = this.runtimeFor(bundle.bot); await runtime.check(bundle.bot); } catch (error) {
-      runtimeIssue = error instanceof Error && /^(?:bot_runtime_unsupported:[a-z0-9_-]+$|bot_launch_option_unsupported:|bot_launch_model_unsupported$|(?:codex|claude|pi)_unavailable$|(?:claude|pi)_runtime_version_unsupported$)/.test(error.message)
+      runtimeIssue = error instanceof Error && /^(?:bot_runtime_unsupported:[a-z0-9_-]+$|bot_codex_requires_host_execution:(?:caller_network_disabled|codex_home_not_writable)$|bot_launch_option_unsupported:|bot_launch_model_unsupported$|(?:codex|claude|pi)_unavailable$|(?:claude|pi)_runtime_version_unsupported$)/.test(error.message)
         ? error.message : 'runtime_check_failed';
     }
     const missing = this.missingDependencies(bundle, runtime);
@@ -402,6 +402,8 @@ export class BotHost {
     try {
       const request = await agent.deferred.get(scope, waitId);
       if (request?.kind !== 'input') throw new Error('bot_input_wait_not_found');
+      // Replaying an already recorded answer remains a read/idempotency path.
+      if (request.state === 'open') await this.checkRunnable((await this.work(scope)).bundle);
       return await agent.answer(scope, waitId, inputText(text));
     } finally { await agent.stop(); }
   }

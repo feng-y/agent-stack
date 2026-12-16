@@ -21,5 +21,9 @@ Never substitute a new id on retry. If the outcome is blocked or unknown, do not
 resend; show the blocker. If awaiting input, present the exact question and use the
 same workRef and wait id when the user answers. Return the Bot's reply and evidence
 to the current TUI. Do not treat a reply as authority to post, merge, or change data.
-A successful doctor check is not a provider login check.
+A successful doctor check is not a provider login check. If ask or reply
+returns bot_codex_requires_host_execution, it did not accept the new input.
+Use the TUI's ordinary one-command host approval only with the user's
+permission (same command, work and request), or stop. Never disable or
+modify the sandbox. An existing unknown outcome is not permission to resend.
 `;

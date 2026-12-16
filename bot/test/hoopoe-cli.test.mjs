@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
@@ -41,12 +41,25 @@ test('Hoopoe bridge uses one Bot registry, exact Wait and deduped native turns',
   assert.equal((await launched(['list'])).bots[0].id,value.id);
   await launched(['enable',value.id]);
   const askArgs=['ask',value.id,'one-work','one-request','-'];
+  env.CODEX_SANDBOX_NETWORK_DISABLED='1';
+  assert.equal((await launched(['doctor'])).codexCallerNetworkRestricted,true);
+  assert.equal((await launched(['readiness',value.id])).runtimeIssue,
+    'bot_codex_requires_host_execution:caller_network_disabled');
+  await assert.rejects(launched(askArgs,'Missing detail, ask.'),/bot_codex_requires_host_execution/);
+  await assert.rejects(launched(['status',value.id,'one-work','one-request']),/bot_work_not_found/);
+  await assert.rejects(readFile(log,'utf8'),{code:'ENOENT'});
+  delete env.CODEX_SANDBOX_NETWORK_DISABLED;
   const first=await launched(askArgs,'Missing detail, ask.');
   assert.equal(first.event.state,'deferred');
   assert.equal(first.waits[0].question,'missing detail');
   assert.deepEqual(await launched(askArgs,'Missing detail, ask.'),first);
   await assert.rejects(launched(askArgs,'Change detail under same id.'),/conflict/i);
   const replyArgs=['reply',value.id,first.workRef,first.waits[0].id,'-'];
+  env.CODEX_SANDBOX_NETWORK_DISABLED='1';
+  await assert.rejects(launched(replyArgs,'Here is the detail.'),/bot_codex_requires_host_execution/);
+  assert.equal((await launched(['status',value.id,first.workRef,first.eventId])).waits[0].state,'open');
+  assert.equal(await readFile(log,'utf8'),'ask\n');
+  delete env.CODEX_SANDBOX_NETWORK_DISABLED;
   const done=await launched(replyArgs,'Here is the detail.');
   assert.equal(done.event.state,'done');
   assert.equal(done.reply.text,'done');

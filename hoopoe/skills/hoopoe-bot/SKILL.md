@@ -16,3 +16,10 @@ Use the Bot selected by the user. Present the Bot's result or its question in
 this conversation; the user does not have to switch to a different window.
 This is a conversation with a Bot, not approval to dispatch a Goal, change a
 Rook record, or merge anything.
+
+If the CLI reports `bot_codex_requires_host_execution:...`, the caller's
+sandbox cannot start this runtime. The new message or answer was not accepted.
+Use the TUI's ordinary, explicit user approval for only the same
+`hoopoe-cli bot ask` or `reply` command, retaining its work and request IDs.
+If that approval is unavailable or declined, stop and explain. Never change
+the sandbox, move credentials, or blindly retry an unknown outcome.

@@ -1,6 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { constants } from 'node:fs';
 import { access, mkdir, realpath, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
@@ -20,6 +21,18 @@ const schema = {
   type: 'object', additionalProperties: false, required: ['kind', 'text'],
   properties: { kind: { type: 'string', enum: ['reply', 'ask'] }, text: { type: 'string' } }
 };
+export const codexCallerNetworkRestricted = () =>
+  process.env.CODEX_SANDBOX_NETWORK_DISABLED === '1' || process.env.CODEX_SANDBOX_NETWORK_DISABLED === 'true';
+
+async function checkCodexCaller() {
+  if (codexCallerNetworkRestricted()) throw new Error('bot_codex_requires_host_execution:caller_network_disabled');
+  if (process.env.CODEX_SANDBOX) {
+    const home = resolve(process.env.CODEX_HOME || join(homedir(), '.codex'));
+    try { await access(home, constants.W_OK); }
+    catch { throw new Error('bot_codex_requires_host_execution:codex_home_not_writable'); }
+  }
+}
+
 const efforts = new Set(['none','minimal','low','medium','high','xhigh','max','persistent']);
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
@@ -135,6 +148,7 @@ export class CodexBotRuntime implements BotRuntime {
     for (const [key, value] of Object.entries(bot.launch?.options ?? {})) {
       if (key !== 'effort' || !efforts.has(value)) throw new Error('bot_launch_option_unsupported:' + key);
     }
+    await checkCodexCaller();
     await this.executable();
   }
 
@@ -149,9 +163,14 @@ export class CodexBotRuntime implements BotRuntime {
     try {
       const result = await exec(executable, ['mcp', 'list', '--json'], { cwd: workspace, env: childEnv(),
         signal: input.signal, timeout: 10_000, maxBuffer: 512 * 1024 });
-      ambient = JSON.parse(result.stdout);
-      if (!Array.isArray(ambient) || ambient.length > 128) throw new Error('invalid inventory');
-    } catch { throw new Error('native_mcp_unavailable:host_inventory'); }
+      if (!result.stdout.trim()) throw new Error('native_mcp_unavailable:host_inventory_empty');
+      try { ambient = JSON.parse(result.stdout); }
+      catch { throw new Error('native_mcp_unavailable:host_inventory_invalid'); }
+      if (!Array.isArray(ambient) || ambient.length > 128) throw new Error('native_mcp_unavailable:host_inventory_invalid');
+    } catch (error) {
+      if (error instanceof Error && /^native_mcp_unavailable:host_inventory_(?:empty|invalid)$/.test(error.message)) throw error;
+      throw new Error('native_mcp_unavailable:host_inventory_process');
+    }
     const mcp = codexMcpConfig(await resolveMcpBindings(this.mcpCatalog, bindings), ambient);
     const expectedMcp = bindings.flatMap(b => b.tools.map(tool => ({ server: b.alias, tool })));
     const discoveredMcp = bindings.length ? await probeMcp(executable, workspace, mcp, expectedMcp, input.signal) : undefined;
