@@ -412,6 +412,9 @@ class WebApiTest(unittest.TestCase):
             s.upsert_phase("work", "delivery", "交付", 0, "active", "验收通过", ["phase evidence"], generation=g)
             s.upsert_work_item("work", a, "one", "A one", 0, "active", "next A", generation=g)
             s.upsert_work_item("work", b, "one", "B one", 0, "active", "next B", generation=g)
+            s.db.execute("INSERT INTO actions(id,todo_id,worker_id,generation,revision,kind,target,state,sender,intent,created,updated)"
+                         " VALUES('only-a','work',?,?,1,'send',?,'confirmed','chief',?,1,1)",
+                         (a, g, encode({"address": "t-a"}), encode({"message": "evidence for A only"})))
             report = root / "report.md"
             report.write_text("# report v1")
             pinned = s.pin_artifact("work", path=str(report), title="复核报告",
@@ -433,6 +436,8 @@ class WebApiTest(unittest.TestCase):
         self.assertEqual("next A", agents[a]["nextStep"])
         self.assertEqual([("A one", "active")], [(x["title"], x["status"]) for x in agents[a]["checklist"]])
         self.assertEqual("B one", agents[b]["currentWorkItem"]["title"])
+        self.assertEqual("only-a", agents[a]["lastReceipt"]["id"])
+        self.assertIsNone(agents[b]["lastReceipt"])
         self.assertEqual([fact["id"]], [x["id"] for x in state["thread"]["managementFacts"]])
         self.assertEqual([{"kind": "worker", "id": a, "label": a, "versionId": None},
                           {"kind": "artifact", "id": pinned["id"], "label": pinned["id"],

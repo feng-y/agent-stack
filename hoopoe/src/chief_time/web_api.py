@@ -181,7 +181,8 @@ def projection(s):
     for w in workers:
         t = todos_by_id[w["todo_id"]]
         mine = [a["id"] for a in asks if a["agentId"] == w["worker_id"]]
-        last = s.row("SELECT id,kind,state,updated FROM actions WHERE todo_id=? ORDER BY updated DESC,id DESC LIMIT 1", (t["id"],))
+        last = s.row("SELECT id,kind,state,updated FROM actions WHERE todo_id=? AND worker_id=? ORDER BY updated DESC,id DESC LIMIT 1",
+                     (t["id"], w["worker_id"]))
         # A native process that finished has left active work. A retire action that is
         # prepared or unknown keeps the Agent retiring until an actual exit receipt,
         # even if the Todo already closed.

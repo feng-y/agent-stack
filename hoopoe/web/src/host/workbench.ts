@@ -45,21 +45,6 @@ export function workbenchChat(state: StateDto, sent: ReadonlySet<string>) {
   return { featured, history, hidden: history.length - featured.length };
 }
 
-export function agentAssignments(state: StateDto, agents: AgentDto[]) {
-  const table = new Map<string, { key: string; name: string; agents: AgentDto[] }>();
-  for (const agent of agents) {
-    const todo = state.todos.find(t => t.id === agent.todoId);
-    const review = state.todos.some(t => t.latestReview?.current &&
-      (t.latestReview.reviewer === agent.id || t.latestReview.reviewerHandle === agent.handle));
-    const key = review ? 'review' : todo ? 'delivery' : 'unassigned';
-    const name = review ? '独立验收' : todo ? '任务执行' : '协作';
-    const group = table.get(key) ?? { key, name, agents: [] };
-    group.agents.push(agent);
-    table.set(key, group);
-  }
-  return [...table.values()];
-}
-
 export function agentUpdate(state: StateDto, agent: AgentDto) {
   const fact = state.thread.managementFacts.filter(f => f.agentId === agent.id && f.result.trim())
     .sort((a,b)=>b.at-a.at)[0];
@@ -75,4 +60,80 @@ export function decisionText(body: string) {
 
 export function agentRuntimeName(runtime: string) {
   return ({ 'claude-code': 'Claude Code', codex: 'Codex', pi: 'Pi' } as Record<string,string>)[runtime] || runtime || 'Agent';
+}
+
+/** A Goal can contain several Todos; don't rename the Goal when its next Todo changes. */
+export function goalName(key: string, title?: string | null, recordedGoal?: string | null) {
+  const stable = taskName(key, title, recordedGoal);
+  if (stable !== '未命名任务') return stable;
+  const words = key.split(/[-_]+/);
+  if (words.length < 2 || !words.every(w => /^[a-z][a-z0-9]{0,15}$/i.test(w))) return stable;
+  const names: Record<string,string> = {rdr:'RDR',rdc:'RDC',chatgpt:'ChatGPT',ui:'UI',api:'API',cli:'CLI'};
+  return words.map(w => names[w.toLowerCase()] || w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+}
+
+export function excerpt(value: string, max: number) {
+  const clean = line(value).replace(/^\s*(?:#{1,6}\s+|[-*]\s+)/,'');
+  const chars = Array.from(clean);
+  return chars.length > max ? chars.slice(0,max-1).join('')+'…' : clean;
+}
+
+function decisionSummary(question: string) {
+  const first = line(decisionText(question));
+  const questionEnd = first.search(/[？?](?![a-z0-9=])/i);
+  if (questionEnd > 0 && questionEnd < 100) {
+    const rest = first.slice(questionEnd+1).trim();
+    const end = rest.search(/[。！？]/);
+    const after = end >= 0 ? rest.slice(0,end+1) : rest;
+    const firstTwo = first.slice(0,questionEnd+1) + (after ? ' '+after : '');
+    // A scope sentence such as "只合入，不发布" must travel with the question
+    // when it fits. This is still a link to the unabridged, non-actionable record.
+    return firstTwo.length <= 108 ? firstTwo : first.slice(0,questionEnd+1);
+  }
+  return excerpt(first.split(/。\s*/)[0] || first, 84);
+}
+
+export function taskBrief(state: StateDto) {
+  const { thread } = state;
+  const decision = [...thread.asks].sort((a,b) => b.created-a.created)[0];
+  const phase = [...thread.phases].sort((a,b)=>a.ordinal-b.ordinal)
+    .find(p => ['active','reviewing','blocked'].includes(p.status));
+  const open = state.todos.filter(t=>t.status !== 'completed' && t.status !== 'cancelled' && t.mode !== 'paused');
+  const liveContour = open.find(t=>t.goal === thread.progress?.currentGoal && t.status === thread.progress.currentStatus);
+  const current = (decision && state.todos.find(t=>t.id === decision.todoId)) ||
+    liveContour || open.find(t=>t.status==='blocked') || open.find(t=>t.status==='active') ||
+    open.find(t=>t.status==='reviewing') || open.find(t=>t.status==='pending');
+  const review = current?.latestReview?.current ? current.latestReview : null;
+  const assigned = state.thread.agents.filter(a=>a.todoId === current?.id && ['active','pending'].includes(a.group));
+  const reviewer = review && assigned.find(a=>review.reviewer === a.id || review.reviewerHandle === a.handle);
+  const onPoint = assigned.filter(a=>a.currentWorkItem?.status === 'active' &&
+    a.currentWorkItem.nextStep.trim() && a.currentWorkItem.nextStep === current?.nextAction);
+  const owner = decision ? '你' : reviewer?.address || (onPoint.length === 1 ? onPoint[0]!.address : '');
+  const action = decision ? decisionSummary(decision.question)
+    : current?.nextAction || (thread.workStatus === 'completed' ? '没有待推进事项' : '未记录下一步');
+  const focus = decision ? current?.goal || '待决定事项'
+    : thread.workStatus === 'completed' ? '任务已标完成' : current?.goal || phase?.title || '未记录当前阶段';
+  const evidence = decision
+    ? thread.artifacts.find(a=>decision.reportRef && decision.reportVersionId &&
+      a.id === decision.reportRef && a.versionId === decision.reportVersionId && a.state !== 'invalid')
+    : thread.artifacts.find(a=>current && a.taskId === current.id && a.state !== 'invalid');
+  const progress = (thread.managementFacts || []).filter(f=>f.kind==='milestone').sort((a,b)=>b.at-a.at)[0];
+  return { decision, focus, action, owner, progress, evidence,
+    review: review ? { state: review.state, sha: review.headSha, result: review.result } : null };
+}
+
+export function assignmentSections(state: StateDto, agents: AgentDto[]) {
+  const table = new Map<string, { key: string; name: string; agents: AgentDto[] }>();
+  for (const agent of agents) {
+    const todo = state.todos.find(t => t.id === agent.todoId);
+    const review = state.todos.find(t => t.latestReview?.current &&
+      (t.latestReview.reviewer === agent.id || t.latestReview.reviewerHandle === agent.handle));
+    const key = review ? 'review:'+review.id : todo?.id || 'unassigned';
+    const name = review ? '独立验收 · '+excerpt(review.goal,48)
+      : todo?.goal || '未记录具体分工';
+    const section = table.get(key) ?? { key, name, agents: [] };
+    section.agents.push(agent);
+    table.set(key, section);
+  }
+  return [...table.values()];
 }

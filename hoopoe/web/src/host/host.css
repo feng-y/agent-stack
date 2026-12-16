@@ -323,3 +323,29 @@ body { min-width: 320px; }
 .peer-agent-state { padding:1px 6px; border-radius:9px; background:var(--peer-soft); font-size:10px; font-weight:500; color:var(--peer-muted); white-space:nowrap; }
 .peer-agent-state[data-native="working"] { color:var(--peer-green); }
 .peer-agent-note { font-size:12px; line-height:1.45; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+
+.peer-delivery-brief { display:grid; grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr); gap:10px; margin:12px 0 5px; }
+.peer-delivery-focus,.peer-delivery-next { display:grid; align-content:start; gap:4px; min-width:0; border-radius:8px; padding:9px 12px; background:var(--peer-side); border:1px solid var(--peer-line); }
+.peer-delivery-next[data-decision] { background:#fcf8ee; border-color:#eddfba; }
+.peer-brief-label { font-size:11px; color:var(--peer-muted); }
+.peer-brief-label b { font-weight:600; }
+.peer-delivery-next[data-decision] .peer-brief-label { color:#805b15; font-weight:650; }
+.peer-delivery-brief strong,.peer-decision-open { font-size:13px; color:var(--peer-text); line-height:1.5; overflow-wrap:anywhere; }
+.peer-delivery-brief small { font-size:11px; color:var(--peer-muted); }
+.peer-decision-open { color:#634719; background:none; border:0; padding:0; cursor:pointer; font-weight:650; text-align:start; }
+.peer-decision-open:hover { text-decoration:underline; }
+.peer-delivery-record { display:flex; gap:9px; }
+.peer-delivery-record button { min-width:0; padding:3px 0; border:0; background:none; color:var(--peer-green); cursor:pointer; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.peer-delivery-record button:hover { text-decoration:underline; }
+.peer-decision-details { padding:7px 10px; }
+.peer-decision-details section { border-bottom:1px solid var(--peer-line); padding:4px 0 12px; overflow-wrap:anywhere; }
+.peer-assignment h3 { color:var(--peer-text); font-weight:650; font-size:12px; line-height:1.45; }
+.peer-assignment .peer-agent-identity code { color:var(--peer-green); font-weight:650; }
+.peer-agent-state[data-native="missing"] { background:#f6ebd8; color:#704710; }
+@media(max-width:580px) {
+  .peer-delivery-brief { gap:5px; margin-top:6px; }
+  .peer-delivery-focus,.peer-delivery-next { padding:5px 6px; gap:2px; }
+  .peer-delivery-brief strong,.peer-decision-open { font-size:11px; }
+  .peer-delivery-brief small,.peer-brief-label { font-size:10px; }
+}
+.peer-delivery-goal { color:var(--peer-muted); font-size:12px; margin:5px 0 0; }

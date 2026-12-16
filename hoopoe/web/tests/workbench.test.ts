@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentAssignments, agentRuntimeName, agentUpdate, decisionText, taskName, workbenchChat } from '../src/host/workbench.ts';
+import { assignmentSections, agentRuntimeName, agentUpdate, decisionText, goalName, taskBrief, taskName, workbenchChat } from '../src/host/workbench.ts';
 import type { AgentDto, MessageDto, StateDto, TodoDto } from '../src/api/types.ts';
 const m = (id: string, kind: MessageDto['kind'], other: Partial<MessageDto> = {}) =>
   ({id, kind, speaker:'Chief', body:id, deliveryTodoIds:[], relation:null, ...other} as MessageDto);
 const state = (messages: MessageDto[]) => ({
-  messages, todos:[{id:'todo-a'}], thread:{asks:[],managementFacts:[]}
+  messages, todos:[{id:'todo-a'}], thread:{asks:[],managementFacts:[], phases:[], artifacts:[], agents:[]}
 } as unknown as StateDto);
 
 test('use recorded reader-facing target, never a technical identifier or multiline brief', () => {
@@ -44,19 +44,61 @@ test('use actual review binding and result; never promote outdated review or rep
   const s=state([]);
   const a={id:'a',handle:'wa',todoId:'todo-a',goal:'Long repeating Todo',lastReceipt:{updated:12}} as AgentDto;
   const b={id:'b',handle:'wb',todoId:'todo-a',lastReceipt:{updated:20}} as AgentDto;
-  s.todos=[{id:'todo-a',latestReview:{current:true,reviewerHandle:'wb'}} as TodoDto];
+  s.todos=[{id:'todo-a',goal:'修复消息',latestReview:{current:true,reviewerHandle:'wb'}} as TodoDto];
   s.thread.managementFacts=[{agentId:'a',at:15,result:'验证通过\n详情'},{agentId:'b',at:17,result:'之前的结果'}] as StateDto['thread']['managementFacts'];
-  assert.deepEqual(agentAssignments(s,[a,b]).map(g=>g.name),['任务执行','独立验收']);
+  assert.deepEqual(assignmentSections(s,[a,b]).map(g=>g.name),['修复消息','独立验收 · 修复消息']);
   assert.deepEqual(agentUpdate(s,a),{text:'验证通过',at:15});
   assert.deepEqual(agentUpdate(s,b),{text:'',at:20});
 });
 
-test('one execution group across several Todos, with recognizable runtime names and clean decision copy',()=>{
+test('each Todo groups its own agents, with recognizable runtime names and clean decision copy',()=>{
   const s=state([]);
   s.todos=[{id:'todo-a'},{id:'todo-b'}] as TodoDto[];
   const a={id:'a',handle:'wa',todoId:'todo-a'} as AgentDto;
   const b={id:'b',handle:'wb',todoId:'todo-b'} as AgentDto;
-  assert.equal(agentAssignments(s,[a,b])[0]?.agents.length,2);
+  assert.equal(assignmentSections(s,[a,b]).length,2);
+  assert.equal(assignmentSections(s,[a,{...b,todoId:'todo-a'}])[0]?.agents.length,2);
   assert.equal(agentRuntimeName('claude-code'),'Claude Code');
   assert.equal(decisionText('可以合入吗？\n<!-- chief:decision=merge -->\n证据'), '可以合入吗？\n\n证据');
+});
+
+test('show what is blocked by the recorded decision, not a neighboring active Todo or unpinned report', () => {
+  const s=state([]);
+  s.todos=[{id:'todo-a',goal:'Bot 定义回测',status:'reviewing'},
+    {id:'todo-b',goal:'Chat-first 交付',status:'blocked'}] as TodoDto[];
+  s.thread.asks=[{id:'d',todoId:'todo-b',created:20,question:'是否允许合入？只合入，不发布。',reportRef:'ev',reportVersionId:'v1'}] as StateDto['thread']['asks'];
+  s.thread.artifacts=[{id:'ev',versionId:'v2',title:'另一个候选'}] as StateDto['thread']['artifacts'];
+  assert.equal(goalName('rook-bot','rook-bot',''),'Rook Bot');
+  const b=taskBrief(s);
+  assert.equal(b.focus,'Chat-first 交付');
+  assert.equal(b.owner,'你');
+  assert.equal(b.action,'是否允许合入？ 只合入，不发布。');
+  assert.equal(b.evidence,undefined);
+  s.thread.artifacts[0]!.versionId='v1';
+  assert.equal(taskBrief(s).evidence?.id,'ev');
+});
+
+test('do not guess who leads a shared Todo; use the proven independent reviewer when recorded',()=>{
+  const s=state([]);
+  s.todos=[{id:'todo-a',goal:'Bot 定义',status:'reviewing',nextAction:'核对候选'}] as TodoDto[];
+  s.thread.agents=[
+    {id:'a',handle:'wa',address:'t1aa',todoId:'todo-a',group:'active'},
+    {id:'b',handle:'wb',address:'t1bb',todoId:'todo-a',group:'active'},
+  ] as AgentDto[];
+  assert.equal(taskBrief(s).owner,'');
+  s.todos[0]!.latestReview={current:true,reviewer:'b'} as TodoDto['latestReview'];
+  assert.equal(taskBrief(s).owner,'t1bb');
+});
+
+test('a paused review and a remembered worker binding cannot displace the recorded active action',()=>{
+  const s=state([]);
+  s.todos=[{id:'old',goal:'旧复核',status:'reviewing',mode:'paused',nextAction:'历史'},
+    {id:'now',goal:'当前验收',status:'active',mode:'manual',nextAction:'跑回测'}] as TodoDto[];
+  s.thread.progress={currentGoal:'当前验收',currentStatus:'active',total:1,done:0,blocked:0};
+  const a={id:'a',address:'t1aa',todoId:'now',group:'active',nativeStatus:'done'} as AgentDto;
+  s.thread.agents=[a];
+  assert.equal(taskBrief(s).action,'跑回测');
+  assert.equal(taskBrief(s).owner,'');
+  a.currentWorkItem={status:'active',nextStep:'跑回测'} as AgentDto['currentWorkItem'];
+  assert.equal(taskBrief(s).owner,'t1aa');
 });
