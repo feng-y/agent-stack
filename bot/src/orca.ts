@@ -12,12 +12,14 @@ export type OrcaBot = {
 export type BotImportFormat = 'record' | 'orca-home' | 'pstack-template';
 export type BotDependencies = { required: string[]; inactiveAutomations: string[] };
 export type BotBundle = { bot: OrcaBot; files: Record<string, string>; review: string[];
-  format?: BotImportFormat; dependencies?: BotDependencies; skillSnapshot?: SkillSnapshot; mcpBindings?: McpBinding[] };
+  format?: BotImportFormat; dependencies?: BotDependencies; skillSnapshot?: SkillSnapshot; mcpBindings?: McpBinding[];
+  profile?: { kind: 'read-only'; sourceBotId: string; sourceVersion: string } };
 export const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export function versionOf(bundle: BotBundle) {
   const data = [bundle.bot, Object.entries(bundle.files).sort()];
   const deps = bundle.dependencies;
   // Keep prior revision IDs when there is no execution-affecting dependency change.
+  if (bundle.profile) return digest([...data, deps, bundle.skillSnapshot, bundle.mcpBindings, bundle.profile]);
   if (bundle.mcpBindings?.length) return digest([...data, deps, bundle.skillSnapshot, bundle.mcpBindings]);
   if (bundle.skillSnapshot) return digest([...data, deps, bundle.skillSnapshot]);
   return digest(deps?.required.length || deps?.inactiveAutomations.length ? [...data, deps] : data);

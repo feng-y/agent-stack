@@ -61,6 +61,11 @@ export async function readSkillSnapshot(repo: string, revision: string, names: s
       throw new Error('skill_not_found_or_name_mismatch:' + name);
     }
   }
+  checkDirectReferences(files);
+  return { revision, names: request, files };
+}
+
+function checkDirectReferences(files: Record<string, string>) {
   // Detect literal relative Markdown links whose target is not present. Nothing fetched
   // implicitly. Runtime-dependent references outside those links still need acceptance.
   for (const [file, body] of Object.entries(files)) {
@@ -72,7 +77,18 @@ export async function readSkillSnapshot(repo: string, revision: string, names: s
       }
     }
   }
-  return { revision, names: request, files };
+}
+
+export function selectBoundSkills(snapshot: SkillSnapshot, selected: string[]): SkillSnapshot {
+  const names = [...new Set(selected)].sort();
+  if (!names.length || names.length !== selected.length || names.some(name =>
+      !slug.test(name) || !snapshot.names.includes(name) || !snapshot.files['skills/' + name + '/SKILL.md'])) {
+    throw new Error('bot_readonly_skill_not_bound');
+  }
+  const files = Object.fromEntries(Object.entries(snapshot.files).filter(([path]) =>
+    referencePath(path) || names.some(name => path.startsWith('skills/' + name + '/'))));
+  checkDirectReferences(files);
+  return { revision: snapshot.revision, names, files };
 }
 
 /** Mirror only the selected package into this work's cwd, then expose its

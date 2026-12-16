@@ -120,3 +120,33 @@ Opt-in real Codex acceptance: `node bot/acceptance/mcp-real.mjs` after build.
 It starts a disposable local fixture, checks the independent server's call log
 against the native Codex receipt, and tests the missing-tool, unbound-Bot and
 changed-catalog paths. It does not connect to a third-party MCP service.
+
+## Run a loaded Skill separately
+
+`readiness BOT` distinguishes loaded files from missing runtime support, an
+explicit MCP binding that has not been supplied, and imported inactive automation
+suggestions. It does not start an Agent. `canEnable` only checks admission;
+native Skill and tool discovery still occurs before the turn at `drain`.
+
+If the complete Bot is blocked but a loaded Skill can be used without those
+dependencies, explicitly create a new read-only Bot:
+
+    node "$cli" "$STATE" readiness "$SOURCE_BOT"
+    node "$cli" "$STATE" derive-readonly "$SOURCE_BOT" first-pass-triage benny-triage-issue-reports
+    node "$cli" "$STATE" enable first-pass-triage
+    node "$cli" "$STATE" send first-pass-triage report-1 input-1 'Analyze this report and draft a verdict only: ...'
+    node "$cli" "$STATE" drain first-pass-triage report-1
+    node "$cli" "$STATE" status first-pass-triage report-1 input-1
+
+The new Bot is paused until enabled and pins the selected Skills and reference
+snapshot. It does not inherit the original role prompt, memory, connector/MCP
+bindings, automations, or sessions. It cannot bind MCP. This path uses the
+existing read-only Codex shell sandbox and is for analysis and draft output,
+not a production automation or a replacement for operating-system isolation.
+
+Benny's source Bot still requires `toolkit:pstack`. The read-only profile can
+classify a supplied report and draft a verdict. It cannot receive Slack events,
+verify the live thread, dedupe or create tracker issues, post, dispatch a
+reproduction worker, or open a draft PR. Those require a production toolkit
+contract and configured tools, connectors and automation inputs. Do not mark
+the original Bot ready by removing its requirement.

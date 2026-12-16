@@ -72,6 +72,16 @@ test('explicit pinned Skill binding preserves relative docs and is consumed by o
   const relativeThroughNativeRoot = join(workspace, '.agents/skills/runner') + '/../../docs/harness/runtime.md';
   assert.equal(await readFile(relativeThroughNativeRoot, 'utf8'), 'pinned text\n');
 
+  const sourceBefore = await host.installed(id);
+  const profile = await host.deriveReadOnly(id, 'read-only-derived', ['runner']);
+  assert.equal(profile.profile.sourceVersion, sourceBefore.version);
+  assert.equal((await host.readiness(profile.botId)).paused, true);
+  assert.equal((await host.readiness(profile.botId)).canEnable, true);
+  assert.deepEqual(await host.installed(id), sourceBefore);
+  await assert.rejects(host.bindSkills(profile.botId, repo, sha), /bot_readonly_source_pinned/);
+  await assert.rejects(host.deriveReadOnly(id, id, ['runner']), /invalid_bot_readonly_id/);
+  await assert.rejects(host.deriveReadOnly(id, 'read-only-derived', ['not-bound']), /bot_readonly_skill_not_bound/);
+
   const incapable = new BotHost(store, { check() {}, async turn() { throw new Error('unexpected turn'); } });
   await assert.rejects(incapable.setPaused(id, false), /bot_dependencies_missing/);
   await host.setPaused(id, false);

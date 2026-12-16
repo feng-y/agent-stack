@@ -95,6 +95,6 @@ automations remain inactive.
 
 Run `node bot/acceptance/benny-references.mjs PSTACK_REPO [CODEX_BINARY]` after
 building. Without a binary it checks the imported template and exact reference
-bytes only. With a binary it also runs a separate read-only Bot fixture using
+bytes only. With a binary it also uses the public derive-readonly command to run a separate Bot using
 Benny's triage rubric and synthetic input. Neither starts the original automation
 or uses Slack, a tracker, or a reproduction worker.

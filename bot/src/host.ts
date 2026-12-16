@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { SuperAgent, checkedScope, scopeId, type DocumentStore, type RuntimeOutcome,
   type RuntimeInput, type Scope } from '@superagent/core';
 import { digest, validId, versionOf, type BotBundle, type OrcaBot } from './orca.js';
-import { readSkillSnapshot, type SkillSnapshot } from './skills.js';
+import { readSkillSnapshot, selectBoundSkills, type SkillSnapshot } from './skills.js';
 import { makeMcpBinding, type McpBinding } from './mcp.js';
 
 export type BotTurn = { instructions: string; data: unknown; signal: AbortSignal;
@@ -36,6 +36,11 @@ export class BotHost {
   /** Installation is explicit. Updating an existing ID requires its exact current version. */
   async install(bundle: BotBundle, replaceVersion?: string) {
     if (!validId(bundle.bot.id)) throw new Error('invalid_bot_id');
+    if (bundle.profile?.kind === 'read-only' && (bundle.mcpBindings?.length ||
+        bundle.dependencies?.inactiveAutomations.length ||
+        bundle.dependencies?.required.some(dep => !dep.startsWith('skill:')))) {
+      throw new Error('bot_readonly_profile_invalid');
+    }
     const version = versionOf(bundle);
     return await this.store.transaction(async db => {
       const row = await this.store.readForUpdate<Installed | null>(registry, digest(bundle.bot.id), localOwner, () => null, db);
@@ -61,6 +66,7 @@ export class BotHost {
 
   async bindSkills(botId: string, checkout: string, revision: string, referenceRoots?: string[]) {
     const current = await this.installed(botId);
+    if (current.bundle.profile?.kind === 'read-only') throw new Error('bot_readonly_source_pinned');
     const names = (current.bundle.dependencies?.required ?? [])
       .filter(item => item.startsWith('skill:') && item !== 'skill:bundled').map(item => item.slice(6));
     const skillSnapshot = await readSkillSnapshot(checkout, revision, names, referenceRoots);
@@ -73,6 +79,7 @@ export class BotHost {
     const current = await this.installed(botId);
     if (!this.runtime.checkMcp) throw new Error('bot_mcp_runtime_unsupported');
     await this.runtime.check(current.bundle.bot);
+    if (current.bundle.profile?.kind === 'read-only') throw new Error('bot_readonly_mcp_disabled');
     const binding = await makeMcpBinding(catalog, alias, tools);
     const mcpBindings = [...(current.bundle.mcpBindings ?? []).filter(b => b.alias !== alias), binding]
       .sort((a, b) => a.alias.localeCompare(b.alias));
@@ -81,18 +88,81 @@ export class BotHost {
     return { ...(await this.install({ ...current.bundle, mcpBindings }, current.version)), alias, tools: binding.tools };
   }
 
-  private async checkRunnable(bundle: BotBundle) {
+  /**
+   * An explicit, separately named offline use of already-loaded Skills, never
+   * an override of a production Bot's missing capabilities.
+   */
+  async deriveReadOnly(sourceId: string, newId: string, selected: string[]) {
+    if (sourceId === newId || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(newId) || newId.length > 80) {
+      throw new Error('invalid_bot_readonly_id');
+    }
+    const source = await this.installed(sourceId);
+    if (!source.bundle.skillSnapshot) throw new Error('bot_readonly_skill_not_bound');
+    const skillSnapshot = selectBoundSkills(source.bundle.skillSnapshot, selected);
+    const profile = { kind: 'read-only' as const, sourceBotId: sourceId, sourceVersion: source.version };
+    const bundle: BotBundle = {
+      bot: { id: newId, name: newId, folder: newId, agent: source.bundle.bot.agent, avatar: null, paused: true },
+      files: { 'SOUL.md': [
+        'Use the selected Skills only for read-only analysis and draft output.',
+        'Do not post messages, write tickets, invoke external tools, launch workers, or change files.',
+        'If a step requires an unavailable capability, say exactly what is missing. Never claim that it ran.',
+        'Use only supplied inputs and the pinned Skill and reference files.'
+      ].join('\n') },
+      review: [], dependencies: { required: skillSnapshot.names.map(name => 'skill:' + name), inactiveAutomations: [] },
+      skillSnapshot, profile
+    };
+    await this.runtime.check(bundle.bot);
+    return { ...(await this.install(bundle)), botId: newId, profile, skills: skillSnapshot.names };
+  }
+
+  private missingDependencies(bundle: BotBundle) {
     const names = new Set(this.runtime.supportsNativeSkills ? bundle.skillSnapshot?.names : []);
+    const bindings = bundle.mcpBindings ?? [];
+    const mcpTools = new Set(bindings.flatMap(b => b.tools));
+    return (bundle.dependencies?.required ?? []).filter(item =>
+      item.startsWith('skill:') ? !names.has(item.slice(6)) :
+      item.startsWith('tool:') ? !mcpTools.has(item.slice(5)) :
+      item !== 'mcp:config' || !bindings.length);
+  }
+
+  async readiness(botId: string) {
+    const { bundle, version } = await this.installed(botId);
+    const missing = this.missingDependencies(bundle);
+    const blockers = missing.map(dependency => ({
+      dependency, code: dependency.startsWith('toolkit:') ? 'toolkit_not_supported' :
+        dependency === 'mcp:host' ? 'host_mcp_inheritance_disabled' :
+        dependency.startsWith('tool:') || dependency === 'mcp:config' ? 'explicit_mcp_binding_required' :
+        dependency === 'skill:bundled' ? 'explicit_skill_names_required' :
+        dependency.startsWith('skill:') ? (this.runtime.supportsNativeSkills ? 'skill_not_bound' : 'native_skills_not_supported') :
+        'dependency_not_supported'
+    }));
+    let runtimeIssue: string | undefined;
+    try { await this.runtime.check(bundle.bot); } catch (error) {
+      runtimeIssue = error instanceof Error && /^(?:bot_runtime_unsupported:|bot_launch_option_unsupported:|codex_unavailable$)/.test(error.message)
+        ? error.message : 'runtime_check_failed';
+    }
+    let mcpIssue: string | undefined;
+    if (bundle.mcpBindings?.length) {
+      if (!this.runtime.checkMcp) mcpIssue = 'bot_mcp_runtime_unsupported';
+      else try { await this.runtime.checkMcp(bundle.mcpBindings); } catch (error) {
+        mcpIssue = error instanceof Error && /^(bot_mcp_|invalid_bot_mcp_)/.test(error.message)
+          ? error.message : 'bot_mcp_catalog_unavailable';
+      }
+    }
+    return { botId, version, paused: bundle.bot.paused, canEnable: !blockers.length && !runtimeIssue && !mcpIssue,
+      blockers, runtimeIssue, mcpIssue, profile: bundle.profile,
+      loadedSkills: bundle.skillSnapshot?.names ?? [],
+      inactiveAutomations: bundle.dependencies?.inactiveAutomations ?? [],
+      nativeDiscovery: 'checked_at_drain' };
+  }
+
+  private async checkRunnable(bundle: BotBundle) {
     const bindings = bundle.mcpBindings ?? [];
     if (bindings.length) {
       if (!this.runtime.checkMcp) throw new Error('bot_mcp_runtime_unsupported');
       await this.runtime.checkMcp(bindings);
     }
-    const mcpTools = new Set(bindings.flatMap(b => b.tools));
-    const missing = (bundle.dependencies?.required ?? []).filter(item =>
-      item.startsWith('skill:') ? !names.has(item.slice(6)) :
-      item.startsWith('tool:') ? !mcpTools.has(item.slice(5)) :
-      item !== 'mcp:config' || !bindings.length);
+    const missing = this.missingDependencies(bundle);
     if (missing.length) throw new Error('bot_dependencies_missing:' + JSON.stringify(missing));
     await this.runtime.check(bundle.bot);
   }

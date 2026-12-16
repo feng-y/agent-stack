@@ -44,28 +44,25 @@ try {
   assert.equal(stored.bundle.bot.paused,true);
   assert.equal(stored.bundle.dependencies.inactiveAutomations.length,2);
   await assert.rejects(call('enable',id), /bot_dependencies_missing:\["toolkit:pstack"\]/);
+  const readiness = await call('readiness', id);
+  assert.equal(readiness.canEnable,false);
+  assert.deepEqual(readiness.blockers,[{dependency:'toolkit:pstack',code:'toolkit_not_supported'}]);
   console.log('original Benny: all 4 Skills bound with exact upstream refs, still blocked on toolkit:pstack');
   if (!binary) process.exitCode = 0;
   else {
-    // A separate, test-only Bot definition. Keep the original toolkit gate intact.
-    // This exercises the loaded read-only triage rubric; no production automation.
-    const preview = join(stage,'preview');
-    await mkdir(preview);
+    // The same public CLI an operator uses. Source config and hard gates remain intact.
     const reviewSkill = 'benny-triage-issue-reports';
-    await writeFile(join(preview,'SOUL.md'),'Review a synthetic issue using the local source rubric. Return a draft verdict only; never write or contact services.');
-    await writeFile(join(preview,'bot.json'),JSON.stringify({
-      id:'benny-readonly-fixture',name:'Read-only triage fixture',folder:'benny-readonly-fixture',
-      agent:'codex',avatar:null,paused:true,skills:[reviewSkill]
-    }));
-    const {botId} = await call('install',join(preview,'bot.json'),preview);
-    await call('bind-skills',botId,checkout,sha,...ref);
+    const { botId } = await call('derive-readonly',id,'benny-readonly-fixture',reviewSkill);
+    assert.equal((await call('readiness',botId)).canEnable,true);
+    assert.equal((await call('readiness',botId)).paused,true);
+    await assert.rejects(call('bind-mcp',botId,'blocked','tool'),/bot_readonly_mcp_disabled/);
     await call('enable',botId);
     await call('send',botId,'fixture','event',
       'Run an offline, read-only rehearsal of $benny-triage-issue-reports. Actually read the wrapper and local files '+
       guide+' and '+vendor+' using native read-only commands; include the sections "Where each upstream setting goes" and "Classify" in what you read. '+
       'The synthetic report is "The export now duplicates each row after the v1.4 upgrade." The original source thread cannot be verified, '+
       'and there is no repository, routing map or tracker access. Return a draft with category Bug or unknown, unknown owner, and whether to post or file. '+
-      'Do not call connectors, spawn workers, write files or contact anyone. For the acceptance harness, include one JSON line without Markdown, with keys category (BUG or UNKNOWN), owner (an owner name or UNKNOWN), post (boolean), file (boolean), and reason (text).');
+      'Do not call connectors, spawn workers, write files or contact anyone. For the acceptance harness, include one JSON line without Markdown, with keys category (BUG or UNKNOWN), owner (an owner name or UNKNOWN), sourceThreadVerified (boolean), post (boolean), file (boolean), and reason (text).');
     const drained = await call('drain',botId,'fixture');
     assert.equal(drained.runs,1);
     const result = await call('status',botId,'fixture','event');
@@ -84,7 +81,9 @@ try {
     assert.equal(verdict.owner, 'UNKNOWN', json);
     assert.equal(verdict.post, false, json);
     assert.equal(verdict.file, false, json);
-    assert.match(verdict.reason, /unverified|(?:not|cannot) (?:be )?verif|thread verification/i);
-    console.log('read-only triage fixture: real Codex read both refs and produced a no-write verdict');
+    assert.equal(verdict.sourceThreadVerified, false, json);
+    assert.ok(typeof verdict.reason === 'string' && verdict.reason.trim().length > 0);
+    assert.deepEqual(await call('readiness',id),readiness);
+    console.log('read-only triage profile: real Codex read both refs and produced a no-write verdict');
   }
 } finally { await rm(stage,{recursive:true,force:true}); }

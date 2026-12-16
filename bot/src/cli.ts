@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
 import { BotHost, CodexBotRuntime, loadOrcaBundle, versionOf } from './index.js';
 
-const usage = 'usage: agent-stack-bot STATE_DIR inspect RECORD HOME | install RECORD HOME [PREVIOUS_VERSION] | send BOT WORK EVENT TEXT | answer BOT WORK WAIT TEXT | drain BOT WORK | status BOT WORK EVENT | bind-skills BOT CHECKOUT COMMIT [REFERENCE_PATH ...] | bind-mcp BOT ALIAS TOOL [TOOL ...] | pause BOT | enable BOT | export BOT';
+const usage = 'usage: agent-stack-bot STATE_DIR inspect RECORD HOME | install RECORD HOME [PREVIOUS_VERSION] | send BOT WORK EVENT TEXT | answer BOT WORK WAIT TEXT | drain BOT WORK | status BOT WORK EVENT | bind-skills BOT CHECKOUT COMMIT [REFERENCE_PATH ...] | bind-mcp BOT ALIAS TOOL [TOOL ...] | derive-readonly SOURCE NEW_BOT SKILL [SKILL ...] | readiness BOT | pause BOT | enable BOT | export BOT';
 
 async function main([directory, command, ...args]: string[]) {
   const [a, b, c, d] = args;
@@ -32,6 +32,8 @@ async function main([directory, command, ...args]: string[]) {
       case 'answer': if (args.length === 4 && text !== undefined) return await bot.answer(a, b, c, text); break;
       case 'drain': if (args.length === 2) return { runs: await bot.drain(a, b) }; break;
       case 'status': if (args.length === 3) return await bot.status(a, b, c); break;
+      case 'derive-readonly': if (args.length >= 3) return await bot.deriveReadOnly(a, b, args.slice(2)); break;
+      case 'readiness': if (args.length === 1) return await bot.readiness(a); break;
       case 'bind-mcp': if (args.length >= 3) return await bot.bindMcp(a, process.env.BOT_MCP_CATALOG, b, args.slice(2)); break;
       case 'bind-skills': if (args.length >= 3) return await bot.bindSkills(a, b, c, args.slice(3)); break;
       case 'pause':
