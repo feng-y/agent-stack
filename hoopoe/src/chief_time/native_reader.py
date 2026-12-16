@@ -139,15 +139,16 @@ def scan(fmt,cwd,joined,allowed):
 def read_exact(fmt,sid,cursor=None,inode=None):
     value=exact(fmt,sid)
     if value is None:return None
-    path=Path(value);st=path.stat();current=str(st.st_dev)+":"+str(st.st_ino)
-    if cursor is not None and (inode!=current or cursor>st.st_size):
-        return {"path":value,"inode":current,"cursor":cursor,"records":[],"reset":True,
-                "gap":{"reason":"source_replaced_or_truncated","offset":cursor}}
-    # Initial exact-session backfill starts at byte zero, not a recent tail.
-    # Each pass is bounded by source bytes and encoded transport bytes.
+    path=Path(value)
     start=cursor if cursor is not None else 0
     budget=400000;result=[];used=0;gap=None
     with path.open("rb") as f:
+        # Bind offsets to the opened file, not a possibly replaced path.
+        st=os.fstat(f.fileno());current=str(st.st_dev)+":"+str(st.st_ino)
+        if cursor is not None and (inode!=current or cursor>st.st_size):
+            return {"path":value,"inode":current,"cursor":cursor,"records":[],"reset":True,
+                    "gap":{"reason":"source_replaced_or_truncated","offset":cursor}}
+        # Each pass is bounded by source bytes and encoded transport bytes.
         f.seek(start)
         while f.tell()<min(st.st_size,start+READ_BYTES):
             pos=f.tell();raw=f.readline(READ_BYTES+1)

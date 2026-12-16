@@ -219,4 +219,3 @@ NeedsExactReceipt == Processed(1) => /\ receipt = "proven" /\ nativeEffect /\ gr
 AcceptedAfterCurrentProof == accepted # 0 =>
   /\ accepted = revision /\ reviewed = accepted /\ tested = accepted /\ Processed(2)
 =====================================================================
-

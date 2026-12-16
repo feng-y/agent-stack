@@ -46,4 +46,3 @@ run unknown-means-processed NeedsExactReceipt
 run status-means-accepted AcceptedAfterCurrentProof
 run reuse-stale-proof AcceptedAfterCurrentProof
 echo "Worker events gate passed: $evidence"
-

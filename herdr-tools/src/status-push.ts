@@ -64,31 +64,44 @@ export async function pushAgentStatus(worker:string,sink:string,args:string[],
   if(!isAbsolute(sink)||args.some(a=>a.includes('\0')))throw new HerdrError('invalid','status sink must be an absolute executable');
   const dir=join(root,digest([worker,sink,args]));
   await mkdir(dir,{recursive:true,mode:0o700});
-  const send=async(event:AgentStatusEvent,file:string)=>{
-    if(event.worker!==worker)throw new HerdrError('changed','spooled status belongs to another worker');
-    const ack=await invoke(sink,args,event);
-    await rename(file,file.replace(/\.pending$/,'.acked')).catch(e=>{if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;});
-    return ack;
-  };
-  const drained:Ack[]=[];
-  for(const name of (await readdir(dir)).filter(n=>/^[0-9a-f]{64}\.pending$/.test(n)).sort()){
+  const syncDir=async()=>{const f=await open(dir,'r');try{await f.sync();}finally{await f.close();}};
+  // Stage this observation even while the sink is unavailable. If the
+  // observation itself fails, still give previously staged events a chance.
+  let current:AgentStatusEvent|undefined, observationError:unknown, already=false;
+  try{current=await observe();}catch(e){observationError=e;}
+  if(current){
+    if(current.worker!==worker)throw new HerdrError('changed','status snapshot belongs to another worker');
+    const pending=join(dir,current.eventId+'.pending'), acked=join(dir,current.eventId+'.acked');
+    try{await readFile(acked);already=true;}
+    catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;}
+    if(!already){
+      const temp=pending+'.'+randomUUID();
+      try{
+        const f=await open(temp,'wx',0o600);
+        try{await f.writeFile(JSON.stringify(current));await f.sync();}finally{await f.close();}
+        try{await link(temp,pending);}catch(e){if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e;}
+      }finally{await unlink(temp).catch(()=>{});}
+      await syncDir();
+    }
+  }
+  const queue:Array<{event:AgentStatusEvent;file:string}>=[];
+  for(const name of (await readdir(dir)).filter(n=>/^[0-9a-f]{64}\.pending$/.test(n))){
     const file=join(dir,name);
     let raw:string;
     try{raw=await readFile(file,'utf8');}catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')continue;throw e;}
-    drained.push(await send(parseAgentStatusEvent(JSON.parse(raw)),file));
+    const event=parseAgentStatusEvent(JSON.parse(raw));
+    if(event.worker!==worker||name!==event.eventId+'.pending')
+      throw new HerdrError('changed','status envelope does not match the spool entry');
+    queue.push({event,file});
   }
-  const event=await observe();
-  if(event.worker!==worker)throw new HerdrError('changed','status snapshot belongs to another worker');
-  if(drained.some(a=>a.sourceEventId===event.eventId))return {drained,current:event.eventId,state:'acknowledged'};
-  const pending=join(dir,event.eventId+'.pending'), acked=join(dir,event.eventId+'.acked');
-  try{await readFile(acked);return {drained,current:event.eventId,state:'already_acknowledged'};}
-  catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;}
-  const temp=pending+'.'+randomUUID();
-  try{
-    const f=await open(temp,'wx',0o600);
-    try{await f.writeFile(JSON.stringify(event));await f.sync();}finally{await f.close();}
-    try{await link(temp,pending);}catch(e){if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e;}
-  }finally{await unlink(temp).catch(()=>{});}
-  drained.push(await send(event,pending));
-  return {drained,current:event.eventId,state:'acknowledged'};
+  queue.sort((a,b)=>a.event.statusMs-b.event.statusMs||a.event.turn-b.event.turn||a.event.eventId.localeCompare(b.event.eventId));
+  const drained:Ack[]=[];
+  for(const {event,file} of queue){
+    const ack=await invoke(sink,args,event);
+    await rename(file,file.replace(/\.pending$/,'.acked')).catch(e=>{if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;});
+    await syncDir();
+    drained.push(ack);
+  }
+  if(!current)throw observationError;
+  return {drained,current:current.eventId,state:already?'already_acknowledged':'acknowledged'};
 }
