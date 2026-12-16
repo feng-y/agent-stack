@@ -7,6 +7,7 @@ import { useChief } from '../../module/context.ts';
 import { nextActionText, recordText, summaryText } from '../../components/coreText.ts';
 import { reviewState } from '../delivery/Delivery.tsx';
 
+const agentLabel = (agent: AgentDto) => agent.address || agent.handle;
 const initials = (handle: string) => handle.replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || 'AG';
 const WORK_STATUS: Record<string, string> = {
   pending: '待开始', active: '进行中', reviewing: '待复核', accepted: '已通过', blocked: '受阻',
@@ -55,7 +56,7 @@ export function Agents({ wide = true }: { wide?: boolean }) {
             <div className="ct-agent-head">
               <span className="ct-avatar" aria-hidden>{initials(a.handle)}</span>
               <span className="ct-grow ct-agent-id">
-                <b>{a.handle}</b><span className="ct-runtime">{a.runtime}</span>
+                <b>{agentLabel(a)}</b><span className="ct-runtime">{a.runtime}</span>
               </span>
               <span className="ct-tag" data-tone="warn">{pendingLabel(a)}</span>
             </div>
@@ -85,11 +86,11 @@ export function Agents({ wide = true }: { wide?: boolean }) {
           <button key={a.id} type="button" className="ct-agent-row" data-selected={a.id === selected?.id || undefined} onClick={() => go({ agent: a.id })}>
             <span className="ct-avatar" aria-hidden>{initials(a.handle)}</span>
             <span className="ct-grow">
-              <span className="ct-agent-id"><b>{a.handle}</b><span className="ct-runtime">{a.runtime}</span>
-                {a.address ? <span className="ct-handle">{a.address}</span> : null}</span>
+              <span className="ct-agent-id"><b>{agentLabel(a)}</b><span className="ct-runtime">{a.runtime}</span>
+                </span>
               <span className="ct-agent-brief">{a.conclusion || nextActionText(a.nextAction)}</span>
             </span>
-            <span className="ct-tag" data-tone={a.group === 'pending' ? 'warn' : 'neutral'}>{a.group === 'pending' ? '待处理' : '活跃'}</span>
+            <span className="ct-tag" data-tone={a.group === 'pending' ? 'warn' : 'neutral'}>{a.group === 'pending' ? '待处理' : label(a.nativeStatus)}</span>
           </button>
         )) : <p className="ct-meta ct-panel-empty">暂无 Agent。Chief 需要时会组织 Agent。</p>}
       </details>
@@ -100,7 +101,7 @@ export function Agents({ wide = true }: { wide?: boolean }) {
         </summary>
         {agents.length ? (
           <select className="ct-agent-select" aria-label="选择 Agent" value={selected?.id ?? ''} onChange={e => go({ agent: e.target.value })}>
-            {agents.map(a => <option key={a.id} value={a.id}>{a.handle} · {a.runtime}{a.address ? ` · ${a.address}` : ''} · {a.group === 'pending' ? '待处理' : a.group === 'active' ? '活跃' : a.group === 'retiring' ? '待退出' : '已结束'}</option>)}
+            {agents.map(a => <option key={a.id} value={a.id}>{agentLabel(a)} · {a.runtime} · {a.group === 'pending' ? '待处理' : a.group === 'active' ? '活跃' : a.group === 'retiring' ? '待退出' : '已结束'}</option>)}
           </select>
         ) : <p className="ct-meta ct-panel-empty">暂无 Agent。</p>}
         {selected ? (
@@ -121,7 +122,7 @@ export function Agents({ wide = true }: { wide?: boolean }) {
         </summary>
         {retiring.length ? retiring.map(a => (
           <button key={a.id} type="button" className="ct-agent-row" onClick={() => go({ agent: a.id })}>
-            <b>{a.handle}</b><span className="ct-grow" /><span className="ct-meta">{a.conclusion || '退出中'}</span>
+            <b>{agentLabel(a)}</b><span className="ct-grow" /><span className="ct-meta">{a.conclusion || '退出中'}</span>
           </button>
         )) : <p className="ct-meta ct-panel-empty">没有待退出 Agent。</p>}
         {ended.length ? (
@@ -129,7 +130,7 @@ export function Agents({ wide = true }: { wide?: boolean }) {
             <summary>已结束 {ended.length}</summary>
             {ended.map(a => (
               <button key={a.id + a.updated} type="button" className="ct-agent-row" onClick={() => go({ agent: a.id })}>
-                <b>{a.handle}</b><span className="ct-grow" /><span className="ct-meta">{a.conclusion || '已结束'}</span>
+                <b>{agentLabel(a)}</b><span className="ct-grow" /><span className="ct-meta">{a.conclusion || '已结束'}</span>
               </button>
             ))}
           </details>
@@ -255,11 +256,11 @@ function NativeViewer({ agent, onClose }: { agent: AgentDto; onClose: () => void
   }, [api, agent.id, attempt]);
   const state = snap ? nativeState(snap) : null;
   return (
-    <div className="ct-modal" role="dialog" aria-modal="true" aria-label={`${agent.handle} 原生显示`}
+    <div className="ct-modal" role="dialog" aria-modal="true" aria-label={`${agentLabel(agent)} 原生显示`}
       onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
       <section className="ct-modal-panel">
         <header className="ct-modal-head">
-          <b>{agent.handle} · 原生显示</b>
+          <b>{agentLabel(agent)} · 原生显示</b>
           {state ? <span className="ct-chip" data-tone={state.tone}>{state.text}</span> : <span className="ct-chip">只读</span>}
           <span className="ct-grow" />
           <button ref={close} type="button" className="ct-icon-button" aria-label="关闭原生显示" onClick={onClose}><X size={16} aria-hidden /></button>

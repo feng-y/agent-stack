@@ -1,8 +1,8 @@
-import { ArrowDown, ArrowUp, AtSign, Paperclip, RotateCw } from 'lucide-react';
+import { ArrowDown, ArrowUp, Paperclip, RotateCw, Sparkles } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { errorCode } from '../../api/error.ts';
 import type { ChiefStart, PostMessageInput } from '../../api/types.ts';
-import { Markdown } from '../../components/Markdown.tsx';
+import { ChatMessage } from './ChatMessage.tsx';
 import { ERROR_TEXT, formatClock, formatDay, label } from '../../components/ui.tsx';
 import { useChief } from '../../module/context.ts';
 import { deliver, draftKey, newMessageId, pendingKey, readPending, startKey, type SendOutcome } from '../../module/send.ts';
@@ -183,21 +183,14 @@ function Item({ item, deliveries = [] }: { item: Row; deliveries?: string[] }) {
   const user = item.kind === 'user';
   const handoff = user && m.body.startsWith('[Handoff ');
   return (
-    <article className="ct-msg" data-own={user || undefined} aria-label={user ? '我的消息' : 'Chief 的消息'}>
-      {time}
-      <span className="ct-rail" aria-hidden><i className="ct-node" data-role={user ? 'user' : 'chief'} /></span>
-      <div className="ct-msg-body">
-        <header className="ct-msg-head">
-          <b>{user ? '你' : 'Chief'}</b>
-          {handoff ? <span className="ct-chip">交办 · {state.thread.source ?? '外部会话'}</span> : null}
-          {user && m.state ? <span className="ct-receipt" data-state={m.state}>{RECEIPT[m.state] ?? label(m.state)}</span> : null}
-        </header>
-        {item.kind === 'user' && item.answerTo !== undefined ? <p className="ct-meta">答复：{item.answerTo}</p> : null}
-        <div className={user ? 'ct-user-bubble' : 'ct-chief-text'}><Markdown text={m.body} /></div>
-        {user ? null : <p className="ct-source"><span>Chief 判断</span></p>}
-        {deliveries.map(id => <DeliveryDigest key={id} todoId={id} />)}
-      </div>
-    </article>
+    <ChatMessage body={m.body} own={user} timestamp={new Date(m.created * 1000).toISOString()} clock={formatClock(m.created)}
+      tags={<>
+        {handoff ? <span className="ct-chip">交办 · {state.thread.source ?? '外部会话'}</span> : null}
+        {user && m.state ? <span className="ct-receipt" data-state={m.state}>{RECEIPT[m.state] ?? label(m.state)}</span> : null}
+      </>}
+      context={item.kind === 'user' && item.answerTo !== undefined ? <p className="ct-meta">答复：{item.answerTo}</p> : null}>
+      {deliveries.map(id => <DeliveryDigest key={id} todoId={id} />)}
+    </ChatMessage>
   );
 }
 
@@ -244,14 +237,15 @@ function Composer({ onSent }: { onSent: () => void }) {
     else draftStore.remove(draftKey(profileId, recipient));
   }
 
-  // The @ button writes the same mention into the draft; it does not change who receives the message.
-  function mention() {
+  // Insert a literal Skill reference. The existing host routes the draft unchanged to Hoopoe.
+  function insertSkill() {
     const el = text.current;
     const at = el?.selectionStart ?? body.length;
     const prefix = at > 0 && !/\s/.test(body[at - 1]!) ? ' ' : '';
-    const value = body.slice(0, at) + prefix + '@Chief ' + body.slice(at);
+    const end = el?.selectionEnd ?? at;
+    const value = body.slice(0, at) + prefix + '$' + body.slice(end);
     edit(value);
-    requestAnimationFrame(() => { const p = at + prefix.length + 7; el?.focus(); el?.setSelectionRange(p, p); });
+    requestAnimationFrame(() => { const p = at + prefix.length + 1; el?.focus(); el?.setSelectionRange(p, p); });
   }
 
   async function attempt(input: PostMessageInput) {
@@ -319,14 +313,14 @@ function Composer({ onSent }: { onSent: () => void }) {
       <SendNotice status={status} pending={pending} onRetry={() => pending && attempt(pending)}
         onDiscard={() => { draftStore.remove(pKey); setPending(null); setStatus(null); }} />
       {attach !== null ? <AttachInput value={attach} onChange={setAttach} onDone={() => { setAttach(null); refresh(); }} /> : null}
-      <textarea ref={text} className="ct-textarea" value={body} onChange={e => edit(e.target.value)} onKeyDown={onKeyDown} rows={1}
-        placeholder={frozen ? 'Profile 已冻结' : '与 Chief 沟通、补充要求或回复处理意见…'} aria-label="发给 Chief 的消息" disabled={frozen} />
+      <textarea ref={text} className="ct-textarea" value={body} onChange={e => edit(e.target.value)} onKeyDown={onKeyDown} rows={2}
+        placeholder={frozen ? 'Profile 已冻结' : '给 Hoopoe 发消息，输入 $技能名 引用 Skill…'} aria-label="发给 Hoopoe 的消息" disabled={frozen} />
       <div className="ct-composer-bar">
-        <button type="button" className="ct-icon-button" aria-label="关联文件或链接" title="关联文件或链接" onClick={() => setAttach('')}>
+        <button type="button" className="ct-icon-button" aria-label="关联文件或链接" title="关联文件或链接" onClick={() => setAttach('')} disabled={frozen}>
           <Paperclip size={16} aria-hidden />
         </button>
-        <button type="button" className="ct-icon-button" aria-label="提到 Chief" title="提到 Chief" onClick={mention} disabled={frozen}>
-          <AtSign size={16} aria-hidden />
+        <button type="button" className="ct-icon-button" aria-label="引用 Skill" title="插入 $，输入已知 Skill 名称" onClick={insertSkill} disabled={frozen}>
+          <Sparkles size={16} aria-hidden /> <span>Skill</span>
         </button>
         <span className="ct-grow" />
         <button type="submit" className="ct-send" aria-label="发送" disabled={frozen || starting || !body.trim() || !!pending || status?.kind === 'sending'}>

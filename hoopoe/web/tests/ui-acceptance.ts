@@ -159,11 +159,11 @@ try {
   await shot('V02-new-blank', ['blank chat, optional title and context, single composer, no Agents']);
   await page.getByRole('button', { name: '关联已有上下文（可选）' }).click();
   await page.getByLabel('关联上下文').fill(join(out, 'fixture', 'fixture-artifacts', 'watch-plan.md'));
-  await page.getByLabel('发给 Chief 的消息').fill('先讨论一下 Watch 方案的验收口径。');
+  await page.getByLabel('发给 Hoopoe 的消息').fill('先讨论一下 Watch 方案的验收口径。');
   await page.getByRole('button', { name: '发送' }).click();
   await page.locator('.ct-notice', { hasText: 'Chief 未就绪' }).waitFor();
   assert.match(page.url(), /\?thread=t-[0-9a-f]{10}/);
-  assert.equal(await page.getByLabel('发给 Chief 的消息').inputValue(), '先讨论一下 Watch 方案的验收口径。');
+  assert.equal(await page.getByLabel('发给 Hoopoe 的消息').inputValue(), '先讨论一下 Watch 方案的验收口径。');
   await page.getByRole('button', { name: '重新检查' }).click();
   await page.locator('.ct-notice', { hasText: '阻塞' }).waitFor();
   assert.match(await text(page.locator('.ct-baseline')), /尚无 Agent[\s\S]*尚未记录计划/);
@@ -211,8 +211,8 @@ try {
     assert.equal(await page.locator('#ct-pending .ct-pending-agent').count(), 2);
     assert.equal(await page.locator('#ct-pending').getByRole('button', { name: '定位到主对话' }).count(), 2);
     assert.equal(await page.locator('#ct-pending .ct-button.ct-primary.ct-locate').count(), 2);
-    assert.match(await text(await pendingAgent('watch-impl')), /watch-impl[\s\S]*claude-code[\s\S]*待批准/);
-    assert.match(await text(await pendingAgent('ui-review')), /ui-review[\s\S]*claude-code[\s\S]*待复核/);
+    assert.match(await text(await pendingAgent('t-fixture-a')), /t-fixture-a[\s\S]*claude-code[\s\S]*待批准/);
+    assert.match(await text(await pendingAgent('t-fixture-b')), /t-fixture-b[\s\S]*claude-code[\s\S]*待复核/);
     const overlap = await page.evaluate(() => {
       const count = document.querySelector('.host-project .host-folder-count')!.getBoundingClientRect();
       const plus = document.querySelector('.host-project .host-plus')!.getBoundingClientRect();
@@ -223,15 +223,21 @@ try {
       assert.equal(await page.locator('#ct-agents').getByRole('button', { name: option, exact: true }).count(), 0, 'no approval controls in the panel');
     }
   }
-  assert.ok(await page.getByLabel('发给 Chief 的消息').isVisible());
-  assert.equal(await page.getByLabel('提到 Chief').count(), 1);
+  assert.ok(await page.getByLabel('发给 Hoopoe 的消息').isVisible());
+  const chatInput = page.getByLabel('发给 Hoopoe 的消息');
+  await chatInput.fill('');
+  await page.getByRole('button', { name: '引用 Skill' }).click();
+  assert.equal(await chatInput.inputValue(), '$');
+  assert.equal(await page.locator('.ct-composer').getByRole('combobox').count(), 0);
+  await chatInput.fill('');
+  assert.ok(await page.getByRole('button', { name: '关联文件或链接' }).isVisible());
   await noOverflow();
   await shot('V03-main-thread', ['four equal status cards from one snapshot', 'four tabs', 'Thread progress strip from the recorded phases',
-    'timeline Chat with time column', 'right rail has four collapsible blocks', 'composer pinned']);
+    'ordinary conversation with timestamps; no model control', 'right rail has four collapsible blocks', 'composer pinned']);
 
   // V04: pending Agent -> its canonical inline card.
   await agentsOpen();
-  await (await pendingAgent('ui-review')).getByRole('button', { name: '定位到主对话' }).click();
+  await (await pendingAgent('t-fixture-b')).getByRole('button', { name: '定位到主对话' }).click();
   const review = page.locator('[data-ask][data-focused]');
   await review.waitFor();
   assert.match(await text(review), /复核管理界面的实际交互/);
@@ -339,7 +345,7 @@ try {
   await page.unroute('**/api/chief/v1/goals');
   await settle();
   await page.locator('[aria-label="我的消息"] .ct-receipt[data-state="replied"]').first().waitFor({ timeout: 10_000 });
-  await page.locator('.ct-msg[aria-label="Chief 的消息"]').last().scrollIntoViewIfNeeded();
+  await page.locator('.ct-msg[aria-label="Hoopoe 的消息"]').last().scrollIntoViewIfNeeded();
   await shot('V05g-processed', ['fixture Chief settled the answers: receipts now Chief 已回复, Chief reply in Chat']);
   const card = page.locator('[data-ask]', { has: page.getByRole('heading', { name: '复核管理界面的实际交互' }) });
   await card.getByRole('button', { name: '其他答复' }).click();
@@ -381,9 +387,9 @@ try {
   await delivery.waitFor();
   await delivery.scrollIntoViewIfNeeded();
   assert.match(await text(delivery), /交付决定 · ship-flow/);
-  const deliveryWake = page.locator('.ct-msg[aria-label="Chief 的消息"]', { hasText: 'ship-flow 已通过独立复核' });
+  const deliveryWake = page.locator('.ct-msg[aria-label="Hoopoe 的消息"]', { hasText: 'ship-flow 已通过独立复核' });
   assert.equal(await deliveryWake.locator('.ct-delivery').count(), 1, 'the digest sits at the Chief wake that settled the review');
-  const settledLater = page.locator('.ct-msg[aria-label="Chief 的消息"]', { hasText: '已收到你的答复，按答复继续推进。' });
+  const settledLater = page.locator('.ct-msg[aria-label="Hoopoe 的消息"]', { hasText: '已收到你的答复，按答复继续推进。' });
   assert.equal(await settledLater.locator('.ct-delivery', { hasText: '交付决定 · ship-flow' }).count(), 0,
     'a later settle message does not inherit the ship-flow digest');
   assert.match(await text(delivery), /已通过 · 当前目标/);
@@ -445,7 +451,7 @@ try {
   const nativeButton = page.getByRole('button', { name: '查看原生显示（只读）' });
   await nativeButton.focus();
   await nativeButton.click();
-  const native = page.getByRole('dialog', { name: /ui-review 原生显示/ });
+  const native = page.getByRole('dialog', { name: /t-fixture-b 原生显示/ });
   await native.waitFor();
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), '关闭原生显示',
     'opening the viewer moves focus to its close control');
@@ -465,7 +471,7 @@ try {
   assert.ok(reviewTitles.includes('Chief · 提出决定'));
   await page.locator('.ct-event details > summary').first().click();
   await page.locator('.ct-event .ct-raw').first().waitFor();
-  const value2 = await select.locator('option', { hasText: 'watch-impl' }).getAttribute('value');
+  const value2 = await select.locator('option', { hasText: 't-fixture-a' }).getAttribute('value');
   await select.selectOption(value2!);
   await page.waitForTimeout(500);
   const implEvents = await page.locator('.ct-event').count();
@@ -476,14 +482,14 @@ try {
 
   // V06e: two Agents on one Todo with one runtime are told apart by their HC handle before switching.
   const activeList = page.locator('#ct-agents details.ct-panel').nth(1);
-  const pairRows = activeList.locator('.ct-agent-row').filter({ hasText: 'ui-review' });
+  const pairRows = activeList.locator('.ct-agent-row').filter({ hasText: /t-fixture-[bc]/ });
   assert.equal(await pairRows.count(), 2);
   const pairTexts = await pairRows.allInnerTexts();
-  assert.ok(pairTexts.some(t => /ui-review[\s\S]*claude-code[\s\S]*t-fixture-b/.test(t)));
-  assert.ok(pairTexts.some(t => /ui-review[\s\S]*claude-code[\s\S]*t-fixture-c/.test(t)));
+  assert.ok(pairTexts.some(t => /t-fixture-b[\s\S]*claude-code/.test(t)));
+  assert.ok(pairTexts.some(t => /t-fixture-c[\s\S]*claude-code/.test(t)));
   const optionTexts = await select.locator('option').allInnerTexts();
-  assert.ok(optionTexts.some(t => /^ui-review · claude-code · t-fixture-b · (活跃|待处理)$/.test(t)), JSON.stringify(optionTexts));
-  assert.ok(optionTexts.some(t => /^ui-review · claude-code · t-fixture-c · (活跃|待处理)$/.test(t)), JSON.stringify(optionTexts));
+  assert.ok(optionTexts.some(t => /^t-fixture-b · claude-code · (活跃|待处理)$/.test(t)), JSON.stringify(optionTexts));
+  assert.ok(optionTexts.some(t => /^t-fixture-c · claude-code · (活跃|待处理)$/.test(t)), JSON.stringify(optionTexts));
   assert.ok(optionTexts.includes('ui-review · unknown · 已结束'),
     'a historical record without a stored address gets no invented handle');
   const selectByHandle = async (address: string) => {
@@ -621,9 +627,9 @@ try {
     await page.reload();
     await page.getByTestId('thread-counts').waitFor();
     assert.match(page.url(), /thread=main/);
-    await page.getByLabel('发给 Chief 的消息').focus();
+    await page.getByLabel('发给 Hoopoe 的消息').focus();
     await page.keyboard.type('键盘输入可达');
-    assert.ok(await page.getByLabel('发给 Chief 的消息').isVisible());
+    assert.ok(await page.getByLabel('发给 Hoopoe 的消息').isVisible());
     await noOverflow();
     await shot('V08c-restore-keyboard', ['reload restores the selected Thread', 'composer reachable and visible', 'no horizontal overflow']);
   }

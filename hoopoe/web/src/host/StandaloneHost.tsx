@@ -379,7 +379,7 @@ function NewThread({ project: initial, draftStore, onCreated, onRail }: {
       </section>
       <form className="ct-composer" onSubmit={e => { e.preventDefault(); void send(); }}>
         {failure ? <p className="ct-error" role="alert">{failure}</p> : null}
-        <textarea className="ct-textarea" rows={2} value={body} placeholder="与 Chief 沟通、补充要求或回复处理意见…" aria-label="发给 Chief 的消息"
+        <textarea className="ct-textarea" rows={2} value={body} placeholder="给 Hoopoe 发消息…" aria-label="发给 Hoopoe 的消息"
           onChange={e => { setBody(e.target.value); draftStore.set('new:draft', e.target.value); }}
           onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(); } }} />
         <div className="ct-row">
