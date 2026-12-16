@@ -113,3 +113,53 @@ test('paused or unsupported never launch; unknown native outcome never redispatc
   await host.drain(id, 'A');
   assert.equal(count, 1);
 });
+
+test('community template imports paused; optional schedules stay inactive, missing tools stop enable and admission', async t => {
+  const { root, home } = await fixture(t);
+  const record = join(home, 'template.json');
+  const template = { name: 'Community Test', purpose: 'Reply with a short fixture result',
+    source: { url: 'https://example.com/bots/fixture', avatarColor: 'green' },
+    includePstack: false, skills: [], automations: [{ name: 'Daily check', prompt: 'not-read.md' }] };
+  await writeFile(record, JSON.stringify(template));
+  const first = await loadOrcaBundle(record, home);
+  assert.equal(first.format, 'pstack-template');
+  assert.equal(first.bot.paused, true);
+  assert.equal(first.bot.agent, 'codex');
+  assert.deepEqual(first.dependencies, { required: [], inactiveAutomations: ['Daily check'] });
+  assert.equal(first.bot.id, (await loadOrcaBundle(record, home)).bot.id);
+  assert.equal(first.files['SOUL.md'], 'Initial role v1\n');
+
+  let calls = 0;
+  const store = new SqliteDocumentStore(join(root, 'direct.sqlite'));
+  t.after(() => store.close());
+  const host = new BotHost(store, { check() {}, async turn() {
+    calls++;
+    return { thread: 'thread-c', kind: 'reply', text: 'local' };
+  } });
+  const id = first.bot.id;
+  await host.install(first);
+  const enabled = await host.setPaused(id, false);
+  await host.submit(id, 'manual', 'e1', 'go');
+  await host.drain(id, 'manual');
+  assert.equal(calls, 1);
+  assert.equal((await host.status(id, 'manual', 'e1')).reply.text, 'local');
+
+  await writeFile(join(home, '.mcp.json'), '{"credential":"must-not-import"}');
+  await writeFile(record, JSON.stringify({ ...template, includePstack: true, skills: ['needs-lib'] }));
+  const second = await loadOrcaBundle(record, home);
+  assert.equal(second.bot.id, id);
+  assert.deepEqual(second.dependencies.required, ['mcp:config', 'skill:needs-lib', 'toolkit:pstack']);
+  assert.ok(!JSON.stringify(second).includes('must-not-import'));
+  assert.notEqual(versionOf(second), enabled.version);
+  const update = await host.install(second, enabled.version);
+  await assert.rejects(host.setPaused(id, false), /bot_dependencies_missing/);
+  assert.equal((await host.installed(id)).bundle.bot.paused, true);
+  // An explicit unpaused record or library caller is still checked at admission.
+  await host.install({ ...second, bot: { ...second.bot, paused: false } }, update.version);
+  await assert.rejects(host.submit(id, 'missing', 'e2', 'no launch'), /bot_dependencies_missing/);
+  await assert.rejects(host.status(id, 'missing', 'e2'), /bot_work_not_found/);
+  assert.equal(calls, 1);
+
+  await writeFile(record, JSON.stringify({ ...template, skills: ['a', 2] }));
+  await assert.rejects(loadOrcaBundle(record, home), /invalid_bot_dependency:skills/);
+});

@@ -48,6 +48,20 @@ export class BotHost {
     return installed;
   }
 
+  async setPaused(botId: string, paused: boolean) {
+    const current = await this.installed(botId);
+    if (!paused) await this.checkRunnable(current.bundle);
+    return this.install({ ...current.bundle, bot: { ...current.bundle.bot, paused } }, current.version);
+  }
+
+  private async checkRunnable(bundle: BotBundle) {
+    // No imported tool or Skill has a verified binding in this slice. An automation
+    // is merely an inactive suggestion; it does not prevent a manual turn.
+    const required = bundle.dependencies?.required ?? [];
+    if (required.length) throw new Error('bot_dependencies_missing:' + JSON.stringify(required));
+    await this.runtime.check(bundle.bot);
+  }
+
   private scope(botId: string, workRef: string): Scope {
     if (!validId(botId) || !workRef) throw new Error('invalid_bot_work');
     return checkedScope({ module: 'bot', owner: botId, workRef });
@@ -74,7 +88,7 @@ export class BotHost {
         if (current.bundle.bot.paused) throw new Error('bot_paused');
         const pinned = (await this.store.read<Work | null>(works, key, scope.owner, () => null)).value;
         const checked = pinned ?? current;
-        await this.runtime.check(checked.bundle.bot);
+        await this.checkRunnable(checked.bundle);
         return await this.store.transaction(async db => {
           // Use the same version we checked; if an update raced, let the caller try again.
           const row = await this.store.readForUpdate<Work | null>(works, key, scope.owner, () => null, db);
@@ -105,7 +119,7 @@ export class BotHost {
   async drain(botId: string, workRef: string) {
     const scope = this.scope(botId, workRef);
     const work = await this.work(scope);
-    await this.runtime.check(work.bundle.bot);
+    await this.checkRunnable(work.bundle);
     const agent = this.agent(scope);
     try { return await agent.drain(scope); } finally { await agent.stop(); }
   }

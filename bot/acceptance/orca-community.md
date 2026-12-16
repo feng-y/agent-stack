@@ -1,6 +1,6 @@
 # Third-party Orca Bot acceptance — 2026-12-16
 
-Candidate runtime: `36c5ea7`. Verification through the standalone Bot CLI, using
+Original baseline runtime: `36c5ea7`. Verification through the standalone Bot CLI, using
 temporary state directories and synthetic work inputs. No original Orca state,
 source repo, connectors, schedules or permissions were changed. No community
 plugin, installer, Skill, shell command or author-supplied executable was run.
@@ -31,6 +31,15 @@ plugin, installer, Skill, shell command or author-supplied executable was run.
   unmigrated, and did not copy the sentinel from the MCP config into any exported
   Bot data. **No ShotAI collection, search, visual QA or export was exercised.**
 
+## Direct importer and dependency gate recheck
+
+The current harness tests the original pstack-orca template.json files directly:
+install and export check source role/memory bytes and a stable Bot ID. Jobs and
+Foreman run through the real Codex adapter. Engineering Lead and benny must remain
+paused and fail enable with the named missing Skills; benny's two automations are
+present in the inactive list. Both ShotAI static samples must fail enable with their
+missing tools and MCP config; no credentials or connector settings are copied.
+
 ## Reproduction
 
 Build the CLI first as in [Bot README](../README.md). Fetch the two public source
@@ -44,12 +53,11 @@ The first command uses a signed-in Codex for `jobs` and `foreman` and only perfo
 static import checks for the other two. The second never launches a model or connects
 to a real MCP server.
 
-## Gaps
+## Remaining gaps
 
-1. The current importer handles Orca Home and complete Bot records, not community
-   template JSON or direct installs from Orca share URLs. Those are distinct paths:
-   only the manual template normalization was verified.
-2. Preservation of role and memory is not support for Skills, automations, channels,
-   or MCP-driven behavior. For a future template importer, import known fields and
-   show required dependencies separately; do not represent missing dependencies as runnable.
-   This is a functionality/compatibility issue, independent of expanding permissions.
+1. Direct import is now supported for the local pstack-orca community format, but
+   Orca public share URL installation and other publishers' proprietary template
+   generators are distinct and not supported by the importer.
+2. The gate reports and blocks missing dependencies; it does not install Skills,
+   turn on automations, connect MCP providers or migrate channel permissions.
+   The ShotAI cases still use static source extraction and never touch a live library.

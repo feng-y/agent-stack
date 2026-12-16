@@ -11,7 +11,7 @@ async function main([directory, command, ...args]: string[]) {
   if (!directory || !command) throw new Error(usage);
   if (command === 'inspect' && args.length === 2) {
     const bundle = await loadOrcaBundle(a, b);
-    return { version: versionOf(bundle), preserves: Object.keys(bundle.bot), files: Object.keys(bundle.files), launchSelection: bundle.bot.launch ?? null, needsReview: bundle.review };
+    return { botId: bundle.bot.id, format: bundle.format, dependencies: bundle.dependencies, version: versionOf(bundle), preserves: Object.keys(bundle.bot), files: Object.keys(bundle.files), launchSelection: bundle.bot.launch ?? null, needsReview: bundle.review };
   }
   const root = resolve(directory);
   await mkdir(root, { recursive: true, mode: 0o700 });
@@ -23,7 +23,7 @@ async function main([directory, command, ...args]: string[]) {
     switch (command) {
       case 'install': if (args.length === 2 || args.length === 3) {
         const bundle = await loadOrcaBundle(a, b);
-        return { ...(await bot.install(bundle, c)), needsReview: bundle.review };
+        return { ...(await bot.install(bundle, c)), botId: bundle.bot.id, format: bundle.format, dependencies: bundle.dependencies, needsReview: bundle.review };
       } break;
       case 'send': if (args.length === 4 && text !== undefined) {
         const receipt = await bot.submit(a, b, c, text);
@@ -34,9 +34,7 @@ async function main([directory, command, ...args]: string[]) {
       case 'status': if (args.length === 3) return await bot.status(a, b, c); break;
       case 'pause':
       case 'enable': if (args.length === 1) {
-        const current = await bot.installed(a);
-        return await bot.install({ ...current.bundle,
-          bot: { ...current.bundle.bot, paused: command === 'pause' } }, current.version);
+        return await bot.setPaused(a, command === 'pause');
       } break;
       case 'export': if (args.length === 1) return await bot.installed(a); break;
     }

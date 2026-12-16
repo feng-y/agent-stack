@@ -31,26 +31,32 @@ def task(name,root):
         assert p.returncode==0,p.stderr
         return json.loads(p.stdout)
     raw=str(home/'template.json')
-    call('inspect',raw,home,fail='invalid_orca_record')
-    # Test-only normalization, not a claim that the unmodified template is a Bot record.
-    bot='community-'+name
-    record=home/'normalized.json'
-    record.write_text(json.dumps(dict(id=bot,name=spec['name'],folder=name,agent='codex',avatar=None,
-        paused=True,source=spec['source'],skills=spec['skills'],automations=spec['automations'])))
-    plan=call('inspect',record,home)
-    ins=call('install',record,home)
+    plan=call('inspect',raw,home)
+    assert plan['format']=='pstack-template'
+    ins=call('install',raw,home)
     assert ins['version']==plan['version']
+    bot=ins['botId']
+    assert bot==plan['botId']
+    assert call('install',raw,home)['duplicate']
+    assert (home/'template.json').read_bytes()==meta
     bundle=call('export',bot)['bundle']
+    assert bundle['bot']['name']==spec['name']
     for f in ['SOUL.md','MEMORY.md']:
         assert bundle['files'][f].encode()==git(f'HEAD:{srcpath}/{f}')
     for f in files:
         rel=f.removeprefix(srcpath+'/')
         if rel.startswith('memory/'): assert bundle['files'][rel].encode()==git('HEAD:'+f)
-    assert {'skills','automations','source'} <= set(ins['needsReview'])
+    assert 'source' in ins['needsReview']
+    assert {'skill:'+skill for skill in spec['skills']} <= set(ins['dependencies']['required'])
+    assert {a['name'] for a in spec['automations']}==set(ins['dependencies']['inactiveAutomations'])
     call('send',bot,'case','e1','disabled probe',fail='bot_paused')
     if name in ['benny','engineering-lead']:
         assert spec['skills']
-        print(name, 'IMPORT_OK; actual workflow NOT RUN; skills',len(spec['skills']),'automations',len(spec['automations']),flush=True)
+        call('enable',bot,fail='bot_dependencies_missing')
+        assert call('export',bot)['bundle']['bot']['paused']
+        call('status',bot,'case','e1',fail='bot_work_not_found')
+        print(f"{name} DIRECT_IMPORT_OK; enable blocked on dependencies; "
+            f"skills={len(spec['skills'])} inactive_automations={len(spec['automations'])}",flush=True)
         return
     call('enable',bot)
     if name=='jobs':

@@ -27,6 +27,21 @@ means the native defaults apply, not that the source Bot's model or effort was c
     node "$cli" "$STATE" drain "$BOT_ID" work-1
     node "$cli" "$STATE" status "$BOT_ID" work-1 "$ANSWER_EVENT_ID"
 
+A pstack-orca community template can also be used directly, with no record conversion:
+
+    node "$cli" "$STATE" inspect "$TEMPLATE_HOME/template.json" "$TEMPLATE_HOME"
+    node "$cli" "$STATE" install "$TEMPLATE_HOME/template.json" "$TEMPLATE_HOME"
+    node "$cli" "$STATE" enable "$BOT_ID"
+
+Use the botId emitted by install. This template format has no installed ID and normally
+no runtime selection; Agent Stack derives an ID from the source URL and folder, uses
+Codex when the selection is missing, and installs paused. It preserves the role and
+memory files. Explicitly listed Skills, tools, pstack, or an MCP config are surfaced in
+dependencies.required and block enable and execution until actually supported. Declared
+automations are listed separately and never activated; their presence alone does not
+block manual input. No installer, connector or third-party script is run. An Orca share
+URL is not a local template.json and is still not an input to this CLI.
+
 Send and answer return durable ingress receipts, not model outcomes. Drain explicitly
 runs named work; there is no always-on service or external channel in this slice. Status
 reads the committed reply from the SuperAgent Outbox without delivering it to a connector.

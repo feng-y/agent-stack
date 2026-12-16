@@ -45,12 +45,16 @@ try {
     const result = await call('install', record, dir);
     assert.ok(result.needsReview.includes('home:.mcp.json'));
     assert.ok(result.needsReview.includes('toolRequirements'));
+    assert.ok(result.dependencies.required.includes('mcp:config'));
+    assert.ok(strings(t.tools).every(tool => result.dependencies.required.includes('tool:' + tool)));
+    await assert.rejects(call('enable', 'shotai-' + slug), /bot_dependencies_missing/);
+    await assert.rejects(call('status', 'shotai-' + slug, 'case', 'e1'), /bot_work_not_found/);
     const saved = await call('export', 'shotai-' + slug);
     assert.equal(saved.bundle.files['SOUL.md'], soul);
     assert.equal(saved.bundle.files['MEMORY.md'], memory);
     assert.ok(!JSON.stringify(saved).includes(marker));
     assert.equal(saved.bundle.bot.paused, true);
-    console.log(slug, 'STATIC_ROLE_IMPORT_OK; .mcp.json reported, content excluded; required tools not connected or run');
+    console.log(slug, 'STATIC_ROLE_IMPORT_OK; .mcp.json reported, content excluded; enable blocked on required tools');
   }
 } finally {
   await rm(scratch, { recursive: true, force: true });
