@@ -53,3 +53,6 @@ not part of this first slice. A clean restart while waiting for input is support
 
 That opt-in test uses synthetic content, three real Codex turns, two work refs, separate CLI
 processes, and an isolated SQLite state directory. CI only runs the credential-free tests.
+
+See [third-party Orca acceptance](acceptance/orca-community.md) for source-pinned
+community fixtures, real runs and known compatibility gaps.
