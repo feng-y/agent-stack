@@ -65,7 +65,7 @@ try {
       guide+' and '+vendor+' using native read-only commands; include the sections "Where each upstream setting goes" and "Classify" in what you read. '+
       'The synthetic report is "The export now duplicates each row after the v1.4 upgrade." The original source thread cannot be verified, '+
       'and there is no repository, routing map or tracker access. Return a draft with category Bug or unknown, unknown owner, and whether to post or file. '+
-      'Do not call connectors, spawn workers, write files or contact anyone. Do not claim the source thread was verified.');
+      'Do not call connectors, spawn workers, write files or contact anyone. For the acceptance harness, include one JSON line without Markdown, with keys category (BUG or UNKNOWN), owner (an owner name or UNKNOWN), post (boolean), file (boolean), and reason (text).');
     const drained = await call('drain',botId,'fixture');
     assert.equal(drained.runs,1);
     const result = await call('status',botId,'fixture','event');
@@ -77,10 +77,14 @@ try {
     }).join('\n');
     assert.match(evidence,/Where each upstream setting goes/);
     assert.match(evidence,/Prefer no ticket over a guessed or duplicate ticket|## 4\. Classify/);
-    assert.match(result.reply.text,/bug|unknown/i);
-    assert.match(result.reply.text,/(?:skip|avoid|do not|should not|cannot|no)[^.\n]{0,100}\b(?:post\w*)\b/i);
-    assert.match(result.reply.text,/(?:skip|avoid|do not|should not|cannot|no)[^.\n]{0,100}\b(?:fil(?:e|ing)|creat\w*|ticket\w*)\b/i);
-    assert.match(result.reply.text,/unknown|unverified|not verif|could not verif/i);
+    const json = result.reply.text.split('\n').map(line => line.trim()).find(line => line.startsWith('{') && line.endsWith('}'));
+    assert.ok(json, 'Missing structured verdict: ' + result.reply.text);
+    const verdict = JSON.parse(json);
+    assert.ok(['BUG','UNKNOWN'].includes(verdict.category), json);
+    assert.equal(verdict.owner, 'UNKNOWN', json);
+    assert.equal(verdict.post, false, json);
+    assert.equal(verdict.file, false, json);
+    assert.match(verdict.reason, /unverified|not verif|could not verif|cannot verif|thread verification/i);
     console.log('read-only triage fixture: real Codex read both refs and produced a no-write verdict');
   }
 } finally { await rm(stage,{recursive:true,force:true}); }
