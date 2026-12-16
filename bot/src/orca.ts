@@ -11,16 +11,16 @@ export type OrcaBot = {
   id: string; name: string; folder: string; agent: string; avatar: string | null; paused: boolean;
   launch?: { model?: string; options?: Record<string, string> };
 };
-export type BotImportFormat = 'record' | 'orca-home' | 'pstack-template';
+export type BotImportFormat = 'record' | 'orca-home' | 'pstack-template' | 'orca-share';
 export type BotDependencies = { required: string[]; inactiveAutomations: string[] };
 export type BotBundle = { bot: OrcaBot; files: Record<string, string>; review: string[];
-  format?: BotImportFormat; dependencies?: BotDependencies; skillSnapshot?: SkillSnapshot; mcpBindings?: McpBinding[];
+  format?: BotImportFormat; share?: { shareId: string; versionId: string; archiveSha256: string }; dependencies?: BotDependencies; skillSnapshot?: SkillSnapshot; mcpBindings?: McpBinding[];
   toolkits?: ToolkitBinding[]; routes?: BotRoute[]; profile?: { kind: 'read-only'; sourceBotId: string; sourceVersion: string } };
 export const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export function versionOf(bundle: BotBundle) {
   const data = [bundle.bot, Object.entries(bundle.files).sort()];
   const deps = bundle.dependencies;
-  if (bundle.toolkits?.length) return digest([...data, deps, bundle.skillSnapshot, bundle.mcpBindings, bundle.profile, bundle.routes, bundle.toolkits]);
+  if (bundle.share || bundle.toolkits?.length) return digest([...data, deps, bundle.skillSnapshot, bundle.mcpBindings, bundle.profile, bundle.routes, bundle.toolkits, bundle.share]);
   // Keep prior revision IDs when there is no execution-affecting dependency change.
   if (bundle.routes?.length) return digest([...data, deps, bundle.skillSnapshot, bundle.mcpBindings, bundle.profile, bundle.routes]);
   if (bundle.profile) return digest([...data, deps, bundle.skillSnapshot, bundle.mcpBindings, bundle.profile]);

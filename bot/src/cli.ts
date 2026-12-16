@@ -4,9 +4,9 @@ import { constants } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
 import { SlackGitHubEvidence } from './triage-evidence.js';
-import { BotHost, BotRuntimeRegistry, ClaudeBotRuntime, CodexBotRuntime, PiBotRuntime, loadOrcaBundle, versionOf } from './index.js';
+import { BotHost, BotRuntimeRegistry, ClaudeBotRuntime, CodexBotRuntime, PiBotRuntime, loadOrcaBundle, loadOrcaShare, versionOf } from './index.js';
 
-const usage = 'usage: agent-stack-bot STATE_DIR inspect RECORD HOME | install RECORD HOME [PREVIOUS_VERSION] | send BOT WORK EVENT TEXT | answer BOT WORK WAIT TEXT | drain BOT WORK | status BOT WORK EVENT | bind-skills BOT CHECKOUT COMMIT [REFERENCE_PATH ...] | bind-toolkit BOT NAME CHECKOUT COMMIT SKILL [SKILL ...] | bind-mcp BOT ALIAS TOOL [TOOL ...] | derive-readonly SOURCE NEW_BOT SKILL [SKILL ...] | dispatch BOT WORK EVENT WORKER TASK_KEY TASK_TEXT | worker-status BOT DISPATCH_ID | bind-route BOT SOURCE ACCOUNT CHANNEL KIND SKILL [GITHUB_OWNER/REPO] | ingest BOT EVENT_FILE|- | readiness BOT | pause BOT | enable BOT | export BOT';
+const usage = 'usage: agent-stack-bot STATE_DIR inspect RECORD HOME | inspect-share ORCA_LINK | install-share ORCA_LINK ARCHIVE_SHA256 [PREVIOUS_VERSION] | install RECORD HOME [PREVIOUS_VERSION] | send BOT WORK EVENT TEXT | answer BOT WORK WAIT TEXT | drain BOT WORK | status BOT WORK EVENT | bind-skills BOT CHECKOUT COMMIT [REFERENCE_PATH ...] | bind-toolkit BOT NAME CHECKOUT COMMIT SKILL [SKILL ...] | bind-mcp BOT ALIAS TOOL [TOOL ...] | derive-readonly SOURCE NEW_BOT SKILL [SKILL ...] | dispatch BOT WORK EVENT WORKER TASK_KEY TASK_TEXT | worker-status BOT DISPATCH_ID | bind-route BOT SOURCE ACCOUNT CHANNEL KIND SKILL [GITHUB_OWNER/REPO] | ingest BOT EVENT_FILE|- | readiness BOT | pause BOT | enable BOT | export BOT';
 
 async function readSourceFile(path: string) {
   const fh = await open(path === '-' ? '/dev/stdin' : path,
@@ -32,6 +32,11 @@ async function main([directory, command, ...args]: string[]) {
     const bundle = await loadOrcaBundle(a, b);
     return { botId: bundle.bot.id, format: bundle.format, dependencies: bundle.dependencies, version: versionOf(bundle), preserves: Object.keys(bundle.bot), files: Object.keys(bundle.files), launchSelection: bundle.bot.launch ?? null, needsReview: bundle.review };
   }
+  if (command === 'inspect-share' && args.length === 1) {
+    const { bundle, archiveSha256, shareId, versionId } = await loadOrcaShare(a);
+    return { bot: bundle.bot, shareId, versionId, archiveSha256, files: Object.keys(bundle.files),
+      dependencies: bundle.dependencies, boundSkills: bundle.skillSnapshot?.names ?? [], needsReview: bundle.review };
+  }
   const root = resolve(directory);
   await mkdir(root, { recursive: true, mode: 0o700 });
   const store = new SqliteDocumentStore(join(root, 'bot.sqlite'));
@@ -45,6 +50,11 @@ async function main([directory, command, ...args]: string[]) {
   if ((command === 'send' || command === 'answer') && d === '-') text = await readFile('/dev/stdin', 'utf8');
   try {
     switch (command) {
+      case 'install-share': if (args.length === 2 || args.length === 3) {
+        const { bundle, archiveSha256, versionId } = await loadOrcaShare(a, b);
+        return { ...(await bot.install(bundle, c)), botId: bundle.bot.id, format: bundle.format, archiveSha256,
+          orcaVersionId: versionId, boundSkills: bundle.skillSnapshot?.names ?? [], dependencies: bundle.dependencies, needsReview: bundle.review };
+      } break;
       case 'install': if (args.length === 2 || args.length === 3) {
         const bundle = await loadOrcaBundle(a, b);
         return { ...(await bot.install(bundle, c)), botId: bundle.bot.id, format: bundle.format, dependencies: bundle.dependencies, needsReview: bundle.review };

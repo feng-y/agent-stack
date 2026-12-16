@@ -263,3 +263,42 @@ the referenced source at execution time. Approval/configuration, launch scripts,
 workflow execution, and unselected Skill branches are not imported. This does
 not install Slack, trackers, or schedules, and a ready definition only implies
 the chosen Markdown subset can be staged, not that every upstream workflow can run.
+
+### Import a public Orca Bot share
+
+Run these as two steps, using the `archiveSha256` shown by `inspect-share`:
+
+    agent-stack-bot STATE_DIR inspect-share 'https://share.orca.dev/bots/share/SHARE_ID'
+    agent-stack-bot STATE_DIR install-share 'orca://bots/share/SHARE_ID' ARCHIVE_SHA256
+
+Inspect fetches the actual immutable package, not the landing HTML. Install requires
+its reviewed archive digest; a moved link or mismatching download refuses installation.
+Reimport of the same definition is idempotent. Updating an existing Bot requires its
+current Bot version as the optional third install argument and leaves it paused.
+The shared link, upstream version and archive SHA are retained with the definition.
+
+This follows Orca's public resolve/grant/package protocol, without using account credentials.
+The CLI verifies the compressed archive size and SHA, transport identity, per-file hashes,
+and file roles in memory; it does not extract or run archive content. Only the official
+API origin and production package bucket are accepted, with no redirects. Public HTTP
+landing links and their Orca deep links are supported; private shares, custom cloud
+origins and legacy formats are not.
+
+`SOUL.md`, shared Markdown memory and supported Markdown-only Skills are imported.
+Skills with unsupported assets or missing direct relative Markdown references are
+reported and left unbound. A share may omit parts the publisher did not include.
+Avatar/setup notes are reported but not installed. Named tools and connectors report
+explicit dependencies; schedules/event suggestions are inactive. No credentials,
+sessions, permissions, executable assets, live tool endpoint, or trigger are imported.
+Activation is a separate action. Treat imported instructions as untrusted until reviewed.
+
+Live CLI acceptance on the actual public Benny, Engineering Lead and jobs packages
+(2026-12-16): inspect and paused install passed for all three; the packages included four,
+five and zero Skills respectively. Engineering Lead also included one memory note.
+The public Benny share declared no tools or automation; this does not validate the
+separate pstack deployment or live triage workflow.
+
+Implementation reference: Orca
+[public package client](https://github.com/stablyai/orca/blob/a0c84769445ea94dba25ab6df93c8810029fc131/src/main/bots/sharing/bot-share-client.ts)
+and
+[transport manifest](https://github.com/stablyai/orca/blob/a0c84769445ea94dba25ab6df93c8810029fc131/src/main/bots/sharing/bot-package-transport.ts).
