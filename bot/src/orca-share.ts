@@ -19,7 +19,7 @@ const obj = (v: unknown): Record<string, unknown> => {
   return v as Record<string, unknown>;
 };
 function matches(v: unknown, pattern: RegExp): string {
-  if (typeof v !== 'string' || !pattern.test(v)) return invalid('invalid_field');
+  if (typeof v !== 'string' || /[\x00-\x1f\x7f]/u.test(v) || !pattern.test(v)) return invalid('invalid_field');
   return v;
 }
 function count(v: unknown, max: number): number {
@@ -85,8 +85,9 @@ function octal(b: Buffer) {
   if (!/^[0-7]+$/.test(value)) return invalid('tar_number');
   return parseInt(value, 8);
 }
-const pathOK = (path: string) => path.length <= 240 && path.split('/').every(
-  s => /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(s) && !s.endsWith('.'));
+const pathOK = (path: string) => path.length <= 240 && !/[\x00-\x20\x7f]/u.test(path) && path.split('/').every(
+  s => /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(s) && !s.endsWith('.') &&
+    !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(s));
 function untar(archive: Buffer) {
   let expanded: Buffer;
   try { expanded = gunzipSync(archive, { maxOutputLength: maxExpanded }); }
@@ -169,6 +170,12 @@ function readShare(payload: Buffer, upstream: ReturnType<typeof version>) {
       return invalid('file_identity_mismatch');
     if (body !== undefined && !executable) contents.set(path, body);
     identities.push({ path, role, executable, classification, identitySha256 });
+  }
+  for (const path of paths) {
+    const parts = path.split('/');
+    for (let len = 1; len < parts.length; len++) {
+      if (paths.has(parts.slice(0, len).join('/'))) return invalid('inventory_path_collision');
+    }
   }
   if (sha256(JSON.stringify(identities)) !== upstream.packageDigest) return invalid('package_digest_mismatch');
   const meta = tar.get(metadataPath);
