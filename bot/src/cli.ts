@@ -4,7 +4,7 @@ import { constants } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
 import { SlackGitHubEvidence } from './triage-evidence.js';
-import { BotHost, BotRuntimeRegistry, ClaudeBotRuntime, CodexBotRuntime, loadOrcaBundle, versionOf } from './index.js';
+import { BotHost, BotRuntimeRegistry, ClaudeBotRuntime, CodexBotRuntime, PiBotRuntime, loadOrcaBundle, versionOf } from './index.js';
 
 const usage = 'usage: agent-stack-bot STATE_DIR inspect RECORD HOME | install RECORD HOME [PREVIOUS_VERSION] | send BOT WORK EVENT TEXT | answer BOT WORK WAIT TEXT | drain BOT WORK | status BOT WORK EVENT | bind-skills BOT CHECKOUT COMMIT [REFERENCE_PATH ...] | bind-mcp BOT ALIAS TOOL [TOOL ...] | derive-readonly SOURCE NEW_BOT SKILL [SKILL ...] | dispatch BOT WORK EVENT WORKER TASK_KEY TASK_TEXT | worker-status BOT DISPATCH_ID | bind-route BOT SOURCE ACCOUNT CHANNEL KIND SKILL [GITHUB_OWNER/REPO] | ingest BOT EVENT_FILE|- | readiness BOT | pause BOT | enable BOT | export BOT';
 
@@ -38,6 +38,7 @@ async function main([directory, command, ...args]: string[]) {
   const bot = new BotHost(store, new BotRuntimeRegistry({
     codex: new CodexBotRuntime(join(root, 'work'), process.env.BOT_CODEX_BIN, process.env.BOT_MCP_CATALOG),
     claude: new ClaudeBotRuntime(join(root, 'work'), process.env.BOT_CLAUDE_BIN),
+    pi: new PiBotRuntime(join(root, 'work'), process.env.BOT_PI_BIN),
   }),
     new SlackGitHubEvidence(process.env.BOT_SLACK_READ_TOKEN,process.env.BOT_GITHUB_READ_TOKEN));
   let text = d;

@@ -482,7 +482,7 @@ export class BotHost {
     } catch (error) {
       // Input may have reached the provider. Do not pretend failure is proof of non-delivery.
       result = undefined;
-      failure = error instanceof Error && /^(native_skills_unavailable|native_mcp_unavailable)/.test(error.message)
+      failure = error instanceof Error && /^(native_skills_unavailable|native_mcp_unavailable|native_runtime_auth_unavailable:claude$)/.test(error.message)
         ? error.message : 'native_outcome_unknown';
     }
     const outcome: RuntimeOutcome = !result ? { state: 'failed', error: failure } : result.kind === 'ask'

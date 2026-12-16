@@ -21,7 +21,8 @@ const input = readFileSync(0,'utf8');
 appendFileSync('native.log',JSON.stringify({id,resume})+'\\n');
 const emit = row => console.log(JSON.stringify({session_id:id,...row}));
 emit({type:'system',subtype:'init',tools:input.includes('unexpected') ? ['Bash'] : ['StructuredOutput'],mcp_servers:[]});
-emit({type:'result',subtype:'success',is_error:input.includes('provider-failure'),permission_denials:[],
+emit({type:'result',subtype:'success',is_error:input.includes('provider-failure') || input.includes('expired-login'),permission_denials:[],
+ ...(input.includes('expired-login') ? {result:'Failed to authenticate: test credential not printed'} : {}),
  structured_output:{kind:resume?'reply':'ask',text:resume?'native-confirmed':'need value'},
  ...(input.includes('mismatch') ? {session_id:'0a5fb000-3234-437c-bde3-1d31e7ff0939'} : {})});
 `;
@@ -49,6 +50,8 @@ test('Claude adapter selects by Bot agent and resumes the exact native session; 
     for (const data of ['provider-failure','mismatch','unexpected']) {
       await assert.rejects(fresh.turn({...input,data,thread:ask.thread}),/claude_turn_unconfirmed/);
     }
+    await assert.rejects(fresh.turn({...input,data:'expired-login',thread:ask.thread}),/native_runtime_auth_unavailable:claude/);
+    await assert.rejects(fresh.turn({...input,key:'b'.repeat(64),thread:ask.thread}),/invalid_native_binding/);
     assert.throws(()=>registry.select({...bot,agent:'pi'}),/bot_runtime_unsupported:pi/);
     await assert.rejects(fresh.turn({...input,mcpBindings:[{}]}),/claude_bot_tools_unsupported/);
     await assert.rejects(fresh.check({...bot,launch:{options:{permissionMode:'bypass'}}}),/bot_launch_option_unsupported/);
