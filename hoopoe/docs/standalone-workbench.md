@@ -27,7 +27,7 @@ export HOOPOE_CORE_HELPER="$HOOPOE_WORKBENCH/bin/hoopoe-core"
 
 ## Pipeline 和历史
 
-新 Task 创建时固定 Pipeline 模板版本；通用模板是默认值，可在 Core 服务/CLI 环境设置 `HOOPOE_DEFAULT_PIPELINE=rook-delivery@1` 只影响随后创建的任务，或 handoff JSON 显式填写 `"pipeline":"rook-delivery@1"`。重复交办不会替换已有绑定。旧任务仍可查看，不按项目名猜，也不把历史检查清单当 Pipeline。
+新 Task 创建时固定 Pipeline 模板版本；通用模板是默认值，可在 Core 服务/CLI 环境设置 `HOOPOE_DEFAULT_PIPELINE=rook-delivery@1` 只影响随后创建的任务，或 handoff JSON 显式填写 `"pipeline":"rook-delivery@1"`。重复交办不会替换已有绑定。旧任务仍可查看，不按项目名猜，也不把历史检查清单当 Pipeline。需继续推进旧任务时，在明确选中的 Goal 中执行 `hoopoe-cli pipeline-bind <todo> rook-delivery@1` 绑定一次；已绑定的任务不能换模板。
 
 Rook 模板：开发 → Review → Multica 上传评估 → 合入 → 主流量上线。阶段更新由受现有 Chief generation/Todo revision 限制的 `hoopoe-cli pipeline-set <todo> <stage> --status ... --generation ... --revision ...` 记录。键是 development/review/multica/merge/production。完成要附 `--evidence artifact:<version-id>`，证据须绑定该 Todo。后阶段不能跨过未完成阶段；主流量上线要单独回执，不复用合入回执。记录阶段不代替授权，也不触发部署。
 

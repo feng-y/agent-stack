@@ -45,7 +45,7 @@ function readPage(): Page {
   const q = new URLSearchParams(location.search);
   const thread = q.get('thread');
   const machine = q.get('machine');
-  if (machine && machine !== 'local') return { view: 'peer', machine, goal: thread };
+  if (machine) return { view: 'peer', machine, goal: thread };
   if (q.get('view') === 'herdr') return { view: 'herdr' };
   if (q.get('view') === 'new') return { view: 'new', project: q.get('project') ?? '' };
   if (!thread) return { view: 'overview' };

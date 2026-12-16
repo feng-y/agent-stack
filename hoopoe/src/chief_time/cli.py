@@ -431,6 +431,7 @@ def parser():
     cmd("rook-sync");cmd("rook-intents");cmd("rook-reconcile","action")
     p=cmd("ask","id","question");p.add_argument("--basis",required=True);p.add_argument("--option",action="append",default=[],help="answer button label; the user can always reply otherwise");p.add_argument("--kind",choices=("product","merge","scope","retire"),help="decision kind; merge is voided only by a candidate change");p.add_argument("--agent",help="bound worker_id that owns this Ask; omit for Thread-level");p.add_argument("--candidate");p.add_argument("--checklist",action="append",default=[]);p.add_argument("--report-ref");p.add_argument("--ask-key");p.add_argument("--revision",type=int,required=True);p.add_argument("--generation",type=int,required=True)
     p=cmd("answer","id","decision_id","answer");p.add_argument("--revision",type=int,required=True)
+    p=cmd("pipeline-bind","id","template")
     p=cmd("pipeline-set","id","stage");p.add_argument("--status",choices=["pending","active","reviewing","completed","blocked"],required=True);p.add_argument("--evidence",action="append",default=[]);p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True)
     p=cmd("phase-set","id","phase_key","title");p.add_argument("--status",choices=["pending","active","reviewing","completed","blocked"],required=True);p.add_argument("--ordinal",type=int,default=0);p.add_argument("--acceptance",default="");p.add_argument("--evidence",action="append",default=[]);p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int)
     p=cmd("work-item-set","id","agent","item_key","title");p.add_argument("--status",choices=["pending","active","reviewing","accepted","blocked"],required=True);p.add_argument("--ordinal",type=int,default=0);p.add_argument("--next-step",default="");p.add_argument("--evidence",action="append",default=[]);p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int)
@@ -705,6 +706,18 @@ def main():
                                              agent_id=a.agent,candidate=a.candidate,checklist=a.checklist,
                                              report_ref=a.report_ref,ask_key=a.ask_key))
         elif c=="answer":out(s.answer(a.id,a.revision,a.decision_id,a.answer))
+        elif c=="pipeline-bind":
+            from . import handoff as pipeline_handoff, pipeline
+            s.todo(a.id)
+            with pipeline_handoff.catalog_lock(s.root.parent):
+                m=pipeline_handoff.meta(s.root)
+                existing=m.get("pipeline")
+                bound=pipeline.bind(a.template,a.id)
+                if existing and existing != bound:
+                    raise Conflict("Task already has a pinned Pipeline")
+                if existing is None:
+                    pipeline_handoff.atomic_json(s.root / pipeline_handoff.META,{**m,"pipeline":bound})
+                out(bound)
         elif c=="pipeline-set":
             from . import handoff as pipeline_handoff, pipeline
             actor(s,h,a.generation)
