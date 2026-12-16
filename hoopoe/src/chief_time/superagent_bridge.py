@@ -263,10 +263,20 @@ def native_decide(req):
             "answerMatch": receipt.get("native_answer_match") is True if question else None, "detail": receipt}
 
 
-def native_outcome(req):
-    events = HC().herdr_read("history", req["worker"], "--limit=200")["events"]
-    results = [e for e in events if e.get("kind") == "tool_result" and e.get("call_id") == req["call"]]
-    return {"outcome": results[-1].get("outcome") if results else None}
+def native_receipt(req):
+    """Read the exact already-bound interaction. No approval or answer is sent."""
+    store = managed_store(req["root"])
+    store.bound_worker(req["todo"], req["worker"])
+    data = HC().herdr_read("interaction-receipt", req["worker"],
+                           "--binding=" + req["binding"], "--request=" + req["request"]).get("receipt")
+    expected = "question" if req["tool"] == "question" else "approval"
+    if (not isinstance(data, dict) or data.get("binding") != req["binding"]
+            or data.get("request_id") != req["request"] or data.get("action") != expected):
+        return {"receipt": None}
+    trusted = data.get("native_result") in ("confirmed", "declined")
+    return {"receipt": {"request": req["request"], "outcome": data.get("native_outcome") if trusted else None,
+                        "answerMatch": trusted and data.get("native_answer_match") is True if expected == "question" else None}}
+
 
 
 def action_id(operation_id):
@@ -531,7 +541,7 @@ OPS = {"poll": poll, "ack": ack, "brief": brief, "authorize": authorize, "send":
        "human_send": human_send, "human_status": human_status, "human_settle": human_settle,
        "repair": repair, "repair_status": repair_status,
        "native_request": native_request, "native_decide": native_decide,
-       "native_outcome": native_outcome, "update": update, "ask": ask, "check": check}
+       "native_receipt": native_receipt, "update": update, "ask": ask, "check": check}
 
 
 def main():

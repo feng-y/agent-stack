@@ -35,7 +35,7 @@ test('the Chief asks, the person decides, SuperAgent delivers each decision once
       keys.push([request.request as string, request.decision as string]);
       return { code: 0, reply: { state: 'returned', request: request.request, outcome: request.decision === 'allow_once' ? 'ran' : 'rejected' } };
     }
-    if (request.op === 'native_outcome') return { code: 0, reply: { outcome: null } };
+    if (request.op === 'native_receipt') return { code: 0, reply: { receipt: null } };
     return { code: 2, reply: { message: 'unexpected ' + request.op } };
   };
   const chief: NativeChief = { async decide(_session, prompt) {

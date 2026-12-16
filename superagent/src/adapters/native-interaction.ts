@@ -25,10 +25,14 @@ export type NativeReceipt =
   | { state: 'deferred' }
   | { state: 'returned'; request: string; outcome: NativeOutcome | null; answerMatch?: boolean | null; detail?: unknown };
 
+export type NativeLookupReceipt = Pick<Extract<NativeReceipt, { state: 'returned' }>, 'request' | 'outcome' | 'answerMatch'>;
+
 export interface NativeInteractionPort {
   decide(request: NativeRequest, decision: NativeDecision): Promise<NativeReceipt>;
   answer(request: NativeRequest, answers: DeferredAnswer[]): Promise<NativeReceipt>;
-  /** The runtime's recorded outcome for the bound call, read later to settle an unknown delivery. */
+  /** Read the original request receipt, without sending keys. A match is for the actual submitted answers. */
+  receipt?(request: NativeRequest, scope: Scope): Promise<NativeLookupReceipt | null>;
+  /** Legacy outcome-only recovery, usable for approval but not structured answers. */
   outcome?(request: NativeRequest): Promise<NativeOutcome | null>;
 }
 
@@ -99,7 +103,18 @@ export function nativeDecisionExecutor(port: NativeInteractionPort,
     },
     async status(effect): Promise<EffectProbe> {
       const step = plan(effect);
-      // shortcut: a sent answer has no later read that proves its exact labels, so it settles only by a person; add one when the port can read recorded answers.
+      if (port.receipt) {
+        const receipt = await port.receipt(step.request, effect.scope);
+        if (receipt?.request !== step.request.request) return { status: 'unknown' };
+        if ('answers' in step) {
+          return receipt.answerMatch === true && receipt.outcome === 'ran'
+            ? { status: 'confirmed', receipt: { request: receipt.request, outcome: 'ran', answerMatch: true, settled: 'native receipt' } }
+            : { status: 'unknown' };
+        }
+        return receipt.outcome === expected[step.decision]
+          ? { status: 'confirmed', receipt: { request: receipt.request, decision: step.decision, outcome: receipt.outcome, settled: 'native receipt' } }
+          : { status: 'unknown' };
+      }
       if ('answers' in step) return { status: 'unknown' };
       const outcome = port.outcome ? await port.outcome(step.request) : null;
       return outcome === expected[step.decision]
