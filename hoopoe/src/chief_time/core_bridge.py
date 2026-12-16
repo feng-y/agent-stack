@@ -32,14 +32,18 @@ def route(handler, method, parts, query):
     key = parts[1]
     tail = parts[2:]
     op, args = "", {}
-    if method == "GET" and tail in (["status"], ["goals"], ["runtimes"]):
+    if method == "GET" and tail in (["status"], ["goals"], ["runtimes"], ["runtime-choices"]):
         op = tail[0]
+    elif method == "POST" and tail == ["magpie"]:
+        op,args="magpie-connect",handler.body({})
     elif len(tail) >= 3 and tail[0] == "goals" and tail[1]:
         args = {"goal": tail[1]}
         if method == "GET" and tail[2:] == ["state"]:
             op = "state"
         elif method == "GET" and len(tail) == 4 and tail[2] == "agents" and tail[3]:
             op, args = "agent", {**args, "agent": tail[3]}
+        elif method == "POST" and tail[2:] == ["runtime-selection"]:
+            op,args="runtime-select",{**args,**handler.body({"profile":str,"role":str,"choice":str,"model":str,"expect":str})}
         elif method == "POST" and tail[2:] == ["messages"]:
             op, args = "message", {**args, **handler.body({"profile": str, "messageId": str, "body": str})}
     if not op:

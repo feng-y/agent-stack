@@ -293,6 +293,20 @@ export interface ManagementActionDto {
   created: Epoch;
 }
 
+export type ExecutionSource = 'native' | 'magpie' | 'custom';
+export interface RuntimeBindingDto {
+  ref: string; kind: RuntimeDto['kind']; source?: ExecutionSource; model?: string | null;
+}
+export interface RuntimeChoicesDto {
+  choices: {
+    id: string; name: string; kind: RuntimeDto['kind']; source: ExecutionSource; ready: boolean;
+    models: {id: string; label: string}[];
+    modelPolicy: 'optional' | 'required' | 'hidden';
+    reason: string | null;
+  }[];
+  magpie: boolean;
+  nativeStartup: 'not-tested';
+}
 export interface RuntimeDto {
   name: string;
   ref: string;
@@ -304,7 +318,7 @@ export interface RuntimeDto {
 }
 
 export interface ThreadDto {
-  runtimeBindings?: Record<string,{ref: string; kind: RuntimeDto["kind"]}>;
+  runtimeBindings?: Record<string,RuntimeBindingDto>;
   pipeline?: PipelineDto | null;
   createdAt?: Epoch | null; // recorded handoff time; do not infer from updated
   deliveryDueAt?: Epoch | null;

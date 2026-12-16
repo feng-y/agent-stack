@@ -381,6 +381,10 @@ def parser():
     cmd("runtimes")
     cmd("runtime-pin","role","ref")
     cmd("runtime-bindings")
+    cmd("runtime-choices")
+    p=cmd("magpie-connect");p.add_argument("--port",type=int,default=3425);p.add_argument("--key-file")
+    p=cmd("runtime-select","role","choice");p.add_argument("--model",default="");p.add_argument("--expect",default="")
+
 
     p=cmd("topic-add","id","goal");p.add_argument("--brief",default="");p.add_argument("--generation",type=int)
     p=cmd("topic-update","id");p.add_argument("--brief");p.add_argument("--goal");p.add_argument("--generation",type=int)
@@ -493,13 +497,19 @@ def main():
             print('Bot conversations use the shared local registry, not a Goal profile',file=sys.stderr);return 2
         from .bot_cli import run_bot
         return run_bot(a.bot_args,STATE/"bots")
-    if c in ("runtime-register", "runtimes", "runtime-pin", "runtime-bindings"):
-        from . import runtime_catalog
+    if c in ("runtime-register", "runtimes", "runtime-pin", "runtime-bindings", "runtime-choices", "magpie-connect", "runtime-select"):
+        from . import runtime_catalog, execution_choices
         try:
-            if a.root is not None or (c in ("runtimes","runtime-register") and a.goal_profile is not None):
+            if a.root is not None or (c in ("runtimes","runtime-register","runtime-choices","magpie-connect") and a.goal_profile is not None):
                 raise Conflict("Runtime registry uses the owning Core's named Goal catalog")
             if c=="runtimes":
                 out(runtime_catalog.list_runtimes(CATALOG))
+            elif c=="runtime-choices":
+                out(execution_choices.discover(CATALOG))
+            elif c=="magpie-connect":
+                if os.environ.get("HC_TERMINAL_ID"):
+                    raise Conflict("configure Magpie from a separate operator shell")
+                out(execution_choices.configure_gateway(CATALOG,a.port,a.key_file))
             elif c=="runtime-register":
                 if os.environ.get("HC_TERMINAL_ID"):
                     raise Conflict("register Runtimes from a separate operator shell")
@@ -514,10 +524,14 @@ def main():
                     raise Conflict("Goal leaves the owning Core catalog")
                 if not (root/"chief.db").is_file():
                     raise Conflict("unknown Goal")
-                if c=="runtime-pin":
+                if c in ("runtime-pin","runtime-select"):
                     with closing(Store(root)) as s:
                         group_chat.human_only(s)
-                    out(runtime_catalog.pin(root,a.role,a.ref))
+                    if c=="runtime-select":
+                        ref=execution_choices.ensure_choice(CATALOG,a.choice,a.model)
+                        out(runtime_catalog.pin(root,a.role,ref,a.expect or None,enforce_expected=True))
+                    else:
+                        out(runtime_catalog.pin(root,a.role,a.ref))
                 else:
                     out(runtime_catalog.bindings(root))
             return 0

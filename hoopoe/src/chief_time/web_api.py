@@ -629,7 +629,7 @@ def get_state(s, q):
                        "progress": progress(s), "artifacts": state_artifacts(s, m),
                        "phases": phases, "planState": "recorded" if phases else "none",
                        "pipeline": pipeline.project(s, m.get("pipeline")),
-                       "runtimeBindings": {role: {k: v[k] for k in ("ref", "kind")} for role,v in runtime_catalog.bindings(s.root).items()},
+                       "runtimeBindings": {role: {k: v[k] for k in ("ref", "kind", "source", "model") if k in v} for role,v in runtime_catalog.bindings(s.root).items()},
                        "managementFacts": management_fact_list(s),
                        "workStatus": work["status"], "stalled": work["stalled"],
                        **projected},

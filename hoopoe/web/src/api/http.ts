@@ -1,4 +1,4 @@
-import type { RuntimeDto } from './types.ts';
+import type { RuntimeDto, RuntimeBindingDto, RuntimeChoicesDto } from './types.ts';
 import { ChiefApiError } from './error.ts';
 import type { AgentDetailDto, ApiErrorCode, ChiefApi, PostMessageInput, PostMessageResult, StateDto, CreatedThread, StateQuery, ThreadSummary } from './types.ts';
 
@@ -85,6 +85,11 @@ export const peers = {
   list: (signal?: AbortSignal) => machineCall<MachineDto[]>('machines', undefined, signal),
   status: (key: string, signal?: AbortSignal) => machineCall<{ version: string }>(`${machinePath(key)}/status`, undefined, signal),
   runtimes: (key: string, signal?: AbortSignal) => machineCall<RuntimeDto[]>(`${machinePath(key)}/runtimes`, undefined, signal),
+  choices: (key: string, signal?: AbortSignal) => machineCall<RuntimeChoicesDto>(`${machinePath(key)}/runtime-choices`, undefined, signal),
+  connectMagpie: (key: string) => machineCall<{configured: boolean}>(`${machinePath(key)}/magpie`,{}),
+  selectRuntime: (key: string, goal: string, data: { profile: string; role: string; choice: string; model: string; expect: string }) =>
+    machineCall<RuntimeBindingDto>(`${peerGoal(key,goal)}/runtime-selection`,data),
+
   goals: (key: string, signal?: AbortSignal) => machineCall<ThreadSummary[]>(`${machinePath(key)}/goals`, undefined, signal),
   state: (key: string, goal: string, signal?: AbortSignal) => machineCall<StateDto>(`${peerGoal(key, goal)}/state`, undefined, signal),
   agent: (key: string, goal: string, id: string, signal?: AbortSignal) => machineCall<AgentDetailDto>(`${peerGoal(key, goal)}/agents/${encodeURIComponent(id)}`, undefined, signal),

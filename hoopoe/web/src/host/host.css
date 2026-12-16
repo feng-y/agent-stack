@@ -445,3 +445,10 @@ body { min-width: 320px; }
 .peer-runtime-inventory li { font-size:12px; padding:3px 0; }
 .peer-runtime-inventory li div,.peer-runtime-inventory small,.peer-task-runtime { color:var(--peer-muted); font-size:11px; }
 .peer-task-runtime li { display:flex; gap:6px; flex-wrap:wrap; }
+
+.peer-runtime-open { margin:5px 0; padding:3px 5px; border:1px solid var(--peer-line); border-radius:5px; background:var(--peer-bg); color:var(--peer-green); font-size:11px; cursor:pointer; }
+.peer-runtime-picker { width:min(420px,calc(100vw - 24px)); }
+.peer-runtime-picker form { display:grid; gap:8px; padding:8px; }
+.peer-runtime-picker label { display:grid; gap:3px; font-size:12px; }
+.peer-runtime-picker select { width:100%; color:var(--peer-text); background:var(--peer-bg); border:1px solid var(--peer-line); border-radius:5px; padding:5px; }
+.peer-runtime-picker form>button { justify-self:end; }

@@ -91,20 +91,101 @@ export function MachineSettings({ machine, onSelect, workbench }: { machine: str
   </>;
 }
 
+const RUNTIME_GROUPS = [['native','原生'],['magpie','Magpie'],['custom','自定义']] as const;
+const RUNTIME_ROLES = [['chief','主控'],['development','开发'],['review','Review'],['multica','回测']] as const;
+
 function RuntimeInventory({ machine }: { machine: string }) {
-  const [load] = useState(() => (signal: AbortSignal) => peers.runtimes(machine,signal));
-  const {data,down} = useRead(load,0,15000);
+  const [load] = useState(() => (signal: AbortSignal) => peers.choices(machine,signal));
+  const [version,reload]=useState(0);
+  const [connecting,setConnecting]=useState(false);
+  const [status,setStatus]=useState('');
+  const {data,down} = useRead(load,version,15000);
   return <section className="peer-runtime-inventory" aria-label="Runtime 配置">
     <h3>Runtime · {machine === 'local' ? '本机' : machine}</h3>
     {down ? <p className="peer-muted">暂时无法读取此 Core 的 Runtime 配置。</p>
       : !data ? <p className="peer-muted">正在读取…</p>
-      : !data.length ? <p className="peer-muted">这台机器尚未登记 Runtime。</p>
-      : <ul>{data.map(r=><li key={r.ref}>
-          <b>{r.name}</b> <small>{agentRuntimeName(r.kind)} · {r.version}</small>
-          <div>{r.entryStatus === 'entry-verified' ? '启动入口可用，原生启动未验证' : r.entryStatus === 'changed' ? '入口已变更，需要重新登记' : '入口不可用'}</div>
-        </li>)}</ul>}
-    <small>登记和绑定通过所属机器 Core 的 CLI 处理。</small>
+      : RUNTIME_GROUPS.map(([group,label])=><div key={group}>
+        <strong>{label}</strong>
+        <ul>{data.choices.filter(r=>r.source===group).map(c=><li key={c.id}>
+          <b>{c.name}</b> <small>{c.ready ? c.source === 'custom' ? '沿用入口模型' : '可选配置' : c.reason}</small>
+        </li>)}</ul>
+      </div>)}
+    {data && !data.magpie && <button type="button" className="ct-button" disabled={connecting || down} onClick={async()=>{
+      setConnecting(true);
+      try {
+        const result=await peers.connectMagpie(machine);
+        setStatus(result?.configured ? '已连接，可在任务中选 Magpie 模型。' : '尚未确认连接。');
+      } catch (e) {
+        setStatus(e instanceof Error ? e.message : '无法连接此 Core 的 Magpie。');
+      } finally { setConnecting(false);reload(v=>v+1); }
+    }}>连接本机 Magpie</button>}
+    {status && <p role="status">{status}</p>}
+    <small>发现入口或模型不代表已验证原生启动。</small>
   </section>;
+}
+
+function RuntimePicker({ machine, goal, state, changed }: {machine:string;goal:string;state:StateDto;changed:()=>void}) {
+  const dialog=useRef<HTMLDialogElement>(null);
+  const [open,setOpen]=useState(false);
+  return <>
+    <button type="button" className="peer-runtime-open" onClick={()=>{setOpen(true);dialog.current?.showModal();}} aria-haspopup="dialog">选择执行入口</button>
+    <dialog ref={dialog} className="peer-progress-dialog peer-runtime-picker" aria-labelledby="runtime-picker-title" onClose={()=>setOpen(false)}>
+      <div className="peer-dialog-head"><h2 id="runtime-picker-title">选择执行入口</h2>
+      <button type="button" className="ct-icon-button" aria-label="关闭执行入口" onClick={()=>dialog.current?.close()}><X size={16}/></button></div>
+      {open && <RuntimePickerFields machine={machine} goal={goal} state={state} changed={changed}/>}
+    </dialog>
+  </>;
+}
+
+function RuntimePickerFields({machine,goal,state,changed}:{machine:string;goal:string;state:StateDto;changed:()=>void}) {
+  const [load]=useState(()=>(signal:AbortSignal)=>peers.choices(machine,signal));
+  const {data,down}=useRead(load);
+  const [role,setRole]=useState<string>('development');
+  const [chosen,pick]=useState('');
+  const [model,setModel]=useState('');
+  const [feedback,report]=useState('');
+  const [saving,setSaving]=useState(false);
+  const locked=useRef(false);
+  const c=data?.choices.find(c=>c.id===chosen);
+  const valid=Boolean(c?.ready && (c.modelPolicy!=='required' || model) &&
+    (!model || c.models.some(item=>item.id===model)));
+  return <form onSubmit={async e=>{
+    e.preventDefault();
+    if (!c || !valid || down || state.profile.frozen || locked.current) return;
+    locked.current=true;setSaving(true);
+    try {
+      const result=await peers.selectRuntime(machine,goal,{profile:state.served.profileId,role,choice:c.id,
+        model:c.modelPolicy==='hidden'?'':model,expect:state.thread.runtimeBindings?.[role]?.ref||''});
+      if (!result?.ref) throw Error('missing Runtime receipt');
+      report(`已绑定 ${c.name}${result.model ? ' · '+result.model : ''}。不会改正在运行的会话。`);
+      changed();
+    } catch (e) {
+      report(e instanceof Error ? e.message : '未确认绑定，请刷新任务后核对。');
+      changed();
+    } finally { locked.current=false;setSaving(false); }
+  }}>
+    <p className="peer-muted">执行机器：{machine==='local'?'本机':machine}</p>
+    {down && <p role="status">执行 Core 暂不可用，不沿用旧列表派发。</p>}
+    <label>任务角色<select value={role} onChange={e=>{setRole(e.target.value);report('');}}>
+      {RUNTIME_ROLES.map(([id,name])=><option key={id} value={id}>{name}</option>)}
+    </select></label>
+    <label>入口<select value={chosen} onChange={e=>{pick(e.target.value);setModel('');report('');}}>
+      <option value="">选择入口…</option>
+      {RUNTIME_GROUPS.map(([group,label])=><optgroup key={group} label={label}>
+        {data?.choices.filter(c=>c.source===group).map(c=><option key={c.id} value={c.id} disabled={!c.ready}>
+          {c.name}{c.ready?'':' · '+c.reason}
+        </option>)}
+      </optgroup>)}
+    </select></label>
+    {c && c.modelPolicy!=='hidden' && <label>模型<select value={model} onChange={e=>setModel(e.target.value)}>
+      <option value="">{c.modelPolicy==='optional'?'沿用原生默认':'选择 Magpie 模型…'}</option>
+      {c.models.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}
+    </select></label>}
+    {c?.modelPolicy==='hidden' && <p className="peer-muted">模型由此入口自己管理。</p>}
+    {c?.source==='native' && !c.models.length && <p className="peer-muted">没有本机模型列表，仍可沿用原生默认。</p>}
+    {feedback && <p role="status">{feedback}</p>}
+    <button type="submit" className="ct-button" disabled={!valid || down || saving || state.profile.frozen}>绑定到任务</button>
+  </form>;
 }
 
 function MachineList({ machine, onSelect }: { machine: string; onSelect: (id: string) => void }) {
@@ -276,8 +357,8 @@ function TaskReport({ state, goal, deepLink }: { state: StateDto; goal: string; 
 
 
 
-function FixedTaskProgress({ state, goal, deepLink, machine, opened, close, folded, toggle }: {
-  state: StateDto; goal: string; deepLink?: string; machine: string; opened: boolean; close: () => void; folded: boolean; toggle: () => void;
+function FixedTaskProgress({ state, goal, deepLink, machine, opened, close, folded, toggle, refresh }: {
+  state: StateDto; goal: string; deepLink?: string; machine: string; opened: boolean; close: () => void; folded: boolean; toggle: () => void; refresh: () => void;
 }) {
   const { thread } = state;
   const r = deliveryReport(state);
@@ -318,9 +399,10 @@ function FixedTaskProgress({ state, goal, deepLink, machine, opened, close, fold
       {deepLink ? <a href={deepLink}>{displayId}</a> : <code>{displayId}</code>}
       {date(thread.updated) && <time dateTime={new Date(thread.updated * 1000).toISOString()}>最后记录 {date(thread.updated)} · 北京时间</time>}
     </div>
+    <RuntimePicker key={state.served.profileId} machine={machine} goal={goal} state={state} changed={refresh}/>
     {Boolean(Object.keys(thread.runtimeBindings ?? {}).length) && <details className="peer-task-runtime">
       <summary>Task Runtime 绑定</summary>
-      <ul>{Object.entries(thread.runtimeBindings ?? {}).map(([role,b])=><li key={role}><small>{role}</small><code>{b.ref}</code></li>)}</ul>
+      <ul>{Object.entries(thread.runtimeBindings ?? {}).map(([role,b])=><li key={role}><small>{role}</small><code>{b.ref}{b.model ? ` · ${b.model}` : ''}</code></li>)}</ul>
     </details>}
     <dl className="peer-tracking-times">
       {times.map(([name,time])=><div key={name}><dt>{name}</dt><dd>{date(time) || '未记录'}</dd></div>)}
@@ -399,7 +481,7 @@ function PeerThread({ machine, goal, title, deepLink, draftStore, mobile, closeM
   return <>
     {state
       ? <FixedTaskProgress state={state} goal={goal} deepLink={deepLink} machine={machine}
-         opened={mobile==='progress'} close={closeMobile} folded={folded} toggle={toggleFold} />
+         opened={mobile==='progress'} close={closeMobile} folded={folded} toggle={toggleFold} refresh={()=>reload(x=>x+1)} />
       : <aside className="peer-progress-rail" aria-label="任务进展" data-mobile-open={mobile==='progress' || undefined}>
         <button type="button" className="peer-mobile-toggle peer-mobile-close" onClick={closeMobile} aria-label="关闭任务进展"><X size={15}/></button>
         <p className="peer-muted">{down ? '任务进展暂不可用。' : '正在读取任务…'}</p>

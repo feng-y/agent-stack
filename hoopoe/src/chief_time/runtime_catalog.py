@@ -52,7 +52,7 @@ def register(catalog, name, kind, executable, args):
     from .core_peer import identity
     from .deployment import atomic_json
     from .handoff import catalog_lock
-    if not NAME.fullmatch(name) or kind not in KINDS:
+    if not NAME.fullmatch(name) or name.startswith(("built-in-","magpie-")) or kind not in KINDS:
         raise Conflict("invalid Runtime name or kind")
     if not isinstance(args, list) or len(args) > 32 or any(not isinstance(a, str) or len(a) > 512 or
              not a or any(ord(c) < 32 for c in a) for a in args):
@@ -85,6 +85,7 @@ def public(record):
     observed = _stamp(record["argv"][0])
     status = "missing" if observed is None else "entry-verified" if observed == record["stamp"] else "changed"
     return {**{k:record[k] for k in ("name","kind","version","ref","registeredAt")},
+            "source":record.get("source","custom"),"model":record.get("model") or None,
             "entryStatus":status, "nativeStartup":"not-tested"}
 
 
@@ -98,7 +99,9 @@ def validate_bindings(value):
         raise Conflict("invalid Task Runtime bindings")
     for role,item in value.items():
         if (not isinstance(role,str) or not NAME.fullmatch(role) or not isinstance(item,dict)
-            or set(item)!={"ref","machine","kind"} or item["kind"] not in KINDS
+            or not {"ref","machine","kind"}.issubset(item) or set(item)-{"ref","machine","kind","source","model"} or item["kind"] not in KINDS
+            or item.get("source","custom") not in ("native","magpie","custom")
+            or ("model" in item and item["model"] is not None and (not isinstance(item["model"],str) or len(item["model"])>160))
             or not isinstance(item["ref"],str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,39}@[0-9a-f]{16}",item["ref"])
             or not isinstance(item["machine"],str) or not re.fullmatch(r"[0-9a-f]{32}",item["machine"])):
             raise Conflict("invalid Task Runtime binding")
@@ -126,10 +129,11 @@ def select(root, role):
     state = public(record)["entryStatus"]
     if state != "entry-verified":
         raise Conflict("Runtime " + record["ref"] + " is " + state + "; register and explicitly pin a new version")
-    return {**bound, "argv":list(record["argv"])}
+    from .execution_choices import argv_for
+    return {**bound, "argv":argv_for(catalog,record)}
 
 
-def pin(root, role, ref):
+def pin(root, role, ref, expected=None, enforce_expected=False):
     from .core_peer import identity
     from .deployment import atomic_json
     from .handoff import catalog_lock
@@ -148,6 +152,9 @@ def pin(root, role, ref):
         if not record or record["machine"] != node or public(record)["entryStatus"] != "entry-verified":
             raise Conflict("select an exact registered and verified executable version on this Core")
         old = bindings(root)
+        previous=old.get(role,{}).get("ref")
+        if enforce_expected and expected != previous and ref != previous:
+            raise Conflict("Runtime binding changed; reload the Task first")
         with closing(Store(root)) as s:
             profile = s.profile()
             if profile["transfer_id"]:
@@ -155,6 +162,7 @@ def pin(root, role, ref):
             if role == "chief" and profile["binding"] and old.get(role,{}).get("ref") != ref:
                 raise Conflict("existing Chief stays on its Runtime; stop/release through the normal lifecycle first")
             if old.get(role,{}).get("ref") != ref:
-                old[role] = {"ref":ref, "machine":node, "kind":record["kind"]}
+                old[role] = {"ref":ref, "machine":node, "kind":record["kind"],
+                             **({"source":record["source"],"model":record.get("model") or None} if "source" in record else {})}
                 atomic_json(root/TASK_FILE,old)
-        return {"role":role, "ref":ref, "kind":record["kind"]}
+        return {"role":role, "ref":ref, "kind":record["kind"],"source":record.get("source","custom"),"model":record.get("model") or None}

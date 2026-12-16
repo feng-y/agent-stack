@@ -60,23 +60,38 @@ def local_call(catalog, op, args):
         return {"status": status, "error": error}
 
     try:
-        if op in ("status", "goals", "runtimes"):
+        if op in ("status", "goals", "runtimes", "runtime-choices", "magpie-connect"):
             if args:
                 return fail(400, "invalid arguments")
             if op == "runtimes":
                 from .runtime_catalog import list_runtimes
                 data=list_runtimes(catalog)
+            elif op == "magpie-connect":
+                from .execution_choices import connect_default_magpie
+                data=connect_default_magpie(catalog)
+            elif op == "runtime-choices":
+                from .execution_choices import discover
+                data=discover(catalog)
             else:
                 data = {"version": __version__} if op == "status" else web.list_threads(catalog)
         else:
-            fields = {"state": {"goal"}, "agent": {"goal", "agent"}, "message": {"goal", "profile", "messageId", "body"}}
-            if not isinstance(op, str) or op not in fields or set(args) != fields[op] or not all(isinstance(x, str) and x for x in args.values()):
+            fields = {"state": {"goal"}, "agent": {"goal", "agent"}, "message": {"goal", "profile", "messageId", "body"},
+                      "runtime-select":{"goal","profile","role","choice","model","expect"}}
+            if not isinstance(op, str) or op not in fields or set(args) != fields[op] or not all(isinstance(x,str) and (x or k in ("model","expect")) for k,x in args.items()):
                 return fail(400, "invalid arguments")
             root = web.goal_root(catalog, args["goal"])
             if not (root / "chief.db").is_file():
                 return fail(404, "unknown Goal")
-            with closing(web.open_store(root, write=op == "message")) as store:
-                if op == "message":
+            with closing(web.open_store(root, write=op in ("message","runtime-select"))) as store:
+                if op == "runtime-select":
+                    from .execution_choices import ensure_choice
+                    from .runtime_catalog import pin
+                    if store.profile()["id"] != args["profile"]:
+                        return fail(409, "Goal identity changed")
+                    group.human_only(store)
+                    ref=ensure_choice(catalog,args["choice"],args["model"])
+                    data=pin(root,args["role"],ref,args["expect"] or None,enforce_expected=True)
+                elif op == "message":
                     if store.profile()["id"] != args["profile"]:
                         return fail(409, "Goal identity changed")
                     if len(args["body"]) > web.MAX_TEXT:
