@@ -587,6 +587,12 @@ def query(q, allowed):
     return {k: v[0] for k, v in params.items()}
 
 
+def explicit_epoch(meta, key):
+    # Handoff facts are optional. A watch timer or a recent update is not a delivery timestamp.
+    value = meta.get(key)
+    return value if type(value) in (int, float) and 0 < value <= 253402300799 else None
+
+
 def get_state(s, q):
     q = query(q, {"todo", "thread", "limit", "includePatrol"})
     try:
@@ -613,7 +619,9 @@ def get_state(s, q):
             "unreadOutbox": s.row("SELECT COUNT(*) AS n FROM outbox WHERE seen=0")["n"],
             "thread": {**{k: m.get(k) for k in ("project", "title", "source")}, "goal": thread_goal(m),
                        "chiefStart": m.get("chiefStart"),
-                       "createdAt": m.get("created") if isinstance(m.get("created"), (int, float)) else None,
+                       "createdAt": explicit_epoch(m, "created"),
+                       "deliveryDueAt": explicit_epoch(m, "deliveryDueAt"),
+                       "deliveredAt": explicit_epoch(m, "deliveredAt"),
                        "progress": progress(s), "artifacts": state_artifacts(s, m),
                        "phases": phases, "planState": "recorded" if phases else "none",
                        "managementFacts": management_fact_list(s),

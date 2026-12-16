@@ -261,3 +261,17 @@ body { min-width: 320px; }
 .peer-agent-head b { font-size:13px; overflow-wrap:anywhere; }
 .peer-agent-head code { font-size:11px; color:var(--peer-muted); font-weight:500; }
 @media(max-width:580px) { .peer-report { padding-top:17px; } .peer-lead { font-size:15px; } }
+
+.peer-report-header { border-bottom:1px solid var(--peer-line); padding-bottom:10px; }
+.peer-report-header .peer-metrics:not([data-known]) { gap:6px; margin:7px 0 3px; }
+.peer-report-header .peer-metrics:not([data-known]) div { background:transparent; display:flex; flex-wrap:wrap; column-gap:5px; padding:2px 0; }
+.peer-report-header .peer-metrics:not([data-known]) dd { color:var(--peer-muted); font-size:11px; font-weight:400; }
+.peer-report-header .peer-report-by { margin:5px 0; flex-wrap:wrap; }
+.peer-report-next-line { margin:7px 0 0; font-size:13px; }
+.peer-report-next-line b { margin-right:5px; }
+.peer-report-speaker { color:var(--peer-muted); font-size:12px; margin:13px 0 0; display:flex; align-items:baseline; gap:8px; }
+.peer-report-speaker b { color:var(--peer-green); font-size:14px; }
+.peer-report .peer-test { margin-bottom:7px; }
+.peer-report .peer-milestones { margin:4px 0; padding-inline-start:17px; }
+.peer-milestones time { font-size:11px; color:var(--peer-muted); }
+.peer-milestones p { margin:1px 0 5px; }
