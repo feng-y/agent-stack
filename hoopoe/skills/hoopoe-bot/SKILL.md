@@ -23,3 +23,8 @@ Use the TUI's ordinary, explicit user approval for only the same
 `hoopoe-cli bot ask` or `reply` command, retaining its work and request IDs.
 If that approval is unavailable or declined, stop and explain. Never change
 the sandbox, move credentials, or blindly retry an unknown outcome.
+
+If a public Orca share command reports `bot_share_requires_host_execution:...`,
+use a one-command approval for that exact inspection. Install only after the
+user confirms the preview, using its exact archive digest. Do not add a
+persistent permission rule.

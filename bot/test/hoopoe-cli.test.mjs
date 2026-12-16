@@ -43,6 +43,9 @@ test('Hoopoe bridge uses one Bot registry, exact Wait and deduped native turns',
   const askArgs=['ask',value.id,'one-work','one-request','-'];
   env.CODEX_SANDBOX_NETWORK_DISABLED='1';
   assert.equal((await launched(['doctor'])).codexCallerNetworkRestricted,true);
+  const share='https://share.orca.dev/bots/share/fixture';
+  await assert.rejects(launched(['inspect-share',share]),/bot_share_requires_host_execution/);
+  await assert.rejects(launched(['install-share',share,'a'.repeat(64)]),/bot_share_requires_host_execution/);
   assert.equal((await launched(['readiness',value.id])).runtimeIssue,
     'bot_codex_requires_host_execution:caller_network_disabled');
   await assert.rejects(launched(askArgs,'Missing detail, ask.'),/bot_codex_requires_host_execution/);

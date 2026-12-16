@@ -29,6 +29,9 @@ async function readSourceFile(path: string) {
 async function main([directory, command, ...args]: string[]) {
   const [a, b, c, d] = args;
   if (!directory || !command) throw new Error(usage);
+  if ((command === 'inspect-share' || command === 'install-share') && codexCallerNetworkRestricted()) {
+    throw new Error('bot_share_requires_host_execution:caller_network_disabled');
+  }
   if (args.length === 0 && command === 'guide') return {protocol:tuiProtocol,guide:tuiGuide};
   if (args.length === 0 && command === 'doctor') {
     const {version} = JSON.parse(await readFile(new URL('../package.json', import.meta.url),'utf8')) as {version:string};

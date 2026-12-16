@@ -25,5 +25,9 @@ A successful doctor check is not a provider login check. If ask or reply
 returns bot_codex_requires_host_execution, it did not accept the new input.
 Use the TUI's ordinary one-command host approval only with the user's
 permission (same command, work and request), or stop. Never disable or
-modify the sandbox. An existing unknown outcome is not permission to resend.
+modify the sandbox. A public share may give bot_share_requires_host_execution
+under the same sandbox. Request approval only for the exact inspect-share,
+then, after explicit user confirmation of the preview, the matching install-share.
+Do not replace the reviewed hash or start a Bot or automation on import.
+An existing unknown outcome is not permission to resend.
 `;
