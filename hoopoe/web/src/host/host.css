@@ -309,3 +309,17 @@ body { min-width: 320px; }
   .peer-fixed-progress .peer-phases { padding:0; }
   .peer-fixed-progress .peer-phases li { flex:1 0 62px; font-size:10px; }
 }
+
+/* Stable task and agent information belongs beside the conversation, not in it. */
+.peer-chat-bar { flex:none; width:min(100%,840px); align-self:center; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:12px clamp(14px,3vw,32px) 6px; box-sizing:border-box; color:var(--peer-muted); font-size:12px; }
+.peer-chat-bar button { border:0; background:none; color:var(--peer-green); padding:4px 0 4px 8px; font:inherit; cursor:pointer; }
+.peer-chat-bar button:hover { text-decoration:underline; }
+.peer-assignment { border-bottom:1px solid var(--peer-line); padding:4px 0 8px; margin:0 3px 10px; }
+.peer-assignment h3 { color:var(--peer-muted); font-size:11px; font-weight:600; margin:2px 0 4px; }
+.peer-assignment .peer-agent { margin:0; border:0; background:transparent; border-radius:7px; }
+.peer-assignment .peer-agent + .peer-agent { margin-top:2px; }
+.peer-assignment .peer-agent-head { padding:8px 7px; gap:4px; }
+.peer-agent-identity { display:flex; justify-content:space-between; align-items:center; gap:5px; }
+.peer-agent-state { padding:1px 6px; border-radius:9px; background:var(--peer-soft); font-size:10px; font-weight:500; color:var(--peer-muted); white-space:nowrap; }
+.peer-agent-state[data-native="working"] { color:var(--peer-green); }
+.peer-agent-note { font-size:12px; line-height:1.45; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }

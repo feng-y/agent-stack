@@ -459,7 +459,8 @@ def timeline(s,limit=120,todo=None,thread=None,include_patrol=False):
         input_rows=s.rows("SELECT * FROM group_inputs ORDER BY created DESC LIMIT ?",(limit,))
     for r in input_rows:
         event=s.row("SELECT settled,wake_id FROM inbox WHERE id=?",("group:"+r["id"],))
-        rows.append({"id":"input:"+r["id"],"kind":"human_input","speaker":"Human","target":"Chief","body":r["body"],"created":r["created"],"state":"processed" if event and event["settled"] else "queued"})
+        rows.append({"id":"input:"+r["id"],"kind":"human_input","speaker":"Human","target":"Chief","body":r["body"],"created":r["created"],"state":"processed" if event and event["settled"] else "queued",
+                     "relation":"chief-wake:"+event["wake_id"] if event and event["wake_id"] else None})
     for a in action_rows:
         intent=decode(a["intent"]);target=decode(a["target"])
         reply=s.row("SELECT id FROM group_native WHERE relation=? AND kind IN ('native_reply','worker_post') LIMIT 1",("chief-msg:"+a["id"],))
