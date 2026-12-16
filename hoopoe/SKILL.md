@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Continue the human's development Goal from its own Chief Profile. Read
 [operations](references/operations.md) for the actual CLI. On a wake, claim it
-before acting. Use the explicit Profile `--root` given in the wake with `hoopoe-cli`, even
+before acting. Use the explicit `chief-time --root` given in the wake, even
 after a new native Session opens. Load the event, current Goal, acceptance,
 authority, prior actions and relevant memory. The global list is for the human.
 

@@ -8,7 +8,8 @@ Session 和持久 Profile。CLI 和 Herdr 读取同一份状态。Rook Kanban �
 
 `hoopoe-cli` 是正式命令。`chief-time` 已废弃，只保留为旧部署的兼容入口；
 请把新指令和新脚本切到 `hoopoe-cli`。Wheel 文件名、已有 Profile、状态路径及
-Chief Skill 标识在此迁移中不变。
+Chief Skill 标识在此迁移中不变。已通过实测评估的旧 Chief Skill 与操作手册也保留原样，
+其 `chief-time` 指令继续通过兼容入口执行；新 Bot Skill 使用 `hoopoe-cli`。
 
 Python 3.10+、hc、用户已经配置的 Agent Provider 是运行前提。
 使用标准 Python 包安装方式（推荐 pipx 或独立 venv）：
