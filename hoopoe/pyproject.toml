@@ -22,7 +22,7 @@ Homepage = "https://github.com/feng-y/agent-stack"
 Documentation = "https://github.com/feng-y/agent-stack/tree/main/hoopoe"
 
 [project.scripts]
-chief-time = "chief_time.cli:main"
+chief-time = "chief_time.cli:legacy_main"
 hoopoe-cli = "chief_time.cli:main"
 
 [tool.setuptools]

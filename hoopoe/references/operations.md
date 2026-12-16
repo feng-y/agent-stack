@@ -2,7 +2,7 @@
 
 ## Enter / recover
 
-Use the installed Python package console entry: **C = chief-time --root <profile>**. The Skill is a role contract, not a second runtime. Use `chief-time --goal NAME` to select a private local Profile under the XDG state directory. `chief-time goals` reads only management summaries. Existing Profile paths remain usable with `--root`. Each independent Goal uses its own native Chief Session, Profile, inbox and memory. Run --help or a subcommand's --help for the exact arguments.
+Use the installed Python package console entry: **C = hoopoe-cli --root <profile>**. The Skill is a role contract, not a second runtime. Use `hoopoe-cli --goal NAME` to select a private local Profile under the XDG state directory. `hoopoe-cli goals` reads only management summaries. Existing Profile paths remain usable with `--root`. Each independent Goal uses its own native Chief Session, Profile, inbox and memory. Run --help or a subcommand's --help for the exact arguments.
 
 A human explicitly invokes the Skill in a dedicated native hc session. Use start --terminal ADDRESS to select it. To recover into a new physical Chief terminal, use stop, resume its original native Session, then start --terminal ADDRESS --replace. Pending work remains in the same Profile. Read brief before activation/replacement. Record the goals and scope the human actually delegated; discovery is read-only, not authority to adopt everything. activate --auto binds the current HC_TERMINAL_ID; omit --auto for manual. start-driver launches one non-LLM loop. It also runs while an authorized start is unfinished: the loop keeps observing bound Workers and rechecks the same recorded hc terminal at 15s, 120s and 900s until the Chief is ready; an explicit stop clears that intent. Installation never activates or schedules work.
 
@@ -162,7 +162,7 @@ association remains raw/unavailable, not fabricated speech.
 The bundled herdr/ mod is the main UI: Group Chat, Todo/decision cards,
 Memory index, stable roster, mention choices, reply threads, recipient state,
 local unread state and persistent composer draft. It calls the same CLI
-through Herdr exec, including on a remote host. Install via chief-time install-herdr on the desktop; a remote Chief uses the absolute installed CLI via --remote-cli. No HTTP server or change to Rook. Closing the view does not
+through Herdr exec, including on a remote host. Install via hoopoe-cli install-herdr on the desktop; a remote Chief uses the absolute installed CLI via --remote-cli. No HTTP server or change to Rook. Closing the view does not
 stop Chief/Workers. The UI defaults to @chief and direct @Worker is an explicit
 scoped manual takeover. User send requests have durable message IDs, so a
 lost UI response can be retried without a second dispatch.
@@ -214,7 +214,7 @@ the Chief register and bind the matching Todo(s).
 
 In the first task/handoff to a locally bound Worker include the actual profile
 root and this short command (replace ROOT with the Chief's real private root):
-\`chief-time --root ROOT post @chief MESSAGE --kind help\`.
+\`hoopoe-cli --root ROOT post @chief MESSAGE --kind help\`.
 Other post kinds are progress, decision, complete and review. Run it from that
 Worker's native hc terminal. It records a real Worker message and a worker.post
 event, without knowing Chief's physical address or stopping the current turn.

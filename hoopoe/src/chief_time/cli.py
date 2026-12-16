@@ -996,5 +996,12 @@ def main():
     return 0
 
 
+def legacy_main():
+    # Keep automation stderr/JSON stable, but steer interactive users to the canonical CLI.
+    if sys.stderr.isatty():
+        print("chief-time is deprecated; use hoopoe-cli instead.",file=sys.stderr)
+    return main()
+
+
 if __name__=="__main__":
     sys.exit(main())
