@@ -51,7 +51,7 @@ export function agentAssignments(state: StateDto, agents: AgentDto[]) {
     const todo = state.todos.find(t => t.id === agent.todoId);
     const review = state.todos.some(t => t.latestReview?.current &&
       (t.latestReview.reviewer === agent.id || t.latestReview.reviewerHandle === agent.handle));
-    const key = review ? 'review' : todo?.id || 'unassigned';
+    const key = review ? 'review' : todo ? 'delivery' : 'unassigned';
     const name = review ? '独立验收' : todo ? '任务执行' : '协作';
     const group = table.get(key) ?? { key, name, agents: [] };
     group.agents.push(agent);
@@ -66,4 +66,13 @@ export function agentUpdate(state: StateDto, agent: AgentDto) {
   const receipt = agent.lastReceipt;
   if (fact && (!receipt || fact.at >= receipt.updated)) return { text: line(fact.result), at: fact.at };
   return { text: line(agent.currentWorkItem?.title), at: receipt?.updated ?? fact?.at ?? null };
+}
+
+// The decision envelope belongs to the core, not to the authored message.
+export function decisionText(body: string) {
+  return body.replace(/^[ \t]*<!-- chief:decision=[a-z][a-z0-9_-]* -->[ \t]*$/gm,'').trim();
+}
+
+export function agentRuntimeName(runtime: string) {
+  return ({ 'claude-code': 'Claude Code', codex: 'Codex', pi: 'Pi' } as Record<string,string>)[runtime] || runtime || 'Agent';
 }

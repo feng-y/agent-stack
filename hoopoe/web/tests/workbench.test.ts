@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentAssignments, agentUpdate, taskName, workbenchChat } from '../src/host/workbench.ts';
+import { agentAssignments, agentRuntimeName, agentUpdate, decisionText, taskName, workbenchChat } from '../src/host/workbench.ts';
 import type { AgentDto, MessageDto, StateDto, TodoDto } from '../src/api/types.ts';
 const m = (id: string, kind: MessageDto['kind'], other: Partial<MessageDto> = {}) =>
   ({id, kind, speaker:'Chief', body:id, deliveryTodoIds:[], relation:null, ...other} as MessageDto);
@@ -49,4 +49,14 @@ test('use actual review binding and result; never promote outdated review or rep
   assert.deepEqual(agentAssignments(s,[a,b]).map(g=>g.name),['任务执行','独立验收']);
   assert.deepEqual(agentUpdate(s,a),{text:'验证通过',at:15});
   assert.deepEqual(agentUpdate(s,b),{text:'',at:20});
+});
+
+test('one execution group across several Todos, with recognizable runtime names and clean decision copy',()=>{
+  const s=state([]);
+  s.todos=[{id:'todo-a'},{id:'todo-b'}] as TodoDto[];
+  const a={id:'a',handle:'wa',todoId:'todo-a'} as AgentDto;
+  const b={id:'b',handle:'wb',todoId:'todo-b'} as AgentDto;
+  assert.equal(agentAssignments(s,[a,b])[0]?.agents.length,2);
+  assert.equal(agentRuntimeName('claude-code'),'Claude Code');
+  assert.equal(decisionText('可以合入吗？\n<!-- chief:decision=merge -->\n证据'), '可以合入吗？\n\n证据');
 });

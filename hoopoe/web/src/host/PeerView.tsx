@@ -6,7 +6,7 @@ import { peers } from '../api/http.ts';
 import type { AgentDetailDto, StateDto, ThreadSummary } from '../api/types.ts';
 import { Markdown } from '../components/Markdown.tsx';
 import { ChatMessage } from '../features/chat/ChatMessage.tsx';
-import { agentAssignments, agentUpdate, taskName, workbenchChat } from './workbench.ts';
+import { agentAssignments, agentRuntimeName, agentUpdate, decisionText, taskName, workbenchChat } from './workbench.ts';
 import { formatClock, label } from '../components/ui.tsx';
 import { workStatusText } from '../components/coreText.ts';
 import { deliver, draftKey, newMessageId, pendingKey, readPending } from '../module/send.ts';
@@ -107,7 +107,7 @@ export function PeerView({ machine, goal, onOpen, onMachine, draftStore }: {
         {down && <p role="status">列表暂不可用{data ? '，显示上次读取的结果' : ''}。</p>}
         {visible.map(t => <button type="button" className="peer-task" key={t.thread}
           aria-current={selectedId === t.thread ? 'true' : undefined} onClick={() => { onOpen(t.thread); showMobile(false); }}>
-          <b>{taskName(t.thread, t.title, t.goal, t.progress.currentGoal)}</b><small>{workStatusText(t.workStatus)}{date(t.updated) ? ` · ${date(t.updated)}` : ''}{t.counts.asks ? ` · ${t.counts.asks} 待决策` : ''}</small>
+          <b>{taskName(t.thread, t.title, t.goal, t.progress.currentGoal)}</b><small>{t.counts.asks ? '待你决定' : workStatusText(t.workStatus)}{date(t.updated) ? ` · ${date(t.updated)}` : ''}{t.counts.asks ? ` · ${t.counts.asks} 待决策` : ''}</small>
         </button>)}
         {!down && !visible.length && <p className="peer-muted">{data ? '暂无这一类任务' : '正在读取…'}</p>}
         {data?.some(t => t.unavailable) && <p className="peer-muted">{data.filter(t => t.unavailable).length} 个任务暂不可读</p>}
@@ -294,8 +294,8 @@ function PeerThread({ machine, goal, title, deepLink, draftStore }: { machine: s
           }}>
             <section className="peer-conversation">
               {!items.length && <p className="peer-muted">暂无关键进展同步。任务当前状态见上方。</p>}
-              {items.map(({ kind, m }) => <ChatMessage key={m.id} own={kind === 'user'} body={m.body}
-                timestamp={new Date(m.created * 1000).toISOString()} clock={formatClock(m.created)}
+              {items.map(({ kind, m }) => <ChatMessage key={m.id} own={kind === 'user'} body={kind === 'ask' ? decisionText(m.body) : m.body}
+                timestamp={new Date(m.created * 1000).toISOString()} clock={date(m.created) || formatClock(m.created)}
                 tags={kind === 'ask' ? <span className="ct-chip">决策记录</span> : kind === 'user' && m.state ? <span className="ct-chip">{label(m.state)}</span> : undefined} />)}
             </section>
           </div>
@@ -314,7 +314,7 @@ function PeerThread({ machine, goal, title, deepLink, draftStore }: { machine: s
           const status = a.nativeStatus === 'missing' ? '未连接' : a.nativeStatus === 'finished' ? '本轮结束' : label(a.nativeStatus);
           return <div className="peer-agent" key={a.id}>
             <button type="button" className="peer-agent-head" aria-expanded={shownAgent === a.id} onClick={() => selectAgent(shownAgent === a.id ? null : a.id)}>
-              <span className="peer-agent-identity"><b>{a.runtime || 'Agent'}</b><span className="peer-agent-state" data-native={a.nativeStatus}>{status}</span></span>
+              <span className="peer-agent-identity"><b>{agentRuntimeName(a.runtime)}</b><span className="peer-agent-state" data-native={a.nativeStatus}>{status}</span></span>
               <code>{nativeId(machine, a.address) || a.handle}</code>
               {update.text && <span className="peer-agent-note">{update.text}</span>}
               {update.at && <small className="peer-agent-time">{date(update.at)}</small>}
