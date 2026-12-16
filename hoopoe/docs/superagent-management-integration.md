@@ -2,6 +2,8 @@
 
 This record covers the stage chain that makes real Hoopoe management run on `@superagent/core`. Each stage first gives its design and self-review, then its actual result. Baseline is `f9ef9cf` on `feat/superagent-hoopoe-p1-20261213`.
 
+See the [cross-stack capability map](../../docs/capabilities.md) for the ownership of workspace readiness, review, and completion.
+
 ## Hoopoe components
 
 Hoopoe's native interaction work is four internal components. They are boundaries inside one Hoopoe, not services, Agents, schedulers or databases. Each runs as one `@superagent/core` Effect kind registered in `superagent-host/chief.ts`, and its transaction runs in the Python Store and bridge, which stay the single execution boundary. All four share the Effect states, the `actions` journal (one unresolved action per Todo, `begin_action` as the linearization point), Todo authority, the task context in `brief`, and herdr-tools. An unknown receipt is never sent again, and only `status` or a person settles it. Progress analysis, supervision and acceptance stay in the Chief Run.

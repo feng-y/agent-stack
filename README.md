@@ -1,9 +1,12 @@
 # Agent Stack
 
 - [Hoopoe](hoopoe/README.md) owns goal delegation, supervision and acceptance. The installed command stays `chief-time`; use `chief-time install-skill` for its native Agent instructions.
+- [Bot](bot/README.md) defines a shared Orca-compatible Bot subset and standalone entry point.
 - [SuperAgent](superagent/README.md) provides reusable durable Agent execution.
 - [RDR](https://github.com/feng-y/rdr) provides remote execution and transport.
 - [Herdr Tools](herdr-tools/README.md) is the shared Herdr library and CLI.
+
+See the [capability map and integration gates](docs/capabilities.md) for ownership, existing interfaces, and the next verified integration steps.
 
 The [release guide](scripts/README.md) builds the coordinated artifacts from the committed Agent Stack tree and the pinned standalone RDR source. This move does not change installed commands, configuration, profile paths, or running services.
 
