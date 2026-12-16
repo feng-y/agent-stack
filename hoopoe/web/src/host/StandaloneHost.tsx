@@ -138,7 +138,7 @@ export function StandaloneHost() {
   if (error === 'unauthenticated' && !threads) {
     content = <Notice onRail={() => setRailOpen(true)}>未登录。请在本机打开 <code>chief-time serve</code> 打印的启动链接，再重新打开此链接。</Notice>;
   } else if (page.view === 'peer') {
-    content = <PeerView key={page.machine} machine={page.machine} goal={page.goal} onRail={() => setRailOpen(true)}
+    content = <PeerView key={page.machine} machine={page.machine} goal={page.goal} onMachine={machine => go(machine === 'local' ? { view: 'overview' } : { view: 'peer', machine, goal: null })}
       onOpen={goal => go({ ...page, goal })} draftStore={draftStore} />;
   } else if (page.view === 'herdr') {
     content = <HerdrViewer onRail={() => setRailOpen(true)} />;
@@ -158,10 +158,10 @@ export function StandaloneHost() {
   }
 
   return (
-    <div className="host" data-theme={theme} data-rail={railOpen || undefined}>
-      <Rail threads={merged} error={error} page={page} onOverview={() => go({ view: 'overview' })}
+    <div className="host" data-theme={theme} data-rail={railOpen || undefined} data-peer={page.view === 'peer' || undefined}>
+      {page.view !== 'peer' && <Rail threads={merged} error={error} page={page} onOverview={() => go({ view: 'overview' })}
         onMachine={machine => go(machine === 'local' ? { view: 'overview' } : { view: 'peer', machine, goal: null })}
-        onHerdr={() => go({ view: 'herdr' })} onNew={project => go({ view: 'new', project })} onOpen={openThread} onClose={() => setRailOpen(false)} />
+        onHerdr={() => go({ view: 'herdr' })} onNew={project => go({ view: 'new', project })} onOpen={openThread} onClose={() => setRailOpen(false)} />}
       {railOpen ? <div className="host-scrim" onClick={() => setRailOpen(false)} aria-hidden /> : null}
       <div className="host-module">{content}</div>
     </div>

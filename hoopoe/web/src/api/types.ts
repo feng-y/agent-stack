@@ -283,6 +283,9 @@ export interface ManagementActionDto {
 }
 
 export interface ThreadDto {
+  createdAt?: Epoch | null; // recorded handoff time; do not infer from updated
+  deliveryDueAt?: Epoch | null;
+  deliveredAt?: Epoch | null;
   project: string | null;
   title: string | null;
   source: string | null;

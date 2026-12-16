@@ -613,6 +613,7 @@ def get_state(s, q):
             "unreadOutbox": s.row("SELECT COUNT(*) AS n FROM outbox WHERE seen=0")["n"],
             "thread": {**{k: m.get(k) for k in ("project", "title", "source")}, "goal": thread_goal(m),
                        "chiefStart": m.get("chiefStart"),
+                       "createdAt": m.get("created") if isinstance(m.get("created"), (int, float)) else None,
                        "progress": progress(s), "artifacts": state_artifacts(s, m),
                        "phases": phases, "planState": "recorded" if phases else "none",
                        "managementFacts": management_fact_list(s),
