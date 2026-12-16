@@ -71,5 +71,32 @@ class WorkerInboxTest(unittest.TestCase):
         self.assertIsNone(worker_inbox.checked_signal(self.s,hc,"test","t1"))
         self.assertFalse(self.s.rows("SELECT id FROM inbox WHERE kind='worker.native_waiting'"))
 
+
+    def test_source_status_is_durable_deduplicated_and_never_claims_done(self):
+        import hashlib
+        def sample(state,status_ms):
+            keys=["t1","native-01","a"*64,state,2,status_ms]
+            return {"schema":worker_inbox.STATUS_SCHEMA,
+                    "eventId":hashlib.sha256(json.dumps(keys,separators=(",",":")).encode()).hexdigest(),
+                    **dict(zip(("worker","session","binding","state","turn","statusMs"),keys))}
+        hc=Mock(); hc.herdr_read.return_value=sample("working",10)
+        body=hc.herdr_read.return_value
+        one=worker_inbox.ingest_status(self.s,hc,"test",body)
+        self.assertEqual(one["receipt"]["state"],"recorded")
+        self.assertEqual(worker_inbox.ingest_status(self.s,hc,"test",body),one)
+        self.assertEqual(hc.herdr_read.call_count,1,"a lost ACK retries existing durable data, not live observation")
+        self.assertFalse(any(e["kind"]=="worker.status_report" for e in self.s.pending_events()))
+        with self.assertRaisesRegex(Conflict,"not bound"):
+            worker_inbox.ingest_status(self.s,hc,"other",body)
+        with self.assertRaisesRegex(Conflict,"does not match"):
+            worker_inbox.ingest_status(self.s,hc,"test",{**body,"state":"done"})
+        hc.herdr_read.return_value=sample("blocked",12)
+        past=worker_inbox.ingest_status(self.s,hc,"test",sample("idle",11))
+        self.assertEqual(past["receipt"]["reason"],"stale observation")
+        waiting=worker_inbox.ingest_status(self.s,hc,"test",hc.herdr_read.return_value)
+        self.assertEqual(waiting["receipt"]["state"],"received")
+        self.assertEqual(self.s.todo("test")["status"],"pending")
+        self.assertEqual(len([e for e in self.s.pending_events() if e["kind"]=="worker.status_report"]),1)
+
 if __name__ == "__main__":
     unittest.main()

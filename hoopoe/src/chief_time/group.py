@@ -483,14 +483,19 @@ def timeline(s,limit=120,todo=None,thread=None,include_patrol=False):
                 item.update(worker_receipt=status,target="Chief",state=status["state"])
         rows.append(item)
     if superagent and not thread:
-        signals=s.rows("SELECT id,todo_id,payload,created FROM inbox WHERE kind='worker.native_waiting'"
+        signals=s.rows("SELECT id,todo_id,payload,created FROM inbox WHERE kind IN ('worker.native_waiting','worker.status_report')"
                        + (" AND todo_id=?" if todo else "")+" ORDER BY created DESC LIMIT ?",(todo,limit) if todo else (limit,))
         for r in signals:
             signal=decode(r["payload"])
             status=worker_receipt(s,r["id"])
+            if "report" in signal:
+                body="Worker 观测："+signal["report"]["state"]
+                source="verified native status "+signal["report"]["eventId"]
+            else:
+                body="Worker 请求"+("补充输入" if signal["purpose"]=="ask" else "单次审批")
+                source="verified native request "+signal["request"]
             rows.append({"id":r["id"],"kind":"management_record","speaker":"Herdr","target":"Chief","todo":r["todo_id"],
-                         "body":"Worker 请求"+("补充输入" if signal["purpose"]=="ask" else "单次审批"),
-                         "created":r["created"],"source":"verified native request "+signal["request"],
+                         "body":body,"created":r["created"],"source":source,
                          "state":status["state"],"worker_receipt":status})
     for r in outbox_rows:
         rows.append({"id":"outbox:"+r["id"],"kind":"decision" if r["kind"]=="decision" else "management_record",

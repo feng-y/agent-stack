@@ -1,3 +1,4 @@
+import { makeAgentStatusEvent, parseAgentStatusEvent, type AgentStatusEvent } from './status-push.js';
 import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -170,6 +171,24 @@ export class HerdrClient implements HerdrReader {
     const latest=await this.hc.terminal(local),now=await this.hc.identity(latest,local),next=await this.resolve(latest,now);
     if(sendToken(await bound(now,next),next)!==sendToken(binding,ref))throw new HerdrError('changed','native session changed during status read');
     return {...data,agent:describe(latest,local)};
+  }
+  async statusEvent(addr:string):Promise<AgentStatusEvent>{
+    const {machine,local}=split(addr);
+    if(machine){
+      const result=parseAgentStatusEvent(await this.hc.remote(machine,['status-event',local]));
+      if(result.worker!==local)throw new HerdrError('changed','remote status event names another terminal');
+      return makeAgentStatusEvent({...result,worker:addr});
+    }
+    const t=await this.hc.terminal(local), id=await this.hc.identity(t,local), ref=await this.resolve(t,id);
+    if(ref.source==='pid_bound_label')throw new HerdrError('unresolved','verified native session required for a status event');
+    const first=await bound(id,ref);
+    const latest=await this.hc.terminal(local), latestId=await this.hc.identity(latest,local), next=await this.resolve(latest,latestId);
+    const token=sendToken(await bound(latestId,next),next);
+    if(next.source==='pid_bound_label'||token!==sendToken(first,ref))
+      throw new HerdrError('changed','Agent/session changed during status observation');
+    const agent=describe(latest,local);
+    return makeAgentStatusEvent({worker:local,session:next.session,binding:token,
+      state:agent.status as AgentStatusEvent['state'],turn:agent.turn??-1,statusMs:agent.status_ms??-1});
   }
   async commands(addr:string):Promise<CapabilityInventory>{
     const {machine,local}=split(addr);

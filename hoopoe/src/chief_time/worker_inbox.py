@@ -4,6 +4,7 @@ The existing Hoopoe inbox owns event bytes; SuperAgent owns processing.
 Never infer acceptance or retry a native operation from these receipts.
 """
 import hashlib
+import json
 import re
 
 from .bridge import HCError
@@ -17,8 +18,8 @@ CREATE TABLE IF NOT EXISTS worker_inbox_receipts (
     updated REAL NOT NULL
 );
 """
-KINDS = ("worker.reply", "worker.post", "worker.native_waiting")
-ID = re.compile(r"(?:reply:|post:|native-wait:)[A-Za-z0-9_.:-]{1,180}")
+KINDS = ("worker.reply", "worker.post", "worker.native_waiting", "worker.status_report")
+ID = re.compile(r"(?:reply:|post:|native-wait:|native-status:)[A-Za-z0-9_.:-]{1,180}")
 
 
 def checked_signal(store, hc, todo, worker):
@@ -74,17 +75,17 @@ def receipt(store,event_id):
     p=store.row("SELECT state,updated FROM worker_inbox_receipts WHERE id=?",(event_id,))
     if p:state=p["state"]
     elif r["disposition"]=="superagent":state="submitted"
-    elif r["settled"]:state="not_dispatched"
+    elif r["settled"]:state="recorded" if r["disposition"] in ("observation only","stale observation") else "not_dispatched"
     else:state="received"
     return {"id":r["id"],"todo":r["todo_id"],"kind":r["kind"],"state":state,
             "receivedAt":r["created"],"confirmedAt":p["updated"] if p else None,
-            "reason":r["disposition"] if state=="not_dispatched" else None}
+            "reason":r["disposition"] if state in ("not_dispatched","recorded") else None}
 
 
 def pending_receipts(store):
     return store.rows("""SELECT i.id,i.todo_id AS todo FROM inbox i
         LEFT JOIN worker_inbox_receipts r ON r.id=i.id
-        WHERE i.disposition='superagent' AND i.kind IN ('worker.reply','worker.post','worker.native_waiting')
+        WHERE i.disposition='superagent' AND i.kind IN ('worker.reply','worker.post','worker.native_waiting','worker.status_report')
             AND (r.state IS NULL OR r.state IN ('submitted','processing','waiting'))
         ORDER BY COALESCE(r.checked,0), i.created,i.id LIMIT 128""")
 
@@ -116,3 +117,71 @@ def reconcile(store,updates):
                 (item["id"],mapping[state],stamp,stamp))
             accepted+=1
     return {"updated":accepted}
+
+STATUS_SCHEMA = "herdr.worker-status.v1"
+OBSERVED_STATES = frozenset(("idle","working","done","blocked","error","waiting","needs_input","attention"))
+WAKE_STATES = frozenset(("blocked","error","waiting","needs_input","attention"))
+WORKER_ADDR = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9_.-]*/)?t[0-9a-z]+")
+SHA = re.compile(r"[0-9a-f]{64}")
+
+
+def _validate_status(value):
+    if (not isinstance(value,dict) or set(value)!={"schema","eventId","worker","session","binding","state","turn","statusMs"}
+            or value["schema"]!=STATUS_SCHEMA):
+        raise Conflict("expected one Herdr worker status event")
+    for key,pattern in (("worker",WORKER_ADDR),("session",re.compile(r"[A-Za-z0-9_.:-]{1,128}")),
+                        ("binding",SHA),("eventId",SHA)):
+        if not isinstance(value[key],str) or not pattern.fullmatch(value[key]):
+            raise Conflict("invalid Herdr worker status " + key)
+    if (not isinstance(value["state"],str) or value["state"] not in OBSERVED_STATES
+        or type(value["turn"]) is not int or not 0<=value["turn"]<=9007199254740991
+        or type(value["statusMs"]) is not int or not 0<value["statusMs"]<=9007199254740991):
+        raise Conflict("invalid native status or epoch")
+    canonical=json.dumps([value[k] for k in ("worker","session","binding","state","turn","statusMs")],separators=(",",":"))
+    if hashlib.sha256(canonical.encode()).hexdigest()!=value["eventId"]:
+        raise Conflict("Herdr status event id does not match its contents")
+    return value
+
+
+def ingest_status(store,hc,todo,value):
+    """Ingest a producer-supplied envelope, not a receiver-poll manufactured event."""
+    if engine(store.root)!="superagent":raise Conflict("Worker inbox requires the SuperAgent engine")
+    p=_validate_status(value); worker=p["worker"]
+    with store.tx():
+        t=store.todo(todo)
+        if store.transferred_out(todo):raise Conflict("Todo ownership transferred")
+        event_id="native-status:"+hashlib.sha256(encode([todo,p["eventId"]]).encode()).hexdigest()
+        previous=store.row("SELECT todo_id,payload FROM inbox WHERE id=?",(event_id,))
+        if previous:
+            if previous["todo_id"]!=todo or decode(previous["payload"]).get("report")!=p:
+                raise Conflict("Worker status event conflicts with its predecessor")
+            return {"sourceEventId":p["eventId"],"receipt":receipt(store,event_id)}
+        w=store.row("SELECT * FROM workers WHERE todo_id=? AND address=? AND route_state='bound'",(todo,worker))
+        if not w:raise Conflict("worker is not bound to this Todo")
+    expected=decode(w["binding"])
+    hc.checked(expected)
+    verified=_validate_status(hc.herdr_read("status-event",worker))
+    if any(verified[k]!=p[k] for k in ("worker","binding","session")):
+        raise Conflict("native binding changed before status admission")
+    epoch=(p["statusMs"],p["turn"]); live=(verified["statusMs"],verified["turn"])
+    if epoch>live or (epoch==live and verified["eventId"]!=p["eventId"]):
+        raise Conflict("reported status contradicts the native epoch")
+    hc.checked(expected)
+    signal={"source":"herdr","address":worker,"worker_id":w["worker_id"],"report":p}
+    with store.tx():
+        current=store.row("SELECT * FROM workers WHERE todo_id=? AND address=? AND route_state='bound'",(todo,worker))
+        if not current or current["worker_id"]!=w["worker_id"] or current["binding"]!=w["binding"] or store.transferred_out(todo):
+            raise Conflict("worker binding changed during status admission")
+        previous=store.row("SELECT payload FROM inbox WHERE id=?",(event_id,))
+        if previous:
+            if decode(previous["payload"]).get("report")!=p:
+                raise Conflict("Worker status event conflicts with its predecessor")
+        else:
+            store._event(event_id,todo,"worker.status_report",signal)
+            if epoch<live:
+                store.db.execute("""UPDATE inbox SET settled=1,disposition='stale observation'
+                                    WHERE id=? AND settled=0""",(event_id,))
+            elif p["state"] not in WAKE_STATES:
+                store.db.execute("""UPDATE inbox SET settled=1,disposition='observation only'
+                                    WHERE id=? AND settled=0""",(event_id,))
+    return {"sourceEventId":p["eventId"],"receipt":receipt(store,event_id)}

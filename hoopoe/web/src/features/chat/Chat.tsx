@@ -164,7 +164,7 @@ function MessageList({ followNext }: { followNext: { current: boolean } }) {
 }
 
 const RECEIPT: Record<string, string> = {
-  received: '已入箱', submitted: 'SuperAgent 已接收', processing: '处理中', waiting: '等待答复', not_dispatched: '未派发', queued: 'Chief 待读取', not_queued: '未入队', delivered: 'Chief 已收到', processed: 'Chief 已处理', replied: 'Chief 已回复',
+  received: '已入箱', recorded: '已记录（观测）', submitted: 'SuperAgent 已接收', processing: '处理中', waiting: '等待答复', not_dispatched: '未派发', queued: 'Chief 待读取', not_queued: '未入队', delivered: 'Chief 已收到', processed: 'Chief 已处理', replied: 'Chief 已回复',
 };
 
 function Item({ item, deliveries = [] }: { item: Row; deliveries?: string[] }) {

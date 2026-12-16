@@ -1,13 +1,15 @@
 #!/usr/bin/env node
+import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { HerdrClient } from './client.js';
+import { pushAgentStatus } from './status-push.js';
 import { HerdrError, PROTOCOL } from './types.js';
 import type { Answer } from './interaction.js';
 import type { HistoryCursor, HistoryOptions } from './history.js';
 import type { PictureQuery } from './picture.js';
 import type { ResourceQuery } from './open-check.js';
 
-const usage = 'herdr-tools version | attach <terminal> --binding HASH --message TEXT --file ABS_PATH [--file ABS_PATH] | open-check <terminal> --ref JSON | picture <terminal> --ref JSON | status <terminal> | commands <terminal> | doctor | list [--local] | inspect <terminal> [--limit N] [--cursor JSON] | send <terminal> --binding HASH --message TEXT [--queue] [--recoverable] [--request-id ID] | history <terminal> [--direction older|newer] [--cursor JSON] [--limit N] | search <terminal> --query TEXT | glance <terminal> | resources <terminal> | queue <terminal> | pull-queue <terminal> --binding HASH --request HASH | queue-receipt <terminal> --binding HASH --request HASH | send-wait <terminal> --binding HASH --request ID | send-receipt <terminal> --binding HASH --request ID | interaction-receipt <terminal> --binding HASH --request HASH | card <terminal> | approve <terminal> --binding HASH --request HASH --decision allow_once|deny | answer <terminal> --binding HASH --request HASH --answers JSON';
+const usage = 'herdr-tools version | attach <terminal> --binding HASH --message TEXT --file ABS_PATH [--file ABS_PATH] | open-check <terminal> --ref JSON | picture <terminal> --ref JSON | status <terminal> | status-event <terminal> | push-status <terminal> --sink ABS_PATH [--sink-arg=ARG] | watch-status <terminal> --sink ABS_PATH [--sink-arg=ARG] [--interval-ms=MS] [--count=N] | commands <terminal> | doctor | list [--local] | inspect <terminal> [--limit N] [--cursor JSON] | send <terminal> --binding HASH --message TEXT [--queue] [--recoverable] [--request-id ID] | history <terminal> [--direction older|newer] [--cursor JSON] [--limit N] | search <terminal> --query TEXT | glance <terminal> | resources <terminal> | queue <terminal> | pull-queue <terminal> --binding HASH --request HASH | queue-receipt <terminal> --binding HASH --request HASH | send-wait <terminal> --binding HASH --request ID | send-receipt <terminal> --binding HASH --request ID | interaction-receipt <terminal> --binding HASH --request HASH | card <terminal> | approve <terminal> --binding HASH --request HASH --decision allow_once|deny | answer <terminal> --binding HASH --request HASH --answers JSON';
 function invalid(message: string): never { throw new HerdrError('invalid', message); }
 async function dispatch(argv: string[]) {
   const command = argv[0];
@@ -33,6 +35,32 @@ async function dispatch(argv: string[]) {
   }
   if(command==='version'&&argv.length===1)return client.version();
   if(command==='status'&&argv.length===2)return client.status(argv[1]!);
+  if(command==='status-event'&&argv.length===2)return client.statusEvent(argv[1]!);
+  if(command==='push-status'||command==='watch-status'){
+    const {values,positionals}=parseArgs({args:argv.slice(1),options:{sink:{type:'string'},'sink-arg':{type:'string',multiple:true},
+      ...(command==='watch-status'?{'interval-ms':{type:'string'},count:{type:'string'}}:{})},allowPositionals:true,strict:true});
+    const sink=values.sink as string|undefined, args=(values['sink-arg']??[]) as string[];
+    if(positionals.length!==1||!sink)invalid(usage);
+    const worker=positionals[0]!, push=()=>pushAgentStatus(worker,sink,args,()=>client.statusEvent(worker));
+    if(command==='push-status')return push();
+    const interval=values['interval-ms']===undefined?2000:Number(values['interval-ms']);
+    const count=values.count===undefined?Infinity:Number(values.count);
+    if(!Number.isSafeInteger(interval)||interval<500||interval>300000||
+       (count!==Infinity&&(!Number.isSafeInteger(count)||count<1||count>100000)))invalid('invalid status watch interval or count');
+    let attempts=0,confirmed=0,pending=0;
+    for(;attempts<count;attempts++){
+      try{
+        const result=await push();
+        if(result.drained.length){confirmed+=result.drained.length;console.log(JSON.stringify({protocol:PROTOCOL,ok:true,result}));}
+      }catch(e){
+        if(e instanceof HerdrError&&e.code==='invalid')throw e;
+        pending++;
+        console.log(JSON.stringify({protocol:PROTOCOL,ok:false,error:{code:e instanceof HerdrError?e.code:'unavailable',message:'status confirmation pending'}}));
+      }
+      if(attempts+1<count)await sleep(interval);
+    }
+    return {attempts,confirmed,pending};
+  }
   if(command==='commands'&&argv.length===2)return client.commands(argv[1]!);
   if (command === 'doctor' && argv.length === 1) return client.doctor();
   if (command === 'list') {

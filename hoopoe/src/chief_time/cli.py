@@ -361,6 +361,7 @@ def parser():
     p=cmd("worker-inbox"); sub_inbox=p.add_subparsers(dest="inbox_op",required=True)
     q=sub_inbox.add_parser("observe"); q.add_argument("todo"); q.add_argument("worker")
     q=sub_inbox.add_parser("receipt"); q.add_argument("id")
+    q=sub_inbox.add_parser("ingest-status"); q.add_argument("todo")
     p=cmd("group");p.add_argument("--limit",type=int,default=120);p.add_argument("--todo");p.add_argument("--thread");p.add_argument("--include-patrol",action="store_true")
     cmd("group-sync");cmd("group-members");cmd("group-message","id")
     p=cmd("say","mention","message");p.add_argument("--message-id")
@@ -626,6 +627,10 @@ def main():
             from . import worker_inbox
             if a.inbox_op=="observe":
                 out({"receipt":worker_inbox.checked_signal(s,h,a.todo,a.worker)})
+            elif a.inbox_op=="ingest-status":
+                source=sys.stdin.read(4097)
+                if len(source)>4096:raise Conflict("Herdr status event is too large")
+                out(worker_inbox.ingest_status(s,h,a.todo,json.loads(source)))
             else:
                 out({"receipt":worker_inbox.receipt(s,a.id)})
         elif c=="group":out(group_chat.timeline(s,max(1,min(a.limit,500)),a.todo,a.thread,a.include_patrol))

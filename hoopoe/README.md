@@ -354,3 +354,30 @@ logical event. Closing a Todo before admission yields `not_dispatched`,
 not success. The message timeline exposes the receipt without copying native
 command text into the message. A processed event can still have a pending
 Effect; independent acceptance evidence remains required to finish the Todo.
+
+### Source-side Agent status delivery
+
+An operator can configure an observation sender on the terminal-owning host:
+
+    herdr-tools push-status <terminal> --sink /absolute/path/to/status-receiver
+    herdr-tools watch-status <terminal> --sink /absolute/path/to/status-receiver --interval-ms=2000
+
+The explicit receiver executable reads one JSON envelope on stdin. For
+Hoopoe the executable may simply forward stdin to its bound Goal/Todo:
+
+    exec hoopoe-cli --goal <goal> worker-inbox ingest-status <todo>
+
+These commands require an existing bound Worker; they do not install,
+start or approve one. The producer makes an observation of a verified
+native binding and status epoch and stages it before calling the receiver.
+It accepts only a durable receipt that echoes the source event ID. After
+an ambiguous response, the next push/watch sends the same staged event
+before taking a new sample. Status is latest-observation sampling, not
+guaranteed capture of all intermediate native transitions.
+
+The receiver checks the Worker assignment, native binding and epoch.
+Stale, idle, working and done reports are recorded as observations, not
+permission or completion. Current blocked/error reports can wake the
+Todo to check what actually happened. An exact native Ask/Approve still
+needs its Card and the normal authorized decision flow. No network
+listener or published deployment is installed by this example.
