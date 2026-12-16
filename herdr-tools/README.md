@@ -123,6 +123,14 @@ text; it contains neither the caller ID nor credentials. Do not use this mode
 for slash commands, exact-byte prompts, or unsupported runtimes. Existing sends
 without the flag keep their text unchanged.
 
+If the native writer leaves a partial transcript record, recoverable Send
+rechecks up to twice from the last complete cursor before dispatch, verifying
+the original session binding on each sample. A verified `not_dispatched`
+response means no terminal input was written by that attempt; retry the same
+binding, request ID and payload after the transcript settles, never via legacy
+Send. A disconnect or a missing ledger record alone does not establish
+`not_dispatched`; reconcile ambiguous attempts first.
+
 After an ambiguous send, call `send-wait` on the original binding and ID; it
 reads the native input log and never sends another message. An exact marked
 input can advance the original receipt to `accepted`; a same-text unmarked

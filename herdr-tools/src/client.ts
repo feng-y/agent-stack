@@ -1,3 +1,4 @@
+import { makeAgentStatusEvent, parseAgentStatusEvent, type AgentStatusEvent } from './status-push.js';
 import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -170,6 +171,24 @@ export class HerdrClient implements HerdrReader {
     const latest=await this.hc.terminal(local),now=await this.hc.identity(latest,local),next=await this.resolve(latest,now);
     if(sendToken(await bound(now,next),next)!==sendToken(binding,ref))throw new HerdrError('changed','native session changed during status read');
     return {...data,agent:describe(latest,local)};
+  }
+  async statusEvent(addr:string):Promise<AgentStatusEvent>{
+    const {machine,local}=split(addr);
+    if(machine){
+      const result=parseAgentStatusEvent(await this.hc.remote(machine,['status-event',local]));
+      if(result.worker!==local)throw new HerdrError('changed','remote status event names another terminal');
+      return makeAgentStatusEvent({...result,worker:addr});
+    }
+    const t=await this.hc.terminal(local), id=await this.hc.identity(t,local), ref=await this.resolve(t,id);
+    if(ref.source==='pid_bound_label')throw new HerdrError('unresolved','verified native session required for a status event');
+    const first=await bound(id,ref);
+    const latest=await this.hc.terminal(local), latestId=await this.hc.identity(latest,local), next=await this.resolve(latest,latestId);
+    const token=sendToken(await bound(latestId,next),next);
+    if(next.source==='pid_bound_label'||token!==sendToken(first,ref))
+      throw new HerdrError('changed','Agent/session changed during status observation');
+    const agent=describe(latest,local);
+    return makeAgentStatusEvent({worker:local,session:next.session,binding:token,
+      state:agent.status as AgentStatusEvent['state'],turn:agent.turn??-1,statusMs:agent.status_ms??-1});
   }
   async commands(addr:string):Promise<CapabilityInventory>{
     const {machine,local}=split(addr);
@@ -828,12 +847,22 @@ export class HerdrClient implements HerdrReader {
     }
     let before:Awaited<ReturnType<typeof check>>,cursor:Cursor|undefined;
     try{
-      before=await check(true);
-      const page=await readEvents(before.ref,before.binding,undefined,MAX_EVENTS);
-      // If the native file is not completely read, a later read cannot prove
-      // which input is new. Still allow the authorized send but not confirmation.
-      if(!page.more)cursor=page.cursor;
-      if(recoverable&&!cursor)throw new HerdrError('unresolved','recoverable send requires a complete pre-dispatch cursor');
+      let observed:Cursor|undefined;
+      for(let attempt=0;attempt<(recoverable?3:1);attempt++){
+        before=await check(true);
+        const page=await readEvents(before.ref,before.binding,observed,MAX_EVENTS);
+        if(page.cursor.inode!==before.binding.inode || (observed&&page.reset))
+          throw new HerdrError('changed','native transcript changed before dispatch');
+        if(!page.more){cursor=page.cursor;break;}
+        if(recoverable&&attempt<2){
+          // A native writer may not have appended the newline yet. Resume
+          // only from the last complete record in the same bound transcript.
+          observed=page.cursor;
+          await new Promise(r=>setTimeout(r,150));
+        }
+      }
+      if(recoverable&&!cursor)
+        throw new HerdrError('not_dispatched','native transcript still incomplete; no input sent');
       before=await check(true);
       // Checkpoint the private payload and pre-send position before the first
       // external write. A restart can read back the exact request, not resend it.

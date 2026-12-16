@@ -331,3 +331,53 @@ Bot Registry 位于本机 Hoopoe 用户状态目录的 `bots/`，不是当前
 Goal 的状态库。这里只接 Bot 对话，暂不将 Bot 回复当作 Todo 验收，
 也不派发 Rook 或 Hoopoe 外部工作。旧版直接通过底层 CLI 安装的记录，
 需要在其原有状态目录重新确认后才纳入对应目录的 Bot 列表。
+
+## Worker inbox receipts (SuperAgent profiles)
+
+Do not use a terminal's `idle`, `done` or `blocked` observation as a
+delivery, processing or task acceptance receipt. The native observer checks
+the bound worker and a structured Herdr Card before emitting a typed
+`worker.native_waiting` event. A repeated observation of the same native
+binding and request yields the original receipt. The event can ask for input
+or permission; it cannot authorize an action. Worker posts and native replies
+continue to use the existing message records and FIFO inbox.
+
+    hoopoe-cli --goal <goal> worker-inbox observe <todo> <worker>
+    hoopoe-cli --goal <goal> worker-inbox receipt <inbox-id>
+
+The host also checks structured Cards on blocked workers as part of its
+existing observation pass. The inbox transaction precedes the `received`
+receipt. The host commits the same event ID in SuperAgent before reporting
+`submitted`. It reads the actual EventLog to project `processing`,
+`waiting`, `processed` or `failed`; retries of a poll never submit another
+logical event. Closing a Todo before admission yields `not_dispatched`,
+not success. The message timeline exposes the receipt without copying native
+command text into the message. A processed event can still have a pending
+Effect; independent acceptance evidence remains required to finish the Todo.
+
+### Source-side Agent status delivery
+
+An operator can configure an observation sender on the terminal-owning host:
+
+    herdr-tools push-status <terminal> --sink /absolute/path/to/status-receiver
+    herdr-tools watch-status <terminal> --sink /absolute/path/to/status-receiver --interval-ms=2000
+
+The explicit receiver executable reads one JSON envelope on stdin. For
+Hoopoe the executable may simply forward stdin to its bound Goal/Todo:
+
+    exec hoopoe-cli --goal <goal> worker-inbox ingest-status <todo>
+
+These commands require an existing bound Worker; they do not install,
+start or approve one. The producer makes an observation of a verified
+native binding and status epoch and stages it before calling the receiver.
+It accepts only a durable receipt that echoes the source event ID. After
+an ambiguous response, the next push/watch sends the same staged event
+before taking a new sample. Status is latest-observation sampling, not
+guaranteed capture of all intermediate native transitions.
+
+The receiver checks the Worker assignment, native binding and epoch.
+Stale, idle, working and done reports are recorded as observations, not
+permission or completion. Current blocked/error reports can wake the
+Todo to check what actually happened. An exact native Ask/Approve still
+needs its Card and the normal authorized decision flow. No network
+listener or published deployment is installed by this example.

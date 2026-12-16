@@ -47,7 +47,7 @@ def paused(store):
 
 def poll(req):
     """One fact pass of the native driver without its wake and send steps."""
-    from . import cli, identity, retirement
+    from . import cli, identity, retirement, worker_inbox
     from . import group as group_chat
     store = managed_store(req["root"])
     before = store.profile()
@@ -56,6 +56,7 @@ def poll(req):
         identity.reconcile(store, hc)
         group_chat.sync(store, hc)
         cli.observe_workers(store, hc)
+        worker_inbox.collect_waits(store, hc)
         if before["mode"] == "auto":
             retirement.advance(store, hc)
     p = store.profile()
@@ -81,6 +82,7 @@ def poll(req):
     return {"profile": p["id"], "mode": p["mode"], "todos": [r["id"] for r in todos],
             "settling": [r["id"] for r in settling],
             "human": human_sends(store) if p["mode"] != "stopped" else [],
+            "receiptChecks": worker_inbox.pending_receipts(store),
             "events": [{"id": e["id"], "todo": e["todo_id"], "topic": e["topic_id"], "kind": e["kind"],
                         "payload": decode(e["payload"]), "created": e["created"]} for e in events]}
 
@@ -106,6 +108,13 @@ def human_sends(store):
 def ack(req):
     managed_store(req["root"]).hand_to_superagent(list(req["ids"]))
     return {"acked": len(req["ids"])}
+
+
+def worker_inbox_reconcile(req):
+    from .worker_inbox import reconcile
+    from contextlib import closing
+    with closing(managed_store(req["root"])) as store:
+        return reconcile(store,req["receipts"])
 
 
 def bound(store, todo_id, address):
@@ -263,10 +272,20 @@ def native_decide(req):
             "answerMatch": receipt.get("native_answer_match") is True if question else None, "detail": receipt}
 
 
-def native_outcome(req):
-    events = HC().herdr_read("history", req["worker"], "--limit=200")["events"]
-    results = [e for e in events if e.get("kind") == "tool_result" and e.get("call_id") == req["call"]]
-    return {"outcome": results[-1].get("outcome") if results else None}
+def native_receipt(req):
+    """Read the exact already-bound interaction. No approval or answer is sent."""
+    store = managed_store(req["root"])
+    store.bound_worker(req["todo"], req["worker"])
+    data = HC().herdr_read("interaction-receipt", req["worker"],
+                           "--binding=" + req["binding"], "--request=" + req["request"]).get("receipt")
+    expected = "question" if req["tool"] == "question" else "approval"
+    if (not isinstance(data, dict) or data.get("binding") != req["binding"]
+            or data.get("request_id") != req["request"] or data.get("action") != expected):
+        return {"receipt": None}
+    trusted = data.get("native_result") in ("confirmed", "declined")
+    return {"receipt": {"request": req["request"], "outcome": data.get("native_outcome") if trusted else None,
+                        "answerMatch": trusted and data.get("native_answer_match") is True if expected == "question" else None}}
+
 
 
 def action_id(operation_id):
@@ -531,7 +550,7 @@ OPS = {"poll": poll, "ack": ack, "brief": brief, "authorize": authorize, "send":
        "human_send": human_send, "human_status": human_status, "human_settle": human_settle,
        "repair": repair, "repair_status": repair_status,
        "native_request": native_request, "native_decide": native_decide,
-       "native_outcome": native_outcome, "update": update, "ask": ask, "check": check}
+       "native_receipt": native_receipt, "worker_inbox_reconcile": worker_inbox_reconcile, "update": update, "ask": ask, "check": check}
 
 
 def main():

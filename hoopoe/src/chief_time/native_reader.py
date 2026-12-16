@@ -139,31 +139,38 @@ def scan(fmt,cwd,joined,allowed):
 def read_exact(fmt,sid,cursor=None,inode=None):
     value=exact(fmt,sid)
     if value is None:return None
-    path=Path(value);st=path.stat();current=str(st.st_dev)+":"+str(st.st_ino)
-    start=cursor if cursor is not None and inode==current and cursor<=st.st_size else None
-    # Bound a single reply batch to fit the native hc exec response. Never
-    # truncate a record or advance its cursor past undelivered content.
-    budget=400000;result=[];used=0
+    path=Path(value)
+    start=cursor if cursor is not None else 0
+    budget=400000;result=[];used=0;gap=None
     with path.open("rb") as f:
-        if start is None:
-            f.seek(max(0,st.st_size-READ_BYTES))
-            if f.tell():f.readline()
-        else:f.seek(start)
-        while f.tell()<st.st_size:
-            pos=f.tell();raw=f.readline()
+        # Bind offsets to the opened file, not a possibly replaced path.
+        st=os.fstat(f.fileno());current=str(st.st_dev)+":"+str(st.st_ino)
+        if cursor is not None and (inode!=current or cursor>st.st_size):
+            return {"path":value,"inode":current,"cursor":cursor,"records":[],"reset":True,
+                    "gap":{"reason":"source_replaced_or_truncated","offset":cursor}}
+        # Each pass is bounded by source bytes and encoded transport bytes.
+        f.seek(start)
+        while f.tell()<min(st.st_size,start+READ_BYTES):
+            pos=f.tell();raw=f.readline(READ_BYTES+1)
+            if len(raw)>READ_BYTES:
+                gap={"reason":"oversized_record","offset":pos};f.seek(pos);break
             if not raw.endswith(b"\n"):f.seek(pos);break
             try:
                 obj=json.loads(raw)
+            except (ValueError,UnicodeError):
+                gap={"reason":"invalid_record","offset":pos};f.seek(pos);break
+            try:
                 r=parse_record(obj,fmt) if isinstance(obj,dict) else None
-            except (ValueError,TypeError,AttributeError):continue
+            except (ValueError,TypeError,AttributeError):
+                gap={"reason":"invalid_record","offset":pos};f.seek(pos);break
             if not r:continue
             size=len(json.dumps(r,ensure_ascii=False).encode())
             if used+size>budget:
-                if not result:raise ValueError("native record exceeds bounded transport; inspect original transcript")
+                if not result:gap={"reason":"oversized_record","offset":pos}
                 f.seek(pos);break
             used+=size;result.append(r)
         end=f.tell()
-    return {"path":value,"inode":current,"cursor":end,"records":result,"reset":start is None}
+    return {"path":value,"inode":current,"cursor":end,"records":result,"reset":cursor is None,"gap":gap}
 
 
 def survey_records(fmt,sid):

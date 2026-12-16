@@ -525,3 +525,39 @@ test('recoverable send settles a lost response only with its own wire correlatio
   assert.equal((await first.send('t1',binding,'ordinary text',{requestId:'opaque',recoverable:true})).duplicate,true);
   assert.equal(sends,1);
 });
+
+for(const mode of ['settles','incomplete','rebound']){
+  test('recoverable send fences partial native tail: '+mode,async t=>{
+    const {dir,path,ref}=await fixture(t);
+    const prior=lines([claude('user','before','prior')]);
+    const partial=lines([claude('user','previous','in flight')]).trimEnd();
+    await writeFile(path,prior);
+    let gets=0,armed=false,sends=0;
+    const c=new HerdrClient({resolve:async()=>ref,sendClaimsDir:join(dir,'claims'),hc:async args=>{
+      if(args[0]==='server')return {core:{id:'core'}};
+      if(args[0]==='get'){
+        if(armed&&++gets===3&&mode==='settles')await appendFile(path,'\n');
+        return {state:'live',reported:true,created_ms:armed&&gets>=3&&mode==='rebound'?2:1,pid:11,foreground:{pid:12},status:{app:'claude-code',state:'idle'}};
+      }
+      if(args[0]==='send'){
+        sends++;await appendFile(path,lines([claude('user','sent',args.at(-1))]));return {};
+      }
+      throw Error('unexpected call');
+    }});
+    const binding=(await c.inspect('t1')).native.binding;
+    await appendFile(path,partial);
+    armed=true;
+    const opts={requestId:'partial-tail',recoverable:true};
+    if(mode!=='settles'){
+      await assert.rejects(c.send('t1',binding,'ordinary text',opts),isCode(mode==='rebound'?'changed':'not_dispatched'));
+      assert.equal(sends,0);
+      assert.equal(await c.sendReceipt('t1',binding,opts.requestId),null);
+      if(mode==='rebound')return;
+      await appendFile(path,'\n');
+    }
+    const result=await c.send('t1',binding,'ordinary text',opts);
+    assert.equal(result.delivery_stage,'accepted');
+    assert.equal((await c.send('t1',binding,'ordinary text',opts)).duplicate,true);
+    assert.equal(sends,1);
+  });
+}

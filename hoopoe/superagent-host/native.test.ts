@@ -7,7 +7,7 @@ import { SuperAgent, type DeferredAnswer, type DeferredQuestion, type RuntimeOut
 import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
 import { NATIVE_QUESTION, nativeWaitId, type NativeRequest } from '@superagent/core/adapters/native-interaction';
 import { decideNative, hoopoeDefinition, hoopoeExecutors, type Action, type Bridge, type NativeChief } from './chief.ts';
-import { ingestInbox, scopeOf, type Poll } from './host.ts';
+import { ingestInbox, reconcileWorkerInbox, scopeOf, type Poll } from './host.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'hoopoe-native-'));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -35,7 +35,7 @@ test('the Chief asks, the person decides, SuperAgent delivers each decision once
       keys.push([request.request as string, request.decision as string]);
       return { code: 0, reply: { state: 'returned', request: request.request, outcome: request.decision === 'allow_once' ? 'ran' : 'rejected' } };
     }
-    if (request.op === 'native_outcome') return { code: 0, reply: { outcome: null } };
+    if (request.op === 'native_receipt') return { code: 0, reply: { receipt: null } };
     return { code: 2, reply: { message: 'unexpected ' + request.op } };
   };
   const chief: NativeChief = { async decide(_session, prompt) {
@@ -205,4 +205,64 @@ test('the Chief opens a native question, the person answers, SuperAgent delivers
   assert.equal((await agent.effects.get(todoA, 'deferred:' + waitId))?.state, 'confirmed');
   assert.equal((await agent.deferred.get(todoA, waitId))?.state, 'consumed');
   store.close();
+});
+
+test('Worker inbox receipt reflects durable processing, not mere submission', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hoopoe-inbox-confirm-'));
+  const store = new SqliteDocumentStore(join(dir, 'state.db'));
+  const scoped = scopeOf('local-profile','todo-a');
+  try {
+    const agent = new SuperAgent({ store, instanceId: 'inbox-confirm-test', scopes: [scoped],
+      definition: { instructions: () => 'test', runtime: () => ({ async run() { return { state:'completed' }; } }) } });
+    const snapshots: string[] = [];
+    const bridge: Bridge = async request => {
+      if (request.op === 'ack') return {code:0,reply:{}};
+      assert.equal(request.op,'worker_inbox_reconcile');
+      const rows = request.receipts as Array<{id:string,todo:string,state:string}>;
+      assert.equal(rows[0]?.todo,'todo-a');
+      snapshots.push(rows[0]!.state);
+      return {code:0,reply:{updated:1}};
+    };
+    const event = {id:'native-wait:1',todo:'todo-a',topic:null,kind:'worker.native_waiting',created:1,
+      payload:{purpose:'ask',request:'first'}};
+    const polled = {profile:'local-profile',mode:'auto',todos:['todo-a'],events:[event],receiptChecks:[{id:event.id,todo:'todo-a'}]};
+    await ingestInbox(agent,bridge,polled,()=>{});
+    await reconcileWorkerInbox(agent,bridge,polled);
+    await ingestInbox(agent,bridge,polled,()=>{}); // a lost receipt retries the same stable ID
+    await agent.drain();
+    await reconcileWorkerInbox(agent,bridge,polled);
+    assert.deepEqual(snapshots,['pending','done']);
+    assert.equal(await agent.events.pending(scoped),0);
+  } finally { store.close(); rmSync(dir,{force:true,recursive:true}); }
+});
+
+test('lost inbox ACK survives a real store reopen without running the event twice', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hoopoe-reopen-inbox-'));
+  const path = join(dir, 'state.db');
+  let store = new SqliteDocumentStore(path);
+  const scope = scopeOf('local-profile', 'todo-a');
+  let runs = 0;
+  const start = (label: string) => new SuperAgent({
+    store, instanceId: label, scopes: [scope],
+    definition: { instructions: () => 'test', runtime: () => ({
+      async run() { runs++; return { state: 'completed' }; },
+    }) },
+  });
+  const event = { id:'reply:stable', todo:'todo-a', topic:null, kind:'worker.reply', created:1, payload:{message_id:'stable'} };
+  const poll = { profile:'local-profile', mode:'auto', events:[event], todos:['todo-a'] };
+  try {
+    let agent = start('before');
+    await assert.rejects(ingestInbox(agent, async () => ({code:3,reply:{message:'ack interrupted'}}),poll,()=>{}), /ack interrupted/);
+    assert.equal((await agent.events.get(scope, 'hoopoe:inbox:reply:stable'))?.state, 'pending');
+    await agent.drain();
+    store.close();
+    store = new SqliteDocumentStore(path);
+    agent = start('after');
+    const acks: unknown[] = [];
+    await ingestInbox(agent,async req => { acks.push(req.ids); return {code:0,reply:{}}; },poll,()=>{});
+    await agent.drain();
+    assert.deepEqual(acks,[['reply:stable']]);
+    assert.equal(runs,1);
+    assert.equal((await agent.events.get(scope, 'hoopoe:inbox:reply:stable'))?.state, 'done');
+  } finally { store.close(); rmSync(dir,{force:true,recursive:true}); }
 });

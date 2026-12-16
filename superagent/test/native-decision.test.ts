@@ -10,7 +10,7 @@ import {
 import { SqliteDocumentStore } from '../src/adapters/sqlite.js';
 import {
   nativeDecisionExecutor, nativeOperation, nativeWait, nativeWaitId, type NativeDecision, type NativeInteractionPort, type NativeOutcome, type NativeReceipt,
-  type NativeRequest,
+  type NativeRequest, type NativeLookupReceipt,
 } from '../src/adapters/native-interaction.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'superagent-native-'));
@@ -407,4 +407,55 @@ test('N13: an attempt that freshly admits the Wait returns it on deferral even a
   assert.equal(calls, 1);
   assert.equal(await agent.deferred.revoke(repoA, id), 'invalidated', 'a deferral that made no call leaves the decision revocable');
   store.close();
+});
+
+test('N: an exact persisted native Answer receipt settles after restart without resending keys', async () => {
+  class RecoveringPort extends Port {
+    evidence: NativeLookupReceipt | null = null;
+    reads: Array<[string, Scope]> = [];
+    async receipt(native: NativeRequest, scope: Scope) {
+      this.reads.push([native.request, scope]);
+      return this.evidence;
+    }
+  }
+  const port = new RecoveringPort();
+  const native = ask('q-lost-ack');
+  const id = nativeWaitId(repoA, native);
+  const path = join(dir, 'native-answer-restart.db');
+  const run = async (input: RuntimeInput): Promise<RuntimeOutcome> => input.event.kind === 'agent.blocked'
+    ? {state: 'completed', waits: [nativeWait(repoA, native, 'native.permission')]} : {state: 'completed'};
+  const first = host(port, run, {}, Date.now, path);
+  await first.agent.submit(repoA, {eventId:'blocked-1',source:'agent',kind:'agent.blocked',occurredAt:1,payload:{}});
+  await first.agent.drain();
+  port.answerMatch = false;
+  await first.agent.answer(repoA, id, 'answer', {answers:[{questionId:'q0',picks:[0]}, {questionId:'q1',picks:[1]}]});
+  await first.agent.dispatchEffects();
+  const effectId = 'deferred:' + id;
+  assert.equal((await first.agent.effects.get(repoA,effectId))?.state,'unknown');
+  assert.equal(port.answered.length,1);
+  first.store.close();
+
+  const freshPort = new RecoveringPort();
+  const next = host(freshPort, run, {}, Date.now, path);
+  try {
+    for (const evidence of [
+      {request:'different',outcome:'ran',answerMatch:true},
+      {request:native.request,outcome:'ran',answerMatch:false},
+      {request:native.request,outcome:'aborted',answerMatch:true},
+    ] as NativeLookupReceipt[]) {
+      freshPort.evidence = evidence;
+      await next.agent.dispatchEffects();
+      assert.equal((await next.agent.effects.get(repoA,effectId))?.state,'unknown');
+    }
+    freshPort.evidence = {request:native.request,outcome:'ran',answerMatch:true};
+    await next.agent.dispatchEffects();
+    const recovered=await next.agent.effects.get(repoA,effectId);
+    assert.equal(recovered?.state,'confirmed');
+    assert.equal((await next.agent.deferred.get(repoA,id))?.state,'consumed');
+    assert.equal((await next.agent.events.get(repoA,'effect:'+effectId+':1:confirmed'))?.kind,'effect.confirmed');
+    assert.deepEqual(freshPort.reads.map(([request,scope])=>[request,scope.workRef]),
+      Array.from({length:4},()=>[native.request,repoA.workRef]));
+    assert.deepEqual(freshPort.answered,[]);
+    assert.deepEqual(freshPort.calls,[]);
+  } finally { next.store.close(); }
 });

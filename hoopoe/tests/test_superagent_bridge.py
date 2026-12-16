@@ -651,14 +651,23 @@ class PermissionTests(unittest.TestCase):
         with mock.patch.object(superagent_bridge.HC,"herdr_respond",side_effect=HCError("lost","unconfirmed")):
             self.assertEqual(call(decide)[0],3)
 
-    def test_the_native_outcome_is_herdr_tools_reading_of_the_bound_call_only(self):
-        outcome={"op":"native_outcome","root":self.root,"worker":"t1","call":"toolu_1"}
-        self.history=[{"kind":"tool_call","call_id":"toolu_1"},{"kind":"tool_result","call_id":"toolu_9","outcome":"ran"}]
-        self.assertEqual(call(outcome)[1],{"outcome":None})
-        self.history.append({"kind":"tool_result","call_id":"toolu_1","text":"The user doesn't want to proceed","is_error":True})
-        self.assertEqual(call(outcome)[1],{"outcome":None})
-        self.history.append({"kind":"tool_result","call_id":"toolu_1","outcome":"rejected"})
-        self.assertEqual(call(outcome)[1],{"outcome":"rejected"})
+    def test_readback_requires_exact_bound_worker_request_and_action_and_never_responds(self):
+        req={"op":"native_receipt","root":self.root,"todo":"todo-a","worker":"t1","binding":"B1","request":"q1","tool":"question"}
+        native={"binding":"B1","request_id":"q1","action":"question","native_result":"confirmed",
+                "native_outcome":"ran","native_answer_match":True}
+        with mock.patch.object(superagent_bridge.HC,"herdr_read",return_value={"receipt":native}) as read, \
+             mock.patch.object(superagent_bridge.HC,"herdr_respond") as respond:
+            self.assertEqual(call(req),(0,{"receipt":{"request":"q1","outcome":"ran","answerMatch":True}}))
+            read.assert_called_once_with("interaction-receipt","t1","--binding=B1","--request=q1")
+            respond.assert_not_called()
+            self.assertEqual(call({**req,"binding":"B2"}),(0,{"receipt":None}))
+            self.assertEqual(call({**req,"request":"q2"}),(0,{"receipt":None}))
+            self.assertEqual(call({**req,"tool":"Bash"}),(0,{"receipt":None}))
+            self.assertIn("worker is not bound",call({**req,"todo":"todo-b"})[1]["message"])
+            self.assertEqual(read.call_count,4,"foreign Todo never reaches Herdr")
+        uncertain={**native,"native_result":"unknown","native_outcome":"aborted"}
+        with mock.patch.object(superagent_bridge.HC,"herdr_read",return_value={"receipt":uncertain}):
+            self.assertEqual(call(req),(0,{"receipt":{"request":"q1","outcome":None,"answerMatch":False}}))
 
     def test_a_person_decision_or_answer_is_queued_for_superagent_and_never_stored_as_a_grant(self):
         queued=self.store.queue_native_decision("todo-a","t1",self.card,"allow_once")

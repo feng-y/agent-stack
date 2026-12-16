@@ -206,7 +206,7 @@ class Store:
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=FULL")
-        from . import lifecycle, delivery, rook, schema11
+        from . import lifecycle, delivery, rook, schema11, worker_inbox
         self.migration = None
         self.cache_error = None
         current = self.db.execute("PRAGMA user_version").fetchone()[0]
@@ -228,7 +228,7 @@ class Store:
                 lock.close()
                 raise
         try:
-            self.db.executescript(SCHEMA+lifecycle.DDL+delivery.DDL+rook.DDL)
+            self.db.executescript(SCHEMA+lifecycle.DDL+delivery.DDL+rook.DDL+worker_inbox.DDL)
             with self.tx(allow_frozen=True):
                 version=self.db.execute("PRAGMA user_version").fetchone()[0]
                 if version>SCHEMA_VERSION:
@@ -1355,7 +1355,11 @@ class Store:
             self.db.execute("UPDATE workers SET observed=?,progress_at=? WHERE todo_id=? AND address=?",
                             (encode(observed),stamp or now(),todo_id,address))
             kind=None
-            if status in ("done","blocked","error","finished","missing","identity_changed","unavailable"):
+            if engine(self.root)=="superagent":
+                # Raw idle/done/blocked is useful in the Viewer, not a durable business transition.
+                if status in ("error","finished","missing","identity_changed","unavailable"):
+                    kind="worker.inspect"
+            elif status in ("done","blocked","error","finished","missing","identity_changed","unavailable"):
                 kind="worker."+status
             elif status in ("idle","working") and (old or {}).get("status") in ("blocked","error","unavailable","identity_changed","missing"):
                 kind="worker.resumed"
@@ -1919,7 +1923,7 @@ class Store:
             self._publish(ident,target,"coordination","From "+src["todo_id"]+" / "+source_id+": "+note)
             return ident
 
-    def capture_group(self,member,records,stream=None):
+    def capture_group(self,member,records,stream=None,*,gap=None):
         """Atomically persist actual native records and their worker wake events."""
         with self.tx():
             # Fence a scan against a concurrent membership replacement or release.
@@ -1952,6 +1956,12 @@ class Store:
                 else:
                     if p["native_session"] not in (None,native):return 0
                     self.db.execute("UPDATE chief SET native_session=? WHERE slot=1",(native,))
+            if gap and not archive:
+                from .group import key
+                ident="transcript-gap:"+key(member["key"],gap)
+                self._event(ident,member["todo_id"],"worker.transcript_gap" if member["role"]=="worker" else "chief.transcript_gap",gap)
+                self._publish(ident,member["todo_id"],"transcript_gap",
+                              "Native transcript recovery is incomplete: "+gap["reason"]+" at byte "+str(gap["offset"]))
             added=0
             for r in records:
                 n=self.db.execute("INSERT OR IGNORE INTO group_native(id,member,todo_id,role,address,session_id,kind,body,source,relation,created,captured,worker_id)"

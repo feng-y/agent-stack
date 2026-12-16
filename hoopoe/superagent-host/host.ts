@@ -25,7 +25,8 @@ export function bridgeFor(root: string) {
 
 type InboxRow = { id: string; todo: string | null; topic: string | null; kind: string; payload: unknown; created: number };
 export type HumanSend = { id: string; todo: string; address: string; message: string; revision: number };
-export type Poll = { profile: string; mode: string; todos: string[]; events: InboxRow[]; human?: HumanSend[]; settling?: string[] };
+export type Poll = { profile: string; mode: string; todos: string[]; events: InboxRow[]; human?: HumanSend[]; settling?: string[];
+  receiptChecks?: Array<{ id: string; todo: string }> };
 
 export const scopeOf = (profile: string, todo: string | null): Scope => ({ module: 'hoopoe', owner: profile, workRef: todo ?? 'profile' });
 
@@ -103,6 +104,18 @@ export async function ingestInbox(agent: SuperAgent, bridge: Bridge, poll: Poll,
   }
 }
 
+/** Read the durable EventLog, not the model's text or a terminal's status. */
+export async function reconcileWorkerInbox(agent: SuperAgent, bridge: Bridge, poll: Poll) {
+  if (!poll.receiptChecks?.length) return;
+  const receipts = [];
+  for (const { id, todo } of poll.receiptChecks) {
+    const record = await agent.events.get(scopeOf(poll.profile, todo), 'hoopoe:inbox:' + id);
+    receipts.push({ id, todo, state: record?.state ?? null });
+  }
+  const ack = await bridge({ op: 'worker_inbox_reconcile', receipts });
+  if (ack.code !== 0) throw new Error('worker inbox receipt: ' + ack.reply.message);
+}
+
 async function main() {
   const { values } = parseArgs({ options: { root: { type: 'string' }, interval: { type: 'string', default: '10' } } });
   if (!values.root) throw new Error('--root is required');
@@ -137,7 +150,14 @@ async function main() {
       scopes = scopesFor(poll);
       effectScopes = effectScopesFor(poll);
       if (!started) { agent.start(); started = true; }
-      await ingestInbox(agent, bridge, poll, log);
+      // Intake and its ack are separate durable steps. A failed ack leaves the
+      // source row pending; the next poll retries the same ID, not the work.
+      // Keep the host and independent timers/effects running in the meantime.
+      try { await ingestInbox(agent, bridge, poll, log); }
+      catch (error) { log({ workerInbox: 'intake_retry_pending', error: String(error) }); }
+      // A temporary receipt read/write failure must not stop unrelated Todo work.
+      try { await reconcileWorkerInbox(agent, bridge, poll); }
+      catch (error) { log({ workerInbox: 'receipt_recheck_pending', error: String(error) }); }
       if (poll.human?.length) {
         await recordHumanSends(agent, poll.profile, poll.human);
         await agent.dispatchEffects();

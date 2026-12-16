@@ -355,15 +355,25 @@ def sync_native(s,h,m,t):
     batch=native_request(h,m["address"],{"op":"read","format":fmt,"session_id":sid,
                                         "cursor":old["cursor"] if old else None,
                                         "inode":old["inode"] if old else None})
-    if not batch:return 0
+    if not batch:
+        if not old or m.get("archive_id"):return 0
+        return s.capture_group(m,[],gap={"reason":"source_unavailable","offset":old["cursor"],
+                                        "session":sid,"format":fmt})
     path=batch["path"];inode=batch["inode"];cursor=batch["cursor"];rs=batch["records"]
-    if old and not rs and not batch["reset"] and cursor==old["cursor"]:return 0
-    relation=old["relation"] if old and not batch["reset"] else None
+    issue=batch.get("gap")
+    if old and batch["reset"]:
+        # A replacement or truncation is not proof that the old cursor is complete.
+        if m.get("archive_id"):return 0
+        return s.capture_group(m,[],gap={"reason":"source_replaced_or_truncated","offset":old["cursor"],
+                                        "session":sid,"format":fmt})
+    if old and not rs and cursor==old["cursor"] and not issue:return 0
+    relation=old["relation"] if old else None
+    gap={**issue,"session":sid,"format":fmt} if issue and not m.get("archive_id") else None
     return capture_records(s,m,fmt,sid,rs,relation,{"format":fmt,"session_id":sid,"path":str(path),
-                                                    "cursor":cursor,"inode":inode})
+                                                    "cursor":cursor,"inode":inode},gap)
 
 
-def capture_records(s,m,fmt,sid,rs,relation=None,stream=None):
+def capture_records(s,m,fmt,sid,rs,relation=None,stream=None,gap=None):
     allowed=known_markers(s,m);records=[]
     for r in rs:
         if r["kind"]=="boundary":
@@ -381,7 +391,7 @@ def capture_records(s,m,fmt,sid,rs,relation=None,stream=None):
         records.append({"id":rid,"kind":kind,"body":r["body"],"created":r["created"],"session_id":sid,
                         "source":fmt+" native transcript / "+r["native_id"],"relation":relation})
         if fmt in ("codex","pi") and kind=="native_reply":relation=None
-    return s.capture_group(m,records,{**stream,"relation":relation} if stream else None)
+    return s.capture_group(m,records,{**stream,"relation":relation} if stream else None,gap=gap)
 
 
 def sync(s,h):
@@ -421,6 +431,9 @@ def timeline(s,limit=120,todo=None,thread=None,include_patrol=False):
     # One canonical copy of each direction: human input, action, native record,
     # management disposition. No model-generated imitation of Worker speech.
     rows=[]
+    from .store import engine
+    from .worker_inbox import receipt as worker_receipt
+    superagent=engine(s.root)=="superagent"
     visible_native="" if include_patrol else " AND NOT ("+PATROL_RECORD+")"
     if thread and thread.startswith("post:"):
         post_id=thread.removeprefix("post:")
@@ -473,7 +486,27 @@ def timeline(s,limit=120,todo=None,thread=None,include_patrol=False):
         if r["kind"]=="worker_post":
             event=s.row("SELECT settled FROM inbox WHERE id=?",("post:"+r["id"],))
             item.update(target="Chief",state="processed" if event and event["settled"] else "queued",thread_id="post:"+r["id"])
+        if superagent and r["role"]=="worker" and r["kind"] in ("worker_post","native_reply"):
+            ref=("post:" if r["kind"]=="worker_post" else "reply:")+r["id"]
+            status=worker_receipt(s,ref)
+            if status:
+                item.update(worker_receipt=status,target="Chief",state=status["state"])
         rows.append(item)
+    if superagent and not thread:
+        signals=s.rows("SELECT id,todo_id,payload,created FROM inbox WHERE kind IN ('worker.native_waiting','worker.status_report')"
+                       + (" AND todo_id=?" if todo else "")+" ORDER BY created DESC LIMIT ?",(todo,limit) if todo else (limit,))
+        for r in signals:
+            signal=decode(r["payload"])
+            status=worker_receipt(s,r["id"])
+            if "report" in signal:
+                body="Worker 观测："+signal["report"]["state"]
+                source="verified native status "+signal["report"]["eventId"]
+            else:
+                body="Worker 请求"+("补充输入" if signal["purpose"]=="ask" else "单次审批")
+                source="verified native request "+signal["request"]
+            rows.append({"id":r["id"],"kind":"management_record","speaker":"Herdr","target":"Chief","todo":r["todo_id"],
+                         "body":body,"created":r["created"],"source":source,
+                         "state":status["state"],"worker_receipt":status})
     for r in outbox_rows:
         rows.append({"id":"outbox:"+r["id"],"kind":"decision" if r["kind"]=="decision" else "management_record",
                      "speaker":"Human decision" if r["kind"]=="decision.answered" else "Chief record",

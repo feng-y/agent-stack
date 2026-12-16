@@ -8,7 +8,7 @@ import type {
 } from '@superagent/core';
 import { isSuperAgentError, SuperAgentError } from '@superagent/core';
 import {
-  nativeDecisionExecutor, nativeOperation, nativeRequestOf, nativeWait, type NativeInteractionPort, type NativeOutcome, type NativeReceipt,
+  nativeDecisionExecutor, nativeOperation, nativeRequestOf, nativeWait, type NativeInteractionPort, type NativeLookupReceipt, type NativeReceipt,
   type NativeRequest,
 } from '@superagent/core/adapters/native-interaction';
 import type { BridgeReply } from './host.ts';
@@ -233,10 +233,11 @@ function nativePort(bridge: Bridge): NativeInteractionPort {
   return {
     decide: (request, decision) => respond(request, { decision }),
     answer: (request, answers) => respond(request, { answers }),
-    async outcome(request) {
-      const { code, reply } = await bridge({ op: 'native_outcome', worker: request.worker, call: request.call });
-      if (code !== 0) throw new Error('native outcome unavailable: ' + reply.message);
-      return reply.outcome as NativeOutcome | null;
+    async receipt(request, scope) {
+      const { code, reply } = await bridge({ op: 'native_receipt', todo: scope.workRef,
+        worker: request.worker, binding: request.binding, request: request.request, tool: request.tool });
+      if (code !== 0) throw new Error('native receipt unavailable: ' + reply.message);
+      return reply.receipt as NativeLookupReceipt | null;
     },
   };
 }
