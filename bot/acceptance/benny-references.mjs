@@ -84,7 +84,7 @@ try {
     assert.equal(verdict.owner, 'UNKNOWN', json);
     assert.equal(verdict.post, false, json);
     assert.equal(verdict.file, false, json);
-    assert.match(verdict.reason, /unverified|not verif|could not verif|cannot verif|thread verification/i);
+    assert.match(verdict.reason, /unverified|(?:not|cannot) (?:be )?verif|thread verification/i);
     console.log('read-only triage fixture: real Codex read both refs and produced a no-write verdict');
   }
 } finally { await rm(stage,{recursive:true,force:true}); }
