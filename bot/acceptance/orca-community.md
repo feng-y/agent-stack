@@ -81,3 +81,20 @@ to a real MCP server.
 - This closes the tested Skill binding/discovery/read path, not every Engineering
   Lead workflow. Benny's pstack toolkit, ShotAI's MCP, Orca share URLs, and
   automatic execution of third-party workflow side effects remain out of scope.
+
+## Repository-relative references
+
+The original Benny template is a regression fixture for Bot loading. An explicit
+Markdown file or directory under `docs/` or `vendor/` can be selected from the
+same pinned commit as the Skill. The loader preserves the path and bytes; it
+does not fetch references at runtime or silently enable the pstack toolkit.
+Missing selections, symlinks, non-Markdown files, and direct missing Skill links
+fail at binding. For Benny the 4 Skills now bind; the unmodified template remains
+paused and rejects enable because `toolkit:pstack` is not implemented. Two
+automations remain inactive.
+
+Run `node bot/acceptance/benny-references.mjs PSTACK_REPO [CODEX_BINARY]` after
+building. Without a binary it checks the imported template and exact reference
+bytes only. With a binary it also runs a separate read-only Bot fixture using
+Benny's triage rubric and synthetic input. Neither starts the original automation
+or uses Slack, a tracker, or a reproduction worker.

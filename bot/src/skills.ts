@@ -12,6 +12,9 @@ const within = (root: string, path: string) => {
   const rel = relative(root, path);
   return rel !== '..' && !rel.startsWith('../') && !isAbsolute(rel);
 };
+// Portable references keep their repository-relative layout. Only explicitly
+// selected plain Markdown under these roots is materialized.
+const referencePath = (path: string) => /^(docs|vendor)\//.test(path) && safeRel(path);
 const maxBytes = 256 * 1024;
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
@@ -21,13 +24,14 @@ export async function readSkillSnapshot(repo: string, revision: string, names: s
   referenceRoots: string[] = []): Promise<SkillSnapshot> {
   if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(revision) || !names.length ||
       !names.every(name => slug.test(name)) ||
-      referenceRoots.some(path => !safeRel(path) || !path.startsWith('docs/'))) {
+      referenceRoots.length > 32 || referenceRoots.some(path => !referencePath(path))) {
     throw new Error('invalid_skill_binding');
   }
   const request = [...new Set(names)].sort();
-  const roots = [...request.map(name => 'skills/' + name), ...referenceRoots];
+  const roots = [...new Set([...request.map(name => 'skills/' + name), ...referenceRoots])].sort();
+  const covered = (root: string, path: string) => root === path || path.startsWith(root + '/');
   const git = async (...args: string[]) =>
-    (await exec('git', ['--no-replace-objects', '-C', resolve(repo), ...args], { encoding: 'buffer',
+    (await exec('git', ['--no-replace-objects', '--literal-pathspecs', '-C', resolve(repo), ...args], { encoding: 'buffer',
       timeout: 15_000, maxBuffer: maxBytes })).stdout;
   if ((await git('rev-parse', '--verify', revision + '^{commit}')).toString().trim() !== revision) {
     throw new Error('skill_commit_not_found');
@@ -39,13 +43,16 @@ export async function readSkillSnapshot(repo: string, revision: string, names: s
   for (const row of rows) {
     const columns = /^100644 blob ([0-9a-f]+)\t(.+)$/.exec(row);
     if (!columns || !safeRel(columns[2]) || !/\.md$/i.test(columns[2]) ||
-        !roots.some(root => columns[2].startsWith(root + '/'))) {
+        !roots.some(root => covered(root, columns[2]))) {
       throw new Error('unsupported_skill_asset');
     }
     const body = await git('cat-file', 'blob', columns[1]);
     total += body.length;
     if (total > maxBytes) throw new Error('skill_snapshot_too_large');
     files[columns[2]] = utf8.decode(body);
+  }
+  for (const path of referenceRoots) {
+    if (!Object.keys(files).some(file => covered(path, file))) throw new Error('skill_reference_selection_empty:' + path);
   }
   for (const name of request) {
     const body = files['skills/' + name + '/SKILL.md'];
@@ -73,7 +80,7 @@ export async function readSkillSnapshot(repo: string, revision: string, names: s
 export async function stageCodexSkills(workspace: string, snapshot: SkillSnapshot): Promise<void> {
   const root = await realpath(workspace);
   for (const [path, text] of Object.entries(snapshot.files)) {
-    if (!safeRel(path) || !/^(skills|docs)\//.test(path)) throw new Error('invalid_skill_snapshot_path');
+    if (!safeRel(path) || !/\.md$/i.test(path) || (!path.startsWith('skills/') && !referencePath(path))) throw new Error('invalid_skill_snapshot_path');
     const dest = join(root, path);
     await mkdir(dirname(dest), { recursive: true, mode: 0o700 });
     if (await realpath(dirname(dest)) !== dirname(dest)) throw new Error('skill_workspace_conflict');

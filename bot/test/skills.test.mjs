@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { test } from 'node:test';
@@ -18,19 +18,31 @@ test('explicit pinned Skill binding preserves relative docs and is consumed by o
   const repo = join(root, 'source');
   await mkdir(join(repo, 'skills', 'runner'), { recursive: true });
   await mkdir(join(repo, 'docs', 'harness'), { recursive: true });
-  const markdown = '---\nname: runner\ndescription: Test Skill\n---\nRead [reference](../../docs/harness/runtime.md).\n';
+  await mkdir(join(repo, 'vendor', 'independent-package', 'guide'), { recursive: true });
+  const vendored = join(repo, 'vendor','independent-package','guide','portable.md');
+  await writeFile(vendored, 'pinned cross-package guide\n');
+  await mkdir(join(repo, 'vendor', 'unsafe'));
+  await writeFile(join(repo, 'vendor', 'unsafe', 'tool.sh'), 'not loaded');
+  await symlink('/etc/passwd', join(repo, 'vendor', 'unsafe', 'link.md'));
+  const markdown = '---\nname: runner\ndescription: Test Skill\n---\nRead [reference](../../docs/harness/runtime.md).\nRead [vendored guide](../../vendor/independent-package/guide/portable.md).\n';
   await writeFile(join(repo, 'skills', 'runner', 'SKILL.md'), markdown);
   const reference = join(repo, 'docs', 'harness', 'runtime.md');
   await writeFile(reference, 'pinned text\n');
   const git = async (...args) => (await exec('git', ['-C', repo, '-c', 'user.name=Fixture', '-c',
     'user.email=fixture@example.com', ...args])).stdout.trim();
   await git('init', '-q');
-  await git('add', 'skills', 'docs');
+  await git('add', 'skills', 'docs', 'vendor');
   await git('commit', '-qm', 'fixture');
   const sha = await git('rev-parse', 'HEAD');
   await writeFile(reference, 'uncommitted edit\n');
   await assert.rejects(readSkillSnapshot(repo, 'HEAD', ['runner']), /invalid_skill_binding/);
   await assert.rejects(readSkillSnapshot(repo, sha, ['runner']), /skill_reference_missing/);
+  await assert.rejects(readSkillSnapshot(repo, sha, ['runner'], ['docs/harness']), /skill_reference_missing:.*vendor/);
+  await assert.rejects(readSkillSnapshot(repo, sha, ['runner'], ['vendor/no-such-package']), /skill_reference_selection_empty/);
+  await assert.rejects(readSkillSnapshot(repo, sha, ['runner'], ['vendor/../docs/harness']), /invalid_skill_binding/);
+
+  await assert.rejects(readSkillSnapshot(repo, sha, ['runner'], ['vendor/unsafe/tool.sh']), /unsupported_skill_asset/);
+  await assert.rejects(readSkillSnapshot(repo, sha, ['runner'], ['vendor/unsafe/link.md']), /unsupported_skill_asset/);
 
   const store = new SqliteDocumentStore(join(root, 'skills.sqlite'));
   t.after(() => store.close());
@@ -46,14 +58,17 @@ test('explicit pinned Skill binding preserves relative docs and is consumed by o
   const id = bundle.bot.id;
   await host.install(bundle);
   await assert.rejects(host.setPaused(id, false), /bot_dependencies_missing/);
-  await host.bindSkills(id, repo, sha, ['docs/harness']);
+  await host.bindSkills(id, repo, sha, ['docs/harness/runtime.md', 'vendor/independent-package/guide']);
   const snapshot = (await host.installed(id)).bundle.skillSnapshot;
+  assert.equal(snapshot.files['vendor/independent-package/guide/portable.md'], 'pinned cross-package guide\n');
   const workspace = join(root, 'work');
   await mkdir(workspace);
   await stageCodexSkills(workspace, snapshot);
   await stageCodexSkills(workspace, snapshot);
   assert.equal(await realpath(join(workspace, '.agents/skills/runner/SKILL.md')),
     await realpath(join(workspace, 'skills/runner/SKILL.md')));
+  assert.equal(await readFile(join(workspace,'.agents/skills/runner') + '/../../vendor/independent-package/guide/portable.md', 'utf8'),
+    'pinned cross-package guide\n');
   const relativeThroughNativeRoot = join(workspace, '.agents/skills/runner') + '/../../docs/harness/runtime.md';
   assert.equal(await readFile(relativeThroughNativeRoot, 'utf8'), 'pinned text\n');
 

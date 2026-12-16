@@ -47,13 +47,13 @@ A named Skill may be bound from an explicitly selected local Git checkout and fu
     node "$cli" "$STATE" bind-skills "$BOT_ID" "$CHECKOUT" "$COMMIT_SHA" docs/harness
     node "$cli" "$STATE" enable "$BOT_ID"
 
-The binding reads only declared skills/<name>/ and explicitly supplied docs/ roots from
-Git objects (Markdown-only in v1), checks literal relative Markdown links from the Skill,
+The binding reads only declared skills/<name>/ and explicitly supplied files or directories under docs/ and vendor/ from
+Git objects (Markdown-only in v1), checks direct relative Markdown references and preserves the original layout,
 and pins the bytes in the Bot revision. The Codex adapter stages the canonical layout in
 the work directory, uses its native .agents/skills discovery path, and checks the native
 catalog for exact resolved files before submitting the prompt. Status records the
 discovered names; it does not by itself prove the model read every reference or ran the
-workflow. No installer or global configuration is touched. Toolkits, MCP, scripts and
+workflow. No installer or global configuration is touched. An empty or mistyped reference selection is rejected. Toolkits, MCP, scripts and
 automations are not enabled by a Skill binding, and unavailable dependencies still block.
 
 Send and answer return durable ingress receipts, not model outcomes. Drain explicitly

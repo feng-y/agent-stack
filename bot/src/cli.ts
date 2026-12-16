@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
 import { BotHost, CodexBotRuntime, loadOrcaBundle, versionOf } from './index.js';
 
-const usage = 'usage: agent-stack-bot STATE_DIR inspect RECORD HOME | install RECORD HOME [PREVIOUS_VERSION] | send BOT WORK EVENT TEXT | answer BOT WORK WAIT TEXT | drain BOT WORK | status BOT WORK EVENT | bind-skills BOT CHECKOUT COMMIT [DOCS_ROOT ...] | bind-mcp BOT ALIAS TOOL [TOOL ...] | pause BOT | enable BOT | export BOT';
+const usage = 'usage: agent-stack-bot STATE_DIR inspect RECORD HOME | install RECORD HOME [PREVIOUS_VERSION] | send BOT WORK EVENT TEXT | answer BOT WORK WAIT TEXT | drain BOT WORK | status BOT WORK EVENT | bind-skills BOT CHECKOUT COMMIT [REFERENCE_PATH ...] | bind-mcp BOT ALIAS TOOL [TOOL ...] | pause BOT | enable BOT | export BOT';
 
 async function main([directory, command, ...args]: string[]) {
   const [a, b, c, d] = args;

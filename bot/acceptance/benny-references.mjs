@@ -1,0 +1,85 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
+
+const [checkout, binary] = process.argv.slice(2);
+assert.ok(checkout, 'usage: node benny-references.mjs PSTACK_REPO [REAL_CODEX_BINARY]');
+const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
+const exec = promisify(execFile);
+const sha = '807086a07d63d87a13051a4a382e380f6e8b4485';
+const ref = [
+  'docs/harness', 'docs/benny-orca.md', 'vendor/pstack/automations/benny/skills',
+  'vendor/pstack/automations/benny/README.md'
+];
+const vendor = 'vendor/pstack/automations/benny/skills/triage-issue-reports/SKILL.md';
+const guide = 'docs/benny-orca.md';
+const stage = await mkdtemp(join(tmpdir(), 'benny-refs-test-'));
+const log = join(stage,'native.jsonl');
+const env = { ...process.env };
+const git = async path => (await exec('git',['--no-replace-objects','-C',checkout,'show',sha + ':' + path])).stdout;
+try {
+  if (binary) {
+    const wrapper = join(stage,'codex-audit');
+    await writeFile(wrapper, '#!/usr/bin/env bash\nset -euo pipefail\n' +
+      'for arg in "$@"; do if [[ "$arg" == exec ]]; then "$BOT_TEST_REAL_CODEX" "$@" | tee "$BOT_TEST_LOG"; exit; fi; done\n' +
+      'exec "$BOT_TEST_REAL_CODEX" "$@"\n', {mode:0o700});
+    Object.assign(env, {BOT_CODEX_BIN: wrapper, BOT_TEST_REAL_CODEX: resolve(binary), BOT_TEST_LOG: log});
+  }
+  const call = async (...args) => JSON.parse((await exec(process.execPath,[cli,join(stage,'state'),...args],
+    {env,timeout:165_000})).stdout);
+  const home = join(stage,'benny');
+  await mkdir(home);
+  for (const f of ['template.json','SOUL.md','MEMORY.md']) await writeFile(join(home,f),await git('bots/benny/' + f));
+  const installed = await call('install',join(home,'template.json'),home);
+  const id = installed.botId;
+  await assert.rejects(call('bind-skills',id,checkout,sha,'docs/harness'), /skill_reference_missing/);
+  const bound = await call('bind-skills',id,checkout,sha,...ref);
+  assert.equal(bound.skills.length,4);
+  const stored = await call('export',id);
+  for (const path of [guide,vendor]) assert.equal(stored.bundle.skillSnapshot.files[path], await git(path));
+  assert.equal(stored.bundle.bot.paused,true);
+  assert.equal(stored.bundle.dependencies.inactiveAutomations.length,2);
+  await assert.rejects(call('enable',id), /bot_dependencies_missing:\["toolkit:pstack"\]/);
+  console.log('original Benny: all 4 Skills bound with exact upstream refs, still blocked on toolkit:pstack');
+  if (!binary) process.exitCode = 0;
+  else {
+    // A separate, test-only Bot definition. Keep the original toolkit gate intact.
+    // This exercises the loaded read-only triage rubric; no production automation.
+    const preview = join(stage,'preview');
+    await mkdir(preview);
+    const reviewSkill = 'benny-triage-issue-reports';
+    await writeFile(join(preview,'SOUL.md'),'Review a synthetic issue using the local source rubric. Return a draft verdict only; never write or contact services.');
+    await writeFile(join(preview,'bot.json'),JSON.stringify({
+      id:'benny-readonly-fixture',name:'Read-only triage fixture',folder:'benny-readonly-fixture',
+      agent:'codex',avatar:null,paused:true,skills:[reviewSkill]
+    }));
+    const {botId} = await call('install',join(preview,'bot.json'),preview);
+    await call('bind-skills',botId,checkout,sha,...ref);
+    await call('enable',botId);
+    await call('send',botId,'fixture','event',
+      'Run an offline, read-only rehearsal of $benny-triage-issue-reports. Actually read the wrapper and local files '+
+      guide+' and '+vendor+' using native read-only commands; include the sections "Where each upstream setting goes" and "Classify" in what you read. '+
+      'The synthetic report is "The export now duplicates each row after the v1.4 upgrade." The original source thread cannot be verified, '+
+      'and there is no repository, routing map or tracker access. Return a draft with category Bug or unknown, unknown owner, and whether to post or file. '+
+      'Do not call connectors, spawn workers, write files or contact anyone. Do not claim the source thread was verified.');
+    const drained = await call('drain',botId,'fixture');
+    assert.equal(drained.runs,1);
+    const result = await call('status',botId,'fixture','event');
+    assert.equal(result.event.state,'done',JSON.stringify(result));
+    assert.deepEqual(result.discoveredSkills,[reviewSkill]);
+    const evidence = (await readFile(log,'utf8')).split('\n').flatMap(line=>{
+      try { const e=JSON.parse(line); return e.type==='item.completed' && e.item?.type==='command_execution' &&
+        e.item?.exit_code===0 ? [e.item.aggregated_output] : []; } catch {return [];}
+    }).join('\n');
+    assert.match(evidence,/Where each upstream setting goes/);
+    assert.match(evidence,/Prefer no ticket over a guessed or duplicate ticket|## 4\. Classify/);
+    assert.match(result.reply.text,/bug|unknown/i);
+    assert.match(result.reply.text,/not (post|file|create)|no (post|ticket|tracker)|do not (post|file|create)/i);
+    assert.match(result.reply.text,/unknown|unverified|not verif|could not verif/i);
+    console.log('read-only triage fixture: real Codex read both refs and produced a no-write verdict');
+  }
+} finally { await rm(stage,{recursive:true,force:true}); }
