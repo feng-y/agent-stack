@@ -342,7 +342,7 @@ def parser():
     p.add_argument("--auto",action="store_true");p.add_argument("--replace",action="store_true")
     p=cmd("mode","mode"); p.add_argument("--generation",type=int)
     cmd("status");cmd("page");cmd("brief");cmd("inspect","id")
-    cmd("goals");cmd("pi-extension-path")
+    cmd("goals");cmd("pi-extension-path");cmd("core-peer");cmd("core-peer-id")
     p=cmd("serve");p.add_argument("--port",type=int,default=8765)
     p.add_argument("--host",default="127.0.0.1")
     p=cmd("handoff","file");p.add_argument("--chief-argv-json");p.add_argument("--herdr-space");p.add_argument("--herdr-tab")
@@ -485,6 +485,15 @@ def main():
             print('Bot conversations use the shared local registry, not a Goal profile',file=sys.stderr);return 2
         from .bot_cli import run_bot
         return run_bot(a.bot_args,STATE/"bots")
+    if c in ("core-peer", "core-peer-id"):
+        from . import core_peer
+        if a.root is not None or a.goal_profile is not None:
+            print("core-peer uses the named Goal catalog", file=sys.stderr)
+            return 2
+        if c == "core-peer":
+            return core_peer.stdio(CATALOG)
+        print(core_peer.identity(CATALOG, create=True))
+        return 0
     if c=="serve":
         from .web_api import serve
         if a.root is not None or a.goal_profile is not None:

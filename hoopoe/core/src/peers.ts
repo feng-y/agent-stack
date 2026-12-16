@@ -1,0 +1,99 @@
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { readFile, rename, mkdir, open, unlink } from 'node:fs/promises';
+import { dirname } from 'node:path';
+
+export const PEER_PROTOCOL = 'hoopoe-core.v1';
+const slug = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/;
+const hex = /^[0-9a-f]{32}$/;
+const cliPath = /^\/[a-zA-Z0-9_.\/-]+\/hoopoe-core$/;
+export interface Peer { key: string; label: string; ssh: string; node: string; cli: string }
+export type PeerOperation = 'status' | 'goals' | 'state' | 'agent' | 'message';
+type Args = Record<string, string>;
+export interface PeerResponse { status: number; data?: unknown; error?: string }
+type Invoke = (peer: Peer, request: string) => Promise<string>;
+
+export function parsePeer(input: unknown): Peer {
+  if (!input || typeof input !== 'object') throw Error('invalid peer');
+  const p = input as Peer;
+  if (Object.keys(p).sort().join() !== 'cli,key,label,node,ssh'
+    || p.key === 'local' || ![p.key, p.ssh].every(s => typeof s === 'string' && slug.test(s))
+    || typeof p.node !== 'string' || !hex.test(p.node)
+    || typeof p.cli !== 'string' || !cliPath.test(p.cli)
+    || typeof p.label !== 'string' || !p.label.trim() || p.label.length > 80 || /[\u0000-\u001f\u007f]/.test(p.label)) {
+    throw Error('invalid peer');
+  }
+  return { key: p.key, label: p.label.trim(), ssh: p.ssh, node: p.node, cli: p.cli };
+}
+
+export function invokePeer(peer: Peer, request: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    // The remote program is a locally configured fixed absolute path. Arguments and user text travel only on stdin.
+    const child = execFile('ssh', ['-T', '-oBatchMode=yes', '-oStrictHostKeyChecking=yes', '-oConnectTimeout=4',
+      '--', peer.ssh, peer.cli, "peer"], { timeout: 12000, maxBuffer: 4 * 1024 * 1024 + 8192 },
+    (err, stdout) => err ? reject(Error('peer response unavailable')) : resolve(stdout));
+    child.stdin?.on('error', () => {}); // execFile owns the outcome; a closed pipe is not proof of non-execution.
+    child.stdin?.end(request);
+  });
+}
+
+export async function callPeer(peer: Peer, op: PeerOperation, args: Args, invoke: Invoke = invokePeer): Promise<PeerResponse> {
+  const id = randomUUID().replaceAll('-', '');
+  try {
+    const request = JSON.stringify({ v: PEER_PROTOCOL, id, node: peer.node, op, args });
+    if (Buffer.byteLength(request) > 32768) return { status: 400, error: 'request exceeds size limit' };
+    const reply = JSON.parse(await invoke(peer, request)) as { v: unknown; id: unknown; node: unknown } & PeerResponse;
+    if (!reply || reply.v !== PEER_PROTOCOL || reply.id !== id) throw Error();
+    if (reply.node !== peer.node) {
+      if (reply.node && reply.status === 409) return { status: 409, error: 'peer identity changed' };
+      throw Error();
+    }
+    if (![200, 400, 403, 404, 409, 502, 503].includes(reply.status)) throw Error();
+    if (reply.status === 200 && reply.data === undefined) throw Error();
+    if (reply.status !== 200 && typeof reply.error !== 'string') throw Error();
+    return reply.status === 200 ? { status: 200, data: reply.data } : { status: reply.status, error: reply.error };
+  } catch {
+    // Never reroute a write or mint a new message ID on a dropped connection.
+    return op === 'message' ? { status: 502, error: 'message outcome unknown; read back or retry with the same message ID' }
+      : { status: 503, error: 'peer unavailable' };
+  }
+}
+
+export class PeerCatalog {
+  constructor(readonly path: string) {}
+  async list(): Promise<Peer[]> {
+    try {
+      const list = JSON.parse(await readFile(this.path, 'utf8')) as unknown[];
+      if (!Array.isArray(list) || list.length > 32) throw Error('invalid peer catalog');
+      const peers = list.map(parsePeer);
+      if (new Set(peers.map(p => p.key)).size !== peers.length || new Set(peers.map(p => p.node)).size !== peers.length) throw Error('duplicate peer');
+      return peers;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw error;
+    }
+  }
+  async update(change: (peers: Peer[]) => Peer[]): Promise<void> {
+    await mkdir(dirname(this.path), { recursive: true, mode: 0o700 });
+    const lock = this.path + '.lock';
+    const tmp = this.path + '.' + randomUUID();
+    const guard = await open(lock, 'wx', 0o600); // do not overwrite concurrent edits
+    try {
+      const peers = change(await this.list()).map(parsePeer);
+      if (peers.length > 32 || new Set(peers.map(p => p.key)).size !== peers.length
+        || new Set(peers.map(p => p.node)).size !== peers.length) throw Error('duplicate peer or catalog full');
+      const file = await open(tmp, 'wx', 0o600);
+      try {
+        await file.writeFile(JSON.stringify(peers) + '\n');
+        await file.sync();
+      } finally {
+        await file.close();
+      }
+      await rename(tmp, this.path);
+    } finally {
+      await guard.close();
+      await unlink(tmp).catch(() => {});
+      await unlink(lock);
+    }
+  }
+}

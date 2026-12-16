@@ -1,0 +1,101 @@
+"""Private stdio endpoint. The SSH identity is the local OS user, just like hoopoe-cli."""
+import json
+import os
+import re
+import sqlite3
+import tempfile
+import sys
+import uuid
+from contextlib import closing
+from pathlib import Path
+
+VERSION = "hoopoe-core.v1"
+HEX = re.compile(r"[a-f0-9]{32}")
+MAX = 32 * 1024
+MAX_RESPONSE = 4 * 1024 * 1024
+
+
+def identity(catalog, create=False):
+    catalog = Path(catalog)
+    path = catalog / ".core-peer-id"
+    if create and not path.exists():
+        catalog.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=catalog, mode="w", encoding="ascii") as temp:
+            temp.write(uuid.uuid4().hex + "\n")
+            temp.flush()
+            os.fsync(temp.fileno())
+            try:
+                os.link(temp.name, path)
+            except FileExistsError:
+                pass
+    value = path.read_text(encoding="ascii").strip()
+    if not HEX.fullmatch(value):
+        raise ValueError("invalid Core identity")
+    return value
+
+
+def execute(catalog, req):
+    from . import __version__, group, web_api as web
+    from .store import Conflict
+    if not isinstance(req, dict) or not isinstance(req.get("id"), str) or not HEX.fullmatch(req["id"]):
+        return {"v": VERSION, "status": 400, "error": "invalid request id"}
+    reply = {"v": VERSION, "id": req["id"]}
+    def fail(status, error):
+        return {**reply, "status": status, "error": error}
+    try:
+        node = identity(catalog)
+    except (OSError, ValueError):
+        return fail(503, "peer is not initialized")
+    reply["node"] = node
+    if set(req) != {"v", "id", "node", "op", "args"} or req["v"] != VERSION or not isinstance(req["args"], dict):
+        return fail(400, "invalid request")
+    if req["node"] != node:
+        return fail(409, "peer identity changed")
+    op, args = req["op"], req["args"]
+    try:
+        if op in ("status", "goals"):
+            if args:
+                return fail(400, "invalid arguments")
+            data = {"version": __version__} if op == "status" else web.list_threads(catalog)
+        else:
+            fields = {"state": {"goal"}, "agent": {"goal", "agent"}, "message": {"goal", "profile", "messageId", "body"}}
+            if not isinstance(op, str) or op not in fields or set(args) != fields[op] or not all(isinstance(x, str) and x for x in args.values()):
+                return fail(400, "invalid arguments")
+            root = web.goal_root(catalog, args["goal"])
+            if not (root / "chief.db").is_file():
+                return fail(404, "unknown Goal")
+            with closing(web.open_store(root, write=op == "message")) as store:
+                if op == "message":
+                    if store.profile()["id"] != args["profile"]:
+                        return fail(409, "Goal identity changed")
+                    if len(args["body"]) > web.MAX_TEXT:
+                        return fail(400, "message too long")
+                    group.human_only(store)
+                    data = web.post_message(store, {"recipient": "@chief", "body": args["body"], "messageId": args["messageId"]})
+                else:
+                    store.db.execute("BEGIN")
+                    data = web.get_state(store, "") if op == "state" else web.get_agent(store, args["agent"])
+        return {**reply, "status": 200, "data": data}
+    except web.ApiError as e:
+        return fail(e.status, str(e))
+    except Conflict as e:
+        return fail(409, str(e))
+    except (OSError, sqlite3.Error):
+        return fail(502 if op == "message" else 503, "Goal unavailable; read back before sending again")
+
+
+def stdio(catalog):
+    try:
+        raw = sys.stdin.buffer.read(MAX + 1)
+        if len(raw) > MAX:
+            raise ValueError
+        req = json.loads(raw)
+    except (ValueError, UnicodeDecodeError):
+        req = None
+    result = execute(catalog, req)
+    output = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+    if len(output.encode()) > MAX_RESPONSE:
+        result.pop("data", None)
+        output = json.dumps({**result, "status": 503, "error": "response exceeds size limit"})
+    print(output)
+    return 0

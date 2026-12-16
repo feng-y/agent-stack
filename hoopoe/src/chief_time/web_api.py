@@ -900,6 +900,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.session(self.body({"capability": str}))
         if not self.authenticated():
             raise ApiError(401, "unauthenticated", "open the launch URL printed by chief-time serve")
+        if parts[:1] == ["machines"]:
+            from . import core_bridge
+            return core_bridge.route(self, method, parts, url.query)
         if parts[:1] == ["push"]:
             if url.query:
                 raise ApiError(404, "not_found", "no such route")

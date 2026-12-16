@@ -90,6 +90,24 @@ class WebApiTest(unittest.TestCase):
             with self.assertRaises(web_api.StartupError):
                 web_api.make_server(self.catalog)
 
+    def test_peer_routes_keep_existing_auth_and_unknown_receipts(self):
+        from chief_time import core_bridge
+        root = "machines/linux/goals/goal"
+        body = {"profile": "pinned", "messageId": "9" * 32, "body": "test message"}
+        with patch.object(core_bridge, "run", return_value={"status": 502, "error": "unknown"}) as runner:
+            self.assertEqual(self.request("machines")[0], 401)
+            self.login()
+            self.assertEqual(self.request(root + "/messages", body, origin="https://not-local.test")[0], 403)
+            runner.assert_not_called()
+            status, payload, _ = self.request(root + "/messages", body)
+            self.assertEqual((status, payload["error"]["code"]), (502, "unknown"))
+            runner.assert_called_once_with("call", "linux", "message", body={"goal": "goal", **body})
+        with patch.object(core_bridge, "run", return_value=[{"key": "linux", "label": "Linux"}]):
+            status, payload, _ = self.request("machines")
+            self.assertEqual(status, 200)
+            self.assertEqual([p["key"] for p in payload], ["local", "linux"])
+        self.assertEqual(self.request(root + "/decisions", body)[0], 404)
+
     def test_push_routes_use_existing_auth_and_server_event_source(self):
         from unittest.mock import Mock
         service = Mock()

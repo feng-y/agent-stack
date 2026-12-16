@@ -19,3 +19,15 @@ Install the coordinated release into a new Node prefix. Set `CHIEF_PUSH_HELPER=/
 Open the HTTPS Hoopoe page, add it to the home screen on iOS, and opt in using the workbench sidebar. Send a test notification, then close the page and trigger a disposable Thread decision/completion to verify background delivery and the Thread deep link. Notification payload contains only event kind and thread slug, not decision text or transcript. The service worker does not cache conversation data. State lives in the private goal catalog `.push/`; do not copy its keys or subscriptions into the repository. Turn off this device's subscription from the sidebar. The current host retains its existing authentication lifecycle (after host restart, reauthenticate when following a notification if needed).
 
 The tests prove subscription/state/transport contracts with an injected sender and installed-package startup. Actual iPhone/Android provider delivery and deployed HTTPS access are separate real-environment checks; do not declare them passed from mocks.
+
+## Cross-machine Core v1
+
+Run the coordinated package on both sides. Each machine owns its local Goal catalog. On the worker machine, run `hoopoe-cli core-peer-id` once as the owning OS user (with its ordinary Goal catalog configuration); this initializes a private catalog identity. Keep the same identity over upgrades. On the viewing machine, register the existing SSH alias, that identity, and the worker machine's absolute installed `hoopoe-core` path:
+
+    hoopoe-core add lemon_32t "lemon_32t" lemon_32t <peer-id> /absolute/bin/hoopoe-core
+    hoopoe-core list
+    printf '{}' | hoopoe-core call lemon_32t status
+
+The remote Core invokes its own installed `hoopoe-cli` adapter. If needed set `HOOPOE_LOCAL_CLI` in the remote Core's launch environment to the installed owner's CLI path. SSH must already work with BatchMode and an existing verified host key. Rename changes only the display label; remove only removes the local connection, not foreign tasks or runs. No remote HTTP listener, task database replication, or terminal writes are introduced. The first transport is SSH; RDR is not yet wired to this protocol.
+
+The same authenticated local Web listener exposes `GET /api/chief/v1/machines`, then `GET /api/chief/v1/machines/<key>/status`, `.../goals`, `.../goals/<goal>/state`, `.../goals/<goal>/agents/<id>`, and `POST .../goals/<goal>/messages`. Set `HOOPOE_CORE_HELPER` if the installed Core binary is not on the Web process PATH. Existing local routes are unchanged. The remote message body includes the `served.profileId` read from that Goal, `messageId`, and `body`; the remote owner accepts it to its existing durable Hoopoe inbox. A queued receipt is not a native reply. A lost response is unknown; check the task or reuse the very same message ID, never generate a fresh request for the same message. The first slice does not expose remote approvals, artifacts or start/stop. The Web machine settings and task picker still need composition with these routes.
