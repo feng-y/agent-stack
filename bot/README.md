@@ -243,3 +243,23 @@ restricted/safe mode and structured headless results. Pi speaks native RPC.
 The CLI availability check is not a provider login check. Use
 `BOT_ACCEPTANCE_AGENT=claude node --test test/real-runtime.mjs` (or `pi`)
 from `bot/` after building, using an already configured model account.
+
+### Pin a Markdown toolkit
+
+For imports declaring a toolkit (for example, Orca community templates declaring
+`includePstack`), bind explicit Skill names from an operator-provided local Git
+checkout and full commit SHA while the Bot is paused:
+
+```sh
+agent-stack-bot STATE bind-toolkit BOT pstack CHECKOUT COMMIT poteto-mode architect
+agent-stack-bot STATE readiness BOT
+```
+
+The toolkit is part of the Bot/work version. Selected Markdown is staged beneath
+`vendor/toolkits/pstack/` with its source-relative Skill hierarchy and
+`docs/harness` references; `<pstack>/skills/...` in its role points there.
+Unlike Orca's checkout/portable-link substitution, this runs without fetching
+the referenced source at execution time. Approval/configuration, launch scripts,
+workflow execution, and unselected Skill branches are not imported. This does
+not install Slack, trackers, or schedules, and a ready definition only implies
+the chosen Markdown subset can be staged, not that every upstream workflow can run.

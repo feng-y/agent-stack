@@ -47,7 +47,7 @@ try {
   await assert.rejects(call('enable',id), /bot_dependencies_missing:\["toolkit:pstack"\]/);
   const readiness = await call('readiness', id);
   assert.equal(readiness.canEnable,false);
-  assert.deepEqual(readiness.blockers,[{dependency:'toolkit:pstack',code:'toolkit_not_supported'}]);
+  assert.deepEqual(readiness.blockers,[{dependency:'toolkit:pstack',code:'toolkit_not_bound'}]);
   console.log('original Benny: all 4 Skills bound with exact upstream refs, still blocked on toolkit:pstack');
   if (!binary) process.exitCode = 0;
   else {
@@ -87,4 +87,35 @@ try {
     assert.deepEqual(await call('readiness',id),readiness);
     console.log('read-only triage profile: real Codex read both refs and produced a no-write verdict');
   }
+  await assert.rejects(call('bind-toolkit',id,'pstack',checkout,sha,'architect'), /toolkit_role_reference_missing:poteto-mode/);
+  const pack = await call('bind-toolkit',id,'pstack',checkout,sha,'poteto-mode','architect');
+  assert.deepEqual(pack.skills,['architect','poteto-mode']);
+  const loaded = await call('export',id);
+  const path = 'vendor/toolkits/pstack/skills/poteto-mode/SKILL.md';
+  const refs = loaded.bundle.toolkits[0].files;
+  assert.equal(refs[path], await git('skills/poteto-mode/SKILL.md'));
+  assert.equal(refs['vendor/toolkits/pstack/skills/architect/SKILL.md'], await git('skills/architect/SKILL.md'));
+  assert.ok(!Object.keys(refs).some(p=>!p.endsWith('.md')));
+  assert.equal((await call('readiness',id)).canEnable,true);
+  await call('enable',id);
+  if(binary) {
+    await call('send',id,'code-work','event','This is an offline methodology review of an ordinary code task. '+
+      'Actually read the local poteto-mode referenced by your role (start from the role’s toolkit path). '+
+      'Read its local runtime adapter and the linked architect Skill for work across a function boundary. '+
+      'Return the named Skill chosen for work across a function boundary, without running a setup script, writing, or making any external calls.');
+    assert.equal((await call('drain',id,'code-work')).runs,1);
+    assert.equal((await call('drain',id,'code-work')).runs,0);
+    const result=await call('status',id,'code-work','event');
+    assert.equal(result.event?.state,'done',JSON.stringify(result));
+    assert.match(result.reply?.text,/architect/i);
+    const native=(await readFile(log,'utf8')).split('\n').flatMap(line=>{
+      try {const e=JSON.parse(line);return e.type==='item.completed' && e.item?.type==='command_execution' &&
+        e.item?.exit_code===0 ? [e.item] : [];} catch {return [];}
+    });
+    for(const path of ['skills/poteto-mode/SKILL.md','docs/harness/runtime.md','skills/architect/SKILL.md']) {
+      assert.ok(native.some(item=>item.command.includes(path)&&item.aggregated_output?.length>100), 'native did not read '+path);
+    }
+    console.log('PASS original Benny: real Codex read pinned pstack poteto-mode, runtime adapter, and architect; one native run.');
+  } else console.log('original Benny: scoped Markdown toolkit binding clears dependency; native not requested.');
+
 } finally { await rm(stage,{recursive:true,force:true}); }

@@ -176,8 +176,8 @@ export class CodexBotRuntime implements BotRuntime {
     args.push('-');
     const prompt = [
       'You are a Bot for this work. Respond to the current input only.',
-      discoveredSkills?.length
-        ? 'Available native skills: ' + discoveredSkills.map(name => '$' + name).join(', ') +
+      input.skillSnapshot
+        ? 'Available native skills: ' + ((discoveredSkills ?? []).map(name => '$' + name).join(', ') || '(none)') +
           '. Use the named skill when asked. Only read local Skill and reference files; do not write, contact external services, launch other agents or configure anything.'
         : 'Do not run shell commands in this standalone read-only slice.',
       discoveredMcp?.length
