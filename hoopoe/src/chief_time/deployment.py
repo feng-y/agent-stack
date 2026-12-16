@@ -86,6 +86,10 @@ def export_profile(s,archive):
             manifest={"format":"chief-time-profile","version":FORMAT,"schema":version,"profile_id":s.profile()["id"],
                       "transfer_id":transfer,"created":now(),"database_sha256":sha(dbfile),
                       "code_version":__version__}
+            from .runtime_catalog import bindings
+            pinned_runtimes=bindings(s.root)
+            if pinned_runtimes:
+                manifest["runtime_bindings"]=pinned_runtimes
             temp=Path(d)/"profile.zip"
             with zipfile.ZipFile(temp,"w",zipfile.ZIP_DEFLATED) as z:
                 z.write(dbfile,"chief.db")
@@ -155,6 +159,10 @@ def import_profile(root,archive):
                         "detached_workers":detached,"unknown_effects":unknown}
             s.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         finally:s.close()
+        from .runtime_catalog import TASK_FILE, validate_bindings
+        pinned=validate_bindings(manifest.get("runtime_bindings",{}))
+        if pinned:
+            atomic_json(staging/TASK_FILE,pinned)
         # Atomic rename from a sibling, never merge independent databases.
         if dest.exists():raise Conflict("destination appeared during import")
         staging.rename(dest)
@@ -305,7 +313,12 @@ def start(s,h,terminal,profile,cwd,automatic,replace,pi_ref=None):
                 if matches:terminal=matches[0]
         if not terminal:
             if not profile:raise Conflict("provide an existing --terminal or configured --profile")
-            argv=s.launch_profile(profile)
+            if profile.startswith("runtime:"):
+                from .runtime_catalog import select
+                plan=select(s.root,profile.split(":",1)[1])
+                argv=plan["argv"]
+            else:
+                argv=s.launch_profile(profile)
             work=Path(cwd or s.root/"workspace").expanduser().resolve()
             work.mkdir(parents=True,exist_ok=True,mode=0o700)
             r=h.call("run","--json","--bg","--no-parent","--outlive-parent","--name","chief-ctl-"+p["id"][:16],

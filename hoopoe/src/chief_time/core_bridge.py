@@ -32,7 +32,7 @@ def route(handler, method, parts, query):
     key = parts[1]
     tail = parts[2:]
     op, args = "", {}
-    if method == "GET" and tail in (["status"], ["goals"]):
+    if method == "GET" and tail in (["status"], ["goals"], ["runtimes"]):
         op = tail[0]
     elif len(tail) >= 3 and tail[0] == "goals" and tail[1]:
         args = {"goal": tail[1]}

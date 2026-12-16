@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Chief Time: explicit mode activation, durable control state and local view."""
 import argparse
+from contextlib import closing
 import fcntl
 import json
 import os
@@ -376,6 +377,11 @@ def parser():
     p=cmd("ack");p.add_argument("ids",nargs="+")
     cmd("profile-add","name","argv_json")
     cmd("profiles")
+    p=cmd("runtime-register","name","kind","executable");p.add_argument("--args-json",default="[]")
+    cmd("runtimes")
+    cmd("runtime-pin","role","ref")
+    cmd("runtime-bindings")
+
     p=cmd("topic-add","id","goal");p.add_argument("--brief",default="");p.add_argument("--generation",type=int)
     p=cmd("topic-update","id");p.add_argument("--brief");p.add_argument("--goal");p.add_argument("--generation",type=int)
     p=cmd("topic-show","id");p.add_argument("--advance",action="store_true")
@@ -449,7 +455,7 @@ def parser():
     p=cmd("reconcile-wake","wake","evidence");p.add_argument("--not-delivered",action="store_true",required=True)
     p=cmd("send","id","address","message");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake");p.add_argument("--intent-ref")
     p=cmd("launch","id");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake");p.add_argument("--cwd",required=True);p.add_argument("--on");p.add_argument("--intent-ref")
-    group=p.add_mutually_exclusive_group(required=True);group.add_argument("--argv-json");group.add_argument("--profile")
+    group=p.add_mutually_exclusive_group(required=True);group.add_argument("--argv-json");group.add_argument("--profile");group.add_argument("--runtime-role")
     p=cmd("reconcile-action","action","state","evidence")
     p=cmd("resolve-effect");p.add_argument("--todo",required=True);p.add_argument("--operation",required=True)
     p.add_argument("--outcome",choices=["confirmed","absent"],required=True);p.add_argument("--evidence",required=True)
@@ -487,6 +493,37 @@ def main():
             print('Bot conversations use the shared local registry, not a Goal profile',file=sys.stderr);return 2
         from .bot_cli import run_bot
         return run_bot(a.bot_args,STATE/"bots")
+    if c in ("runtime-register", "runtimes", "runtime-pin", "runtime-bindings"):
+        from . import runtime_catalog
+        try:
+            if a.root is not None or (c in ("runtimes","runtime-register") and a.goal_profile is not None):
+                raise Conflict("Runtime registry uses the owning Core's named Goal catalog")
+            if c=="runtimes":
+                out(runtime_catalog.list_runtimes(CATALOG))
+            elif c=="runtime-register":
+                if os.environ.get("HC_TERMINAL_ID"):
+                    raise Conflict("register Runtimes from a separate operator shell")
+                out(runtime_catalog.register(CATALOG,a.name,a.kind,a.executable,json.loads(a.args_json)))
+            else:
+                if not a.goal_profile:
+                    raise Conflict("select the Task with --goal")
+                if not valid_goal_name(a.goal_profile):
+                    raise Conflict("invalid Goal name")
+                root=(CATALOG/a.goal_profile).resolve()
+                if not root.is_relative_to(CATALOG.resolve()):
+                    raise Conflict("Goal leaves the owning Core catalog")
+                if not (root/"chief.db").is_file():
+                    raise Conflict("unknown Goal")
+                if c=="runtime-pin":
+                    with closing(Store(root)) as s:
+                        group_chat.human_only(s)
+                    out(runtime_catalog.pin(root,a.role,a.ref))
+                else:
+                    out(runtime_catalog.bindings(root))
+            return 0
+        except (Conflict,ValueError,OSError) as e:
+            print(str(e),file=sys.stderr)
+            return 2
     if c in ("core-peer", "core-peer-id"):
         from . import core_peer
         if a.root is not None or a.goal_profile is not None:
@@ -574,7 +611,12 @@ def main():
         if c=="start":
             group_chat.human_only(s)
             if a.engine=="superagent":out(deployment.start_superagent(s,h))
-            else:out(deployment.start(s,h,a.terminal,a.profile,a.cwd,not a.manual,a.replace,a.pi_ref))
+            else:
+                from .runtime_catalog import bindings
+                selected=a.profile
+                if not a.terminal and not selected and "chief" in bindings(s.root):
+                    selected="runtime:chief"
+                out(deployment.start(s,h,a.terminal,selected,a.cwd,not a.manual,a.replace,a.pi_ref))
             page(s);return 0
         if c=="stop":
             from . import handoff
@@ -915,7 +957,7 @@ def main():
                 if not plan["launch"]:raise Conflict("recovery is not proven safe: "+encode(plan["steps"]))
                 recovering={"recover_worker":a.member,"previous_binding":plan["previous_binding"]}
                 a.id=plan["todo_id"];a.cwd=plan["launch"]["cwd"];a.on=plan["launch"]["machine"]
-                a.intent_ref=plan["launch"]["intent_ref"];a.argv_json=None
+                a.intent_ref=plan["launch"]["intent_ref"];a.argv_json=None;a.runtime_role=None
                 c="launch"
             if c=="send":
                 m=group_chat.resolve(s,a.address,automatic=True)
@@ -926,10 +968,18 @@ def main():
                     raise Conflict("Worker ownership is not verified")
                 intent={"message":a.message}
             else:
-                argv=s.launch_profile(a.profile) if a.profile else json.loads(a.argv_json)
+                pinned=None
+                if getattr(a,"runtime_role",None):
+                    if a.on:
+                        raise Conflict("launch a managed Runtime from its owning Core, not with --on")
+                    from . import runtime_catalog
+                    pinned=runtime_catalog.select(s.root,a.runtime_role)
+                    argv=pinned["argv"]
+                else:
+                    argv=s.launch_profile(a.profile) if a.profile else json.loads(a.argv_json)
                 if not isinstance(argv,list) or not argv or any(not isinstance(v,str) for v in argv):
                     raise Conflict("argv must be a nonempty string array")
-                if not a.profile and Path(argv[0]).name not in ("claude","codex","pi"):
+                if not a.profile and not pinned and Path(argv[0]).name not in ("claude","codex","pi"):
                     raise Conflict("use a human-configured launch profile for runtime wrappers")
                 if Path(argv[0]).name=="codex" and "--no-daemon" not in argv:
                     raise Conflict("Codex must use --no-daemon inside hc")
@@ -937,6 +987,7 @@ def main():
                 target={"cwd":a.cwd,"machine":a.on}
                 intent={"argv":argv}
                 if a.profile:intent["profile"]=a.profile
+                if pinned:intent["runtime"]={"role":a.runtime_role,**{k:v for k,v in pinned.items() if k!="argv"}}
                 if recovering:intent.update(recovering)
             if a.intent_ref:intent["intent_ref"]=a.intent_ref
             live_rook(s,h,a.id)

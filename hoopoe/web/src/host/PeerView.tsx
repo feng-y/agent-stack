@@ -83,11 +83,28 @@ export function MachineSettings({ machine, onSelect, workbench }: { machine: str
         <section aria-label="任务配置"><h3>任务配置</h3><p>{workbench.task || '尚未选中任务'}</p>
           {workbench.task && <small>Pipeline：{workbench.pipeline || '未绑定'}</small>}
         </section>
+        <RuntimeInventory key={machine} machine={machine} />
         <h3>机器连接</h3>
       </div>}
       {open && <MachineList machine={machine} onSelect={id => { dialog.current?.close(); onSelect(id); }} />}
     </dialog>
   </>;
+}
+
+function RuntimeInventory({ machine }: { machine: string }) {
+  const [load] = useState(() => (signal: AbortSignal) => peers.runtimes(machine,signal));
+  const {data,down} = useRead(load,0,15000);
+  return <section className="peer-runtime-inventory" aria-label="Runtime 配置">
+    <h3>Runtime · {machine === 'local' ? '本机' : machine}</h3>
+    {down ? <p className="peer-muted">暂时无法读取此 Core 的 Runtime 配置。</p>
+      : !data ? <p className="peer-muted">正在读取…</p>
+      : !data.length ? <p className="peer-muted">这台机器尚未登记 Runtime。</p>
+      : <ul>{data.map(r=><li key={r.ref}>
+          <b>{r.name}</b> <small>{agentRuntimeName(r.kind)} · {r.version}</small>
+          <div>{r.entryStatus === 'entry-verified' ? '启动入口可用，原生启动未验证' : r.entryStatus === 'changed' ? '入口已变更，需要重新登记' : '入口不可用'}</div>
+        </li>)}</ul>}
+    <small>登记和绑定通过所属机器 Core 的 CLI 处理。</small>
+  </section>;
 }
 
 function MachineList({ machine, onSelect }: { machine: string; onSelect: (id: string) => void }) {
@@ -301,6 +318,10 @@ function FixedTaskProgress({ state, goal, deepLink, machine, opened, close, fold
       {deepLink ? <a href={deepLink}>{displayId}</a> : <code>{displayId}</code>}
       {date(thread.updated) && <time dateTime={new Date(thread.updated * 1000).toISOString()}>最后记录 {date(thread.updated)} · 北京时间</time>}
     </div>
+    {Boolean(Object.keys(thread.runtimeBindings ?? {}).length) && <details className="peer-task-runtime">
+      <summary>Task Runtime 绑定</summary>
+      <ul>{Object.entries(thread.runtimeBindings ?? {}).map(([role,b])=><li key={role}><small>{role}</small><code>{b.ref}</code></li>)}</ul>
+    </details>}
     <dl className="peer-tracking-times">
       {times.map(([name,time])=><div key={name}><dt>{name}</dt><dd>{date(time) || '未记录'}</dd></div>)}
     </dl>

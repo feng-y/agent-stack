@@ -60,10 +60,14 @@ def local_call(catalog, op, args):
         return {"status": status, "error": error}
 
     try:
-        if op in ("status", "goals"):
+        if op in ("status", "goals", "runtimes"):
             if args:
                 return fail(400, "invalid arguments")
-            data = {"version": __version__} if op == "status" else web.list_threads(catalog)
+            if op == "runtimes":
+                from .runtime_catalog import list_runtimes
+                data=list_runtimes(catalog)
+            else:
+                data = {"version": __version__} if op == "status" else web.list_threads(catalog)
         else:
             fields = {"state": {"goal"}, "agent": {"goal", "agent"}, "message": {"goal", "profile", "messageId", "body"}}
             if not isinstance(op, str) or op not in fields or set(args) != fields[op] or not all(isinstance(x, str) and x for x in args.values()):

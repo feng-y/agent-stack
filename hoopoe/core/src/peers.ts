@@ -8,7 +8,7 @@ const slug = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/;
 const hex = /^[0-9a-f]{32}$/;
 const cliPath = /^\/[a-zA-Z0-9_.\/-]+\/hoopoe-core$/;
 export interface Peer { key: string; label: string; ssh: string; node: string; cli: string }
-export type PeerOperation = 'status' | 'goals' | 'state' | 'agent' | 'message';
+export type PeerOperation = 'status' | 'goals' | 'state' | 'agent' | 'message' | 'runtimes';
 type Args = Record<string, string>;
 export interface PeerResponse { status: number; data?: unknown; error?: string }
 type Invoke = (peer: Peer, request: string) => Promise<string>;

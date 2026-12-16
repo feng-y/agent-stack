@@ -1,0 +1,160 @@
+"""Operator-registered native runtime configurations on the owning Hoopoe Core."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import time
+
+from .store import Conflict
+
+CATALOG_FILE = ".runtimes.json"
+TASK_FILE = ".runtime-bindings.json"
+NAME = re.compile(r"[a-z][a-z0-9_-]{0,39}\Z")
+KINDS = ("claude-code", "codex", "pi")
+
+
+def _load(path):
+    try:
+        value = json.loads(path.read_text())
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        raise Conflict("Runtime configuration unreadable") from exc
+    if not isinstance(value, dict):
+        raise Conflict("Runtime configuration unreadable")
+    return value
+
+
+def _stamp(path):
+    s = Path(path)
+    try:
+        a = s.stat()
+    except OSError:
+        return None
+    if not stat.S_ISREG(a.st_mode) or not os.access(s, os.X_OK):
+        return None
+    return [a.st_dev, a.st_ino, a.st_size, a.st_mtime_ns]
+
+
+def _resolve(executable):
+    if not isinstance(executable, str) or not executable.strip():
+        raise Conflict("Runtime requires an executable wrapper or binary, not an alias body")
+    if not os.path.isabs(executable):
+        if "/" in executable or not (executable := shutil.which(executable)):
+            raise Conflict("Runtime is not on this Core's PATH; supply an absolute executable wrapper")
+    return str(Path(executable).expanduser().absolute())
+
+
+def register(catalog, name, kind, executable, args):
+    from .core_peer import identity
+    from .deployment import atomic_json
+    from .handoff import catalog_lock
+    if not NAME.fullmatch(name) or kind not in KINDS:
+        raise Conflict("invalid Runtime name or kind")
+    if not isinstance(args, list) or len(args) > 32 or any(not isinstance(a, str) or len(a) > 512 or
+             not a or any(ord(c) < 32 for c in a) for a in args):
+        raise Conflict("Runtime arguments must be an explicit JSON string array")
+    if any(re.search(r"(?i)(token|secret|password|api[-_]?key)", a) for a in args):
+        raise Conflict("put credentials in the machine's provider configuration, not Runtime arguments")
+    catalog = Path(catalog)
+    exe = _resolve(executable)
+    if Path(exe).name in ("sh","bash","zsh","fish","env"):
+        raise Conflict("register a direct executable wrapper, not a shell/eval command")
+    if kind == "codex" and "--no-daemon" not in args:
+        raise Conflict("Codex Runtime requires --no-daemon for Herdr")
+    stamp = _stamp(exe)
+    if stamp is None:
+        raise Conflict("Runtime entry is not an executable regular file")
+    with catalog_lock(catalog):
+        node = identity(catalog, create=True)
+        stable = {"name":name, "kind":kind, "argv":[exe,*args], "stamp":stamp, "machine":node}
+        version = hashlib.sha256(json.dumps(stable,sort_keys=True).encode()).hexdigest()[:16]
+        ref = name + "@" + version
+        path = catalog/CATALOG_FILE
+        records = _load(path)
+        if ref not in records:
+            records[ref] = {**stable, "version":version, "ref":ref, "registeredAt":int(time.time())}
+            atomic_json(path,records)
+        return public(records[ref])
+
+
+def public(record):
+    observed = _stamp(record["argv"][0])
+    status = "missing" if observed is None else "entry-verified" if observed == record["stamp"] else "changed"
+    return {**{k:record[k] for k in ("name","kind","version","ref","registeredAt")},
+            "entryStatus":status, "nativeStartup":"not-tested"}
+
+
+def list_runtimes(catalog):
+    values = _load(Path(catalog)/CATALOG_FILE).values()
+    return [public(r) for r in sorted(values,key=lambda r:(r["name"],-r["registeredAt"],r["ref"]))]
+
+
+def validate_bindings(value):
+    if not isinstance(value,dict) or len(value)>32:
+        raise Conflict("invalid Task Runtime bindings")
+    for role,item in value.items():
+        if (not isinstance(role,str) or not NAME.fullmatch(role) or not isinstance(item,dict)
+            or set(item)!={"ref","machine","kind"} or item["kind"] not in KINDS
+            or not isinstance(item["ref"],str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,39}@[0-9a-f]{16}",item["ref"])
+            or not isinstance(item["machine"],str) or not re.fullmatch(r"[0-9a-f]{32}",item["machine"])):
+            raise Conflict("invalid Task Runtime binding")
+    return value
+
+
+def bindings(root):
+    return validate_bindings(_load(Path(root)/TASK_FILE))
+
+
+def select(root, role):
+    from .core_peer import identity
+    root = Path(root)
+    bound = bindings(root).get(role)
+    if not bound:
+        raise Conflict("no Runtime pinned for task role: " + role)
+    catalog = root.parent
+    record = _load(catalog/CATALOG_FILE).get(bound["ref"])
+    try:
+        node = identity(catalog)
+    except (OSError, ValueError) as exc:
+        raise Conflict("owning Core identity unavailable for pinned Runtime") from exc
+    if not record or node != record["machine"] or node != bound["machine"]:
+        raise Conflict("pinned Runtime belongs to a different Core or is missing")
+    state = public(record)["entryStatus"]
+    if state != "entry-verified":
+        raise Conflict("Runtime " + record["ref"] + " is " + state + "; register and explicitly pin a new version")
+    return {**bound, "argv":list(record["argv"])}
+
+
+def pin(root, role, ref):
+    from .core_peer import identity
+    from .deployment import atomic_json
+    from .handoff import catalog_lock
+    from contextlib import closing
+    from .store import Store
+    root = Path(root)
+    if not NAME.fullmatch(role):
+        raise Conflict("invalid task role")
+    catalog = root.parent
+    with catalog_lock(catalog):
+        record = _load(catalog/CATALOG_FILE).get(ref)
+        try:
+            node = identity(catalog)
+        except (OSError, ValueError) as exc:
+            raise Conflict("owning Core identity unavailable") from exc
+        if not record or record["machine"] != node or public(record)["entryStatus"] != "entry-verified":
+            raise Conflict("select an exact registered and verified executable version on this Core")
+        old = bindings(root)
+        with closing(Store(root)) as s:
+            profile = s.profile()
+            if profile["transfer_id"]:
+                raise Conflict("exported task is fenced")
+            if role == "chief" and profile["binding"] and old.get(role,{}).get("ref") != ref:
+                raise Conflict("existing Chief stays on its Runtime; stop/release through the normal lifecycle first")
+            if old.get(role,{}).get("ref") != ref:
+                old[role] = {"ref":ref, "machine":node, "kind":record["kind"]}
+                atomic_json(root/TASK_FILE,old)
+        return {"role":role, "ref":ref, "kind":record["kind"]}

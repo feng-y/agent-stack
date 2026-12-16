@@ -293,7 +293,18 @@ export interface ManagementActionDto {
   created: Epoch;
 }
 
+export interface RuntimeDto {
+  name: string;
+  ref: string;
+  version: string;
+  kind: 'claude-code' | 'codex' | 'pi';
+  registeredAt: Epoch;
+  entryStatus: 'entry-verified' | 'missing' | 'changed';
+  nativeStartup: 'not-tested';
+}
+
 export interface ThreadDto {
+  runtimeBindings?: Record<string,{ref: string; kind: RuntimeDto["kind"]}>;
   pipeline?: PipelineDto | null;
   createdAt?: Epoch | null; // recorded handoff time; do not infer from updated
   deliveryDueAt?: Epoch | null;

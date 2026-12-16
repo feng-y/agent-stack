@@ -57,7 +57,7 @@ async function main() {
     return;
   }
   const op = rest[0] as PeerOperation;
-  if (cmd === 'call' && key && rest.length === 1 && ['status', 'goals', 'state', 'agent', 'message'].includes(op)) {
+  if (cmd === 'call' && key && rest.length === 1 && ['status', 'goals', 'state', 'agent', 'message', 'runtimes'].includes(op)) {
     const p = (await catalog.list()).find(p => p.key === key);
     write(p ? await callPeer(p, op, await input()) : { status: 404, error: 'unknown peer' });
     return;

@@ -335,7 +335,9 @@ def start_chief(s, h, attempts):
     for _ in range(attempts):
         try:
             # start reuses the bound or chief-labelled controller and launches from the profile only when none exists.
-            r = start(s, h, None, CHIEF_PROFILE, None, True, False)
+            from .runtime_catalog import bindings
+            selected = "runtime:chief" if "chief" in bindings(s.root) else CHIEF_PROFILE
+            r = start(s, h, None, selected, None, True, False)
         except (Conflict, HCError) as e:
             return {"state": "blocked", "reason": str(e)[:300]}
         if r.get("state") == "started":

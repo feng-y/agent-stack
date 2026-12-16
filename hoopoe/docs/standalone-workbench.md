@@ -32,3 +32,20 @@ export HOOPOE_CORE_HELPER="$HOOPOE_WORKBENCH/bin/hoopoe-core"
 Rook 模板：开发 → Review → Multica 上传评估 → 合入 → 主流量上线。阶段更新由受现有 Chief generation/Todo revision 限制的 `hoopoe-cli pipeline-set <todo> <stage> --status ... --generation ... --revision ...` 记录。键是 development/review/multica/merge/production。完成要附 `--evidence artifact:<version-id>`，证据须绑定该 Todo。后阶段不能跨过未完成阶段；主流量上线要单独回执，不复用合入回执。记录阶段不代替授权，也不触发部署。
 
 工作台左侧任务目录及进展分别折叠；中间只显示监管对话；右边展示 Agent 与相应回执。设置显示任务绑定，不在查看时修改现有模板。
+
+## 管理本机的 Runtime
+
+不要把 shell alias 当成 Core 能启动的程序。先准备一个操作员审核的、可直接执行的封装，再登记。凭据由执行机器上的 Provider 原有配置管理，不写入 registry。不同操作系统各自登记各自的可执行入口，Mac 只做观察时可以没有 Runtime。
+
+```sh
+hoopoe-cli runtime-register codex codex /absolute/path/to/codex --args-json '["--no-daemon"]'
+hoopoe-cli runtime-register iscc claude-code /absolute/path/to/iscc-wrapper
+hoopoe-cli runtime-register mscc claude-code /absolute/path/to/mscc-wrapper
+hoopoe-cli runtimes
+hoopoe-cli --goal <task> runtime-pin chief <name@version>
+hoopoe-cli --goal <task> runtime-pin development <name@version>
+hoopoe-cli --goal <task> runtime-bindings
+# 原有 launch 的 wake、generation、revision 等要求不变，加 --runtime-role development
+```
+
+版本绑定具体机器及可执行入口。更新登记产生新版本，不覆盖原版本；入口被替换或任务迁到另一台 Core 时，原绑定不能静默改用默认运行时。已绑定的 Chief 不会因此重启；现有 Task 不指定 Runtime 就沿用原启动配置。设置页能读取机器清单，任务进展区显示选择的版本。列表上的「启动入口可用」仅代表该文件仍可执行且未变化，不代表已登录或已验证原生 Agent 启动。
