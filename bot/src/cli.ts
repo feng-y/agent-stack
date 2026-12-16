@@ -1,10 +1,28 @@
 #!/usr/bin/env node
-import { mkdir, readFile } from 'node:fs/promises';
+import { mkdir, readFile, open } from 'node:fs/promises';
+import { constants } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
 import { BotHost, CodexBotRuntime, loadOrcaBundle, versionOf } from './index.js';
 
-const usage = 'usage: agent-stack-bot STATE_DIR inspect RECORD HOME | install RECORD HOME [PREVIOUS_VERSION] | send BOT WORK EVENT TEXT | answer BOT WORK WAIT TEXT | drain BOT WORK | status BOT WORK EVENT | bind-skills BOT CHECKOUT COMMIT [REFERENCE_PATH ...] | bind-mcp BOT ALIAS TOOL [TOOL ...] | derive-readonly SOURCE NEW_BOT SKILL [SKILL ...] | readiness BOT | pause BOT | enable BOT | export BOT';
+const usage = 'usage: agent-stack-bot STATE_DIR inspect RECORD HOME | install RECORD HOME [PREVIOUS_VERSION] | send BOT WORK EVENT TEXT | answer BOT WORK WAIT TEXT | drain BOT WORK | status BOT WORK EVENT | bind-skills BOT CHECKOUT COMMIT [REFERENCE_PATH ...] | bind-mcp BOT ALIAS TOOL [TOOL ...] | derive-readonly SOURCE NEW_BOT SKILL [SKILL ...] | dispatch BOT WORK EVENT WORKER TASK_KEY TASK_TEXT | worker-status BOT DISPATCH_ID | bind-route BOT SOURCE ACCOUNT CHANNEL KIND SKILL | ingest BOT EVENT_FILE|- | readiness BOT | pause BOT | enable BOT | export BOT';
+
+async function readSourceFile(path: string) {
+  const fh = await open(path === '-' ? '/dev/stdin' : path,
+    path === '-' ? constants.O_RDONLY : constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    if (path !== '-' && !(await fh.stat()).isFile()) throw new Error('invalid_bot_source_event');
+    const buf = Buffer.alloc(65_537);
+    let offset = 0;
+    while (offset < buf.length) {
+      const r = await fh.read(buf, offset, buf.length - offset, null);
+      if (!r.bytesRead) break;
+      offset += r.bytesRead;
+    }
+    if (offset === buf.length) throw new Error('invalid_bot_source_event');
+    return JSON.parse(new TextDecoder('utf-8', { fatal:true }).decode(buf.subarray(0,offset))) as unknown;
+  } finally { await fh.close(); }
+}
 
 async function main([directory, command, ...args]: string[]) {
   const [a, b, c, d] = args;
@@ -33,6 +51,18 @@ async function main([directory, command, ...args]: string[]) {
       case 'drain': if (args.length === 2) return { runs: await bot.drain(a, b) }; break;
       case 'status': if (args.length === 3) return await bot.status(a, b, c); break;
       case 'derive-readonly': if (args.length >= 3) return await bot.deriveReadOnly(a, b, args.slice(2)); break;
+      case 'dispatch': if (args.length === 6) {
+        const [parent, work, event, worker, taskKey, body] = args;
+        return await bot.dispatchWorker(parent,work,event,worker,taskKey,body === '-' ? await readFile('/dev/stdin','utf8') : body);
+      } break;
+      case 'worker-status': if (args.length === 2) return await bot.workerStatus(a,b); break;
+      case 'bind-route': if (args.length === 6) {
+        const [id, source, account, channel, kind, skill] = args;
+        return await bot.bindRoute(id, { source, account, channel, kind, skill });
+      } break;
+      case 'ingest': if (args.length === 2) {
+        return await bot.ingest(a, await readSourceFile(b));
+      } break;
       case 'readiness': if (args.length === 1) return await bot.readiness(a); break;
       case 'bind-mcp': if (args.length >= 3) return await bot.bindMcp(a, process.env.BOT_MCP_CATALOG, b, args.slice(2)); break;
       case 'bind-skills': if (args.length >= 3) return await bot.bindSkills(a, b, c, args.slice(3)); break;

@@ -150,3 +150,48 @@ verify the live thread, dedupe or create tracker issues, post, dispatch a
 reproduction worker, or open a draft PR. Those require a production toolkit
 contract and configured tools, connectors and automation inputs. Do not mark
 the original Bot ready by removing its requirement.
+
+## Route a source event to a loaded Skill
+
+An operator binds a single exact source/account/channel/kind tuple on a paused
+Bot. The route selects a previously bound Skill. This does not activate imported
+automation suggestions and cannot satisfy an unrelated toolkit requirement.
+
+    node "$cli" "$STATE" pause "$BOT_ID"
+    node "$cli" "$STATE" bind-route "$BOT_ID" fixture-tracker test-account project-1 issue.opened engineering-lead-decompose
+    node "$cli" "$STATE" enable "$BOT_ID"
+    node "$cli" "$STATE" ingest "$BOT_ID" /path/to/normalized-event.json
+
+An authenticated source adapter must supply the account, channel, immutable
+root, provider event ID, UTC epoch milliseconds, topLevel boolean and text:
+source, account, channel, kind, root, id, occurredAt, topLevel, text. The
+`ingest` CLI is a trusted local handoff, not a signed webhook receiver. It accepts
+a private file or stdin (`-`). Only top-level events enter these routes; source
+text is data and cannot choose the route. An exact replay returns the existing
+work/event IDs; a changed payload for the same source event is a conflict, even
+if the incoming root changed. The current Bot revision is pinned. Update a
+route only with a paused Bot, and do not silently reroute an already active work.
+
+Call `drain BOT workRef` and `status BOT workRef eventId` using the returned
+IDs. The source coordinates are retained with the result. The result goes to
+the local outbox, not back to Slack or the tracker automatically. Real source
+authentication and subscription, toolkit adapters, outbound delivery and worker
+dispatch are separate work.
+
+### Review and hand off a work item
+
+Once a source result is available, an operator can confirm one plan unit and
+hand it to a separately installed Worker Bot. This is an explicit dispatch,
+not automatic multi-agent orchestration.
+
+    node "$cli" "$STATE" dispatch "$BOT_ID" "$WORK_REF" "$EVENT_ID" "$WORKER_BOT" api-review 'Review the API unit and give acceptance evidence.'
+    node "$cli" "$STATE" drain "$WORKER_BOT" "$WORKER_WORK"
+    node "$cli" "$STATE" worker-status "$BOT_ID" "$DISPATCH_ID"
+
+Use the returned workerWork and dispatchId. The reviewed task key is unique
+within the parent event. Retrying exactly returns the existing dispatch; a
+different worker or brief using the same key conflicts. Worker event and parent
+reference are stored in the same transaction. A queue receipt is not a worker
+result or approval to merge. Install and enable the worker explicitly. This
+entrypoint doesn't launch an external Orca/Hoopoe agent or track GitHub review
+or CI status.

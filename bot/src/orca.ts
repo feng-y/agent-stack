@@ -4,6 +4,7 @@ import { basename, join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import type { SkillSnapshot } from './skills.js';
 import type { McpBinding } from './mcp.js';
+import type { BotRoute } from './source-event.js';
 
 export type OrcaBot = {
   id: string; name: string; folder: string; agent: string; avatar: string | null; paused: boolean;
@@ -13,12 +14,13 @@ export type BotImportFormat = 'record' | 'orca-home' | 'pstack-template';
 export type BotDependencies = { required: string[]; inactiveAutomations: string[] };
 export type BotBundle = { bot: OrcaBot; files: Record<string, string>; review: string[];
   format?: BotImportFormat; dependencies?: BotDependencies; skillSnapshot?: SkillSnapshot; mcpBindings?: McpBinding[];
-  profile?: { kind: 'read-only'; sourceBotId: string; sourceVersion: string } };
+  routes?: BotRoute[]; profile?: { kind: 'read-only'; sourceBotId: string; sourceVersion: string } };
 export const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export function versionOf(bundle: BotBundle) {
   const data = [bundle.bot, Object.entries(bundle.files).sort()];
   const deps = bundle.dependencies;
   // Keep prior revision IDs when there is no execution-affecting dependency change.
+  if (bundle.routes?.length) return digest([...data, deps, bundle.skillSnapshot, bundle.mcpBindings, bundle.profile, bundle.routes]);
   if (bundle.profile) return digest([...data, deps, bundle.skillSnapshot, bundle.mcpBindings, bundle.profile]);
   if (bundle.mcpBindings?.length) return digest([...data, deps, bundle.skillSnapshot, bundle.mcpBindings]);
   if (bundle.skillSnapshot) return digest([...data, deps, bundle.skillSnapshot]);

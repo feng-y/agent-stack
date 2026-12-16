@@ -43,6 +43,7 @@ try {
   for (const path of [guide,vendor]) assert.equal(stored.bundle.skillSnapshot.files[path], await git(path));
   assert.equal(stored.bundle.bot.paused,true);
   assert.equal(stored.bundle.dependencies.inactiveAutomations.length,2);
+  await call('bind-route',id,'fixture-chat','test-only','issue-reports','message.created','benny-triage-issue-reports');
   await assert.rejects(call('enable',id), /bot_dependencies_missing:\["toolkit:pstack"\]/);
   const readiness = await call('readiness', id);
   assert.equal(readiness.canEnable,false);

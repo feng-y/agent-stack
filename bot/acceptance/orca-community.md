@@ -98,3 +98,17 @@ building. Without a binary it checks the imported template and exact reference
 bytes only. With a binary it also uses the public derive-readonly command to run a separate Bot using
 Benny's triage rubric and synthetic input. Neither starts the original automation
 or uses Slack, a tracker, or a reproduction worker.
+
+## Source routing and worker handoff
+
+`engineering-lead.mjs` uses a normalized tracker fixture event and the
+original community Engineering Lead definition. It exercises per-source routing
+and duplicate admission with native Codex, then explicitly hands one reviewed
+unit to a separately installed Codex Worker and queries the durable result.
+The tracker fixture is not a live webhook. The operator confirms the unit; the
+Bot does not autonomously launch external workers, check CI or merge code.
+
+For the original Benny, binding a triage event route does not clear its
+`toolkit:pstack` blocker. The source-thread reader, tracker query/mutations and
+outbound replies still need configured adapters; imported automations remain
+inactive.
