@@ -78,7 +78,8 @@ try {
     assert.match(evidence,/Where each upstream setting goes/);
     assert.match(evidence,/Prefer no ticket over a guessed or duplicate ticket|## 4\. Classify/);
     assert.match(result.reply.text,/bug|unknown/i);
-    assert.match(result.reply.text,/not (post|file|create)|no (post|ticket|tracker)|do not (post|file|create)/i);
+    assert.match(result.reply.text,/(?:skip|avoid|do not|should not|cannot|no)[^.\n]{0,100}\b(?:post\w*)\b/i);
+    assert.match(result.reply.text,/(?:skip|avoid|do not|should not|cannot|no)[^.\n]{0,100}\b(?:fil(?:e|ing)|creat\w*|ticket\w*)\b/i);
     assert.match(result.reply.text,/unknown|unverified|not verif|could not verif/i);
     console.log('read-only triage fixture: real Codex read both refs and produced a no-write verdict');
   }
