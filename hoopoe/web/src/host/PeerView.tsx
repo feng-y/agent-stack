@@ -220,7 +220,11 @@ function FixedTaskProgress({ state, goal, deepLink, machine, drawer, onAgents }:
   const brief = taskBrief(state);
   const dialog = useRef<HTMLDialogElement>(null);
   const decisionDialog = useRef<HTMLDialogElement>(null);
-  const times = [['接管',r.times[0]], ['约定交付',r.times[1]], ['实际交付',r.times[2]]] as const;
+  const times = [['接管时间',r.times[0]], ['约定交付',r.times[1]], ['实际交付',r.times[2]]] as const;
+  const phases = [...thread.phases].sort((a,b) => a.ordinal-b.ordinal);
+  const rookIds = [...new Set(state.todos.flatMap(t => t.rook?.task ? [t.rook.task] : []))];
+  const displayId = rookIds.length === 1 ? rookIds[0] : goal;
+  const taskStatus = brief.decision?.kind === 'merge' ? '等你确认合入' : r.status;
   const owner = brief.owner === '你' ? '你' : brief.owner ? nativeId(machine,brief.owner) || brief.owner : '未记录责任人';
   const review = brief.review;
   const proof = brief.evidence?.title || (review ? '独立验收：'+(review.state === 'passed' ? '通过' : review.state === 'failed' ? '未通过' : '未完成')+(review.sha ? ' · '+review.sha.slice(0,10) : '') : null);
@@ -228,7 +232,7 @@ function FixedTaskProgress({ state, goal, deepLink, machine, drawer, onAgents }:
     <div className="peer-progress-bar">
       <div className="peer-progress-name">
         <div className="peer-breadcrumb">交付 · {machine}</div>
-        <div className="peer-title-row"><h1>{goalName(goal, thread.title, thread.goal)}</h1><span className="peer-status" data-state={thread.workStatus}>{r.status}</span></div>
+        <div className="peer-title-row"><h1>{goalName(goal, thread.title, thread.goal)}</h1><span className="peer-status" data-state={thread.workStatus}>{taskStatus}</span></div>
       </div>
       <div className="peer-progress-actions">
         <button type="button" onClick={() => dialog.current?.showModal()} aria-haspopup="dialog">进展与证据</button>
@@ -236,29 +240,31 @@ function FixedTaskProgress({ state, goal, deepLink, machine, drawer, onAgents }:
       </div>
     </div>
     {thread.title && thread.goal && thread.title !== goal && <p className="peer-delivery-goal" title={thread.goal}>{excerpt(thread.goal,95)}</p>}
-    <div className="peer-delivery-brief">
-      <div className="peer-delivery-focus">
-        <span className="peer-brief-label">{brief.decision ? '卡在这里' : '当前关口'}</span>
-        <strong title={brief.focus}>{excerpt(brief.focus,72)}</strong>
-        <small>{thread.progress.done}/{thread.progress.total} 项已完成{date(thread.updated) ? ' · 最后记录 '+date(thread.updated) : ''}</small>
-      </div>
-      <div className="peer-delivery-next" data-decision={Boolean(brief.decision) || undefined}>
-        <span className="peer-brief-label">{brief.decision ? '等你决定' : '下一步'}{!brief.decision && thread.workStatus !== 'completed' && <> · <b>{owner}</b></>}</span>
-        {brief.decision
-          ? <button className="peer-decision-open" type="button" aria-haspopup="dialog" onClick={()=>decisionDialog.current?.showModal()}>{brief.action} <span aria-hidden="true">↗</span></button>
-          : <strong title={brief.action}>{excerpt(brief.action,118)}</strong>}
-        {brief.decision && <small>{date(brief.decision.created) ? date(brief.decision.created)+' 提出 · ' : ''}尚无决定</small>}
-      </div>
+    <div className="peer-progress-facts">
+      {deepLink ? <a href={deepLink}>{displayId}</a> : <code>{displayId}</code>}
+      {date(thread.updated) && <time dateTime={new Date(thread.updated * 1000).toISOString()}>最后记录 {date(thread.updated)} · 北京时间</time>}
+    </div>
+    <dl className="peer-tracking-times">
+      {times.map(([name,time])=><div key={name}><dt>{name}</dt><dd>{date(time) || '未记录'}</dd></div>)}
+    </dl>
+    <section className="peer-tracking-pipeline" aria-label="任务流水线">
+      {phases.length
+        ? <ol aria-label="流水线">{phases.map(p=><li key={p.id} data-state={p.status}>
+          <span title={p.title}>{p.title}</span><small>{p.status === 'completed' ? '✓ 已完成' : phaseLabels[p.status] || p.status}</small>
+        </li>)}</ol>
+        : <p>未记录流水线阶段</p>}
+    </section>
+    <div className="peer-tracking-next">
+      <b>下一步</b>
+      {brief.decision
+        ? <button className="peer-decision-open" type="button" aria-haspopup="dialog" onClick={()=>decisionDialog.current?.showModal()}>{brief.action} <span aria-hidden="true">↗</span></button>
+        : <span title={brief.action}>{thread.workStatus !== 'completed' && <small>{owner}：</small>}{excerpt(brief.action,118)}</span>}
     </div>
     <div className="peer-delivery-record">
       {proof
         ? <button type="button" onClick={()=>dialog.current?.showModal()} title={proof}><b>依据</b> {excerpt(proof,74)}</button>
         : brief.progress ? <button type="button" onClick={()=>dialog.current?.showModal()} title={brief.progress.title}><b>最近进展</b> {excerpt(brief.progress.title,74)}</button> : null}
       {brief.decision && brief.decision.basis && !proof && <button type="button" onClick={()=>decisionDialog.current?.showModal()}><b>依据</b> 查看原决策记录</button>}
-    </div>
-    <div className="peer-progress-facts">
-      {times.map(([name,time])=><span key={name}>{name} {date(time) || '未记录'}</span>)}
-      {deepLink ? <a href={deepLink}>{goal}</a> : <code>{goal}</code>}
     </div>
     <dialog ref={dialog} className="peer-progress-dialog" aria-labelledby="progress-details-title">
       <div className="peer-dialog-head"><h2 id="progress-details-title">任务进展详情</h2><button type="button" className="ct-icon-button" aria-label="关闭进展详情" onClick={()=>dialog.current?.close()}><X size={18}/></button></div>
