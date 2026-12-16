@@ -3,10 +3,11 @@ import { mkdir, readFile, open } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
+import { tuiGuide, tuiProtocol } from './tui-guide.js';
 import { SlackGitHubEvidence } from './triage-evidence.js';
 import { BotHost, BotRuntimeRegistry, ClaudeBotRuntime, CodexBotRuntime, PiBotRuntime, loadOrcaBundle, loadOrcaShare, versionOf } from './index.js';
 
-const usage = 'usage: agent-stack-bot STATE_DIR inspect RECORD HOME | inspect-share ORCA_LINK | install-share ORCA_LINK ARCHIVE_SHA256 [PREVIOUS_VERSION] | install RECORD HOME [PREVIOUS_VERSION] | send BOT WORK EVENT TEXT | answer BOT WORK WAIT TEXT | drain BOT WORK | status BOT WORK EVENT | bind-skills BOT CHECKOUT COMMIT [REFERENCE_PATH ...] | bind-toolkit BOT NAME CHECKOUT COMMIT SKILL [SKILL ...] [--references PATH ...] | bind-mcp BOT ALIAS TOOL [TOOL ...] | derive-readonly SOURCE NEW_BOT SKILL [SKILL ...] | dispatch BOT WORK EVENT WORKER TASK_KEY TASK_TEXT | worker-status BOT DISPATCH_ID | bind-route BOT SOURCE ACCOUNT CHANNEL KIND SKILL [GITHUB_OWNER/REPO] | ingest BOT EVENT_FILE|- | readiness BOT | pause BOT | enable BOT | export BOT';
+const usage = 'usage: agent-stack-bot STATE_DIR guide | doctor | list | ask BOT WORK REQUEST TEXT | reply BOT WORK WAIT TEXT | inspect RECORD HOME | inspect-share ORCA_LINK | install-share ORCA_LINK ARCHIVE_SHA256 [PREVIOUS_VERSION] | install RECORD HOME [PREVIOUS_VERSION] | send BOT WORK EVENT TEXT | answer BOT WORK WAIT TEXT | drain BOT WORK | status BOT WORK EVENT | bind-skills BOT CHECKOUT COMMIT [REFERENCE_PATH ...] | bind-toolkit BOT NAME CHECKOUT COMMIT SKILL [SKILL ...] [--references PATH ...] | bind-mcp BOT ALIAS TOOL [TOOL ...] | derive-readonly SOURCE NEW_BOT SKILL [SKILL ...] | dispatch BOT WORK EVENT WORKER TASK_KEY TASK_TEXT | worker-status BOT DISPATCH_ID | bind-route BOT SOURCE ACCOUNT CHANNEL KIND SKILL [GITHUB_OWNER/REPO] | ingest BOT EVENT_FILE|- | readiness BOT | pause BOT | enable BOT | export BOT';
 
 async function readSourceFile(path: string) {
   const fh = await open(path === '-' ? '/dev/stdin' : path,
@@ -28,6 +29,11 @@ async function readSourceFile(path: string) {
 async function main([directory, command, ...args]: string[]) {
   const [a, b, c, d] = args;
   if (!directory || !command) throw new Error(usage);
+  if (args.length === 0 && command === 'guide') return {protocol:tuiProtocol,guide:tuiGuide};
+  if (args.length === 0 && command === 'doctor') {
+    const {version} = JSON.parse(await readFile(new URL('../package.json', import.meta.url),'utf8')) as {version:string};
+    return {ok:true,protocol:tuiProtocol,version,node:process.version,scope:'local-bot-host',runtimeLogin:'not_checked'};
+  }
   if (command === 'inspect' && args.length === 2) {
     const bundle = await loadOrcaBundle(a, b);
     return { botId: bundle.bot.id, format: bundle.format, dependencies: bundle.dependencies, version: versionOf(bundle), preserves: Object.keys(bundle.bot), files: Object.keys(bundle.files), launchSelection: bundle.bot.launch ?? null, needsReview: bundle.review };
@@ -47,9 +53,33 @@ async function main([directory, command, ...args]: string[]) {
   }),
     new SlackGitHubEvidence(process.env.BOT_SLACK_READ_TOKEN,process.env.BOT_GITHUB_READ_TOKEN));
   let text = d;
-  if ((command === 'send' || command === 'answer') && d === '-') text = await readFile('/dev/stdin', 'utf8');
   try {
+    if (['send','answer','ask','reply'].includes(command) && d === '-') {
+      const chunks: Buffer[] = [];
+      let length = 0;
+      for await (const chunk of process.stdin) {
+        const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        length += bytes.length;
+        if (length > 32_768) throw new Error('invalid_bot_text');
+        chunks.push(bytes);
+      }
+      text = new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks));
+    }
     switch (command) {
+      case 'list': if (args.length === 0) return {bots:await bot.listInstalled()}; break;
+      case 'ask': if (args.length === 4 && text !== undefined) {
+        await bot.submit(a,b,c,text);
+        const saved = await bot.status(a,b,c);
+        if (!saved.blocked && saved.event?.state === 'pending') await bot.drain(a,b);
+        return {botId:a, workRef:b, eventId:c, ...(await bot.status(a,b,c))};
+      } break;
+      case 'reply': if (args.length === 4 && text !== undefined) {
+        const accepted = await bot.answer(a,b,c,text);
+        if (!('eventId' in accepted)) throw new Error('bot_input_wait_not_found');
+        const saved = await bot.status(a,b,accepted.eventId);
+        if (!saved.blocked && saved.event?.state === 'pending') await bot.drain(a,b);
+        return {botId:a, workRef:b, eventId:accepted.eventId, ...(await bot.status(a,b,accepted.eventId))};
+      } break;
       case 'install-share': if (args.length === 2 || args.length === 3) {
         const { bundle, archiveSha256, versionId } = await loadOrcaShare(a, b);
         return { ...(await bot.install(bundle, c)), botId: bundle.bot.id, format: bundle.format, archiveSha256,

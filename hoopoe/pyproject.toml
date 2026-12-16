@@ -23,6 +23,7 @@ Documentation = "https://github.com/feng-y/agent-stack/tree/main/hoopoe"
 
 [project.scripts]
 chief-time = "chief_time.cli:main"
+hoopoe-cli = "chief_time.cli:main"
 
 [tool.setuptools]
 packages = ["chief_time", "chief_time.skill"]
@@ -34,7 +35,7 @@ chief_time = "src/chief_time"
 
 [tool.setuptools.package-data]
 chief_time = ["herdr/*.js", "herdr/*.json", "tools/hc-session", "tools/pi-session-ref.mjs", "web_dist/index.html", "web_dist/.vite/manifest.json", "web_dist/assets/*"]
-"chief_time.skill" = ["SKILL.md", "agents/*.yaml", "references/*.md"]
+"chief_time.skill" = ["SKILL.md", "agents/*.yaml", "references/*.md", "skills/hoopoe-bot/SKILL.md"]
 
 [tool.setuptools.dynamic]
 version = {attr = "chief_time.__version__"}

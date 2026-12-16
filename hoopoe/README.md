@@ -302,3 +302,27 @@ Driver 每完成一次事实对账写入 `driver.heartbeat`；`doctor` 的 `driv
 ## Herdr Tools 共享发布
 
 当前 Web/CLI 宿主仍为兼容实现；目标 TypeScript Core 的 Herdr 读取模块位于 [`core/`](core/README.md)，直接 import 共享包。RDR 和 Hoopoe 使用[同一发布包](../../scripts/README.md)，旧 Python 宿主通过 `CHIEF_HERDR_TOOLS` 调用其中的 CLI。没有独立的 Herdr 服务，也不在 Web 前端读取本机日志。
+
+### Bot 对话：从 Codex / Claude Code 使用 Hoopoe
+
+`hoopoe-cli` 与 `chief-time` 是同一个 Hoopoe wheel 的两个命令；旧命令、
+Chief Profile 和既有 Skill 均保持不变。Bot 对话不要求配置 Rook、Herdr 或
+一个已启动的 Goal。已有 Rook / Hoopoe 工作仍使用原入口。
+
+安装联合发布里的 Bot + SuperAgent 制品，并把对应前缀的
+`node_modules/.bin` 加到 PATH（或设置 `HOOPOE_BOT_CLI` 为该前缀内
+`agent-stack-bot` 的绝对路径）。随后运行：
+
+    hoopoe-cli bot doctor
+    hoopoe-cli install-skill --bot
+
+在普通 Codex 中用 `$hoopoe-bot`，在普通 Claude Code 中用
+`/hoopoe-bot`。可以要求它预览一个 Orca 分享链接，或找已安装的 Bot 对话；
+Skill 会先读 `hoopoe-cli bot guide`，只使用所安装版本支持的命令。
+安装分享包后默认暂停。Skill 安装不会启动 Bot 或安装其他程序。
+Bot 的执行 runtime 由它的配置决定，不由调用它的 TUI 决定。
+
+Bot Registry 位于本机 Hoopoe 用户状态目录的 `bots/`，不是当前
+Goal 的状态库。这里只接 Bot 对话，暂不将 Bot 回复当作 Todo 验收，
+也不派发 Rook 或 Hoopoe 外部工作。旧版直接通过底层 CLI 安装的记录，
+需要在其原有状态目录重新确认后才纳入对应目录的 Bot 列表。

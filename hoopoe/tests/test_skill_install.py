@@ -32,6 +32,15 @@ class SkillInstallTests(unittest.TestCase):
         install_skill(self.home)
         self.assertEqual(times,[(self.dst/f).stat().st_mtime_ns for f in FILES])
 
+    def test_install_bot_skill_alone_and_preserve_existing_chief(self):
+        install_skill(self.home)
+        original=(self.dst/"SKILL.md").read_bytes()
+        r=install_skill(self.home,bot=True)
+        self.assertFalse(r["activated"])
+        self.assertEqual(original,(self.dst/"SKILL.md").read_bytes())
+        self.assertEqual(Path(r["codex"]),Path(r["claude-code"]).resolve())
+        self.assertIn("hoopoe-cli bot guide",(Path(r["codex"])/"SKILL.md").read_text())
+
     def test_adopt_existing_native_copy_preserve_unrelated_files(self):
         for f in FILES:
             p=self.dst/f;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes((skill_path()/f).read_bytes())

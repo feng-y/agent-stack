@@ -465,7 +465,8 @@ def parser():
     cmd("stop")
     p=cmd("service-spec");p.add_argument("--platform",choices=["linux","macos"],required=True);p.add_argument("--out",required=True)
     cmd("skill-path")
-    p=cmd("install-skill");p.add_argument("--home");p.add_argument("--replace",action="store_true")
+    p=cmd("bot");p.add_argument("bot_args",nargs=argparse.REMAINDER)
+    p=cmd("install-skill");p.add_argument("--home");p.add_argument("--replace",action="store_true");p.add_argument("--bot",action="store_true")
     p=cmd("install-herdr");p.add_argument("--machine",default="");p.add_argument("--remote-cli")
     p.add_argument("--profile-root");p.add_argument("--app-home",default="~/.config/herdr-app");p.add_argument("--update",action="store_true")
     return ap
@@ -475,6 +476,11 @@ def main():
     a=parser().parse_args()
     from . import deployment
     c=a.cmd
+    if c=="bot":
+        if a.root is not None or a.goal_profile is not None:
+            print('Bot conversations use the shared local registry, not a Goal profile',file=sys.stderr);return 2
+        from .bot_cli import run_bot
+        return run_bot(a.bot_args,STATE/"bots")
     if c=="serve":
         from .web_api import serve
         if a.root is not None or a.goal_profile is not None:
@@ -518,7 +524,7 @@ def main():
     if c=="install-skill":
         from .skill_install import install_skill
         try:
-            out(install_skill(a.home,a.replace));return 0
+            out(install_skill(a.home,a.replace,bot=a.bot));return 0
         except (ValueError,OSError) as e:
             print(json.dumps({"error":str(e)},ensure_ascii=False),file=sys.stderr);return 2
     if c=="install-herdr":

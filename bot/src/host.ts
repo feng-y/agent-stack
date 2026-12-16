@@ -25,6 +25,7 @@ type Native = { thread?: string; pending?: string; blocked?: string };
 type TurnRecord = Pick<BotTurnResult, 'discoveredSkills' | 'discoveredMcp' | 'mcpCalls'> & { outcome: RuntimeOutcome };
 const localOwner = 'local-bot-host';
 const registry = 'bot-configuration';
+const directory = 'bot-directory';
 const works = 'bot-work';
 const native = 'bot-native-session';
 const turns = 'bot-native-turn';
@@ -61,11 +62,25 @@ export class BotHost {
     const version = versionOf(bundle);
     return await this.store.transaction(async db => {
       const row = await this.store.readForUpdate<Installed | null>(registry, digest(bundle.bot.id), localOwner, () => null, db);
+      if (row.value?.version !== version && (row.value ? row.value.version !== replaceVersion : replaceVersion !== undefined)) {
+        throw new Error('bot_version_conflict');
+      }
+      const catalog = await this.store.readForUpdate<string[]>(directory,'installed',localOwner,() => [],db);
+      if (!catalog.value.includes(bundle.bot.id)) {
+        await this.store.write(directory,'installed',localOwner,catalog.revision,[...catalog.value,bundle.bot.id].sort(),db);
+      }
       if (row.value?.version === version) return { version, duplicate: true };
-      if (row.value ? row.value.version !== replaceVersion : replaceVersion !== undefined) throw new Error('bot_version_conflict');
       await this.store.write(registry, digest(bundle.bot.id), localOwner, row.revision, { version, bundle }, db);
       return { version, duplicate: false };
     });
+  }
+
+  async listInstalled() {
+    const ids = (await this.store.read<string[]>(directory,'installed',localOwner,() => [])).value;
+    return await Promise.all(ids.map(async id => {
+      const {version,bundle:{bot}} = await this.installed(id);
+      return {id,version,name:bot.name,agent:bot.agent,paused:bot.paused};
+    }));
   }
 
   async installed(botId: string) {
