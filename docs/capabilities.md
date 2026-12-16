@@ -14,6 +14,8 @@
 
 入口有两条正常路径：**Rook Thread → Bot → SuperAgent**；**Rook Thread 或独立入口 → Hoopoe → SuperAgent → Worker**。两条路共用底座，不要求 Rook 和 Hoopoe 通过对方才能执行。
 
+Bot 定义与长期状态由共享 Bot 组件管理，Rook 仅绑定 Bot ID。详见 [Bot 运行期合同](bot-runtime.md)。
+
 ## 运行约束谁定义、谁执行
 
 - **默认规则**：应用 Profile 定自己的运行策略，例如 Hoopoe 的并发上限、允许的执行环境和验收流程。Bot 配置只限定自身职责、触发和工具范围。
