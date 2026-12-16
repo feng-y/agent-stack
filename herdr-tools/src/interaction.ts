@@ -670,8 +670,7 @@ export function nativeAnswers(prompt: Prompt, text: string): Record<string, stri
 
 /** Compare the requested labels with the runtime's recorded labels. Null when
  * the runtime did not record an answer map. */
-export function answersMatch(prompt: Prompt, answers: Answer[], native: Record<string, string[]> | null): boolean | null {
-  if (prompt.kind !== 'question' || !native) return null;
+export function expectedNativeAnswers(prompt: Extract<Prompt,{kind:'question'}>, answers: Answer[]): Record<string,string[]> {
   const expected: Record<string, string[]> = {};
   for (let k = 0; k < prompt.questions.length; k++) {
     const q = prompt.questions[k]!, a = answerFor(prompt.questions, answers, k);
@@ -683,13 +682,22 @@ export function answersMatch(prompt: Prompt, answers: Answer[], native: Record<s
       expected[q.id] = [[...labels, ...(a.other ? [a.other] : [])].join(', ')];
     }
   }
-  const keys = [...new Set([...Object.keys(expected), ...Object.keys(native)])].sort();
-  return keys.every(k => JSON.stringify(expected[k] ?? null) === JSON.stringify(native[k] ?? null));
+  return expected;
+}
+
+export function answersMatch(prompt: Prompt, answers: Answer[], native: Record<string, string[]> | null): boolean | null {
+  if (prompt.kind !== 'question' || !native) return null;
+  return digest(expectedNativeAnswers(prompt,answers))===digest(native);
 }
 
 /** A tiny host-local per-request claim, shared across Library/CLI processes.
  * Created before any key. Unknown delivery never frees a claim automatically.
  * No native transcript or command is stored. */
+export type InteractionCheckpoint = {
+  kind:InteractionAction['kind']; call_id:string;
+  question?:Extract<Prompt,{kind:'question'}>; expected?:string;
+};
+
 export class InteractionClaims {
   constructor(private readonly dir: string) {}
   private path(id: string) {
@@ -711,26 +719,50 @@ export class InteractionClaims {
   private lookupPath(local: string, binding: string, request: string): string {
     return join(this.dir, 'receipt-' + digest({local, binding, request}) + '.json');
   }
-  async recordLookup(local: string, binding: string, receipt: InteractionReceipt): Promise<void> {
+  private checkpointPath(local:string,binding:string,request:string):string {
+    return join(this.dir,'pending-'+digest({local,binding,request})+'.json');
+  }
+  async beforeDispatch(local:string,binding:string,request:string,proof:InteractionCheckpoint):Promise<void> {
+    await this.write(this.checkpointPath(local,binding,request),proof);
+  }
+  async clearCheckpoint(local:string,binding:string,request:string):Promise<void> {
+    await unlink(this.checkpointPath(local,binding,request)).catch(() => {});
+  }
+  async checkpoint(local:string,binding:string,request:string):Promise<InteractionCheckpoint|null> {
+    try {
+      const r=obj(JSON.parse(await readFile(this.checkpointPath(local,binding,request),'utf8')));
+      if(typeof r.call_id!=='string'||!r.call_id||
+        (r.kind!=='approval'&&(r.kind!=='question'||obj(r.question).kind!=='question'||
+          typeof r.expected!=='string'||!/^[0-9a-f]{64}$/.test(r.expected)))) return null;
+      return r as InteractionCheckpoint;
+    }catch(e){
+      if((e as NodeJS.ErrnoException).code==='ENOENT')return null;
+      throw new HerdrError('unavailable','interaction checkpoint unavailable or malformed');
+    }
+  }
+  async recordLookup(local: string, binding: string, receipt: InteractionReceipt|InteractionLookupReceipt): Promise<void> {
     const r = parseInteractionLookupReceipt({ ...receipt, binding,
       native_result: receipt.action === 'question' && receipt.native_result === 'confirmed' &&
         receipt.native_answer_match !== true ? 'unknown' : receipt.native_result
     }, binding, receipt.request_id);
     await this.write(this.lookupPath(local, binding, receipt.request_id), r);
   }
+  async recordRecovery(local:string,binding:string,receipt:InteractionLookupReceipt):Promise<void>{
+    await this.write(this.lookupPath(local,binding,receipt.request_id)+'.verified',receipt);
+  }
   async lookup(local: string, binding: string, request: string): Promise<InteractionLookupReceipt|null> {
-    try {
-      const raw = JSON.parse(await readFile(this.lookupPath(local, binding, request), 'utf8'));
-      return parseInteractionLookupReceipt(raw, binding, request);
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
-      throw new HerdrError('unavailable', 'interaction receipt unavailable or malformed');
+    const path=this.lookupPath(local,binding,request);
+    for(const candidate of [path+'.verified',path]){
+      try{return parseInteractionLookupReceipt(JSON.parse(await readFile(candidate,'utf8')),binding,request);}
+      catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')
+        throw new HerdrError('unavailable','interaction receipt unavailable or malformed');}
     }
+    return null;
   }
   async finish(id: string, receipt: InteractionReceipt): Promise<void> {
     await this.write(this.path(id), receipt);
   }
-  private async write(path: string, receipt: InteractionReceipt|InteractionLookupReceipt): Promise<void> {
+  private async write(path: string, receipt: InteractionReceipt|InteractionLookupReceipt|InteractionCheckpoint): Promise<void> {
     const temp = path + '.' + randomUUID();
     try {
       const f = await open(temp, 'wx', 0o600);
@@ -744,6 +776,24 @@ export class InteractionClaims {
   }
 }
 
+export interface SendLookupReceipt {
+  terminal: string;
+  binding: string;
+  request_id: string;
+  delivery_stage: 'accepted'|'queued'|'unknown';
+}
+
+export type SendWaitReceipt = SendLookupReceipt & {state:'accepted'|'queued'|'unproven'; observed_stage?:'accepted'|'queued'};
+type SendScope = Omit<SendLookupReceipt,'delivery_stage'>;
+
+export function parseSendLookupReceipt(raw: unknown, terminal: string, binding: string,
+  request: string): SendLookupReceipt|null {
+  const r=obj(raw);
+  if(r.terminal!==terminal || r.binding!==binding || r.request_id!==request ||
+    (r.delivery_stage!=='accepted' && r.delivery_stage!=='queued' && r.delivery_stage!=='unknown'))return null;
+  return {terminal,binding,request_id:request,delivery_stage:r.delivery_stage};
+}
+
 /** A request is claimed before dispatch. Neither a crash, an unreadable claim,
  * a timeout nor elapsed wall time authorizes another send. Retain the final
  * delivery fact so a retry cannot turn a confirmed input into a second input. */
@@ -753,7 +803,35 @@ export class SendClaims {
     if(!/^[0-9a-f]{64}$/.test(id))throw new HerdrError('invalid','invalid send id');
     return join(this.dir,id+'.json');
   }
-  async claim(id:string,payload:string):Promise<{claimed:boolean;stage:'accepted'|'queued'|'unknown'}>{
+  async checkpoint(ids:string[],terminal:string,binding:string,request:string):Promise<RecordValue|null>{
+    for(const id of ids){
+      try{
+        const raw=obj(JSON.parse(await readFile(this.path(id),'utf8')));
+        if(parseSendLookupReceipt(raw,terminal,binding,request))return raw;
+      }catch(e){
+        if((e as NodeJS.ErrnoException).code!=='ENOENT' && !(e instanceof SyntaxError))
+          throw new HerdrError('unavailable','send receipt unavailable');
+      }
+    }
+    return null; // Legacy, absent or interrupted claim is not proof of absence.
+  }
+  private async recovered(terminal:string,binding:string,request:string):Promise<SendLookupReceipt|null>{
+    const key='recovered-'+digest({terminal,binding,request});
+    try {
+      const r=parseSendLookupReceipt(JSON.parse(await readFile(join(this.dir,key+'.json'),'utf8')),terminal,binding,request);
+      return r?.delivery_stage==='accepted'?r:null;
+    }catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return null;throw e;}
+  }
+  async recordRecovery(receipt:SendLookupReceipt):Promise<void>{
+    if(receipt.delivery_stage!=='accepted')return;
+    const {terminal,binding,request_id:request}=receipt;
+    await this.writeAt(join(this.dir,'recovered-'+digest({terminal,binding,request})+'.json'),{...receipt});
+  }
+  async lookup(ids:string[],terminal:string,binding:string,request:string):Promise<SendLookupReceipt|null>{
+    return await this.recovered(terminal,binding,request) ?? parseSendLookupReceipt(await this.checkpoint(ids,terminal,binding,request),terminal,binding,request);
+  }
+  async claim(id:string,payload:string,receipt:SendScope):
+    Promise<{claimed:boolean;stage:'accepted'|'queued'|'unknown'}>{
     await mkdir(this.dir,{recursive:true,mode:0o700});
     let f;
     try{f=await open(this.path(id),'wx',0o600);}
@@ -766,15 +844,26 @@ export class SendClaims {
       const stage=state.stage==='accepted'||state.stage==='queued'?state.stage:'unknown';
       return {claimed:false,stage};
     }
-    try{await f.writeFile(JSON.stringify({state:'sending',payload,at:Date.now()}));await f.sync();}
+    try{await f.writeFile(JSON.stringify({state:'sending',payload,...receipt,delivery_stage:'unknown',at:Date.now()}));await f.sync();}
     finally{await f.close();}
     return {claimed:true,stage:'unknown'};
   }
-  async finish(id:string,payload:string,stage:'accepted'|'queued'|'unknown'):Promise<void>{
-    const path=this.path(id),temp=path+'.'+randomUUID();
+  async beforeDispatch(id:string,payload:string,receipt:SendScope,proof:RecordValue):Promise<void>{
+    await this.writeSend(id,{state:'dispatching',payload,...receipt,delivery_stage:'unknown',...proof,at:Date.now()});
+  }
+  async finish(id:string,payload:string,receipt:SendLookupReceipt,proof:RecordValue={}):Promise<void>{
+    // Keep the outstanding message private until native acceptance is observed.
+    const keep=receipt.delivery_stage==='accepted'?{}:proof;
+    await this.writeSend(id,{state:'finished',payload,...receipt,...keep,stage:receipt.delivery_stage,at:Date.now()});
+  }
+  private async writeSend(id:string,row:RecordValue):Promise<void>{
+    return this.writeAt(this.path(id),row);
+  }
+  private async writeAt(path:string,row:RecordValue):Promise<void>{
+    const temp=path+'.'+randomUUID();
     try{
       const f=await open(temp,'wx',0o600);
-      try{await f.writeFile(JSON.stringify({state:'finished',payload,stage,at:Date.now()}));await f.sync();}finally{await f.close();}
+      try{await f.writeFile(JSON.stringify(row));await f.sync();}finally{await f.close();}
       await rename(temp,path);
     }finally{await unlink(temp).catch(()=>{});}
   }

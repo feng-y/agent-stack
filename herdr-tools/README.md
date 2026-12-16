@@ -44,6 +44,9 @@ JSON protocol v1: {protocol, ok, result | error}. List normalizes HC ls/get shap
 
 Native tool result success is not work completion or independent verification. Pending screen and native question candidates are evidence, not authority to approve. Guarded send requires an explicit binding and live native session evidence, and accepts `idle` or `done`; `--queue` also accepts `working` and leaves the message in the runtime's own queue. Delivery is `confirmed` only when the runtime transcript or queue log then shows the text; otherwise it stays `unconfirmed`. Send readback now requires a newly observed native input digest after the pre-send cursor, rather than a timestamp or substring. `delivery_stage` distinguishes accepted, queued and unknown. `--request-id` provides a durable request identity; without it, the same binding and text derive the default identity. A duplicate returns the recorded outcome, even after confirmation. Deliberately repeating the same text requires a new request id. HC has no atomic compare-and-send for native session identity. Never blind-retry an unconfirmed send.
 
+Use `herdr-tools send-receipt TERMINAL --binding HASH --request ID` (or `client.sendReceipt`) to read the original delivery stage without submitting text again. For recovery across a lost caller response, supply your own `--request-id` at send time. This reads the original target-bound receipt and does not require the session to still be running. An older claim, a missing record, or an unknown stage is not permission to retry. Accepted or queued describes native input delivery only, not turn completion. `send-wait` is a bounded read-only reconciliation probe over the pre-send native cursor; it can report a late matching input as evidence, but cannot settle an unknown request without a request-bound marker. It does not launch a turn, retry, or claim that a turn completed. The locked local claim stores the outstanding text before dispatch, uses a private file, never returns the text in a receipt, and removes it from the final record on immediate native acceptance. A restart or a missing record is not permission to send it again.
+
+
 ## Acceptance
 
 - Contract tests: Claude/Codex/Pi, partial lines, pagination and branch resets, HC 0.1.23 list/get mismatch, guarded send/rebind, CLI/library equality, remote failures.
@@ -110,3 +113,26 @@ Every Claude and Codex tool result carries \`outcome\` on the native event: \`ra
 \`InteractionReceipt.native_outcome\` carries the same value for the request's \`native_call_id\`, or \`null\` when no result was observed. For approvals, \`native_result\` is derived only from it: \`ran\` → \`confirmed\`, \`rejected\` → \`declined\`, everything else → \`unknown\`. A command failure with a nonzero exit is \`ran\`/\`confirmed\`; a hook block or tool error is \`unknown\`; \`aborted\` is \`unknown\` and must not be resent. For questions, an exact native answer map is required for \`confirmed\`; a missing map stays \`unknown\`.
 
 Codex code-mode output is \`ran\` only when the bound \`exec\` result is a completed wrapper with a parseable integer \`exit_code\`, or when that result names a running cell and exactly one later \`wait\` call for the same cell has exactly one \`Script completed\` result with a parseable integer \`exit_code\`. The original exec call and result must be unique and untruncated, and no gap or turn boundary may fall between the call, the wait and its result. \`Script running\` alone, duplicate cells, calls or waits, a different cell id, a wait before the running record, generic \`ran\` output, an answer map, a missing exit code, or an aborted wait stay \`unknown\`. The original result event is backfilled when the link is proven, so history and the receipt agree. The link requires a complete session read from the start within the bounded read; a cursor page, a larger session, a partial record or a changed log stays \`unknown\`. Do not infer a result from prompt disappearance, generic error text, \`event_msg\` records without a call id, or \`is_error\` alone.
+
+### Recover a helper crash
+
+For a plain-text Codex or Claude Code send that must survive loss of the
+executing helper, supply both `--request-id ID` and `--recoverable`.
+This explicitly appends a visible opaque delivery marker to the outgoing
+text; it contains neither the caller ID nor credentials. Do not use this mode
+for slash commands, exact-byte prompts, or unsupported runtimes. Existing sends
+without the flag keep their text unchanged.
+
+After an ambiguous send, call `send-wait` on the original binding and ID; it
+reads the native input log and never sends another message. An exact marked
+input can advance the original receipt to `accepted`; a same-text unmarked
+entry remains only an observation. `accepted` means recorded native input,
+not a completed model response. The stored receipt can then be read using
+`send-receipt`. Older entries without markers are not upgraded by guessing.
+
+For Answer and Approve, the helper checkpoints the exact bound native call
+before sending keys. `interaction-receipt` can recover an exact native result
+even if the helper died before writing its final receipt. A different answer,
+ambiguous duplicate call ID, changed session, incomplete native read, or
+missing result is not confirmation. Recovery never repeats keys. The answer
+lookup returns a match flag, not the submitted text.

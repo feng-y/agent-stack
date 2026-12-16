@@ -330,7 +330,7 @@ async function fixture(t, screen = bash, app = 'claude-code', codexApproval = fa
   };
   const create = () => new HerdrClient({hc, resolve: async () => ({format: isCodex ? 'codex' : 'claude', session: 's', path, source: 'open_file'}),
     claimsDir: join(dir, 'claims')});
-  return {create, setScreen: x => { shown = x; }, setStatus: x => { state = x; },
+  return {create, path, setScreen: x => { shown = x; }, setStatus: x => { state = x; },
     setKind: (k, m = '') => { kind = k; msg = m; }, lose: () => { lose = true; },
     loseAfter: () => { loseAfter = true; },
     reply: (x, isError) => { reply = x; replyError = isError; },
@@ -607,4 +607,53 @@ test('remote recovery uses only the read-only helper and rejects mismatched rece
   await assert.rejects(c.interactionReceipt('worker/t1',binding,request),isCode('unavailable'));
   value = null;
   assert.equal(await c.interactionReceipt('worker/t1',binding,request),null);
+});
+
+test('pre-key checkpoint recovers exact Answer without emitting keys on lookup',async t=>{
+  const f=await fixture(t,codex,'codex'), c=f.create();
+  const card=await c.card('t1');
+  let entered,release;
+  const ready=new Promise(r=>{entered=r;}), held=new Promise(r=>{release=r;});
+  const nativeOutput=(call_id,label)=>JSON.stringify({type:'response_item',payload:{
+    type:'function_call_output',call_id,output:JSON.stringify({answers:{color:{answers:[label]}}})
+  }})+'\n';
+  f.onKeys(async()=>{entered();await held;throw Error('lost key response');});
+  const pending=c.answer('t1',card.binding,card.request_id,[{question_id:'color',picks:[1]}]);
+  try {
+    await ready;
+    const fresh=f.create(), read=()=>fresh.interactionReceipt('t1',card.binding,card.request_id);
+    await appendFile(f.path,nativeOutput('call_other','Blue'));
+    assert.equal((await read()).native_result,'pending');
+    await appendFile(f.path,nativeOutput('call_x','Blue'));
+    const r=await read();
+    assert.equal(r.native_result,'confirmed');
+    assert.equal(r.native_answer_match,true);
+    assert.equal('native_answer' in r,false);
+    assert.equal(await fresh.interactionReceipt('t2',card.binding,card.request_id),null);
+    assert.equal(f.sends(),1);
+  }finally{release();await pending;}
+});
+
+test('restart recovery refuses a different Answer or a reused native call id',async t=>{
+  const f=await fixture(t,codex,'codex'), c=f.create();
+  const card=await c.card('t1');
+  let entered,release;
+  const ready=new Promise(r=>{entered=r;}), held=new Promise(r=>{release=r;});
+  f.onKeys(async()=>{entered();await held;throw Error('lost key response');});
+  const pending=c.answer('t1',card.binding,card.request_id,[{question_id:'color',picks:[1]}]);
+  try {
+    await ready;
+    await appendFile(f.path,JSON.stringify({type:'response_item',payload:{
+      type:'function_call_output',call_id:'call_x',output:'{"answers":{"color":{"answers":["Red"]}}}'
+    }})+'\n');
+    const read=()=>f.create().interactionReceipt('t1',card.binding,card.request_id);
+    assert.equal((await read()).native_result,'unknown');
+    assert.equal((await read()).native_answer_match,false);
+    await appendFile(f.path,JSON.stringify({type:'response_item',payload:{
+      type:'function_call',name:'request_user_input',call_id:'call_x',arguments:codexQuestion.text
+    }})+'\n');
+    assert.equal((await read()).native_result,'unknown');
+    assert.equal((await read()).native_answer_match,null);
+    assert.equal(f.sends(),1);
+  }finally{release();await pending;}
 });
