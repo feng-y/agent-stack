@@ -1,6 +1,7 @@
 """Versioned task bindings; legacy checklists are not delivery receipts."""
 from copy import deepcopy
 from .store import Conflict, decode
+from . import pipeline_proofs
 
 DEFAULT = "standard-delivery@1"
 ROOK = "rook-delivery@1"
@@ -49,6 +50,7 @@ def project(s, binding):
         return None
     # Pinned contract is authoritative; never classify a task by project name.
     owner = binding.get("ownerTodoId")
+    typed=binding["id"]==ROOK
     stages, prev_done, current = [], True, None
     for index, d in enumerate(binding["stages"]):
         records = s.rows("SELECT todo_id,status,evidence,updated FROM phases WHERE phase_key=? "
@@ -57,17 +59,25 @@ def project(s, binding):
         row = records[0] if len(records) == 1 else None
         evidence = decode(row["evidence"]) if row else []
         exact = [e for e in evidence if row and _artifact(s, row["todo_id"], e)]
+        proof=pipeline_proofs.read(s,row["todo_id"],binding,d["id"],evidence) if row and typed else None
+        if proof and proof.get("artifact"):
+            exact=["artifact:"+proof["artifact"]]
         observed = row["status"] if row else "pending"
-        conflict = len(records) > 1 or (row and (not prev_done and observed != "pending" or observed == "completed" and not exact))
+        conflict = len(records) > 1 or (row and (not prev_done and observed != "pending" or observed == "completed" and not (proof if typed else exact)))
         status = "unverified" if conflict else observed
-        if d["id"] == "production" and status == "completed":
-            merge = next((p for p in stages if p["id"] == "merge"), None)
-            if merge and not (set(exact) - set(merge["evidence"])):
-                status = "unverified"
+        if typed and status=="completed" and stages:
+            head=stages[0].get("receipt") or {}
+            if head.get("candidate")!=proof.get("candidate"):
+                status="unverified"
+        if typed and d["id"]=="production" and status=="completed":
+            merge=next((p.get("receipt") for p in stages if p["id"]=="merge"),None) or {}
+            if proof.get("merge_commit")!=merge.get("merge_commit") or proof.get("traffic")!="main":
+                status="unverified"
         if current is None and status in ("active", "reviewing", "blocked", "unverified"):
             current = d["id"]
         stages.append({**d, "ordinal": index, "status": status, "evidence": exact,
-                       "todoId": row["todo_id"] if row else owner, "updated": row["updated"] if row else None})
+                       "todoId": row["todo_id"] if row else owner, "updated": row["updated"] if row else None,
+                       **({"receipt":proof} if proof else {})})
         prev_done = prev_done and status == "completed"
     return {"id": binding["id"], "name": binding["name"], "stages": stages, "currentId": current}
 
@@ -81,21 +91,80 @@ def record(s, binding, todo, stage_id, status, evidence, generation, revision):
     owner = binding.get("ownerTodoId")
     if owner and owner != todo:
         raise Conflict("only the bound delivery Todo may record this Pipeline")
-    if status == "completed" and not evidence:
-        raise Conflict("completion requires at least one pinned artifact version")
-    if any(not _artifact(s,todo,ref) for ref in evidence):
-        raise Conflict("evidence must be artifact:<version-id> owned by this Todo")
     i, d = definition
     p = project(s,binding)
+    typed=binding["id"]==ROOK
+    proof=pipeline_proofs.read(s,todo,binding,stage_id,evidence) if typed else None
+    if status=="completed" and typed:
+        if not proof or not pipeline_proofs.still_current(s,todo,proof):
+            raise Conflict("Rook stage completion requires a typed receipt for this stage, Todo and current contract")
+        if i and (p["stages"][0].get("receipt") or {}).get("candidate")!=proof.get("candidate"):
+            raise Conflict("stage receipt does not match the development candidate")
+        if stage_id=="production" and (p["stages"][i-1].get("receipt") or {}).get("merge_commit")!=proof.get("merge_commit"):
+            raise Conflict("production readback does not match the confirmed merge commit")
+    elif status=="completed" and not evidence:
+        raise Conflict("completion requires at least one pinned artifact version")
+    if any(not (_artifact(s,todo,ref) or (proof and ref==proof["ref"])) for ref in evidence):
+        raise Conflict("unowned artifact or receipt is not evidence for this stage")
     if any(stage["status"] != "completed" for stage in p["stages"][:i]):
         raise Conflict("earlier Pipeline stage not completed")
-    if stage_id == "production" and status == "completed":
-        merge_evidence = {ref for stage in p["stages"] if stage["id"] == "merge" for ref in stage["evidence"]}
-        if not (set(evidence) - merge_evidence):
-            raise Conflict("production needs a distinct main-traffic receipt, not the merge receipt")
+    if typed and any(stage["status"]!="pending" for stage in p["stages"][i+1:]) and proof and (p["stages"][i].get("receipt") or {}).get("ref")!=proof["ref"]:
+        raise Conflict("a downstream stage already relies on the sealed receipt")
     if any(stage["todoId"] not in (None,todo) for stage in p["stages"]):
         raise Conflict("Pipeline already recorded by a different Todo")
     if any(stage["status"] != "pending" for stage in p["stages"][i+1:]) and status != "completed":
         raise Conflict("cannot reopen an earlier stage while later stages are recorded")
     return s.upsert_phase(todo,key(binding,stage_id),d["title"],i,status,d["acceptance"],evidence,
                           generation=generation,expected_revision=revision)
+
+
+def guard_development_launch(s,todo,target,intent,action_id):
+    """Bound Rook development slots. Run within the Store admission transaction."""
+    from .handoff import meta
+    b=meta(s.root).get("pipeline")
+    if not b or b.get("id")!=ROOK:
+        return
+    t=s.todo(todo)
+    if b.get("ownerTodoId") and b["ownerTodoId"]!=t["id"]:
+        return
+    runtime=intent.get("runtime") or {}
+    current=project(s,b)["stages"][0]["status"]
+    if current=="completed" and runtime.get("role")!="development":
+        return
+    if target.get("machine"):
+        raise Conflict("Rook development requires an owned local Task worktree on the executing Core")
+    w=s.row("SELECT * FROM worktrees WHERE path=? AND todo_id=? AND state='owned'",(target.get("cwd"),todo))
+    if not w:
+        raise Conflict("Rook development requires an owned Task worktree")
+    if intent.get("recover_worker"):
+        return  # same logical slot; separate exact-session recovery guard
+    live=0
+    workers=s.rows("SELECT observed FROM workers WHERE todo_id=?",(todo,))
+    for worker in workers:
+        if (decode(worker["observed"]) or {}).get("status")!="finished":
+            live+=1  # missing/unreachable/detached are not enough to give the slot away
+    pending=s.row("SELECT COUNT(*) n FROM actions WHERE todo_id=? AND kind='launch' AND id<>? "
+                  "AND (state IN ('prepared','unknown') OR (state='confirmed' AND association IS NULL))",
+                  (todo,action_id))["n"]
+    if live+pending>=2:
+        raise Conflict("Rook development allows at most two running or unresolved Agent launches")
+
+
+def guard_merge(s,todo,intent):
+    """A passed review alone cannot merge a bound Rook task before Multica."""
+    from .handoff import meta
+    b=meta(s.root).get("pipeline")
+    if not b or b.get("id")!=ROOK:
+        return
+    if b.get("ownerTodoId") and b["ownerTodoId"]!=todo:
+        raise Conflict("merge must be issued by the Pipeline's delivery Todo")
+    stages=project(s,b)["stages"][:3]
+    if len(stages)!=3:
+        raise Conflict("missing Rook merge prerequisites")
+    for stage in stages:
+        proof=stage.get("receipt")
+        if (stage.get("todoId")!=todo or stage.get("status")!="completed" or not proof or
+            not pipeline_proofs.still_current(s,todo,proof) or proof["candidate"]!=intent.get("sha")):
+            raise Conflict("merge blocked: same-candidate "+stage["title"]+" receipt is missing or stale")
+    if stages[1]["receipt"]["review_id"]!=intent.get("review"):
+        raise Conflict("merge requires the exact Review recorded in the Pipeline")

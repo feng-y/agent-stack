@@ -205,13 +205,92 @@ function MachineList({ machine, onSelect }: { machine: string; onSelect: (id: st
 const DATE = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const date = (value?: number | null) => value && Number.isFinite(value) ? DATE.format(value * 1000) : '';
 const nativeId = (machine: string, address: string) => /^t[0-9a-z]+$/i.test(address) ? machine + '/' + address : address;
-const phaseLabels: Record<string, string> = { pending: '未开始', active: '进行中', reviewing: '评审中', completed: '已完成', blocked: '阻塞' };
+const phaseLabels: Record<string, string> = { unverified: '待核验', pending: '未开始', active: '进行中', reviewing: '评审中', completed: '已完成', blocked: '阻塞' };
+
+const EMPTY_TASK={title:'',project:'',goal:'',acceptance:'',pipeline:'standard-delivery@1',scope:'observe'};
+type TaskForm=typeof EMPTY_TASK;
+
+function TaskCreator({machine,store,created}:{machine:string;store:DraftStore;created:(id:string)=>void}) {
+  const dialog=useRef<HTMLDialogElement>(null);
+  const key=`hoopoe.newTask:${machine}`;
+  const [queued,setQueued]=useState<{requestId:string;form:TaskForm}|null>(()=>{
+    try {return JSON.parse(store.get(key)||'null');} catch {return null;}
+  });
+  const [data,setData]=useState<TaskForm>(()=>queued?.form || EMPTY_TASK);
+  const [sending,setSending]=useState(false);
+  const [feedback,setFeedback]=useState('');
+  const locked=useRef(false);
+  const fields=[['title','任务名'],['project','项目'],['goal','交付目标'],['acceptance','验收条件']] as const;
+  return <>
+    <button type="button" className="peer-create-task" aria-haspopup="dialog" onClick={()=>dialog.current?.showModal()}>新建</button>
+    <dialog ref={dialog} className="peer-progress-dialog peer-runtime-picker" aria-labelledby="create-task-title">
+      <div className="peer-dialog-head"><h2 id="create-task-title">新建任务</h2>
+        <button type="button" className="ct-icon-button" aria-label="关闭新建任务" onClick={()=>dialog.current?.close()}><X size={16}/></button></div>
+      <form onSubmit={async e=>{
+        e.preventDefault();
+        if (locked.current) return;
+        locked.current=true;setSending(true);
+        const request=queued ?? {requestId:newMessageId(),form:data};
+        try {
+          store.set(key,JSON.stringify(request));setQueued(request);
+          const result=await peers.createTask(machine,{requestId:request.requestId,...request.form});
+          if (!result?.thread) throw Error('未收到任务编号，不能确认创建结果');
+          store.remove(key);setQueued(null);setData(EMPTY_TASK);setFeedback('');dialog.current?.close();created(result.thread);
+        } catch(e) {
+          reportCreateError(e);
+        } finally { locked.current=false;setSending(false); }
+      }}>
+        <p className="peer-muted">所属 Core：{machine==='local'?'本机':machine}。创建不会启动 Agent。</p>
+        {fields.map(([name,label])=><label key={name}>{label}
+          <input required disabled={!!queued} value={data[name]} maxLength={name==='project'?80:name==='title'?200:2000}
+            onChange={e=>setData({...data,[name]:e.target.value})}/></label>)}
+        <label>交付 Pipeline<select disabled={!!queued} value={data.pipeline} onChange={e=>setData({...data,pipeline:e.target.value})}>
+          <option value="standard-delivery@1">通用交付</option><option value="rook-delivery@1">Rook 研发交付</option>
+        </select></label>
+        <label>范围<select disabled={!!queued} value={data.scope} onChange={e=>setData({...data,scope:e.target.value})}>
+          <option value="observe">仅登记，不授予执行权限</option>
+          <option value="develop">允许独立 worktree、派发和交互，不含合入或上线</option>
+        </select></label>
+        {feedback && <p role="status">{feedback}</p>}
+        <button type="submit" className="ct-button" disabled={sending}>{queued?'核对或用原编号重试':'创建任务（不启动）'}</button>
+      </form>
+    </dialog>
+  </>;
+  function reportCreateError(e:unknown) {
+    if (e && typeof e==='object' && 'code' in e && e.code==='invalid') {
+      store.remove(key);setQueued(null);
+    }
+    setFeedback(e instanceof Error?e.message:'未确认创建结果，请用同一任务编号核对。');
+  }
+}
+
+function StartTask({machine,goal,state,refresh}:{machine:string;goal:string;state:StateDto;refresh:()=>void}) {
+  const [feedback,setFeedback]=useState('');
+  const [sending,setSending]=useState(false);
+  const locked=useRef(false);
+  if (state.profile.frozen || (state.profile.bindingPresent && state.profile.mode!=='stopped') || state.thread.workStatus==='completed') return null;
+  const configured=Boolean(state.thread.runtimeBindings?.chief || state.profile.bindingPresent);
+  return <div className="peer-start-task">
+    <button type="button" className="peer-runtime-open" disabled={!configured || sending} onClick={async()=>{
+      if (locked.current) return;
+      locked.current=true;setSending(true);
+      try {
+        const r=await peers.startTask(machine,goal,state.served.profileId);
+        setFeedback(r?.state==='started' || r?.state==='running' ? '已读到主控启动回执。' : r?.reason || '启动尚未确认。请先查当前状态。');
+      } catch(e){setFeedback(e instanceof Error?e.message:'启动结果未确认，先核对，勿重复派发。');}
+      finally {locked.current=false;setSending(false);refresh();}
+    }}>{state.profile.bindingPresent?'恢复 Hoopoe':'启动 Hoopoe'}</button>
+    {!configured && <small>先为主控选入口</small>}
+    {feedback && <p role="status">{feedback}</p>}
+  </div>;
+}
 
 export function PeerView({ machine, goal, onOpen, onMachine, draftStore }: {
   machine: string; goal: string | null; onOpen: (goal: string | null) => void; onMachine: (machine: string) => void; draftStore: DraftStore;
 }) {
   const [read] = useState(() => (signal: AbortSignal) => peers.goals(machine, signal));
-  const { data, down } = useRead(read, 0, 15000);
+  const [reloadTasks, refreshTasks] = useState(0);
+  const { data, down } = useRead(read, reloadTasks, 15000);
   const [tab, setTab] = useState<'attention' | 'active' | 'history' | null>(null);
   const [mobile, showMobile] = useState<'tasks' | 'progress' | 'agents' | null>(null);
   const folded = useFolded();
@@ -241,7 +320,8 @@ export function PeerView({ machine, goal, onOpen, onMachine, draftStore }: {
       <FoldControl folded={folded.catalog} name="任务列表" toggle={() => folded.toggle('catalog')}/>
       <span className="peer-fold-name" aria-hidden="true">任务</span>
       <button type="button" className="peer-mobile-toggle peer-mobile-close" onClick={() => showMobile(null)} aria-label="关闭任务列表"><X size={15}/></button>
-      <div className="peer-side-head"><h2>我的任务</h2><small>{tasks.length} 项</small></div>
+      <div className="peer-side-head"><h2>我的任务</h2><span className="peer-catalog-tools"><small>{tasks.length} 项</small>
+        <TaskCreator machine={machine} store={draftStore} created={id=>{setTab('active');refreshTasks(v=>v+1);onOpen(id);showMobile(null);}}/></span></div>
       <div className="peer-filters" aria-label="任务分类">
         {([['attention','待我决定',attention.length],['active','进行中',active.length],['history','历史',history.length]] as const)
           .map(([id, name, count]) => <button type="button" key={id} aria-pressed={current === id} onClick={() => setTab(id)}>{name}{count ? <small>{count}</small> : null}</button>)}
@@ -344,6 +424,17 @@ function TaskReport({ state, goal, deepLink }: { state: StateDto; goal: string; 
         {result.omissions && <div><strong>未覆盖</strong><Markdown text={result.omissions}/></div>}
       </div>) : <p className="peer-report-gap">未记录结构化测试范围和结果。可以查看下方已有回测报告，不能据此推断已验收。</p>}
     </section>
+    {!!thread.pipeline?.stages.some(stage=>stage.receipt) && <section className="peer-report-section" aria-label="阶段回执">
+      <h2>阶段回执</h2>
+      {thread.pipeline.stages.filter(stage=>stage.receipt).map(stage=><details key={stage.id} className="peer-fold">
+        <summary>{stage.title} · {stage.receipt!.source==='operator-readback'?'人工核验':'Core 回执'} · {stage.receipt!.candidate.slice(0,10)}</summary>
+        <p>候选：<code>{stage.receipt!.candidate}</code></p>
+        {stage.receipt!.merge_commit && <p>合入版本：<code>{stage.receipt!.merge_commit}</code></p>}
+        {stage.receipt!.environment && <p>环境：{stage.receipt!.environment}</p>}
+        {stage.receipt!.evaluation_id && <p>评估：{stage.receipt!.evaluation_id}</p>}
+        {stage.receipt!.deployment_id && <p>部署：{stage.receipt!.deployment_id}</p>}
+      </details>)}
+    </section>}
     <ReportEvidence state={state} />
     {(milestones.length || launch.length) ? <section className="peer-report-section" aria-label="重要进展">
       <h2>重要进展</h2>
@@ -400,6 +491,7 @@ function FixedTaskProgress({ state, goal, deepLink, machine, opened, close, fold
       {date(thread.updated) && <time dateTime={new Date(thread.updated * 1000).toISOString()}>最后记录 {date(thread.updated)} · 北京时间</time>}
     </div>
     <RuntimePicker key={state.served.profileId} machine={machine} goal={goal} state={state} changed={refresh}/>
+    <StartTask key={state.served.profileId+'-start'} machine={machine} goal={goal} state={state} refresh={refresh}/>
     {Boolean(Object.keys(thread.runtimeBindings ?? {}).length) && <details className="peer-task-runtime">
       <summary>Task Runtime 绑定</summary>
       <ul>{Object.entries(thread.runtimeBindings ?? {}).map(([role,b])=><li key={role}><small>{role}</small><code>{b.ref}{b.model ? ` · ${b.model}` : ''}</code></li>)}</ul>

@@ -484,6 +484,34 @@ def list_threads(catalog):
     return result
 
 
+def register_workbench_task(catalog, b):
+    # Intent, initial Todo and its Pipeline become visible atomically. No native
+    # process starts here; retries with the same client ID cannot create two tasks.
+    from .store import encode
+    import hashlib
+    if not re.fullmatch(r"[0-9a-f]{32}",b["requestId"]):
+        raise ApiError(400,"invalid","invalid Task request ID")
+    if b["pipeline"] not in pipeline.TEMPLATES or b["scope"] not in ("observe","develop"):
+        raise ApiError(400,"invalid","select a supported Pipeline and execution scope")
+    limits={"title":200,"project":80,"goal":2000,"acceptance":2000}
+    values={k:b[k].strip() for k in limits}
+    if any(not values[k] or len(values[k])>limits[k] for k in limits):
+        raise ApiError(400,"invalid","title, project, goal and acceptance are required")
+    fingerprint=hashlib.sha256(encode({**values,"scope":b["scope"],"pipeline":b["pipeline"]}).encode()).hexdigest()
+    name="task-"+b["requestId"]
+    with handoff.catalog_lock(catalog):
+        root=catalog/name
+        if root.exists():
+            if handoff.meta(root).get("creationFingerprint")!=fingerprint:
+                raise ApiError(409,"conflict","Task request ID belongs to different content")
+        else:
+            root=handoff.create(catalog,name,values["project"],values["title"],pipeline_id=b["pipeline"],owner_todo_id="work",
+                initial_todo={"goal":values["goal"],"acceptance":values["acceptance"],
+                              "authority":["worktree","launch","send"] if b["scope"]=="develop" else []},
+                metadata={"summary":values["goal"],"creationFingerprint":fingerprint})
+    return {"thread":root.name,"title":values["title"],"started":False}
+
+
 def create_thread(catalog, b):
     """Project + optional title: a blank conversation, no Todo; the Chief starts now or reports its real blocker."""
     if not b["project"].strip() or len(b["project"]) > 80 or len(b["title"]) > 200:
@@ -614,7 +642,7 @@ def get_state(s, q):
     projected = projection(s)
     work = work_state(s, [s.todo(r["id"]) for r in s.rows("SELECT id FROM todos")], projected["asks"])
     return {"served": served(s),
-            "profile": {"id": p["id"], "mode": p["mode"], "health": p["health"], "generation": p["generation"],
+            "profile": {"id": p["id"], "mode": p["mode"], "health": p["health"], "generation": p["generation"], "bindingPresent": bool(p["binding"]),
                         "observedAt": p["observed_at"], "frozen": bool(p["transfer_id"])},
             "members": members(s, lambda m: not m["ended"]), "todos": items,
             "messages": [message_dto(s, chat_receipt(s, r)) for r in group.timeline(s, limit, q.get("todo") or None, q.get("thread") or None, patrol == "true")],

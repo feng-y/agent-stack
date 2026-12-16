@@ -113,24 +113,30 @@ def bindings(root):
 
 
 def select(root, role):
-    from .core_peer import identity
-    root = Path(root)
-    bound = bindings(root).get(role)
+    bound=bindings(root).get(role)
     if not bound:
         raise Conflict("no Runtime pinned for task role: " + role)
-    catalog = root.parent
-    record = _load(catalog/CATALOG_FILE).get(bound["ref"])
+    return select_exact(root,bound)
+
+
+def select_exact(root, bound, native_session=None):
+    """Use the immutable dispatch version, not a newer role binding, on recovery."""
+    from .core_peer import identity
+    from .execution_choices import argv_for
+    bound={k:v for k,v in bound.items() if k!="role"}
+    validate_bindings({"dispatch":bound})
+    catalog=Path(root).parent
+    record=_load(catalog/CATALOG_FILE).get(bound["ref"])
     try:
-        node = identity(catalog)
+        node=identity(catalog)
     except (OSError, ValueError) as exc:
         raise Conflict("owning Core identity unavailable for pinned Runtime") from exc
-    if not record or node != record["machine"] or node != bound["machine"]:
+    if not record or node!=record["machine"] or node!=bound["machine"] or record["kind"]!=bound["kind"]:
         raise Conflict("pinned Runtime belongs to a different Core or is missing")
-    state = public(record)["entryStatus"]
-    if state != "entry-verified":
-        raise Conflict("Runtime " + record["ref"] + " is " + state + "; register and explicitly pin a new version")
-    from .execution_choices import argv_for
-    return {**bound, "argv":argv_for(catalog,record)}
+    state=public(record)["entryStatus"]
+    if state!="entry-verified":
+        raise Conflict("Runtime " + record["ref"] + " is " + state + "; no fallback to another version")
+    return {**bound,"argv":argv_for(catalog,record,native_session)}
 
 
 def pin(root, role, ref, expected=None, enforce_expected=False):

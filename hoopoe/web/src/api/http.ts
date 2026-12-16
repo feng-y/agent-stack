@@ -90,6 +90,10 @@ export const peers = {
   selectRuntime: (key: string, goal: string, data: { profile: string; role: string; choice: string; model: string; expect: string }) =>
     machineCall<RuntimeBindingDto>(`${peerGoal(key,goal)}/runtime-selection`,data),
 
+  createTask: (key: string, data: {requestId:string;title:string;project:string;goal:string;acceptance:string;pipeline:string;scope:string}) =>
+    machineCall<{thread:string; title:string; started:false}>(`${machinePath(key)}/tasks`,data),
+  startTask: (key: string, goal: string, profile: string) =>
+    machineCall<{state:string;reason?:string}>(`${peerGoal(key,goal)}/start-chief`,{profile}),
   goals: (key: string, signal?: AbortSignal) => machineCall<ThreadSummary[]>(`${machinePath(key)}/goals`, undefined, signal),
   state: (key: string, goal: string, signal?: AbortSignal) => machineCall<StateDto>(`${peerGoal(key, goal)}/state`, undefined, signal),
   agent: (key: string, goal: string, id: string, signal?: AbortSignal) => machineCall<AgentDetailDto>(`${peerGoal(key, goal)}/agents/${encodeURIComponent(id)}`, undefined, signal),

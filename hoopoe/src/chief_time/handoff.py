@@ -210,7 +210,7 @@ def find(catalog, key):
     return hits[0] if hits else None
 
 
-def create(catalog, name, project, title, source=None, chief_argv=None, pipeline_id=None, owner_todo_id=None):
+def create(catalog, name, project, title, source=None, chief_argv=None, pipeline_id=None, owner_todo_id=None, *, initial_todo=None, metadata=None):
     """Publish a Profile with no Todo; a blank Thread is not an executable task."""
     binding = pipeline.bind(pipeline_id, owner_todo_id, os.environ.get("HOOPOE_DEFAULT_PIPELINE"))
     root = catalog / name
@@ -219,12 +219,23 @@ def create(catalog, name, project, title, source=None, chief_argv=None, pipeline
     staged = catalog / (".thread-" + name)
     if staged.exists():
         raise Conflict("Thread %s is being created" % name)
-    with closing(Store(staged)) as s:
-        group.human_only(s)
-        s.save_launch_profile(CHIEF_PROFILE, chief_argv or json.loads(os.environ.get("CHIEF_TIME_CHIEF_ARGV") or "null")
-                              or DEFAULT_CHIEF_ARGV)
-    atomic_json(staged / META, {"project": project, "title": title, "source": source, "created": now(), "artifacts": [], "pipeline": binding})
-    staged.rename(root)
+    try:
+        with closing(Store(staged)) as s:
+            group.human_only(s)
+            s.save_launch_profile(CHIEF_PROFILE, chief_argv or json.loads(os.environ.get("CHIEF_TIME_CHIEF_ARGV") or "null")
+                                  or DEFAULT_CHIEF_ARGV)
+            if initial_todo:
+                s.create_todo(owner_todo_id, initial_todo["goal"], initial_todo["acceptance"], initial_todo["authority"],
+                              auto=bool(initial_todo["authority"]),project=project)
+        atomic_json(staged / META, {"project": project, "title": title, "source": source, "created": now(), "artifacts": [],
+                                    "pipeline": binding, **(metadata or {})})
+        staged.rename(root)
+    except Exception:
+        # This is a never-published staging directory, not an active task.
+        import shutil
+        if staged.is_dir():
+            shutil.rmtree(staged)
+        raise
     return root
 
 

@@ -19,7 +19,7 @@ from .store import Store, Conflict, decode, encode, now, SCHEMA_VERSION, ENGINE,
 from .bridge import HCError
 from . import identity
 
-FORMAT=1
+FORMAT=2
 from . import __version__
 from .resources import skill_path
 READONLY_AFTER_EXPORT=frozenset({"doctor","status","brief","inspect","history","group","group-members",
@@ -59,12 +59,55 @@ def validate_db(db):
     if not 1<=version<=SCHEMA_VERSION:raise Conflict("unsupported profile schema")
     return version
 
+TASK_SNAPSHOT_LIMIT = 512 * 1024
+TASK_SNAPSHOT_FIELDS = {"project","title","source","summary","created","deliveryDueAt","deliveredAt","pipeline","artifacts"}
+
+
+def _task_snapshot(value):
+    """Carry the historical task view, never startup intents or live terminal pointers."""
+    from . import pipeline
+    from .views import valid_goal_name
+    if not isinstance(value,dict) or set(value)-TASK_SNAPSHOT_FIELDS:
+        raise Conflict("invalid task snapshot")
+    for k in ("project","title","source","summary"):
+        v=value.get(k)
+        if v is not None and (not isinstance(v,str) or len(v)>16000):
+            raise Conflict("invalid task snapshot text")
+    for k in ("created","deliveryDueAt","deliveredAt"):
+        v=value.get(k)
+        if v is not None and (not isinstance(v,(int,float)) or isinstance(v,bool) or not 0<v<10**11):
+            raise Conflict("invalid task snapshot time")
+    binding=value.get("pipeline")
+    if binding is not None:
+        if not isinstance(binding,dict):
+            raise Conflict("invalid Pipeline binding in task snapshot")
+        owner=binding.get("ownerTodoId")
+        if owner is not None and (not isinstance(owner,str) or not valid_goal_name(owner)):
+            raise Conflict("invalid Pipeline owner in task snapshot")
+        if pipeline.bind(binding.get("id"),owner)!=binding:
+            raise Conflict("snapshot does not match its pinned Pipeline version")
+    assets=value.get("artifacts",[])
+    if not isinstance(assets,list) or not all(isinstance(x,dict) and isinstance(x.get("title",""),str) for x in assets):
+        raise Conflict("invalid task artifact records")
+    return value
+
+
+def _export_task(root):
+    from .handoff import meta
+    m=meta(root)
+    return _task_snapshot({k:v for k,v in m.items() if k in TASK_SNAPSHOT_FIELDS})
+
+
 def export_profile(s,archive):
     """A cutover artifact, not a live clone: the original stays fenced."""
     dest=Path(archive).expanduser().resolve()
     if dest.exists():raise Conflict("export archive already exists")
     if dest.is_relative_to(s.root):raise Conflict("export outside the live profile directory")
     dest.parent.mkdir(parents=True,exist_ok=True)
+    # Validate portable metadata before fencing the current owner.
+    snapshot=json.dumps(_export_task(s.root),sort_keys=True,ensure_ascii=False,allow_nan=False).encode()
+    if len(snapshot)>TASK_SNAPSHOT_LIMIT:
+        raise Conflict("task snapshot exceeds transfer limit")
     with quiescent(s):
         with s.tx(allow_frozen=True):
             p=s.profile()
@@ -85,7 +128,7 @@ def export_profile(s,archive):
             finally:conn.close()
             manifest={"format":"chief-time-profile","version":FORMAT,"schema":version,"profile_id":s.profile()["id"],
                       "transfer_id":transfer,"created":now(),"database_sha256":sha(dbfile),
-                      "code_version":__version__}
+                      "code_version":__version__,"task_sha256":hashlib.sha256(snapshot).hexdigest()}
             from .runtime_catalog import bindings
             pinned_runtimes=bindings(s.root)
             if pinned_runtimes:
@@ -94,6 +137,7 @@ def export_profile(s,archive):
             with zipfile.ZipFile(temp,"w",zipfile.ZIP_DEFLATED) as z:
                 z.write(dbfile,"chief.db")
                 z.writestr("manifest.json",json.dumps(manifest,ensure_ascii=False,indent=2))
+                z.writestr("task.json",snapshot)
             os.chmod(temp,0o600)
             # Exclusive publication, no overwrite of an existing backup.
             os.link(temp,dest)
@@ -109,14 +153,25 @@ def import_profile(root,archive):
         dbfile=staging/"chief.db"
         try:
             with zipfile.ZipFile(Path(archive).expanduser()) as z:
-                if sorted(z.namelist())!=["chief.db","manifest.json"]:
+                names=sorted(z.namelist())
+                if names not in (["chief.db","manifest.json"],["chief.db","manifest.json","task.json"]):
                     raise Conflict("unexpected profile archive contents")
                 if z.getinfo("manifest.json").file_size>16384:raise Conflict("invalid profile manifest")
                 manifest=json.loads(z.read("manifest.json"))
-                if not isinstance(manifest,dict) or manifest.get("format")!="chief-time-profile" or manifest.get("version")!=FORMAT:
+                if not isinstance(manifest,dict) or manifest.get("format")!="chief-time-profile" or manifest.get("version") not in (1,FORMAT):
                     raise Conflict("unsupported profile archive")
+                snapshot={}
+                if manifest.get("version")==FORMAT:
+                    if "task.json" not in names or z.getinfo("task.json").file_size>TASK_SNAPSHOT_LIMIT:
+                        raise Conflict("missing or oversized task snapshot")
+                    raw=z.read("task.json")
+                    if hashlib.sha256(raw).hexdigest()!=manifest.get("task_sha256"):
+                        raise Conflict("task snapshot checksum mismatch")
+                    snapshot=_task_snapshot(json.loads(raw))
+                elif "task.json" in names:
+                    raise Conflict("legacy profile archives cannot contain a task snapshot")
                 with z.open("chief.db") as src,dbfile.open("xb") as out:shutil.copyfileobj(src,out)
-        except (zipfile.BadZipFile,KeyError,TypeError) as e:raise Conflict("invalid profile archive") from e
+        except (zipfile.BadZipFile,KeyError,TypeError,ValueError) as e:raise Conflict("invalid profile archive") from e
         os.chmod(dbfile,0o600)
         if sha(dbfile)!=manifest.get("database_sha256"):raise Conflict("profile checksum mismatch")
         conn=sqlite3.connect(dbfile)
@@ -127,6 +182,9 @@ def import_profile(root,archive):
         try:
             with s.tx(allow_frozen=True):
                 p=s.profile()
+                owner=(snapshot.get("pipeline") or {}).get("ownerTodoId")
+                if owner and not s.row("SELECT 1 FROM todos WHERE id=?",(owner,)):
+                    raise Conflict("Pipeline owner missing from imported task")
                 if (not p["transfer_id"] or p["mode"]!="stopped" or
                     p["transfer_id"]!=manifest.get("transfer_id") or p["id"]!=manifest.get("profile_id")):
                     raise Conflict("archive is not a fenced export")
@@ -163,6 +221,8 @@ def import_profile(root,archive):
         pinned=validate_bindings(manifest.get("runtime_bindings",{}))
         if pinned:
             atomic_json(staging/TASK_FILE,pinned)
+        if snapshot:
+            atomic_json(staging/"thread.json",snapshot)
         # Atomic rename from a sibling, never merge independent databases.
         if dest.exists():raise Conflict("destination appeared during import")
         staging.rename(dest)

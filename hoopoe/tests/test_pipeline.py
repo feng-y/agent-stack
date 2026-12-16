@@ -1,12 +1,18 @@
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import json
 import os
+import subprocess
 import unittest
+import uuid
+import zipfile
 from unittest.mock import patch
 
-from chief_time import handoff, pipeline, web_api
-from chief_time.store import Conflict, Store
+from chief_time import core_peer, deployment, delivery, execution_choices, group, handoff, lifecycle, pipeline, pipeline_proofs, runtime_catalog, web_api
+from chief_time.store import Conflict, Store, encode, now
+from test_delivery import FakeGitLab, HOST, PROJECT, IID, binding
+from test_lifecycle import FakeHC, make_repo
 
 
 class DeliveryPipelineTests(unittest.TestCase):
@@ -22,57 +28,154 @@ class DeliveryPipelineTests(unittest.TestCase):
             legacy = catalog / "legacy"
             with closing(Store(legacy)) as s:
                 s.create_todo("work","legacy","evidence",[],auto=True)
-                generation = s.activate({"address":"t-chief","app":"codex"},auto=True)["generation"]
+                generation = s.activate(binding("t-chief",1),auto=True)["generation"]
                 s.upsert_phase("work","ci","重跑 CI",0,"active",generation=generation)
                 state=web_api.get_state(s,"")
             self.assertIsNone(state["thread"]["pipeline"])
             self.assertEqual(state["thread"]["phases"][0]["title"],"重跑 CI")
 
-    def test_exact_stages_pinned_proof_and_merge_not_production(self):
-        with TemporaryDirectory() as d:
-            catalog=Path(d)
-            root=handoff.create(catalog,"oncall","Rook","Oncall",pipeline_id=pipeline.ROOK,owner_todo_id="work")
-            binding=handoff.meta(root)["pipeline"]
-            with closing(Store(root)) as s:
-                for key in ("work","other"):
-                    s.create_todo(key,key,"proof",[],auto=True)
-                g=s.activate({"address":"t-chief","app":"codex"},auto=True)["generation"]
-                rev=s.todo("work")["revision"]
-                self.assertEqual([x["title"] for x in pipeline.project(s,binding)["stages"]],
-                                 ["开发","Review","Multica 上传评估","合入","主流量上线"])
-                s.upsert_phase("other","ci","重跑 CI",0,"completed",generation=g)
-                self.assertIsNone(pipeline.project(s,binding)["currentId"])
-                with self.assertRaises(Conflict): pipeline.record(s,binding,"work","merge","active",[],g,rev)
-                with self.assertRaises(Conflict): pipeline.record(s,binding,"work","development","completed",[],g,rev)
-                with self.assertRaises(Conflict): pipeline.record(s,binding,"other","development","active",[],g,s.todo("other")["revision"])
-                result=s.pin_artifact("work", url="https://example.org/report", version="candidate A",
-                                      title="receipt", created_by="user", pinned_by="user")
-                ref="artifact:"+result["versionId"]
-                for stage in ("development","review","multica","merge"):
-                    revision=s.todo("work")["revision"]
-                    pipeline.record(s,binding,"work",stage,"active",[],g,revision)
-                    self.assertEqual(pipeline.project(s,binding)["currentId"],stage)
-                    pipeline.record(s,binding,"work",stage,"completed",[ref],g,s.todo("work")["revision"])
-                state=web_api.get_state(s,"")
-                self.assertEqual([x["status"] for x in state["thread"]["pipeline"]["stages"]],
-                                 ["completed","completed","completed","completed","pending"])
-                self.assertIsNone(state["thread"]["deliveredAt"])
-                with self.assertRaisesRegex(Conflict,"distinct main-traffic receipt"):
-                    pipeline.record(s,binding,"work","production","completed",[ref],g,s.todo("work")["revision"])
-                prod=s.pin_artifact("work",url="https://example.org/production",version="release A",
-                                    title="main-traffic receipt",created_by="user",pinned_by="user")
-                pipeline.record(s,binding,"work","production","completed",["artifact:"+prod["versionId"]],g,s.todo("work")["revision"])
-                self.assertEqual(pipeline.project(s,binding)["stages"][-1]["status"],"completed")
+    def _worktree(self,s,d,todo):
+        repo,base=make_repo(d)
+        subprocess.run(["git","update-ref","refs/remotes/origin/main",base],cwd=repo,check=True)
+        lifecycle.create_worktree(s,todo,str(repo),base,"isolated",authorization="test")
+        path=s.root/"worktrees"/"isolated"
+        subprocess.run(["git","commit","--allow-empty","-m","exact candidate"],cwd=path,
+                       check=True,stdout=subprocess.DEVNULL)
+        return str(path),subprocess.check_output(["git","rev-parse","HEAD"],cwd=path,text=True).strip()
 
-    def test_stale_unverified_and_unknown_pipeline_never_get_green(self):
+    def test_five_gates_forge_guard_and_historical_transfer(self):
         with TemporaryDirectory() as d:
-            root=handoff.create(Path(d),"task","Rook","task",pipeline_id=pipeline.ROOK)
+            catalog=Path(d)/"src"
+            task_request={"requestId":"a"*32,"title":"Isolated Oncall","project":"Rook","goal":"Fixture only",
+                          "acceptance":"same candidate and complete evidence","pipeline":pipeline.ROOK,"scope":"develop"}
+            admitted=core_peer.local_call(catalog,"task-create",task_request)
+            self.assertEqual(admitted["status"],200)
+            self.assertEqual(core_peer.local_call(catalog,"task-create",task_request),admitted)
+            root=catalog/admitted["data"]["thread"]
+            m=handoff.meta(root);m.update(summary="Fixture only",deliveryDueAt=2345678900,deliveredAt=None)
+            handoff.atomic_json(root/"thread.json",m)
+            bind=m["pipeline"]
             with closing(Store(root)) as s:
-                s.create_todo("work","work","proof",[],auto=True)
-                g=s.activate({"address":"t-chief","app":"codex"},auto=True)["generation"]
-                binding=handoff.meta(root)["pipeline"]
-                s.upsert_phase("work",pipeline.key(binding,"production"),"fake",400,"completed",
+                # The fixture grants merge independently; task creation does not.
+                self.assertNotIn("merge",s.todo("work")["authority"])
+                s.db.execute("UPDATE todos SET authority=? WHERE id='work'",(encode(["worktree","send","launch","merge"]),))
+                s.create_todo("reviewer","review","independent",["send"],auto=True)
+                g=s.activate(binding("t-chief",1),auto=True)["generation"]
+                path,sha=self._worktree(s,d,"work")
+                fake=Path(d)/"claude"
+                fake.write_text("#!/bin/sh\nexit 0\n");fake.chmod(0o700)
+                with patch("chief_time.execution_choices.executable",return_value=str(fake)):
+                    ref=execution_choices.ensure_choice(catalog,"native:claude-code","sonnet")
+                runtime_catalog.pin(root,"development",ref)
+                runtime=runtime_catalog.select(root,"development")
+                launch_intent={"argv":runtime["argv"],"runtime":{"role":"development",**{k:v for k,v in runtime.items() if k!="argv"}}}
+                target={"cwd":path,"machine":None}
+                sid="claude:id:11111111-1111-4111-8111-111111111111"
+                worker={**binding("t-dev",3,sid),"core":"isolated"}
+                h=FakeHC();h.add(worker,path)
+                rev=s.todo("work")["revision"]
+                s.prepare_action(g,"work",rev,"fixture-launch","launch",target,launch_intent)
+                s.begin_action("fixture-launch",g)
+                s.action_result("fixture-launch","confirmed",{"address":"t-dev"})
+                s.associate_launch("fixture-launch",worker,path,native_status="idle")
+                wid=s.workers()[0]["worker_id"]
+                h.disconnected=True
+                self.assertIsNone(lifecycle.recovery_plan(s,h,wid)["launch"])
+                h.disconnected=False;h.terminals.pop("t-dev")
+                launch=lifecycle.recovery_plan(s,h,wid)
+                self.assertIsNotNone(launch["launch"],launch)
+                self.assertEqual(launch["launch"]["runtime"]["ref"],ref)
+                self.assertEqual(launch["launch"]["expected_native_session"],sid)
+                resume_intent={**launch_intent,"argv":launch["launch"]["argv"],"expected_native_session":sid,
+                               "recover_worker":wid,"previous_binding":worker}
+                s.prepare_action(g,"work",s.todo("work")["revision"],"fixture-recovery","launch",target,resume_intent)
+                s.begin_action("fixture-recovery",g)
+                s.action_result("fixture-recovery","confirmed",{"address":"t-resumed"})
+                self.assertTrue(s.associate_launch("fixture-recovery",{**binding("t-resumed",4,sid),"core":"isolated"},path,native_status="idle"))
+                self.assertEqual(s.workers()[0]["worker_id"],wid)
+                gl=FakeGitLab();gl.set(sha)
+                delivery.register_target(s,"work",HOST,PROJECT,IID,["test","lint"])
+                s.bind("reviewer",binding("t-review",7))
+                reviewer=next(r for r in group.members(s) if r["address"]=="t-review")
+                review=delivery.open_review(s,gl,"work",reviewer["member_id"])
+                s.capture_group(reviewer,[{"id":uuid.uuid4().hex,"kind":"native_reply","created":now(),"source":"fixture",
+                                "body":f"checked the same candidate\n[chief-review:{review['id']} sha={sha} verdict=pass]"}])
+                delivery.collect_verdicts(s)
+                def version(category,label):
+                    return s.pin_artifact("work",url="https://example.org/"+label,version=sha,
+                                          title=label,category=category,created_by="user",pinned_by="user")["versionId"]
+                unrelated=version("design","plain-design")
+                code=version("code","candidate")
+                def gate(stage, payload):
+                    r=pipeline_proofs.attest(s,bind,"work",stage,payload)
+                    return pipeline.record(s,bind,"work",stage,"completed",[r["ref"]],g,s.todo("work")["revision"])
+                with self.assertRaisesRegex(Conflict,"typed receipt"):
+                    pipeline.record(s,bind,"work","development","completed",["artifact:"+unrelated],g,s.todo("work")["revision"])
+                gate("development",{"candidate":sha,"artifact":code,"check_id":"ci:100","environment":"worktree","worktree":path})
+                gate("review",{"review_id":review["id"]})
+                with self.assertRaisesRegex(Conflict,"Multica"):
+                    delivery.merge(s,gl,g,"work")
+                self.assertEqual([],gl.merges())
+                tested=version("backtest","same-candidate-eval")
+                with self.assertRaisesRegex(Conflict,"development candidate"):
+                    gate("multica",{"candidate":"b"*40,"artifact":tested,"upload_id":"m:44","evaluation_id":"m:55","environment":"multica"})
+                gate("multica",{"candidate":sha,"artifact":tested,"upload_id":"m:44","evaluation_id":"m:55","environment":"multica"})
+                outcome=delivery.merge(s,gl,g,"work")
+                self.assertEqual(outcome["state"],"confirmed")
+                self.assertEqual(len(gl.merges()),1)
+                gate("merge",{"action_id":outcome["action"]})
+                self.assertEqual(pipeline.project(s,bind)["stages"][-1]["status"],"pending")
+                with self.assertRaisesRegex(Conflict,"matching versioned evidence"):
+                    gate("production",{"candidate":sha,"artifact":unrelated,"deployment_id":"p:77",
+                                       "merge_commit":outcome["receipt"]["merge_commit_sha"],"environment":"production","traffic":"main"})
+                deployed=version("report","deployment-readback")
+                with self.assertRaisesRegex(Conflict,"actual main-traffic"):
+                    gate("production",{"candidate":sha,"artifact":deployed,"deployment_id":"p:77",
+                                       "merge_commit":outcome["receipt"]["merge_commit_sha"],"environment":"production","traffic":"canary"})
+                gate("production",{"candidate":sha,"artifact":deployed,"deployment_id":"p:77",
+                                   "merge_commit":outcome["receipt"]["merge_commit_sha"],"environment":"production","traffic":"main"})
+                source_state=web_api.get_state(s,"")["thread"]["pipeline"]
+                self.assertEqual([x["status"] for x in source_state["stages"]],["completed"]*5)
+                self.assertEqual(source_state["stages"][-1]["receipt"]["source"],"operator-readback")
+                s.set_mode("stopped")
+                archive=Path(d)/"r.zip";deployment.export_profile(s,archive)
+            corrupted=Path(d)/"corrupted.zip"
+            with zipfile.ZipFile(archive) as before,zipfile.ZipFile(corrupted,"w") as after:
+                for name in before.namelist():
+                    data=before.read(name)
+                    after.writestr(name, data+b" " if name=="task.json" else data)
+            with self.assertRaisesRegex(Conflict,"task snapshot checksum"):
+                deployment.import_profile(Path(d)/"bad",corrupted)
+            dest=Path(d)/"dest"/"oncall"; result=deployment.import_profile(dest,archive)
+            with closing(Store(dest)) as s:
+                dest_state=web_api.get_state(s,"")["thread"]
+                self.assertEqual(dest_state["pipeline"],source_state)
+                self.assertEqual(dest_state["deliveryDueAt"],2345678900)
+                self.assertEqual(dest_state["goal"],"Fixture only")
+                self.assertNotIn("startIntent",handoff.meta(dest))
+            self.assertEqual(result["mode"],"stopped")
+
+    def test_old_bare_artifacts_show_unverified_and_cap_counts_live_and_unassociated(self):
+        with TemporaryDirectory() as d:
+            root=handoff.create(Path(d)/"goals","task","Rook","task",pipeline_id=pipeline.ROOK)
+            with closing(Store(root)) as s:
+                s.create_todo("work","work","proof",["launch"],auto=True)
+                g=s.activate(binding("t-chief",1),auto=True)["generation"]
+                path,_=self._worktree(s,d,"work")
+                bound=handoff.meta(root)["pipeline"]
+                s.upsert_phase("work",pipeline.key(bound,"production"),"fake",400,"completed",
                                evidence=["unverified string"],generation=g)
-                self.assertEqual(pipeline.project(s,binding)["stages"][-1]["status"],"unverified")
-            with self.assertRaises(Conflict):
-                pipeline.bind("rook-delivery@99")
+                self.assertEqual(pipeline.project(s,bound)["stages"][-1]["status"],"unverified")
+                s.bind("work",binding("t-live1",4),path)
+                expect=s.todo("work")["revision"]
+                t={"cwd":path,"machine":None}
+                s.prepare_action(g,"work",expect,"l2","launch",t,{"argv":["codex"],"intent_ref":"worker2"})
+                s.begin_action("l2",g)
+                s.action_result("l2","confirmed",{"address":"t-live2"})
+                with self.assertRaisesRegex(Conflict,"two running"):
+                    s.prepare_action(g,"work",expect,"l3","launch",t,{"argv":["codex"],"intent_ref":"worker3"})
+                s.associate_launch("l2",binding("t-live2",5),path)
+                with self.assertRaisesRegex(Conflict,"two running"):
+                    s.prepare_action(g,"work",expect,"l3","launch",t,{"argv":["codex"],"intent_ref":"worker3"})
+                s.observe("work","t-live1",{"status":"finished"})
+                s.prepare_action(g,"work",expect,"l3","launch",t,{"argv":["codex"],"intent_ref":"worker3"})

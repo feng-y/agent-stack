@@ -74,16 +74,30 @@ def local_call(catalog, op, args):
                 data=discover(catalog)
             else:
                 data = {"version": __version__} if op == "status" else web.list_threads(catalog)
+        elif op == "task-create":
+            if not isinstance(args,dict) or set(args)!={"requestId","title","project","goal","acceptance","pipeline","scope"} or not all(isinstance(v,str) for v in args.values()):
+                return fail(400,"invalid Task request")
+            data=web.register_workbench_task(catalog,args)
         else:
             fields = {"state": {"goal"}, "agent": {"goal", "agent"}, "message": {"goal", "profile", "messageId", "body"},
-                      "runtime-select":{"goal","profile","role","choice","model","expect"}}
+                      "runtime-select":{"goal","profile","role","choice","model","expect"},"task-start":{"goal","profile"}}
             if not isinstance(op, str) or op not in fields or set(args) != fields[op] or not all(isinstance(x,str) and (x or k in ("model","expect")) for k,x in args.items()):
                 return fail(400, "invalid arguments")
             root = web.goal_root(catalog, args["goal"])
             if not (root / "chief.db").is_file():
                 return fail(404, "unknown Goal")
-            with closing(web.open_store(root, write=op in ("message","runtime-select"))) as store:
-                if op == "runtime-select":
+            with closing(web.open_store(root, write=op in ("message","runtime-select","task-start"))) as store:
+                if op == "task-start":
+                    from . import handoff
+                    from .bridge import HC
+                    from .runtime_catalog import bindings
+                    if store.profile()["id"]!=args["profile"] or store.profile()["transfer_id"]:
+                        return fail(409,"task identity changed or was transferred")
+                    group.human_only(store)
+                    if not store.profile()["binding"] and "chief" not in bindings(root):
+                        return fail(409,"select the Task's Chief Runtime before starting")
+                    data=handoff.ensure_chief(store,HC(),attempts=1)
+                elif op == "runtime-select":
                     from .execution_choices import ensure_choice
                     from .runtime_catalog import pin
                     if store.profile()["id"] != args["profile"]:

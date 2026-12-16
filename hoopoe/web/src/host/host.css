@@ -452,3 +452,9 @@ body { min-width: 320px; }
 .peer-runtime-picker label { display:grid; gap:3px; font-size:12px; }
 .peer-runtime-picker select { width:100%; color:var(--peer-text); background:var(--peer-bg); border:1px solid var(--peer-line); border-radius:5px; padding:5px; }
 .peer-runtime-picker form>button { justify-self:end; }
+
+.peer-catalog-tools { display:flex; align-items:center; gap:4px; }
+.peer-create-task { padding:2px 4px; font-size:11px; border:1px solid var(--peer-line); background:var(--peer-bg); color:var(--peer-green); border-radius:5px; cursor:pointer; }
+.peer-runtime-picker input { width:100%; color:var(--peer-text); background:var(--peer-bg); border:1px solid var(--peer-line); border-radius:5px; padding:5px; }
+.peer-start-task small { color:var(--peer-muted); padding-left:4px; font-size:11px; }
+.peer-start-task p { font-size:11px; margin:0 0 5px; }

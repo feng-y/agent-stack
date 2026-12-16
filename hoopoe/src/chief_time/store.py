@@ -1315,6 +1315,8 @@ class Store:
             if binding is not None:
                 intent=decode(a["intent"])
                 recovering=intent.get("recover_worker")
+                if intent.get("expected_native_session") and native_key(binding.get("session"))!=intent["expected_native_session"]:
+                    raise Conflict("resumed process has not proved the same native session; leave launch pending")
                 if recovering:
                     old=self.row("SELECT * FROM workers WHERE worker_id=? AND todo_id=?",(recovering,a["todo_id"]))
                     if not old or decode(old["binding"])!=intent.get("previous_binding"):
@@ -1330,7 +1332,9 @@ class Store:
                 result="failed"
                 kind="worker.launch_failed"
                 payload={"action":action_id,"reason":reason}
-            self.db.execute("UPDATE actions SET association=? WHERE id=?",(result,action_id))
+            owner=self.row("SELECT worker_id FROM workers WHERE todo_id=? AND address=?", (a["todo_id"],binding["address"])) if binding is not None else None
+            self.db.execute("UPDATE actions SET association=?,worker_id=COALESCE(?,worker_id) WHERE id=?",
+                            (result,owner["worker_id"] if owner else None,action_id))
             self._event("launch:"+action_id,a["todo_id"],kind,payload)
             return True
 
@@ -1559,6 +1563,12 @@ class Store:
                 raise Conflict("action not authorized for todo")
             from .rook import gate,gated
             spec=gate(self,t,kind) if gated(kind,intent) else None
+            if kind=="launch":
+                from .pipeline import guard_development_launch
+                guard_development_launch(self,todo_id,target,intent,action_id)
+            if kind=="merge":
+                from .pipeline import guard_merge
+                guard_merge(self,todo_id,intent)
             wid=None;sid=None
             if kind=="send":
                 bound=self.row("SELECT binding,worker_id,native_session FROM workers WHERE todo_id=? AND address=? AND route_state='bound'",(todo_id,target["address"]))
@@ -1706,10 +1716,15 @@ class Store:
                     raise Conflict("worker identity no longer bound")
             if a["kind"]=="launch":
                 intent=decode(a["intent"])
+                from .pipeline import guard_development_launch
+                guard_development_launch(self,a["todo_id"],decode(a["target"]),intent,action_id)
                 if intent.get("recover_worker"):
                     bound=self.row("SELECT binding,route_state FROM workers WHERE worker_id=? AND todo_id=?",(intent["recover_worker"],a["todo_id"]))
                     if not bound or bound["route_state"]!="bound" or decode(bound["binding"])!=intent.get("previous_binding"):
                         raise Conflict("recovery binding changed before launch admission")
+            if a["kind"]=="merge":
+                from .pipeline import guard_merge
+                guard_merge(self,a["todo_id"],decode(a["intent"]))
             # This commit is the boundary at which the external call is in
             # flight. A later takeover cannot recall an already started call.
             self.db.execute("UPDATE actions SET state='unknown',updated=? WHERE id=?",(now(),action_id))

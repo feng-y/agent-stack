@@ -251,11 +251,25 @@ def validate_bound(catalog, record):
             raise Conflict("pinned Magpie model is no longer available on this Core")
 
 
-def argv_for(catalog, record):
+def argv_for(catalog, record, native_session=None):
     validate_bound(catalog,record)
-    if record.get("source")!="magpie":
-        return list(record["argv"])
-    return [sys.executable,"-m","chief_time.magpie_exec",str(catalog),record["ref"]]
+    kind=record["kind"]
+    source=record.get("source","custom")
+    session=None
+    if native_session is not None:
+        expected={"codex":"codex:id:","claude-code":"claude:id:"}.get(kind)
+        if source=="custom" or not expected:
+            raise Conflict("custom Runtime has no verified automatic resume contract")
+        if not isinstance(native_session,str) or not native_session.startswith(expected):
+            raise Conflict("missing exact native session; recovery must not start a new conversation")
+        session=native_session[len(expected):]
+        if not re.fullmatch(r"[A-Za-z0-9_-]{8,128}",session):
+            raise Conflict("invalid native session id")
+    if source=="magpie":
+        base=[sys.executable,"-m","chief_time.magpie_exec",str(catalog),record["ref"]]
+        return base+(["--resume",session] if session else [])
+    base=list(record["argv"])
+    return base+(["resume" if kind=="codex" else "--resume",session] if session else [])
 
 
 def isolated_launch(catalog, ref, session=None):

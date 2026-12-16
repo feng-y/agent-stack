@@ -94,6 +94,13 @@ def reconcile_launches(s,h):
             if now()-a["updated"]>120:
                 s.event("launch-unready:"+a["id"],a["todo_id"],"worker.launch_inspect",{"action":a["id"],"address":address,"reason":"still unready; inspect actual terminal"})
             continue
+        from .store import native_key
+        expected=(decode(a["intent"]) or {}).get("expected_native_session")
+        if expected and native_key(b.get("session"))!=expected:
+            try:marker=(h.session_directory(machine) or {}).get(address,{})
+            except HCError:marker={}
+            if marker.get("native_session")==expected and marker.get("app")==b.get("app") and marker.get("cwd")==t.get("cwd"):
+                b={**b,"session":expected}
         try:s.associate_launch(a["id"],b,t["cwd"],native_status=(t.get("status") or {}).get("state"))
         except Conflict as e:
             s.event("launch-bind-conflict:"+a["id"],a["todo_id"],"worker.launch_inspect",{"action":a["id"],"reason":str(e)})
@@ -419,8 +426,8 @@ def parser():
     p=cmd("worktrees");p.add_argument("--todo")
     for name,args in (("worktree-create",("id","repo","commit","name")),("worktree-cleanup",("path","ref"))):
         p=cmd(name,*args);p.add_argument("--generation",type=int);p.add_argument("--revision",type=int);p.add_argument("--wake")
-    p=cmd("recover-plan","member");p.add_argument("--profile",required=True)
-    p=cmd("recover-worker","member");p.add_argument("--profile",required=True);p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake",required=True)
+    p=cmd("recover-plan","member");p.add_argument("--profile")
+    p=cmd("recover-worker","member");p.add_argument("--profile");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake",required=True)
     p=cmd("delivery-target","id","host","project","mr");p.add_argument("--check",action="append",required=True)
     p=cmd("review-open","id","reviewer");p.add_argument("--generation",type=int,required=True);p.add_argument("--wake",required=True)
     p=cmd("review-status","id");p.add_argument("--refresh",action="store_true")
@@ -442,6 +449,7 @@ def parser():
     p=cmd("ask","id","question");p.add_argument("--basis",required=True);p.add_argument("--option",action="append",default=[],help="answer button label; the user can always reply otherwise");p.add_argument("--kind",choices=("product","merge","scope","retire"),help="decision kind; merge is voided only by a candidate change");p.add_argument("--agent",help="bound worker_id that owns this Ask; omit for Thread-level");p.add_argument("--candidate");p.add_argument("--checklist",action="append",default=[]);p.add_argument("--report-ref");p.add_argument("--ask-key");p.add_argument("--revision",type=int,required=True);p.add_argument("--generation",type=int,required=True)
     p=cmd("answer","id","decision_id","answer");p.add_argument("--revision",type=int,required=True)
     p=cmd("pipeline-bind","id","template")
+    cmd("pipeline-receipt","id","stage","file")
     p=cmd("pipeline-set","id","stage");p.add_argument("--status",choices=["pending","active","reviewing","completed","blocked"],required=True);p.add_argument("--evidence",action="append",default=[]);p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True)
     p=cmd("phase-set","id","phase_key","title");p.add_argument("--status",choices=["pending","active","reviewing","completed","blocked"],required=True);p.add_argument("--ordinal",type=int,default=0);p.add_argument("--acceptance",default="");p.add_argument("--evidence",action="append",default=[]);p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int)
     p=cmd("work-item-set","id","agent","item_key","title");p.add_argument("--status",choices=["pending","active","reviewing","accepted","blocked"],required=True);p.add_argument("--ordinal",type=int,default=0);p.add_argument("--next-step",default="");p.add_argument("--evidence",action="append",default=[]);p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int)
@@ -774,6 +782,15 @@ def main():
                 if existing is None:
                     pipeline_handoff.atomic_json(s.root / pipeline_handoff.META,{**m,"pipeline":bound})
                 out(bound)
+        elif c=="pipeline-receipt":
+            from . import handoff as proof_handoff, pipeline_proofs
+            group_chat.human_only(s)
+            with open(a.file,encoding="utf-8") as proof_file:
+                raw=proof_file.read(16385)
+            if len(raw)>16384:
+                raise Conflict("pipeline receipt file exceeds size limit")
+            with proof_handoff.catalog_lock(s.root.parent):
+                out(pipeline_proofs.attest(s,proof_handoff.meta(s.root).get("pipeline"),a.id,a.stage,json.loads(raw)))
         elif c=="pipeline-set":
             from . import handoff as pipeline_handoff, pipeline
             actor(s,h,a.generation)
@@ -781,6 +798,8 @@ def main():
                 out(pipeline.record(s,pipeline_handoff.meta(s.root).get("pipeline"),a.id,a.stage,a.status,a.evidence,a.generation,a.revision))
         elif c=="phase-set":
             actor(s,h,a.generation)
+            if a.phase_key.startswith("delivery/"):
+                raise Conflict("use pipeline-set for bound delivery stages")
             out(s.upsert_phase(a.id,a.phase_key,a.title,a.ordinal,a.status,a.acceptance,a.evidence,
                                generation=a.generation,expected_revision=a.revision))
         elif c=="work-item-set":
@@ -964,12 +983,15 @@ def main():
         elif c in ("send","launch","recover-worker"):
             identity.reconcile(s,h)
             actor(s,h,a.generation)
-            recovering=None
+            recovering=None;recovery_launch=None
             if c=="recover-worker":
                 from . import lifecycle
                 plan=lifecycle.recovery_plan(s,h,a.member,a.profile)
                 if not plan["launch"]:raise Conflict("recovery is not proven safe: "+encode(plan["steps"]))
                 recovering={"recover_worker":a.member,"previous_binding":plan["previous_binding"]}
+                recovery_launch=plan["launch"]
+                if recovery_launch.get("runtime"):
+                    recovering.update(runtime=recovery_launch["runtime"],expected_native_session=recovery_launch["expected_native_session"])
                 a.id=plan["todo_id"];a.cwd=plan["launch"]["cwd"];a.on=plan["launch"]["machine"]
                 a.intent_ref=plan["launch"]["intent_ref"];a.argv_json=None;a.runtime_role=None
                 c="launch"
@@ -983,7 +1005,9 @@ def main():
                 intent={"message":a.message}
             else:
                 pinned=None
-                if getattr(a,"runtime_role",None):
+                if recovery_launch:
+                    argv=recovery_launch["argv"]
+                elif getattr(a,"runtime_role",None):
                     if a.on:
                         raise Conflict("launch a managed Runtime from its owning Core, not with --on")
                     from . import runtime_catalog
@@ -993,7 +1017,7 @@ def main():
                     argv=s.launch_profile(a.profile) if a.profile else json.loads(a.argv_json)
                 if not isinstance(argv,list) or not argv or any(not isinstance(v,str) for v in argv):
                     raise Conflict("argv must be a nonempty string array")
-                if not a.profile and not pinned and Path(argv[0]).name not in ("claude","codex","pi"):
+                if not a.profile and not pinned and not recovery_launch and Path(argv[0]).name not in ("claude","codex","pi"):
                     raise Conflict("use a human-configured launch profile for runtime wrappers")
                 if Path(argv[0]).name=="codex" and "--no-daemon" not in argv:
                     raise Conflict("Codex must use --no-daemon inside hc")
@@ -1012,6 +1036,9 @@ def main():
                     previous=recovering["previous_binding"]
                     if h.core(previous["address"])!=previous["core"] or h.observe(previous).get("status") not in ("finished","missing"):
                         raise Conflict("recovery evidence changed before launch admission")
+                    expected=recovering.get("expected_native_session")
+                    if expected and any(r.get("native_session")==expected for r in h.session_directory(a.on).values()):
+                        raise Conflict("native session is already present; reconcile instead of launching")
                 admitted=s.begin_action(key,a.generation)
                 target=admitted["target"]
             except (Conflict,HCError):

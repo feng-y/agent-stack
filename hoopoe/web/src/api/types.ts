@@ -14,6 +14,7 @@ export interface Served {
 }
 
 export interface ProfileDto {
+  bindingPresent?: boolean;
   id: string;
   mode: ChiefMode;
   health: string;
@@ -147,6 +148,9 @@ export interface PipelineDto {
     status: PhaseDto['status'] | 'unverified';
     todoId: string | null;
     updated: Epoch | null;
+    receipt?: { source: 'operator-readback' | 'core-review' | 'core-merge';
+      candidate: string; ref: string; merge_commit?: string; environment?: string;
+      upload_id?: string; evaluation_id?: string; deployment_id?: string };
   }>;
 }
 
