@@ -120,6 +120,8 @@ rdr_wheel="$(node "$src/scripts/agent-release.mjs" path "$bundle" rdr)"
 "$work/rdr-check/bin/python" -m pip --disable-pip-version-check install --no-index --no-deps "$rdr_wheel"
 "$work/rdr-check/bin/rdr" account pair --help >/dev/null
 "$work/rdr-check/bin/rdr-server" --help >/dev/null
+hoopoe_wheel="$(node "$src/scripts/agent-release.mjs" path "$bundle" hoopoe_legacy)"
+PYTHON="$python" bash "$src/scripts/smoke-hoopoe-cli.sh" "$hoopoe_wheel" "$work/bot check" "$work/hoopoe-cli-smoke"
 node "$src/scripts/agent-release.mjs" verify "$bundle" >/dev/null
 # Do not replace an existing release.
 [[ ! -e "$out" && ! -L "$out" ]] || { echo "output appeared during build: $out" >&2; exit 1; }
