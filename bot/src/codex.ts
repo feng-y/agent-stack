@@ -10,6 +10,12 @@ import { codexMcpConfig, resolveMcpBindings, type McpBinding } from './mcp.js';
 import { stageCodexSkills, type SkillSnapshot } from './skills.js';
 
 const exec = promisify(execFile);
+const childEnv = () => {
+  const env = { ...process.env };
+  delete env.BOT_SLACK_READ_TOKEN;
+  delete env.BOT_GITHUB_READ_TOKEN;
+  return env;
+};
 const schema = {
   type: 'object', additionalProperties: false, required: ['kind', 'text'],
   properties: { kind: { type: 'string', enum: ['reply', 'ask'] }, text: { type: 'string' } }
@@ -22,7 +28,7 @@ async function probeSkills(executable: string, cwd: string, snapshot: SkillSnaps
   type Row = { name?: string; path?: string; enabled?: boolean };
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(12_000)]);
   const rows = await new Promise<Row[]>((resolveRows, reject) => {
-    const child = spawn(executable, ['-c', mcp, 'app-server'], { cwd, signal: deadline, killSignal: 'SIGKILL',
+    const child = spawn(executable, ['-c', mcp, 'app-server'], { cwd, env: childEnv(), signal: deadline, killSignal: 'SIGKILL',
       stdio: ['pipe', 'pipe', 'ignore'] });
     const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
     let result: Row[] | undefined;
@@ -64,7 +70,7 @@ async function probeSkills(executable: string, cwd: string, snapshot: SkillSnaps
 async function probeMcp(executable: string, cwd: string, config: string, expected: McpToolReceipt[],
     signal: AbortSignal): Promise<McpToolReceipt[]> {
   return await new Promise((ok, reject) => {
-    const child = spawn(executable, ['-c', config, 'app-server'], { cwd,
+    const child = spawn(executable, ['-c', config, 'app-server'], { cwd, env: childEnv(),
       signal: AbortSignal.any([signal, AbortSignal.timeout(18_000)]), killSignal: 'SIGKILL',
       stdio: ['pipe', 'pipe', 'ignore'] });
     const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
@@ -141,7 +147,7 @@ export class CodexBotRuntime implements BotRuntime {
     const bindings = input.mcpBindings ?? [];
     let ambient: Parameters<typeof codexMcpConfig>[1];
     try {
-      const result = await exec(executable, ['mcp', 'list', '--json'], { cwd: workspace,
+      const result = await exec(executable, ['mcp', 'list', '--json'], { cwd: workspace, env: childEnv(),
         signal: input.signal, timeout: 10_000, maxBuffer: 512 * 1024 });
       ambient = JSON.parse(result.stdout);
       if (!Array.isArray(ambient) || ambient.length > 128) throw new Error('invalid inventory');
@@ -185,7 +191,7 @@ export class CodexBotRuntime implements BotRuntime {
     ].join('\n');
     const signal = AbortSignal.any([input.signal, AbortSignal.timeout(150_000)]);
     return await new Promise<BotTurnResult>((resolveTurn, reject) => {
-      const child = spawn(executable, args, { cwd: workspace, shell: false, signal, killSignal: 'SIGKILL',
+      const child = spawn(executable, args, { cwd: workspace, shell: false, env: childEnv(), signal, killSignal: 'SIGKILL',
         stdio: ['pipe', 'pipe', 'ignore'] });
       child.stdin.on('error', reject);
       child.once('error', reject);

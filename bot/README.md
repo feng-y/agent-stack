@@ -195,3 +195,35 @@ reference are stored in the same transaction. A queue receipt is not a worker
 result or approval to merge. Install and enable the worker explicitly. This
 entrypoint doesn't launch an external Orca/Hoopoe agent or track GitHub review
 or CI status.
+
+### Evidence-backed issue triage
+
+To stop the model guessing the source or duplicates, bind an evidence route
+with one explicit GitHub repository:
+
+    node "$cli" "$STATE" bind-route "$TRIAGE_BOT" slack "$TEAM_ID" "$CHANNEL_ID" message.created benny-triage-issue-reports owner/repo
+
+Set `BOT_SLACK_READ_TOKEN` (valid for replies in the selected workspace/channel)
+and `BOT_GITHUB_READ_TOKEN` (read access to the selected repository) in the host's
+secret configuration; do not put secrets in the state directory, CLI arguments,
+or conversation. Those variables are removed from Codex child processes. They
+are not an OS isolation boundary for other programs running as the same user.
+`readiness` reports missing connector configuration per evidence route.
+
+Run `ingest`, `drain` and `status` as above. The host verifies Slack workspace
+identity and the exact original thread, reads its bounded reply sequence, then
+checks repository visibility and searches only that repository's GitHub issues.
+It supplies the **verified root text** and candidate matches to the Bot; it
+does not send caller-supplied event text as if authoritative. Missing scope,
+mismatched coordinates, incomplete thread retrieval, missing credentials, or
+connectivity errors do not start the model. GitHub search is candidate discovery,
+not proof that no duplicate exists; attachment bytes are not read. The route
+cannot coexist with MCP bindings and it produces a draft only. It never posts,
+creates issues, registers a Slack subscription, or clears the full source Bot's
+toolkit requirement. A derived read-only profile can use an explicitly bound
+evidence route.
+
+The connector tests use actual HTTP against local Slack/GitHub protocol fixtures
+and verify negative scopes. To also use native Codex, run
+`BOT_EVIDENCE_REAL_CODEX=/path/to/codex node --test bot/test/triage-evidence.test.mjs`.
+A fixture pass does not substitute for a live workspace/thread/repository check.
