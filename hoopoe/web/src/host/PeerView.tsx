@@ -211,6 +211,45 @@ function TaskReport({ state, goal, deepLink }: { state: StateDto; goal: string; 
 }
 
 
+
+function FixedTaskProgress({ state, goal, deepLink, machine, drawer, onAgents }: {
+  state: StateDto; goal: string; deepLink?: string; machine: string; drawer: boolean; onAgents: () => void;
+}) {
+  const { thread } = state;
+  const r = deliveryReport(state);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const phases = [...thread.phases].sort((a,b) => a.ordinal-b.ordinal);
+  const next = r.asks.length ? '等你在所属机器给出正式决定' : r.nextTodo?.nextAction || (thread.workStatus === 'completed' ? '没有待推进事项' : '未记录');
+  const lastMilestone = thread.managementFacts.filter(f => f.kind === 'milestone').sort((a,b) => b.at-a.at)[0];
+  const times = [['接管时间',r.times[0]], ['约定交付',r.times[1]], ['实际交付',r.times[2]]] as const;
+  return <header className="peer-fixed-progress" aria-label="任务进展">
+    <div className="peer-progress-bar">
+      <div className="peer-progress-name">
+        <div className="peer-breadcrumb">{thread.project && !thread.project.startsWith('/') ? thread.project : machine} / 任务进展</div>
+        <div className="peer-title-row"><h1>{thread.title || thread.goal || goal}</h1><span className="peer-status" data-state={thread.workStatus}>{r.status}</span></div>
+      </div>
+      <div className="peer-progress-actions">
+        <button type="button" onClick={() => dialog.current?.showModal()} aria-haspopup="dialog">进展与证据</button>
+        <button type="button" className="peer-mobile-toggle" onClick={onAgents} aria-expanded={drawer}>Agent · {thread.counts.active}</button>
+      </div>
+    </div>
+    <div className="peer-progress-facts">
+      {deepLink ? <a href={deepLink}>{goal}</a> : <span>{goal}</span>}
+      <span>{thread.progress.done}/{thread.progress.total} 项完成</span>
+      {times.map(([name,time])=><span key={name}>{name} {date(time) || '未记录'}</span>)}
+    </div>
+    {phases.length ? <ol className="peer-phases" aria-label="流水线">{phases.map(p=><li key={p.id} data-state={p.status}><b>{p.title}</b><small>{phaseLabels[p.status] || p.status}</small></li>)}</ol>
+      : <p className="peer-report-gap">未记录流水线阶段。</p>}
+    <p className="peer-progress-next" title={next}><b>下一步</b> <span>{next}</span></p>
+    {lastMilestone && <p className="peer-progress-next" title={lastMilestone.result || lastMilestone.title}><b>最近进展</b> <span>{lastMilestone.title} · {date(lastMilestone.at)}</span></p>}
+    <dialog ref={dialog} className="peer-progress-dialog" aria-labelledby="progress-details-title">
+      <div className="peer-dialog-head"><h2 id="progress-details-title">任务进展详情</h2><button type="button" className="ct-icon-button" aria-label="关闭进展详情" onClick={()=>dialog.current?.close()}><X size={18}/></button></div>
+      <TaskReport state={state} goal={goal} deepLink={deepLink}/>
+    </dialog>
+  </header>;
+}
+
+
 function PeerThread({ machine, goal, title, deepLink, draftStore }: { machine: string; goal: string; title?: string; deepLink?: string; draftStore: DraftStore }) {
   const [read] = useState(() => (signal: AbortSignal) => peers.state(machine, goal, signal));
   const [refresh, reload] = useState(0);
@@ -218,38 +257,35 @@ function PeerThread({ machine, goal, title, deepLink, draftStore }: { machine: s
   const [agent, selectAgent] = useState<string | null>();
   const [drawer, showDrawer] = useState(false);
   const log = useRef<HTMLDivElement>(null);
-  const displayedReportId = state ? deliveryReport(state).lastChief?.id : undefined;
-  const items = state ? rows(state).filter(row => row.m.id !== displayedReportId) : [];
+  const items = state ? rows(state) : [];
   const groups = agentGroups(state?.thread.agents ?? []);
   const shownAgent = agent === undefined ? groups.live.find(a => state?.thread.managementFacts.some(f => f.agentId === a.id))?.id : agent;
-  const [chatOpen, openChat] = useState(false);
   const last = items.at(-1)?.m.id;
-  const atBottom = useRef(false);
+  const atBottom = useRef(true);
   useEffect(() => { if (atBottom.current && log.current) log.current.scrollTop = log.current.scrollHeight; }, [last]);
   return <>
     <main className="ct-main peer-thread">
       {down && <p className="peer-offline" role="status">远端暂不可用{state ? '，下方为上次读取的状态' : ''}。<button className="ct-button" type="button" onClick={() => reload(x => x + 1)}>重试</button></p>}
       {state ? <>
-        <div className="ct-chat">
-          <div className="ct-scroll peer-log" ref={log} onScroll={() => {
+        <FixedTaskProgress state={state} goal={goal} deepLink={deepLink} machine={machine} drawer={drawer} onAgents={()=>showDrawer(!drawer)} />
+        <div className="ct-chat peer-chat" aria-label="Hoopoe 对话">
+          <div className="ct-scroll peer-log" role="log" aria-label="监管与关键进展" tabIndex={0} ref={log} onScroll={() => {
             const el = log.current;
             if (el) atBottom.current = el.scrollHeight - el.clientHeight - el.scrollTop < 72;
           }}>
-            <TaskReport state={state} goal={goal} deepLink={deepLink} />
-            <button type="button" className="peer-mobile-toggle peer-agent-toggle" onClick={() => showDrawer(!drawer)} aria-expanded={drawer}>执行 Agent · {groups.live.length}</button>
-            <details className="peer-conversation peer-chat-history" open={chatOpen} onToggle={e => openChat(e.currentTarget.open)}><summary>对话记录 · {items.length}</summary><section aria-label="远端对话">
+            <section className="peer-conversation">
               {!items.length && <p className="peer-muted">暂无对话记录。</p>}
               {items.map(({ kind, m }) => <ChatMessage key={m.id} own={kind === 'user'} body={m.body}
                 timestamp={new Date(m.created * 1000).toISOString()} clock={formatClock(m.created)}
                 tags={kind === 'ask' ? <span className="ct-chip">决策记录</span> : kind === 'user' && m.state ? <span className="ct-chip">{label(m.state)}</span> : undefined} />)}
-            </section></details>
+            </section>
           </div>
-          <PeerComposer key={state.served.profileId} state={state} machine={machine} goal={goal} store={draftStore} down={down} onSent={() => { atBottom.current = true; openChat(true); reload(x => x + 1); }} />
+          <PeerComposer key={state.served.profileId} state={state} machine={machine} goal={goal} store={draftStore} down={down} onSent={() => { atBottom.current = true; reload(x => x + 1); }} />
         </div>
       </> : <div className="peer-empty"><h2>{title || goal}</h2><p>{down ? '目前无法读取该任务。' : '正在读取任务…'}</p></div>}
     </main>
     <aside className="peer-agents" data-mobile-open={drawer || undefined} aria-label="远端 Agent 状态">
-      <div className="peer-side-head"><h2>当前分工</h2><small>{state ? groups.live.length : '—'}</small>
+      <div className="peer-side-head peer-agents-title"><h2>当前分工</h2><small>{state ? groups.live.length : '—'}</small>
         <button type="button" className="peer-mobile-toggle" aria-label="关闭执行 Agent" onClick={() => showDrawer(false)}><X size={16} /></button></div>
       {state && !groups.live.length && <p className="peer-muted">没有正在推进的分工</p>}
       {state && groups.live.map(a => <div className="peer-agent" key={a.id}>

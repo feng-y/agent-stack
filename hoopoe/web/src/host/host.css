@@ -275,3 +275,37 @@ body { min-width: 320px; }
 .peer-report .peer-milestones { margin:4px 0; padding-inline-start:17px; }
 .peer-milestones time { font-size:11px; color:var(--peer-muted); }
 .peer-milestones p { margin:1px 0 5px; }
+
+/* Desktop has three independent surfaces. The progress rail and composer aren't scroll children of Chat. */
+.peer-fixed-progress { flex:none; min-width:0; border-bottom:1px solid var(--peer-line); background:var(--peer-bg); padding:15px clamp(16px,3vw,40px) 9px; }
+.peer-progress-bar { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.peer-progress-name { min-width:0; }
+.peer-progress-bar h1 { font-size:clamp(20px,2.2vw,29px); white-space:nowrap; text-overflow:ellipsis; overflow:hidden; min-width:0; }
+.peer-progress-bar .peer-title-row { align-items:center; flex-wrap:nowrap; }
+.peer-progress-actions { display:flex; align-items:center; gap:5px; flex:none; }
+.peer-progress-actions button { border:1px solid var(--peer-line); border-radius:7px; color:var(--peer-green); padding:5px 8px; background:var(--peer-side); cursor:pointer; white-space:nowrap; font-size:12px; }
+.peer-progress-facts { display:flex; flex-wrap:wrap; align-items:center; gap:3px 12px; margin:6px 0; color:var(--peer-muted); font-size:12px; }
+.peer-fixed-progress .peer-phases { margin:6px 0 3px; }
+.peer-fixed-progress .peer-phases li { flex-basis:90px; }
+.peer-fixed-progress .peer-phases li b { display:block; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.peer-fixed-progress .peer-phases li b:hover { white-space:normal; }
+.peer-progress-next { display:flex; gap:6px; margin:2px 0; font-size:12px; }
+.peer-progress-next b { flex:none; }
+.peer-progress-next span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+.peer-progress-dialog { box-sizing:border-box; width:min(760px,calc(100vw - 24px)); max-height:90dvh; overflow:auto; background:var(--peer-bg); color:var(--peer-text); border:1px solid var(--peer-line); border-radius:14px; }
+.peer-progress-dialog::backdrop { background:#161f1966; }
+.peer-dialog-head { display:flex; align-items:center; justify-content:space-between; position:sticky; top:-1rem; z-index:2; background:var(--peer-bg); padding:3px 8px; border-bottom:1px solid var(--peer-line); }
+.peer-dialog-head h2 { font-size:15px; margin:6px 0; }
+.peer-progress-dialog .peer-report { padding:10px 8px; }
+[data-chief-time].peer-root .peer-chat .peer-log { padding-top:5px; }
+.peer-agents-title { position:sticky; top:-18px; padding-top:8px; background:var(--peer-side); z-index:1; }
+@media(max-width:860px) { .peer-progress-actions .peer-mobile-toggle { display:inline-flex; } }
+@media(max-width:580px) {
+  .peer-fixed-progress { padding:8px 12px 6px; }
+  .peer-progress-bar h1 { max-width:46vw; font-size:18px; }
+  .peer-progress-bar .peer-status { display:none; }
+  .peer-progress-actions button { font-size:10px; padding:4px 5px; }
+  .peer-progress-facts { font-size:10px; gap:2px 6px; }
+  .peer-fixed-progress .peer-phases { padding:0; }
+  .peer-fixed-progress .peer-phases li { flex:1 0 62px; font-size:10px; }
+}
