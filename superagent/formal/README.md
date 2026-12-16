@@ -92,6 +92,11 @@ substitute for the G1/G2 tests against the real `DocumentStore` and facade.
   digest, denied/invalidated no effect, effect once after consume, done after receipt,
   one Run per scope.
 
+- [Worker event lifecycle](worker-event-lifecycle.md): the Herdr → Hoopoe → SuperAgent
+  composition checks persisted source/ACK identity, history-gap fallback, fenced
+  processing, exact receipt recovery and candidate-scoped acceptance. Its separate gate
+  also checks conditional gap visibility with a fair reconciler.
+
 ## Explicit non-guarantees and assumptions
 
 - **External exactly-once is conditional.** The model proves at most one *send attempt
@@ -99,7 +104,7 @@ substitute for the G1/G2 tests against the real `DocumentStore` and facade.
   message is never sent again and is resolved only by `status` (`Reconcile`). A true
   external exactly-once effect still needs an idempotent receiver or a working `status()`
   query; the spec does not prove the remote system is idempotent.
-- **Liveness is not absolute.** No `<>` property is claimed. Under a fair scheduler with
+- **Liveness is not absolute.** Apart from the conditional gap-visibility check above, no `<>` property is claimed. Under a fair scheduler with
   no permanent `Stop` or permanent crash, pending events/timers/outbox work can progress;
   the models permit legal idle/stutter steps and a stopped owner, so an unfair or stopped
   deployment can leave durable work waiting. That is intentional, not a hidden deadlock.
