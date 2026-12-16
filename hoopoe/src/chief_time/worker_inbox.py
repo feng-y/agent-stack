@@ -59,10 +59,25 @@ def checked_signal(store, hc, todo, worker):
 
 
 def collect_waits(store,hc):
-    """A blocked observation only triggers a Card check; it cannot create an Ask."""
+    """Recover current actionable status when no separate producer is running.
+
+    Polling presents the exact current Herdr envelope, not a fabricated event
+    from an HC status string. A real Card is still required for Ask/Approve.
+    """
     for w in store.workers():
-        if w["route_state"]!="bound" or (w["observed"] or {}).get("status")!="blocked":
+        if w["route_state"]!="bound" or (w["observed"] or {}).get("status") not in WAKE_STATES:
             continue
+        if store.todo(w["todo_id"])["status"] in ("completed","cancelled") or store.transferred_out(w["todo_id"]):
+            continue
+        try:
+            binding=w["binding"]
+            hc.checked(binding)
+            report=_validate_status(hc.herdr_read("status-event",w["address"]))
+            if report["worker"]==w["address"] and report["state"] in WAKE_STATES:
+                _ingest_status(store,hc,w["todo_id"],report,observed=(w,report))
+        except (Conflict,HCError,OSError,ValueError):
+            # An older helper may not have status-event; retain the Card path.
+            pass
         try:checked_signal(store,hc,w["todo_id"],w["address"])
         except (Conflict,HCError,OSError,ValueError):continue
 
@@ -144,7 +159,11 @@ def _validate_status(value):
 
 
 def ingest_status(store,hc,todo,value):
-    """Ingest a producer-supplied envelope, not a receiver-poll manufactured event."""
+    return _ingest_status(store,hc,todo,value)
+
+
+def _ingest_status(store,hc,todo,value,*,observed=None):
+    """Admit a live local observation or an authenticated producer envelope."""
     if engine(store.root)!="superagent":raise Conflict("Worker inbox requires the SuperAgent engine")
     p=_validate_status(value); worker=p["worker"]
     with store.tx():
@@ -160,7 +179,12 @@ def ingest_status(store,hc,todo,value):
         if not w:raise Conflict("worker is not bound to this Todo")
     expected=decode(w["binding"])
     hc.checked(expected)
-    verified=_validate_status(hc.herdr_read("status-event",worker))
+    if observed is not None:
+        sampled,verified=observed
+        if sampled["worker_id"]!=w["worker_id"] or sampled["binding"]!=expected:
+            raise Conflict("worker binding changed before poll admission")
+    else:
+        verified=_validate_status(hc.herdr_read("status-event",worker))
     if any(verified[k]!=p[k] for k in ("worker","binding","session")):
         raise Conflict("native binding changed before status admission")
     epoch=(p["statusMs"],p["turn"]); live=(verified["statusMs"],verified["turn"])
