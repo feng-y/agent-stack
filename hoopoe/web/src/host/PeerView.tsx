@@ -69,6 +69,7 @@ function MachineList({ machine, onSelect }: { machine: string; onSelect: (id: st
 
 const DATE = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const date = (value?: number | null) => value && Number.isFinite(value) ? DATE.format(value * 1000) : '';
+const nativeId = (machine: string, address: string) => /^t[0-9a-z]+$/i.test(address) ? machine + '/' + address : address;
 const phaseLabels: Record<string, string> = { pending: '未开始', active: '进行中', reviewing: '评审中', completed: '已完成', blocked: '阻塞' };
 
 export function PeerView({ machine, goal, onOpen, onMachine, draftStore }: {
@@ -147,7 +148,7 @@ function TaskSummary({ state, goal, deepLink }: { state: StateDto; goal: string;
   const phases = [...thread.phases].sort((a,b) => a.ordinal - b.ordinal);
   const current = state.todos.find(t => t.status === 'blocked') ?? state.todos.find(t => t.status === 'active' || t.status === 'reviewing');
   const next = thread.asks[0]?.question || current?.nextAction;
-  const blocker = thread.stalled[0]?.goal || (current?.status === 'blocked' ? current.goal : null);
+  const blocker = thread.stalled[0] ? `长时间未推进：${thread.stalled[0].goal}` : current?.status === 'blocked' ? (current.nextAction || '此步骤标记为阻塞，未记录原因') : null;
   return <div className="peer-summary-block" aria-label="任务状态总览">
     <p className="peer-breadcrumb">{thread.project || 'Hoopoe'} <span>/</span> 任务对话</p>
     <div className="peer-title-row"><h1>{thread.title || thread.goal || goal}</h1><span className="peer-status" data-state={thread.workStatus}>{thread.asks.length ? '待我决定' : workStatusText(thread.workStatus)}</span></div>
@@ -162,7 +163,9 @@ function TaskSummary({ state, goal, deepLink }: { state: StateDto; goal: string;
     {phases.length ? <ol className="peer-phases">{phases.map(p => <li key={p.id} data-state={p.status}><b>{p.title}</b><small>{phaseLabels[p.status] || p.status}</small></li>)}</ol>
       : <p className="peer-muted">尚未记录流水线阶段{thread.progress.currentGoal ? ` · 当前：${thread.progress.currentGoal}` : ''}</p>}
     {blocker && <p className="peer-next"><b>阻塞</b> {blocker}</p>}
-    <p className="peer-next"><b>下一步</b> {next ? `${thread.asks.length ? '等你确认：' : ''}${next}` : '未记录'}</p>
+    <details className="peer-next peer-next-detail">
+      <summary><b>下一步</b> <span>{next ? `${thread.asks.length ? '等你确认：' : ''}${next}` : '未记录'}</span></summary>
+    </details>
   </div>;
 }
 
@@ -206,7 +209,7 @@ function PeerThread({ machine, goal, title, deepLink, draftStore }: { machine: s
       {state && !state.thread.agents.length && <p className="peer-muted">未记录 Agent</p>}
       {state?.thread.agents.map(a => <div className="peer-agent" key={a.id}>
         <button type="button" className="peer-agent-head" aria-expanded={agent === a.id} onClick={() => selectAgent(agent === a.id ? undefined : a.id)}>
-          <code>{a.address || a.handle}</code><small>{a.runtime || '未记录 Runtime'} · {label(a.nativeStatus)}</small>
+          <code>{nativeId(machine, a.address) || a.handle}</code><small>{a.runtime || '未记录 Runtime'} · {label(a.nativeStatus)}</small>
           {date(a.updated) && <small>{date(a.updated)}</small>}</button>
         {agent === a.id && <PeerAgent key={a.id} machine={machine} goal={goal} agent={a.id} state={state} />}
       </div>)}
@@ -222,7 +225,7 @@ function PeerAgent({ machine, goal, agent, state }: { machine: string; goal: str
   const actions = state.management.filter(a => a.workerId === agent);
   return <div className="peer-agent-detail">
     {down && <p role="status">详情暂不可用。</p>}
-    {data && <><b>{data.agent.address || data.agent.handle}</b>{data.agent.goal && <p>{data.agent.goal}</p>}
+    {data && <><b>{nativeId(machine, data.agent.address) || data.agent.handle}</b>{data.agent.goal && <p>{data.agent.goal}</p>}
       {data.agent.conclusion && <p>{data.agent.conclusion}</p>}
       {data.agent.nextStep || data.agent.nextAction ? <p>下一步：{data.agent.nextStep || data.agent.nextAction}</p> : null}</>}
     <strong>Hoopoe 监管记录</strong>
