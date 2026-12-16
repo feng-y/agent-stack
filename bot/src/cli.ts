@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
 import { tuiGuide, tuiProtocol } from './tui-guide.js';
 import { SlackGitHubEvidence } from './triage-evidence.js';
-import { BotHost, BotRuntimeRegistry, ClaudeBotRuntime, CodexBotRuntime, PiBotRuntime, codexCallerNetworkRestricted, loadOrcaBundle, loadOrcaShare, versionOf } from './index.js';
+import { BotHost, BotRuntimeRegistry, ClaudeBotRuntime, CodexBotRuntime, PiBotRuntime, codexCallerNeedsHost, loadOrcaBundle, loadOrcaShare, versionOf } from './index.js';
 
 const usage = 'usage: agent-stack-bot STATE_DIR guide | doctor | list | ask BOT WORK REQUEST TEXT | reply BOT WORK WAIT TEXT | inspect RECORD HOME | inspect-share ORCA_LINK | install-share ORCA_LINK ARCHIVE_SHA256 [PREVIOUS_VERSION] | install RECORD HOME [PREVIOUS_VERSION] | send BOT WORK EVENT TEXT | answer BOT WORK WAIT TEXT | drain BOT WORK | status BOT WORK EVENT | bind-skills BOT CHECKOUT COMMIT [REFERENCE_PATH ...] | bind-toolkit BOT NAME CHECKOUT COMMIT SKILL [SKILL ...] [--references PATH ...] | bind-mcp BOT ALIAS TOOL [TOOL ...] | derive-readonly SOURCE NEW_BOT SKILL [SKILL ...] | dispatch BOT WORK EVENT WORKER TASK_KEY TASK_TEXT | worker-status BOT DISPATCH_ID | bind-route BOT SOURCE ACCOUNT CHANNEL KIND SKILL [GITHUB_OWNER/REPO] | ingest BOT EVENT_FILE|- | readiness BOT | pause BOT | enable BOT | export BOT';
 
@@ -29,14 +29,14 @@ async function readSourceFile(path: string) {
 async function main([directory, command, ...args]: string[]) {
   const [a, b, c, d] = args;
   if (!directory || !command) throw new Error(usage);
-  if ((command === 'inspect-share' || command === 'install-share') && codexCallerNetworkRestricted()) {
-    throw new Error('bot_share_requires_host_execution:caller_network_disabled');
+  if ((command === 'inspect-share' || command === 'install-share') && await codexCallerNeedsHost()) {
+    throw new Error('bot_share_requires_host_execution:codex_home_not_writable');
   }
   if (args.length === 0 && command === 'guide') return {protocol:tuiProtocol,guide:tuiGuide};
   if (args.length === 0 && command === 'doctor') {
     const {version} = JSON.parse(await readFile(new URL('../package.json', import.meta.url),'utf8')) as {version:string};
     return {ok:true,protocol:tuiProtocol,version,node:process.version,scope:'local-bot-host',runtimeLogin:'not_checked',
-      codexCallerNetworkRestricted:codexCallerNetworkRestricted()};
+      codexCallerNeedsHost:await codexCallerNeedsHost()};
   }
   if (command === 'inspect' && args.length === 2) {
     const bundle = await loadOrcaBundle(a, b);

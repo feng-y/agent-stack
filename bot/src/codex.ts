@@ -21,16 +21,21 @@ const schema = {
   type: 'object', additionalProperties: false, required: ['kind', 'text'],
   properties: { kind: { type: 'string', enum: ['reply', 'ask'] }, text: { type: 'string' } }
 };
-export const codexCallerNetworkRestricted = () =>
-  process.env.CODEX_SANDBOX_NETWORK_DISABLED === '1' || process.env.CODEX_SANDBOX_NETWORK_DISABLED === 'true';
+export const codexCallerSandboxHint = () =>
+  Boolean(process.env.CODEX_SANDBOX) ||
+  ['1','true'].includes(process.env.CODEX_SANDBOX_NETWORK_DISABLED ?? '');
+
+/** The native one-command approval can preserve parent environment variables.
+ * A stale signal is not proof the current command is still in that sandbox. */
+export async function codexCallerNeedsHost(): Promise<boolean> {
+  if (!codexCallerSandboxHint()) return false;
+  const home = resolve(process.env.CODEX_HOME || join(homedir(), '.codex'));
+  try { await access(home, constants.W_OK); return false; }
+  catch { return true; }
+}
 
 async function checkCodexCaller() {
-  if (codexCallerNetworkRestricted()) throw new Error('bot_codex_requires_host_execution:caller_network_disabled');
-  if (process.env.CODEX_SANDBOX) {
-    const home = resolve(process.env.CODEX_HOME || join(homedir(), '.codex'));
-    try { await access(home, constants.W_OK); }
-    catch { throw new Error('bot_codex_requires_host_execution:codex_home_not_writable'); }
-  }
+  if (await codexCallerNeedsHost()) throw new Error('bot_codex_requires_host_execution:codex_home_not_writable');
 }
 
 const efforts = new Set(['none','minimal','low','medium','high','xhigh','max','persistent']);

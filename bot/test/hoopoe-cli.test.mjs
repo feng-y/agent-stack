@@ -42,27 +42,30 @@ test('Hoopoe bridge uses one Bot registry, exact Wait and deduped native turns',
   await launched(['enable',value.id]);
   const askArgs=['ask',value.id,'one-work','one-request','-'];
   env.CODEX_SANDBOX_NETWORK_DISABLED='1';
-  assert.equal((await launched(['doctor'])).codexCallerNetworkRestricted,true);
+  env.CODEX_HOME=join(root,'nonexistent-restricted-home');
+  assert.equal((await launched(['doctor'])).codexCallerNeedsHost,true);
   const share='https://share.orca.dev/bots/share/fixture';
   await assert.rejects(launched(['inspect-share',share]),/bot_share_requires_host_execution/);
   await assert.rejects(launched(['install-share',share,'a'.repeat(64)]),/bot_share_requires_host_execution/);
   assert.equal((await launched(['readiness',value.id])).runtimeIssue,
-    'bot_codex_requires_host_execution:caller_network_disabled');
+    'bot_codex_requires_host_execution:codex_home_not_writable');
   await assert.rejects(launched(askArgs,'Missing detail, ask.'),/bot_codex_requires_host_execution/);
   await assert.rejects(launched(['status',value.id,'one-work','one-request']),/bot_work_not_found/);
   await assert.rejects(readFile(log,'utf8'),{code:'ENOENT'});
-  delete env.CODEX_SANDBOX_NETWORK_DISABLED;
+  // A native command approved on the host can retain the old environment marker.
+  env.CODEX_HOME=root;
+  assert.equal((await launched(['doctor'])).codexCallerNeedsHost,false);
   const first=await launched(askArgs,'Missing detail, ask.');
   assert.equal(first.event.state,'deferred');
   assert.equal(first.waits[0].question,'missing detail');
   assert.deepEqual(await launched(askArgs,'Missing detail, ask.'),first);
   await assert.rejects(launched(askArgs,'Change detail under same id.'),/conflict/i);
   const replyArgs=['reply',value.id,first.workRef,first.waits[0].id,'-'];
-  env.CODEX_SANDBOX_NETWORK_DISABLED='1';
+  env.CODEX_HOME=join(root,'nonexistent-restricted-home');
   await assert.rejects(launched(replyArgs,'Here is the detail.'),/bot_codex_requires_host_execution/);
   assert.equal((await launched(['status',value.id,first.workRef,first.eventId])).waits[0].state,'open');
   assert.equal(await readFile(log,'utf8'),'ask\n');
-  delete env.CODEX_SANDBOX_NETWORK_DISABLED;
+  env.CODEX_HOME=root;
   const done=await launched(replyArgs,'Here is the detail.');
   assert.equal(done.event.state,'done');
   assert.equal(done.reply.text,'done');
