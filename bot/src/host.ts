@@ -3,19 +3,22 @@ import { SuperAgent, checkedScope, scopeId, type DocumentStore, type RuntimeOutc
   type RuntimeInput, type Scope } from '@superagent/core';
 import { digest, validId, versionOf, type BotBundle, type OrcaBot } from './orca.js';
 import { readSkillSnapshot, type SkillSnapshot } from './skills.js';
+import { makeMcpBinding, type McpBinding } from './mcp.js';
 
 export type BotTurn = { instructions: string; data: unknown; signal: AbortSignal;
-  key: string; thread?: string; bot: OrcaBot; skillSnapshot?: SkillSnapshot };
-export type BotTurnResult = { thread: string; kind: 'reply' | 'ask'; text: string; discoveredSkills?: string[] };
+  key: string; thread?: string; bot: OrcaBot; skillSnapshot?: SkillSnapshot; mcpBindings?: McpBinding[] };
+export type McpToolReceipt = { server: string; tool: string };
+export type BotTurnResult = { thread: string; kind: 'reply' | 'ask'; text: string; discoveredSkills?: string[]; discoveredMcp?: McpToolReceipt[]; mcpCalls?: McpToolReceipt[] };
 export interface BotRuntime {
   check(bot: OrcaBot): Promise<void> | void;
   supportsNativeSkills?: boolean;
+  checkMcp?(bindings: McpBinding[]): Promise<void>;
   turn(input: BotTurn): Promise<BotTurnResult>;
 }
 type Installed = { version: string; bundle: BotBundle };
 type Work = Installed & { session: string };
 type Native = { thread?: string; pending?: string; blocked?: string };
-type TurnRecord = { outcome: RuntimeOutcome; discoveredSkills?: string[] };
+type TurnRecord = Pick<BotTurnResult, 'discoveredSkills' | 'discoveredMcp' | 'mcpCalls'> & { outcome: RuntimeOutcome };
 const localOwner = 'local-bot-host';
 const registry = 'bot-configuration';
 const works = 'bot-work';
@@ -66,12 +69,30 @@ export class BotHost {
       skills: skillSnapshot.names };
   }
 
+  async bindMcp(botId: string, catalog: string | undefined, alias: string, tools: string[]) {
+    const current = await this.installed(botId);
+    if (!this.runtime.checkMcp) throw new Error('bot_mcp_runtime_unsupported');
+    await this.runtime.check(current.bundle.bot);
+    const binding = await makeMcpBinding(catalog, alias, tools);
+    const mcpBindings = [...(current.bundle.mcpBindings ?? []).filter(b => b.alias !== alias), binding]
+      .sort((a, b) => a.alias.localeCompare(b.alias));
+    if (mcpBindings.length > 8) throw new Error('too_many_bot_mcp_servers');
+    await this.runtime.checkMcp(mcpBindings);
+    return { ...(await this.install({ ...current.bundle, mcpBindings }, current.version)), alias, tools: binding.tools };
+  }
+
   private async checkRunnable(bundle: BotBundle) {
-    // Binding a Skill doesn't bind MCP, toolkits, or automations. The runtime must
-    // support native discovery and confirm the exact files before sending the first input.
     const names = new Set(this.runtime.supportsNativeSkills ? bundle.skillSnapshot?.names : []);
+    const bindings = bundle.mcpBindings ?? [];
+    if (bindings.length) {
+      if (!this.runtime.checkMcp) throw new Error('bot_mcp_runtime_unsupported');
+      await this.runtime.checkMcp(bindings);
+    }
+    const mcpTools = new Set(bindings.flatMap(b => b.tools));
     const missing = (bundle.dependencies?.required ?? []).filter(item =>
-      !item.startsWith('skill:') || !names.has(item.slice(6)));
+      item.startsWith('skill:') ? !names.has(item.slice(6)) :
+      item.startsWith('tool:') ? !mcpTools.has(item.slice(5)) :
+      item !== 'mcp:config' || !bindings.length);
     if (missing.length) throw new Error('bot_dependencies_missing:' + JSON.stringify(missing));
     await this.runtime.check(bundle.bot);
   }
@@ -154,7 +175,7 @@ export class BotHost {
       return { version: work.version, session: work.session, thread: binding.thread,
         event: event ? { state: event.state, ack: event.ack } : null, waits,
         reply: reply ? { id: reply.messageId, text: reply.body } : null,
-        discoveredSkills: turn?.discoveredSkills,
+        discoveredSkills: turn?.discoveredSkills, discoveredMcp: turn?.discoveredMcp, mcpCalls: turn?.mcpCalls,
         blocked: binding.blocked ?? (binding.pending ? 'native_outcome_unknown' : undefined) };
     } finally { await agent.stop(); }
   }
@@ -192,7 +213,7 @@ export class BotHost {
       const original = answer && payload.waitId ? await agent.deferred.get(scope, payload.waitId) : undefined;
       if (answer && (!original || original.sourceSessionId !== work.session)) throw new Error('answer_session_mismatch');
       result = await this.runtime.turn({ bot: work.bundle.bot, key, thread: reserved.thread, signal: input.signal,
-        skillSnapshot: work.bundle.skillSnapshot,
+        skillSnapshot: work.bundle.skillSnapshot, mcpBindings: work.bundle.mcpBindings,
         instructions: input.instructions, data: {
           work: { kind: answer ? 'answer' : 'message', text: inputText(payload.text),
             ...(original ? { question: original.question } : {}) },
@@ -205,10 +226,15 @@ export class BotHost {
       if (work.bundle.skillSnapshot?.names.some(name => !result?.discoveredSkills?.includes(name))) {
         throw new Error('native_skill_discovery_unconfirmed');
       }
+      for (const b of work.bundle.mcpBindings ?? []) {
+        if (b.tools.some(tool => !result?.discoveredMcp?.some(r => r.server === b.alias && r.tool === tool))) {
+          throw new Error('native_mcp_discovery_unconfirmed');
+        }
+      }
     } catch (error) {
       // Input may have reached the provider. Do not pretend failure is proof of non-delivery.
       result = undefined;
-      failure = error instanceof Error && error.message.startsWith('native_skills_unavailable')
+      failure = error instanceof Error && /^(native_skills_unavailable|native_mcp_unavailable)/.test(error.message)
         ? error.message : 'native_outcome_unknown';
     }
     const outcome: RuntimeOutcome = !result ? { state: 'failed', error: failure } : result.kind === 'ask'
@@ -219,7 +245,7 @@ export class BotHost {
       const row = await this.store.readForUpdate<Native>(native, key, scope.owner, () => ({}), db);
       if (row.value.pending !== turnId) throw new Error('native_turn_binding_lost');
       await this.store.write(turns, turnId, scope.owner, 0,
-        { outcome, ...(result?.discoveredSkills ? { discoveredSkills: result.discoveredSkills } : {}) }, db);
+        { outcome, discoveredSkills: result?.discoveredSkills, discoveredMcp: result?.discoveredMcp, mcpCalls: result?.mcpCalls }, db);
       await this.store.write(native, key, scope.owner, row.revision, {
         thread: result?.thread ?? row.value.thread, ...(failure ? { blocked: failure } : {})
       }, db);

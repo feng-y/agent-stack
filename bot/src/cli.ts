@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
 import { BotHost, CodexBotRuntime, loadOrcaBundle, versionOf } from './index.js';
 
-const usage = 'usage: agent-stack-bot STATE_DIR inspect RECORD HOME | install RECORD HOME [PREVIOUS_VERSION] | send BOT WORK EVENT TEXT | answer BOT WORK WAIT TEXT | drain BOT WORK | status BOT WORK EVENT | bind-skills BOT CHECKOUT COMMIT [DOCS_ROOT ...] | pause BOT | enable BOT | export BOT';
+const usage = 'usage: agent-stack-bot STATE_DIR inspect RECORD HOME | install RECORD HOME [PREVIOUS_VERSION] | send BOT WORK EVENT TEXT | answer BOT WORK WAIT TEXT | drain BOT WORK | status BOT WORK EVENT | bind-skills BOT CHECKOUT COMMIT [DOCS_ROOT ...] | bind-mcp BOT ALIAS TOOL [TOOL ...] | pause BOT | enable BOT | export BOT';
 
 async function main([directory, command, ...args]: string[]) {
   const [a, b, c, d] = args;
@@ -16,7 +16,7 @@ async function main([directory, command, ...args]: string[]) {
   const root = resolve(directory);
   await mkdir(root, { recursive: true, mode: 0o700 });
   const store = new SqliteDocumentStore(join(root, 'bot.sqlite'));
-  const bot = new BotHost(store, new CodexBotRuntime(join(root, 'work'), process.env.BOT_CODEX_BIN));
+  const bot = new BotHost(store, new CodexBotRuntime(join(root, 'work'), process.env.BOT_CODEX_BIN, process.env.BOT_MCP_CATALOG));
   let text = d;
   if ((command === 'send' || command === 'answer') && d === '-') text = await readFile('/dev/stdin', 'utf8');
   try {
@@ -32,6 +32,7 @@ async function main([directory, command, ...args]: string[]) {
       case 'answer': if (args.length === 4 && text !== undefined) return await bot.answer(a, b, c, text); break;
       case 'drain': if (args.length === 2) return { runs: await bot.drain(a, b) }; break;
       case 'status': if (args.length === 3) return await bot.status(a, b, c); break;
+      case 'bind-mcp': if (args.length >= 3) return await bot.bindMcp(a, process.env.BOT_MCP_CATALOG, b, args.slice(2)); break;
       case 'bind-skills': if (args.length >= 3) return await bot.bindSkills(a, b, c, args.slice(3)); break;
       case 'pause':
       case 'enable': if (args.length === 1) {

@@ -54,7 +54,7 @@ the work directory, uses its native .agents/skills discovery path, and checks th
 catalog for exact resolved files before submitting the prompt. Status records the
 discovered names; it does not by itself prove the model read every reference or ran the
 workflow. No installer or global configuration is touched. Toolkits, MCP, scripts and
-automations are not enabled by this binding, and unavailable dependencies still block.
+automations are not enabled by a Skill binding, and unavailable dependencies still block.
 
 Send and answer return durable ingress receipts, not model outcomes. Drain explicitly
 runs named work; there is no always-on service or external channel in this slice. Status
@@ -83,5 +83,40 @@ not part of this first slice. A clean restart while waiting for input is support
 That opt-in test uses synthetic content, three real Codex turns, two work refs, separate CLI
 processes, and an isolated SQLite state directory. CI only runs the credential-free tests.
 
+
+## Bot-scoped MCP (local stdio)
+
+MCP imported from a foreign template is a **requirement**, not a launch configuration.
+A host operator can explicitly select a trusted local stdio server and name the tools
+this Bot may use. No imported .mcp.json, environment assignments, URLs, or credentials
+are applied. A Bot's launch binding stores an alias, tool names and configuration
+digest; the executable and arguments stay in the operator's catalog.
+
+    export BOT_MCP_CATALOG=/absolute/path/to/operator-mcp-catalog.json
+    node "$cli" "$STATE" bind-mcp "$BOT_ID" localfixture lookup_fixture
+    node "$cli" "$STATE" enable "$BOT_ID"
+
+The catalog is local JSON, e.g. {"localfixture":{"command":"/absolute/path/to/trusted-server","args":[]}}.
+Keep it operator-controlled and do not put secrets on the command line. The server is
+a trusted process running with the host account, not confined by the Codex shell
+sandbox. Bind read-only tools for this use case; tool semantics are not enforced by
+this catalog. Do not reuse a name already configured in Codex. Multiple explicit
+bindings are allowed; binding the same alias replaces that alias for new work. A
+work already accepted keeps its pinned binding. Removing or changing that catalog
+entry blocks future turns on old bindings; it does not interrupt a turn already running.
+
+Before each turn, the adapter masks inherited Codex MCP servers for that subprocess
+only. It uses Codex's enabled_tools list and probes native discovery for exactly the
+bound tools before submitting text. Missing, extra, or renamed native tools fail closed.
+Status shows discoveredMcp and successful native mcpCalls (server/tool names only).
+Operators should not concurrently edit the host Codex config during Bot launch.
+There is no HTTP/SSE, OAuth, host-MCP auto-inheritance, or ShotAI service integration
+in this slice. Native server live discovery occurs at drain, not enable.
+
 See [third-party Orca acceptance](acceptance/orca-community.md) for source-pinned
 community fixtures, real runs and known compatibility gaps.
+
+Opt-in real Codex acceptance: `node bot/acceptance/mcp-real.mjs` after build.
+It starts a disposable local fixture, checks the independent server's call log
+against the native Codex receipt, and tests the missing-tool, unbound-Bot and
+changed-catalog paths. It does not connect to a third-party MCP service.

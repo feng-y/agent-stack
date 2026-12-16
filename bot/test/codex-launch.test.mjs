@@ -16,6 +16,7 @@ test('paired Orca Home and full record: only explicit launch choices cross the s
   const shim = join(root, 'codex-shim');
   await writeFile(shim, '#!' + process.execPath + '\n' +
     "const fs = require('node:fs');\n" +
+    "if (process.argv[2] === 'mcp') { console.log('[]'); process.exit(0); }\n" +
     "fs.appendFileSync(process.env.BOT_TEST_LAUNCH_RECEIPT, JSON.stringify(process.argv.slice(2))+'\\n');\n" +
     "process.stdin.resume();process.stdin.on('end',()=>{\n" +
     "console.log(JSON.stringify({type:'thread.started',thread_id:'12345678-1234-1234-1234-123456789abc'}));\n" +
