@@ -123,6 +123,39 @@ class ExecutionChoiceTests(unittest.TestCase):
             self.assertEqual(ec.gateway(self.catalog),{"port":secured,"keyFile":str(self.key)})
             self.assertTrue(ec.discover(self.catalog)["magpieProvider"]["credentialed"])
 
+    def test_new_tasks_snapshot_core_defaults_atomically_without_starting(self):
+        custom=rt.register(self.catalog,"iscc","claude-code",str(self.claude),["--no-default-change"])
+        request=lambda role,choice,model="",expect="": core_peer.local_call(self.catalog,"runtime-default",
+            {"role":role,"choice":choice,"model":model,"expect":expect})
+        self.assertEqual(request("chief","native:codex","native-cached")["status"],200)
+        self.assertEqual(request("development",custom["ref"],"override")["status"],409)
+        self.assertEqual(request("development",custom["ref"])["status"],200)
+        self.assertEqual(rt.bindings(self.task),{})
+        self.assertEqual(rt.defaults(self.base/"other"),{})
+        delegated=handoff.create(self.catalog,"direct-handoff","fixture","Direct Goal")
+        self.assertEqual(rt.bindings(delegated),rt.defaults(self.catalog))
+        override=handoff.create(self.catalog,"explicit","fixture","Explicit Goal",chief_argv=[str(self.claude)])
+        self.assertNotIn("chief",rt.bindings(override))
+        self.assertEqual(rt.bindings(override)["development"]["ref"],custom["ref"])
+        data={"requestId":"1"*32,"title":"new","project":"fixture","goal":"fixture goal",
+              "acceptance":"fixture acceptance","pipeline":"rook-delivery@1","scope":"develop"}
+        r=core_peer.local_call(self.catalog,"task-create",data)
+        self.assertEqual(r["status"],200,r)
+        self.assertFalse(r["data"]["started"])
+        first=self.catalog/r["data"]["thread"]
+        old=rt.bindings(first)
+        self.assertEqual(old["chief"]["model"],"native-cached")
+        self.assertEqual(old["development"]["ref"],custom["ref"])
+        chief=old["chief"]["ref"]
+        self.assertEqual(request("chief","",expect="incorrect")["status"],409)
+        self.assertEqual(request("chief","",expect=chief)["status"],200)
+        self.assertEqual(rt.bindings(first),old)
+        self.assertEqual(core_peer.local_call(self.catalog,"task-create",data)["data"]["thread"],first.name)
+        self.assertEqual(rt.bindings(first),old)
+        second=core_peer.local_call(self.catalog,"task-create",{**data,"requestId":"2"*32})
+        self.assertNotIn("chief",rt.bindings(self.catalog/second["data"]["thread"]))
+        self.assertEqual(rt.bindings(self.catalog/second["data"]["thread"])["development"],old["development"])
+
     def test_magpie_isolated_argv_resume_identity_and_failure_closed(self):
         with fake_gateway() as port:
             ec.configure_gateway(self.catalog,port,str(self.key))

@@ -87,7 +87,7 @@ function WorkspaceSwitch({ machine, onSelect }: {machine:string;onSelect:(id:str
 export function MachineSettings({ machine, onSelect, workbench }: { machine: string; onSelect: (id: string) => void; workbench?: WorkbenchSettings }) {
   const settings = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
-  const [tab,setTab] = useState<"models"|"layout">("models");
+  const [tab,setTab] = useState<"models"|"defaults"|"layout">("models");
   const [read] = useState(() => peers.list);
   const {data: machines} = useRead(read,0,15000);
   const machineLabel = machines?.find(x=>x.key===machine)?.label || (machine==='local'?'本机':machine);
@@ -100,9 +100,11 @@ export function MachineSettings({ machine, onSelect, workbench }: { machine: str
       {open && workbench && <div className="peer-settings-body">
         <nav className="peer-settings-nav" aria-label="设置分类">
           <button type="button" aria-pressed={tab==='models'} onClick={()=>setTab('models')}>模型</button>
+          <button type="button" aria-pressed={tab==='defaults'} onClick={()=>setTab('defaults')}>默认执行</button>
           <button type="button" aria-pressed={tab==='layout'} onClick={()=>setTab('layout')}>界面</button>
         </nav>
         {tab==='models' && <RuntimeInventory key={machine} machine={machine} label={machineLabel}/>}
+        {tab==='defaults' && <RuntimeDefaults key={machine} machine={machine} label={machineLabel}/>}
         {tab==='layout' && <section aria-label="界面布局"><h3>界面布局</h3>
           <label>显示任务列表 <input type="checkbox" checked={!workbench.catalogFolded} onChange={() => workbench.toggle('catalog')}/></label>
           <label>显示任务进展 <input type="checkbox" checked={!workbench.progressFolded} onChange={() => workbench.toggle('progress')}/></label>
@@ -153,6 +155,63 @@ function MagpieEditor({machine,port,expect,credentialed,disabled,onSave,onCancel
     {checked && <p role="status">检查通过，读到 {checked.count} 个模型。尚未保存。</p>}
     {feedback && <p role="status">{feedback}</p>}
   </form>;
+}
+
+function RuntimeDefaults({machine,label}:{machine:string;label:string}) {
+  const [load]=useState(()=>(signal:AbortSignal)=>peers.choices(machine,signal));
+  const [version,reload]=useState(0);
+  const {data,down}=useRead(load,version);
+  const [role,setRole]=useState<'chief'|'development'>('chief');
+  const [choice,pick]=useState('');
+  const [model,pickModel]=useState('');
+  const [feedback,notice]=useState('');
+  const [busy,setBusy]=useState(false);
+  const lock=useRef(false);
+  const saved=data?.defaults?.[role];
+  const configured=data?.defaults!==undefined;
+  const entry=data?.choices.find(x=>x.id===choice);
+  const valid=Boolean(entry?.ready && (entry.modelPolicy!=='required'||model)
+    && (!model || entry.models.some(x=>x.id===model)));
+  const persist=async (clear=false)=>{
+    if(lock.current||down||!configured||(clear?!saved:!valid)) return;
+    lock.current=true;setBusy(true);notice('');
+    try {
+      const r=await peers.setRuntimeDefault(machine,{role,choice:clear?'':choice,model:clear?'':model,expect:saved?.ref||''});
+      if(!r || (clear ? Boolean(r[role]) : !r[role])) throw Error('没有收到可核对的默认入口回执。');
+      notice(clear?'已清除，新任务不会自动绑定此角色。':'已保存，新建任务会自动使用此默认值。');
+      pick('');pickModel('');
+    } catch(e) {notice(e instanceof Error?e.message:'未确认保存，请刷新后再试。');}
+    finally {lock.current=false;setBusy(false);reload(x=>x+1);}
+  };
+  return <section className="peer-runtime-picker" aria-label="工作区默认执行">
+    <h3>默认执行 · {label}</h3>
+    <p>仅作用于这台 Core 上新建的任务。不修改已有绑定，也不会自动启动 Agent。</p>
+    {down ? <p role="status">当前 Core 暂不可用。</p> :
+      !data ? <p role="status">正在读取…</p> :
+      !configured ? <p>该 Core 还不支持工作区默认入口。</p> :
+      <form onSubmit={e=>{e.preventDefault();void persist();}}>
+        <label>角色<select aria-label="默认角色" disabled={busy} value={role} onChange={e=>{setRole(e.target.value as typeof role);pick('');pickModel('');notice('');}}>
+          <option value="chief">主控</option><option value="development">开发</option>
+        </select></label>
+        <p>当前默认：{saved ? (saved.source==='custom' ? saved.ref.split('@')[0] : (saved.kind==='codex'?'Codex':'Claude Code')+' · '+(saved.source==='magpie'?'Magpie':'原生'))+(saved.model?' · '+saved.model:'') : '未设置'}</p>
+        <label>执行入口<select aria-label="默认执行入口" disabled={busy} value={choice} onChange={e=>{pick(e.target.value);pickModel('');notice('');}}>
+          <option value="">选择入口…</option>
+          {RUNTIME_GROUPS.map(([group,name])=><optgroup key={group} label={name}>
+            {data.choices.filter(c=>c.source===group).map(c=><option key={c.id} value={c.id} disabled={!c.ready}>{c.name}</option>)}
+          </optgroup>)}
+        </select></label>
+        {entry && entry.modelPolicy!=='hidden' && <label>模型<select aria-label="默认模型" disabled={busy} value={model} onChange={e=>pickModel(e.target.value)}>
+          <option value="">{entry.modelPolicy==='optional'?'沿用原生默认':'选择模型…'}</option>
+          {entry.models.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}
+        </select></label>}
+        {entry?.modelPolicy==='hidden' && <p>使用自定义入口自己的模型和 Provider。</p>}
+        <div className="peer-provider-actions">
+          <button type="submit" className="ct-button" disabled={busy || !valid}>保存默认</button>
+          {saved && <button type="button" className="ct-button" disabled={busy} onClick={()=>void persist(true)}>清除默认</button>}
+        </div>
+      </form>}
+    {feedback && <p role="status">{feedback}</p>}
+  </section>;
 }
 
 function RuntimeInventory({ machine, label }: { machine: string; label: string }) {

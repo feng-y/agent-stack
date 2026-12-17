@@ -302,6 +302,7 @@ export interface RuntimeBindingDto {
   ref: string; kind: RuntimeDto['kind']; source?: ExecutionSource; model?: string | null;
 }
 export interface RuntimeChoicesDto {
+  defaults?: Partial<Record<"chief" | "development", RuntimeBindingDto>>;
   /** From the selected Core. Older peers may not yet return this public snapshot. */
   magpieProvider?: { endpoint: string; state: 'ready' | 'unavailable' | 'unconfigured'; port?: number; configuredPort?: number; credentialed?: boolean; models: {id:string;label:string}[]; error: string | null };
 

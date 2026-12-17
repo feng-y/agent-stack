@@ -211,7 +211,11 @@ def find(catalog, key):
 
 
 def create(catalog, name, project, title, source=None, chief_argv=None, pipeline_id=None, owner_todo_id=None, *, initial_todo=None, metadata=None):
-    """Publish a Profile with no Todo; a blank Thread is not an executable task."""
+    """Publish a Profile and its initial bindings; a blank Thread still has no executable Todo."""
+    from .runtime_catalog import TASK_FILE, defaults
+    runtime_bindings=defaults(catalog)
+    if chief_argv:
+        runtime_bindings.pop("chief",None)  # an explicit operator launch profile still wins
     binding = pipeline.bind(pipeline_id, owner_todo_id, os.environ.get("HOOPOE_DEFAULT_PIPELINE"))
     root = catalog / name
     if root.exists():
@@ -229,6 +233,8 @@ def create(catalog, name, project, title, source=None, chief_argv=None, pipeline
                               auto=bool(initial_todo["authority"]),project=project)
         atomic_json(staged / META, {"project": project, "title": title, "source": source, "created": now(), "artifacts": [],
                                     "pipeline": binding, **(metadata or {})})
+        if runtime_bindings:
+            atomic_json(staged / TASK_FILE,runtime_bindings)
         staged.rename(root)
     except Exception:
         # This is a never-published staging directory, not an active task.

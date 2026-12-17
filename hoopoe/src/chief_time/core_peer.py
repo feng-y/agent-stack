@@ -84,6 +84,15 @@ def local_call(catalog, op, args):
                 data=discover(catalog)
             else:
                 data = {"version": __version__} if op == "status" else web.list_threads(catalog)
+        elif op=="runtime-default":
+            from .execution_choices import ensure_choice
+            from .runtime_catalog import DEFAULT_ROLES, set_default
+            if set(args)!={"role","choice","model","expect"} or not all(isinstance(v,str) for v in args.values()):
+                return fail(400,"invalid Runtime defaults request")
+            if args["role"] not in DEFAULT_ROLES or (not args["choice"] and args["model"]):
+                return fail(400,"invalid Runtime default role or model")
+            ref=ensure_choice(catalog,args["choice"],args["model"]) if args["choice"] else ""
+            data=set_default(catalog,args["role"],ref,args["expect"])
         elif op == "task-create":
             if not isinstance(args,dict) or set(args)!={"requestId","title","project","goal","acceptance","pipeline","scope"} or not all(isinstance(v,str) for v in args.values()):
                 return fail(400,"invalid Task request")

@@ -12,6 +12,8 @@ from .store import Conflict
 
 CATALOG_FILE = ".runtimes.json"
 TASK_FILE = ".runtime-bindings.json"
+DEFAULTS_FILE = ".runtime-defaults.json"
+DEFAULT_ROLES = ("chief", "development")
 NAME = re.compile(r"[a-z][a-z0-9_-]{0,39}\Z")
 KINDS = ("claude-code", "codex", "pi")
 
@@ -110,6 +112,36 @@ def validate_bindings(value):
 
 def bindings(root):
     return validate_bindings(_load(Path(root)/TASK_FILE))
+
+
+def defaults(catalog):
+    value=validate_bindings(_load(Path(catalog)/DEFAULTS_FILE))
+    if set(value)-set(DEFAULT_ROLES):
+        raise Conflict("invalid Core Runtime defaults")
+    return value
+
+
+def set_default(catalog,role,ref,expected):
+    from .core_peer import identity
+    from .deployment import atomic_json
+    from .handoff import catalog_lock
+    if role not in DEFAULT_ROLES:
+        raise ValueError("默认入口只支持主控或开发")
+    catalog=Path(catalog)
+    with catalog_lock(catalog):
+        current=defaults(catalog)
+        if current.get(role,{}).get("ref")!=(expected or None):
+            raise Conflict("该工作区的默认入口已变化，请刷新后重试")
+        if not ref:
+            current.pop(role,None)
+        else:
+            record=_load(catalog/CATALOG_FILE).get(ref)
+            if not record or record["machine"]!=identity(catalog) or public(record)["entryStatus"]!="entry-verified":
+                raise Conflict("默认入口不是此 Core 上已登记的 Runtime 版本")
+            current[role]={"ref":ref,"machine":record["machine"],"kind":record["kind"],
+                           "source":record.get("source","custom"),"model":record.get("model") or None}
+        atomic_json(catalog/DEFAULTS_FILE,current)
+        return current
 
 
 def select(root, role):
