@@ -461,6 +461,7 @@ def parser():
     p=cmd("ask","id","question");p.add_argument("--basis",required=True);p.add_argument("--option",action="append",default=[],help="answer button label; the user can always reply otherwise");p.add_argument("--kind",choices=("product","merge","scope","retire"),help="decision kind; merge is voided only by a candidate change");p.add_argument("--agent",help="bound worker_id that owns this Ask; omit for Thread-level");p.add_argument("--candidate");p.add_argument("--checklist",action="append",default=[]);p.add_argument("--report-ref");p.add_argument("--ask-key");p.add_argument("--revision",type=int,required=True);p.add_argument("--generation",type=int,required=True)
     p=cmd("answer","id","decision_id","answer");p.add_argument("--revision",type=int,required=True)
     p=cmd("pipeline-bind","id","template")
+    cmd("pipeline-observe-release","id","stage","file")
     p=cmd("pipeline-receipt","id","stage","file");p.add_argument("--generation",type=int);p.add_argument("--wake")
     p=cmd("pipeline-return-development","id");p.add_argument("--candidate",required=True);p.add_argument("--review-artifact",required=True);p.add_argument("--revision",type=int,required=True)
     p=cmd("pipeline-enter-review","id");p.add_argument("--receipt",required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--generation",type=int);p.add_argument("--wake")
@@ -835,6 +836,15 @@ def main():
                 if existing is None:
                     pipeline_handoff.atomic_json(s.root / pipeline_handoff.META,{**m,"pipeline":bound})
                 out(bound)
+        elif c=="pipeline-observe-release":
+            from .pipeline_observed import record_release
+            group_chat.human_only(s)
+            if os.environ.get("HC_TERMINAL_ID"):
+                raise Conflict("release observation requires a local operator shell")
+            with open(a.file,encoding="utf-8") as f:
+                data=f.read(16385)
+            if len(data)>16384:raise Conflict("release observation file exceeds size limit")
+            out(record_release(s,a.id,a.stage,json.loads(data)))
         elif c=="pipeline-receipt":
             from . import handoff as proof_handoff, pipeline_proofs
             coordinator=None

@@ -406,3 +406,7 @@ Review 退回时，先保存带候选标识的 Review 证据，再用 `hoopoe-cl
 - 原生 Worker 审批只有拿到同一绑定、同一请求的原生 `ran` 或 `rejected` 回执才进入任务收件箱，重启后可以只读补记。一次对应一个事件，不重发按键；只有 HC 传输返回、弹窗消失或 Worker idle 不算确认。审批回执也不等于命令成功或任务验收。
 - 已领取当前任务 wake 的主控，可以固定同一 Todo 的本地开发检查产物，再用 `pipeline-receipt work development <json> --generation <g> --wake <w>` 和 `pipeline-enter-review work --receipt <ref> --revision <rev> --generation <g> --wake <w>`。Core 核对主控身份、wake、干净的自有 worktree、证据版本以及 MR 的 HEAD / base。再用 `review-open` 绑定独立 reviewer 并通过现有派发账本发出审核请求。
 - 独立 reviewer 和 MR 需要已绑定；这不新增主控自身的审批授权，也不授权 Multica 部署、合入或主流量发布。人工接管和驳回仍用既有操作员入口。
+
+### 显示外部执行进度
+
+对已绑定 Rook Pipeline 的任务，用 `review-status <id> --refresh` 读取 MR；只有目标 main、候选/base SHA、合入 SHA 齐全的合入读回才显示实际「已合入」。对于手动推进的 Multica 或主流量，先固定实际评估或发布报告，再由本地操作员执行 `pipeline-observe-release <id> <multica|production> <json>`。输入包含 `status`、`candidate`、`run`（实际构建、发布或评估编号）、`artifact`（同任务已固定证据版本）；主流量还须提供与 MR 合入读回一致的 `mergeCommit`。Web 单独显示实际进度和正式门禁。观察记录不能批准 Review，也不能作为合入/发布权限或阶段回执。

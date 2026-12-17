@@ -318,3 +318,30 @@ class DeliveryPipelineTests(unittest.TestCase):
                     s.prepare_action(g,"work",expect,"l3","launch",t,{"argv":["codex"],"intent_ref":"worker3"})
                 s.observe("work","t-live1",{"status":"finished"})
                 s.prepare_action(g,"work",expect,"l3","launch",t,{"argv":["codex"],"intent_ref":"worker3"})
+
+
+class ObservedPipelineTests(unittest.TestCase):
+    def test_observed_release_does_not_seal_any_gate(self):
+        from chief_time import pipeline_observed
+        with TemporaryDirectory() as d:
+            root=handoff.create(Path(d)/"goals","task","Rook","Task",pipeline_id=pipeline.ROOK,owner_todo_id="work",
+                                initial_todo={"goal":"fix","acceptance":"proof","authority":["send"]})
+            with closing(Store(root)) as s:
+                delivery.register_target(s,"work",HOST,PROJECT,IID,["test"])
+                gl=FakeGitLab()
+                bound=handoff.meta(root)["pipeline"]
+                gl.mr_state.update(state="merged",merge_commit_sha="d"*40)
+                delivery.refresh(s,gl,"work")
+                art=s.pin_artifact("work",url="https://example.org/build/9",version="d"*40,
+                    title="Build readback",category="report",created_by="user",pinned_by="user")["versionId"]
+                fact={"status":"building","candidate":gl.mr_state["sha"],"mergeCommit":"d"*40,"run":"build:9","artifact":art}
+                with self.assertRaisesRegex(Conflict,"match current"):
+                    pipeline_observed.record_release(s,"work","production",{**fact,"mergeCommit":"c"*40})
+                pipeline_observed.record_release(s,"work","production",fact)
+                stages=pipeline.project(s,bound)["stages"]
+                self.assertEqual([p["status"] for p in stages],["pending"]*5)
+                self.assertEqual([p.get("observed",{}).get("status") for p in stages],[None,None,None,"merged","building"])
+                self.assertFalse(any(p.get("receipt") for p in stages))
+                gl.set("b"*40)
+                delivery.refresh(s,gl,"work")
+                self.assertNotIn("observed",pipeline.project(s,bound)["stages"][-1])

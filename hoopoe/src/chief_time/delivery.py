@@ -291,6 +291,8 @@ def refresh(s, transport, todo_id):
         else:
             b = _binding(s.todo(todo_id), encode(tgt), mr)
             _invalidate(s, todo_id, b, "candidate head, target or contract changed")
+        from .pipeline_observed import observe_forge
+        observe_forge(s,todo_id,tgt,mr)
     return mr
 
 

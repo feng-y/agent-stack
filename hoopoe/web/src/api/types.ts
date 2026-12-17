@@ -148,6 +148,7 @@ export interface PipelineDto {
     status: PhaseDto['status'] | 'unverified';
     todoId: string | null;
     updated: Epoch | null;
+    observed?: { status:string; candidate:string; source:string; updated:Epoch; run?:string; mergeCommit?:string };
     receipt?: { source: 'operator-readback' | 'core-review' | 'core-merge';
       candidate: string; ref: string; merge_commit?: string; environment?: string;
       upload_id?: string; evaluation_id?: string; deployment_id?: string };

@@ -66,6 +66,8 @@ def project(s, binding):
     # Pinned contract is authoritative; never classify a task by project name.
     owner = binding.get("ownerTodoId")
     typed=binding["id"]==ROOK
+    from . import pipeline_observed
+    observed_facts = pipeline_observed.current(s,owner) if typed else {}
     stages, prev_done, current = [], True, None
     for index, d in enumerate(binding["stages"]):
         records = s.rows("SELECT todo_id,status,evidence,updated FROM phases WHERE phase_key=? "
@@ -95,7 +97,8 @@ def project(s, binding):
             current = d["id"]
         stages.append({**d, "ordinal": index, "status": status, "evidence": exact,
                        "todoId": row["todo_id"] if row else owner, "updated": row["updated"] if row else None,
-                       **({"receipt":proof} if proof else {})})
+                       **({"receipt":proof} if proof else {}),
+                       **({"observed":observed_facts[d["id"]]} if d["id"] in observed_facts else {})})
         prev_done = prev_done and status == "completed"
     return {"id": binding["id"], "name": binding["name"], "stages": stages, "currentId": current}
 
