@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import re
 import shutil
+import shlex
+import tempfile
 import stat
 import sys
 import time
@@ -299,6 +301,30 @@ def argv_for(catalog, record, native_session=None):
     return base+(["resume" if kind=="codex" else "--resume",session] if session else [])
 
 
+def install_hc_bridge(runtime_home):
+    """Keep the owner HC connection, not the owner's model configuration."""
+    owner=Path.home().resolve()
+    hc=os.environ.get("CHIEF_HC") or shutil.which("hc") or str(owner/".local/bin/hc")
+    hc=Path(hc)
+    if not hc.is_absolute() or not hc.is_file() or not os.access(hc,os.X_OK):
+        return None
+    base=(runtime_home/".local/bin")
+    base.mkdir(mode=0o700,parents=True,exist_ok=True)
+    if not base.resolve().is_relative_to(runtime_home.resolve()):
+        raise Conflict("Magpie HC bridge leaves the isolated runtime home")
+    target=base/"hc"
+    body="#!/bin/sh\nHOME="+shlex.quote(str(owner))+" exec "+shlex.quote(str(hc))+' "$@"\n'
+    if target.is_file() and not target.is_symlink() and target.read_text()==body:
+        return str(target)
+    with tempfile.NamedTemporaryFile(mode="w",dir=base,delete=False) as f:
+        temp=Path(f.name)
+        f.write(body)
+        f.flush()
+        os.fchmod(f.fileno(),0o700)
+    os.replace(temp,target)
+    return str(target)
+
+
 def isolated_launch(catalog, ref, session=None):
     from .core_peer import identity
     catalog=Path(catalog)
@@ -319,6 +345,8 @@ def isolated_launch(catalog, ref, session=None):
     env={k:v for k,v in os.environ.items() if not (k.startswith(("ANTHROPIC_","OPENAI_","CODEX_","CLAUDE_")) or
          k in ("HOOPOE_MAGPIE_TOKEN","HOME"))}
     env["HOME"]=str(home)
+    if bridge:=install_hc_bridge(home):
+        env["CHIEF_HC"]=bridge
     base=f"http://127.0.0.1:{g['port']}"
     if r["kind"]=="codex":
         ident=r["providerId"]
