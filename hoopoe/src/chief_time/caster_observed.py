@@ -1,8 +1,10 @@
 """Owner-local release callback. Read authoritative facts, never mutate the forge or Caster."""
 import json
 import subprocess
+from hashlib import sha256
 
-from .store import Conflict
+from .store import Conflict, encode
+from .deployment import atomic_json
 from . import delivery, handoff, pipeline, pipeline_observed
 
 APPS = {"multica":44960,"production":45104}
@@ -88,5 +90,17 @@ def observe(store, todo, stage, deployment_id, transport=None, read=read_connect
               "app":app,"revision":sha,"healthy":count,"expected":n}
         if stage=="production":
             fact["mergeCommit"]=merge
+        # Preserve the pinned proof expected by older readers. The fact and
+        # catalog reference commit together; an interrupted write can leave only
+        # an unreferenced, content-addressed JSON file, never a visible receipt.
+        proof={"stage":stage,"target":target,"fact":fact}
+        digest=sha256(encode(proof).encode()).hexdigest()
+        receipt=store.root/"release-readbacks"/(digest+".json")
+        atomic_json(receipt,proof)
+        artifact=store.pin_artifact(
+            todo,path=str(receipt.resolve()),title=f"Caster {stage} #{deployment_id} · {status}",
+            category="report" if stage=="production" else "backtest",created_by="user",
+            pinned_by="user",source_kind="user_attach",_already_in_tx=True)
+        fact["artifact"]=artifact["versionId"]
         changed=pipeline_observed._save(store,todo,stage,target,fact)
         return {**fact,"changed":changed}

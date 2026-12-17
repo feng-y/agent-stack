@@ -367,7 +367,7 @@ class ObservedPipelineTests(unittest.TestCase):
                 self.assertNotIn("delivery",pipeline.project(s,bound))
 
     def test_caster_callback_requires_exact_app_sha_and_healthy_instances(self):
-        from chief_time import caster_observed
+        from chief_time import caster_observed, pipeline_observed
         with TemporaryDirectory() as d:
             root=handoff.create(Path(d)/"goals","task","Rook","Task",pipeline_id=pipeline.ROOK,owner_todo_id="work",
                                 initial_todo={"goal":"fix","acceptance":"proof","authority":["send"]})
@@ -403,7 +403,14 @@ class ObservedPipelineTests(unittest.TestCase):
                 self.assertEqual(callback()["status"],"deploying")
                 instances.append(instance)
                 self.assertTrue(callback()["changed"])
-                self.assertFalse(callback()["changed"])
+                replay=callback()
+                self.assertFalse(replay["changed"])
+                self.assertEqual(callback()["artifact"],replay["artifact"])
+                # cf10045 requires an existing version of category report.
+                # Check its exact old predicate before claiming rollback-safe.
+                fact=pipeline_observed.current(s,"work")["production"]
+                self.assertEqual(fact["artifact"],replay["artifact"])
+                self.assertTrue(pipeline_observed._artifact(s,"work",fact["artifact"],"report"))
                 p=web_api.get_state(s,"")["thread"]["pipeline"]
                 self.assertEqual(p["delivery"]["status"],"live")
                 self.assertEqual([x["status"] for x in p["stages"]],["pending"]*5)

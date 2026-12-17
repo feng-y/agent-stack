@@ -1,5 +1,5 @@
 """Chief durable state. SQLite owns transitions; hc owns real execution facts."""
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 import fcntl
 import json
@@ -849,7 +849,7 @@ class Store:
 
     def pin_artifact(self,todo_id=None,*,path=None,url=None,version=None,title="",category="other",
                      created_by="chief",source_kind="chief_cite",source_id=None,pinned_by="chief",
-                     link_kind="message",generation=None,expected_revision=None):
+                     link_kind="message",generation=None,expected_revision=None, _already_in_tx=False):
         from . import handoff, schema11
         if (path is None)==(url is None):raise Conflict("artifact needs exactly one of path or url")
         raw={"path":path} if path is not None else {"url":url,"version":version or ""}
@@ -863,7 +863,9 @@ class Store:
         if link_kind not in ("review","decision","management","message"):raise Conflict("unknown artifact link kind")
         if created_by=="chief" and generation is None:
             raise Conflict("Chief artifact pin requires a generation")
-        with self.tx():
+        if _already_in_tx and not self.db.in_transaction:
+            raise RuntimeError("artifact pin requires a SQLite transaction")
+        with nullcontext() if _already_in_tx else self.tx():
             if generation is not None:self.check_generation(generation)
             owner=self._artifact_todo(todo_id)
             if link_kind=="review" and source_id:
@@ -919,6 +921,8 @@ class Store:
                 self.db.execute("INSERT INTO artifact_aliases(alias,artifact_id,created) VALUES(?,?,?)"
                                 " ON CONFLICT(alias) DO NOTHING",
                                 ("index:"+str(max(nums,default=-1)+1),artifact_id,stamp))
+        if _already_in_tx:
+            return schema11.artifact_dto(self.db,artifact_id,version_id)
         try:
             cache=self.sync_artifact_cache()
         except (OSError,ValueError) as e:
