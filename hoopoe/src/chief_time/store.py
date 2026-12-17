@@ -702,33 +702,39 @@ class Store:
             raise Conflict("phase evidence must be a list of texts")
         with self.tx():
             self.check_generation(generation)
-            t=self.todo(todo_id)
-            row=self.row("SELECT * FROM phases WHERE todo_id=? AND phase_key=?",(todo_id,phase_key))
-            unchanged=bool(row) and (row["title"],row["ordinal"],row["status"],row["acceptance"],
-                                     decode(row["evidence"]))==(title,ordinal,status,acceptance,list(evidence))
-            if expected_revision is not None and t["revision"]!=expected_revision:
-                # A retry that would not change the phase is a read, like an
-                # already-answered Ask. Anything else is a stale write.
-                if unchanged:
-                    r=dict(row);r["evidence"]=decode(r["evidence"]);return r
-                raise Conflict("todo revision changed")
+            return self._upsert_phase_row(todo_id,phase_key,title,ordinal,status,acceptance,evidence,expected_revision)
+
+    def _upsert_phase_row(self,todo_id,phase_key,title,ordinal,status,acceptance,evidence,expected_revision):
+        """Internal Core phase write; actor provenance for takeover lives in its Inbox event."""
+        if not self.db.in_transaction:
+            raise Conflict("phase write must be in the enclosing transaction")
+        t=self.todo(todo_id)
+        row=self.row("SELECT * FROM phases WHERE todo_id=? AND phase_key=?",(todo_id,phase_key))
+        unchanged=bool(row) and (row["title"],row["ordinal"],row["status"],row["acceptance"],
+                                 decode(row["evidence"]))==(title,ordinal,status,acceptance,list(evidence))
+        if expected_revision is not None and t["revision"]!=expected_revision:
+            # A retry that would not change the phase is a read, like an
+            # already-answered Ask. Anything else is a stale write.
             if unchanged:
                 r=dict(row);r["evidence"]=decode(r["evidence"]);return r
-            stamp=now()
-            if row:
-                self.db.execute("UPDATE phases SET title=?,ordinal=?,status=?,acceptance=?,evidence=?,updated_by='chief',updated=?"
-                                " WHERE id=?",(title,ordinal,status,acceptance,encode(list(evidence)),stamp,row["id"]))
-            else:
-                row={"id":uuid.uuid4().hex}
-                self.db.execute("INSERT INTO phases(id,todo_id,phase_key,ordinal,title,status,acceptance,evidence,updated_by,created,updated)"
-                                " VALUES(?,?,?,?,?,?,?,?,'chief',?,?)",
-                                (row["id"],todo_id,phase_key,ordinal,title,status,acceptance,encode(list(evidence)),stamp,stamp))
-            # The revision is the phase contract's fence: a write with the old
-            # value must not land after this one. No gate or dispatch is replayed.
-            self.db.execute("UPDATE todos SET revision=revision+1,updated=? WHERE id=?",(stamp,todo_id))
-            r=self.row("SELECT * FROM phases WHERE id=?",(row["id"],))
-            r["evidence"]=decode(r["evidence"])
-            return r
+            raise Conflict("todo revision changed")
+        if unchanged:
+            r=dict(row);r["evidence"]=decode(r["evidence"]);return r
+        stamp=now()
+        if row:
+            self.db.execute("UPDATE phases SET title=?,ordinal=?,status=?,acceptance=?,evidence=?,updated_by='chief',updated=?"
+                            " WHERE id=?",(title,ordinal,status,acceptance,encode(list(evidence)),stamp,row["id"]))
+        else:
+            row={"id":uuid.uuid4().hex}
+            self.db.execute("INSERT INTO phases(id,todo_id,phase_key,ordinal,title,status,acceptance,evidence,updated_by,created,updated)"
+                            " VALUES(?,?,?,?,?,?,?,?,'chief',?,?)",
+                            (row["id"],todo_id,phase_key,ordinal,title,status,acceptance,encode(list(evidence)),stamp,stamp))
+        # The revision is the phase contract's fence: a write with the old
+        # value must not land after this one. No gate or dispatch is replayed.
+        self.db.execute("UPDATE todos SET revision=revision+1,updated=? WHERE id=?",(stamp,todo_id))
+        r=self.row("SELECT * FROM phases WHERE id=?",(row["id"],))
+        r["evidence"]=decode(r["evidence"])
+        return r
 
     def upsert_work_item(self,todo_id,agent_id,item_key,title,ordinal,status,next_step="",evidence=(),
                          generation=None,expected_revision=None):

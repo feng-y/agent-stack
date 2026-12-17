@@ -207,6 +207,58 @@ class DeliveryPipelineTests(unittest.TestCase):
                 self.assertNotIn("startIntent",handoff.meta(dest))
             self.assertEqual(result["mode"],"stopped")
 
+    def test_operator_takeover_enters_review_once_without_authorizing_any_later_stage(self):
+        with TemporaryDirectory() as d:
+            root=handoff.create(Path(d)/"goals","task","Rook","task",pipeline_id=pipeline.ROOK,owner_todo_id="work",
+                initial_todo={"goal":"fixture","acceptance":"verified build","authority":["worktree","launch","send"]})
+            with closing(Store(root)) as s:
+                bound=handoff.meta(root)["pipeline"]
+                path,sha=self._worktree(s,d,"work")
+                t=s.todo("work")
+                s.change_todo("work",t["revision"],mode="manual",status="reviewing")
+                revision=s.todo("work")["revision"]
+                v=s.pin_artifact("work",url="https://example.org/candidate",version=sha,title="test evidence",
+                                 category="code",created_by="user",pinned_by="user")["versionId"]
+                r=pipeline_proofs.attest(s,bound,"work","development",
+                    {"candidate":sha,"artifact":v,"check_id":"ci:9","environment":"worktree","worktree":path})
+                gl=FakeGitLab()
+                delivery.register_target(s,"work",HOST,PROJECT,IID,["test","lint"])
+                gl.set("d"*40)
+                gl.mr_state["diff_refs"]["base_sha"]=r["proof"]["base"]
+                with self.assertRaisesRegex(Conflict,"do not match"):
+                    pipeline.enter_rook_review(s,bound,"work",r["ref"],revision,gl)
+                gl.set(sha,status="pending")
+                gl.mr_state["diff_refs"]["base_sha"]=r["proof"]["base"]
+                with self.assertRaisesRegex(Conflict,"revision changed"):
+                    pipeline.enter_rook_review(s,bound,"work",r["ref"],revision-1,gl)
+                dirty=Path(path)/"dirty"
+                dirty.write_text("change")
+                with self.assertRaisesRegex(Conflict,"worktree no longer"):
+                    pipeline.enter_rook_review(s,bound,"work",r["ref"],revision,gl)
+                dirty.unlink()
+                self.assertFalse(s.rows("SELECT * FROM phases"))
+                write=s._upsert_phase_row
+                def fail_review(*args):
+                    if args[1].endswith("/review"):
+                        raise Conflict("simulated second write failure")
+                    return write(*args)
+                with patch.object(s,"_upsert_phase_row",side_effect=fail_review):
+                    with self.assertRaisesRegex(Conflict,"second write"):
+                        pipeline.enter_rook_review(s,bound,"work",r["ref"],revision,gl)
+                self.assertFalse(s.rows("SELECT * FROM phases"))
+                self.assertEqual(s.todo("work")["revision"],revision)
+                opened=pipeline.enter_rook_review(s,bound,"work",r["ref"],revision,gl)
+                self.assertEqual(opened["candidate"],sha)
+                self.assertEqual(opened["pipeline"]["currentId"],"review")
+                self.assertEqual([x["status"] for x in opened["pipeline"]["stages"]],
+                                 ["completed","active","pending","pending","pending"])
+                self.assertEqual(json.loads(s.row("SELECT payload FROM inbox WHERE kind='pipeline.review_started'")["payload"])["actor"],"operator")
+                after=s.todo("work")["revision"]
+                self.assertTrue(pipeline.enter_rook_review(s,bound,"work",r["ref"],revision,gl)["alreadyApplied"])
+                self.assertEqual(s.todo("work")["revision"],after)
+                self.assertEqual(s.rows("SELECT * FROM delivery_reviews"),[])
+                self.assertEqual(gl.merges(),[])
+
     def test_old_bare_artifacts_show_unverified_and_cap_counts_live_and_unassociated(self):
         with TemporaryDirectory() as d:
             root=handoff.create(Path(d)/"goals","task","Rook","task",pipeline_id=pipeline.ROOK)

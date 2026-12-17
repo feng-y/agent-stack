@@ -1,6 +1,7 @@
 """Versioned task bindings; legacy checklists are not delivery receipts."""
 from copy import deepcopy
-from .store import Conflict, decode
+from hashlib import sha256
+from .store import Conflict, decode, encode
 from . import pipeline_proofs
 
 DEFAULT = "standard-delivery@1"
@@ -133,6 +134,47 @@ def record(s, binding, todo, stage_id, status, evidence, generation, revision):
         raise Conflict("cannot reopen an earlier stage while later stages are recorded")
     return s.upsert_phase(todo,key(binding,stage_id),d["title"],i,status,d["acceptance"],evidence,
                           generation=generation,expected_revision=revision)
+
+
+def enter_rook_review(s,binding,todo,ref,revision,transport):
+    """Operator handover: apply existing evidence; never approve or skip Review."""
+    from . import delivery, lifecycle, handoff
+    if not binding or binding.get("id")!=ROOK or binding.get("ownerTodoId")!=todo:
+        raise Conflict("operator Review entry requires the Todo's bound Rook Pipeline")
+    target=delivery.target(s,todo)
+    mr=delivery._remote_mr(transport,target)
+    with handoff.catalog_lock(s.root.parent), s.tx():
+        t=s.todo(todo)
+        if t["mode"]!="manual" or t["status"] not in ("active","reviewing") or t["decision"] or t["unmet_dependencies"]:
+            raise Conflict("operator Review entry requires an active manual Todo with no open decision or dependency")
+        if handoff.meta(s.root).get("pipeline")!=binding or delivery.target(s,todo)!=target:
+            raise Conflict("Pipeline or MR target changed during readback")
+        proof=pipeline_proofs.read(s,todo,binding,"development",[ref])
+        if not proof or not pipeline_proofs.still_current(s,todo,proof):
+            raise Conflict("a matching development receipt for the current Todo contract is required")
+        if mr.get("state")!="opened" or mr["target_branch"]!="main" or (mr["sha"],mr["diff_refs"]["base_sha"])!=(proof["candidate"],proof["base"]):
+            raise Conflict("current open MR head and base do not match development proof")
+        tree=s.row("SELECT * FROM worktrees WHERE path=? AND todo_id=? AND state='owned'",(proof["worktree"],todo))
+        facts=lifecycle.checkout_facts(tree["repo"],tree["path"]) if tree else None
+        if not facts or (facts["head"],facts["branch"])!=(proof["candidate"],tree["branch"]) or lifecycle._read(tree["path"],"status","--porcelain")!="":
+            raise Conflict("owned worktree no longer matches development proof")
+        if not _artifact(s,todo,"artifact:"+proof["artifact"]):
+            raise Conflict("development evidence no longer belongs to this Todo")
+        entry="operator-review-entry:"+sha256(encode([ref,target]).encode()).hexdigest()
+        p=project(s,binding)
+        dev,review,*later=p["stages"]
+        if (dev.get("receipt") or {}).get("ref")==ref and dev["status"]=="completed" and review["status"] in ("active","reviewing") and s.row("SELECT 1 FROM inbox WHERE id=? AND todo_id=?",(entry,todo)):
+            return {"pipeline":p,"mr":target["mr"],"candidate":proof["candidate"],"alreadyApplied":True}
+        if t["revision"]!=revision:
+            raise Conflict("Todo revision changed")
+        if dev["status"] not in ("pending","active","reviewing","completed") or (dev["status"]=="completed" and (dev.get("receipt") or {}).get("ref")!=ref) or review["status"]!="pending" or any(x["status"]!="pending" for x in later):
+            raise Conflict("cannot replace a sealed candidate or move a later stage")
+        for phase,evidence,status in ((dev,[ref],"completed"),(review,[],"active")):
+            s._upsert_phase_row(todo,key(binding,phase["id"]),phase["title"],phase["ordinal"],status,
+                                phase["acceptance"],evidence,s.todo(todo)["revision"])
+        s._event(entry,todo,
+                 "pipeline.review_started",{"actor":"operator","candidate":proof["candidate"],"mr":target["mr"],"receipt":ref})
+        return {"pipeline":project(s,binding),"mr":target["mr"],"candidate":proof["candidate"],"alreadyApplied":False}
 
 
 def guard_development_launch(s,todo,target,intent,action_id):
