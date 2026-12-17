@@ -54,7 +54,7 @@ def current(s,todo):
 
 def record_release(s,todo,stage,payload):
     from . import delivery,handoff,pipeline
-    allowed={"multica":{"evaluating","passed","failed","blocked"},"production":{"building","deploying","live","failed","blocked"}}
+    allowed={"multica":{"deployed","evaluating","passed","failed","blocked"},"production":{"building","deploying","live","failed","blocked"}}
     categories={"multica":"backtest","production":"report"}
     shape={"status","candidate","run","artifact"}|({"mergeCommit"} if stage=="production" else set())
     if (stage not in allowed or not isinstance(payload,dict) or set(payload)!=shape or
