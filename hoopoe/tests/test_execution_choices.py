@@ -13,11 +13,12 @@ from chief_time.store import Conflict, Store
 
 
 class FakeGateway(http.server.BaseHTTPRequestHandler):
+    require_key=True
     def log_message(self,*args): pass
     def do_GET(self):
         if self.path=="/api/hello":
             payload={"name":"magpie","version":"fixture"}
-        elif self.path=="/v1/models" and self.headers.get("Authorization")=="Bearer test-key":
+        elif self.path=="/v1/models" and (not self.require_key or self.headers.get("Authorization")=="Bearer test-key"):
             payload={"data":[{"id":"dummy/model"},{"id":"auto/group"},{"id":"dummy/model"},{"id":"invalid option --foo"}]}
         else:
             self.send_error(401);return
@@ -26,8 +27,9 @@ class FakeGateway(http.server.BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
 @contextmanager
-def fake_gateway():
-    with http.server.ThreadingHTTPServer(("127.0.0.1",0),FakeGateway) as server:
+def fake_gateway(require_key=True):
+    handler=type("FixtureGateway",(FakeGateway,),{"require_key":require_key})
+    with http.server.ThreadingHTTPServer(("127.0.0.1",0),handler) as server:
         t=threading.Thread(target=server.serve_forever,daemon=True);t.start()
         try:
             yield server.server_port
@@ -88,6 +90,38 @@ class ExecutionChoiceTests(unittest.TestCase):
             self.assertEqual(result["state"],"unavailable")
             self.assertEqual(result["models"],[])
             self.assertNotIn(str(self.key),json.dumps(result))
+
+    def test_web_magpie_probe_save_stale_and_machine_isolation(self):
+        other=self.base/"other-core";other.mkdir()
+        with fake_gateway(False) as port:
+            probe=lambda action,expect: core_peer.local_call(self.catalog,"magpie-connect",
+                {"action":action,"port":port,"expect":expect})
+            self.assertEqual(probe("probe",0),{"status":200,"data":{"saved":False,"port":port,"modelCount":2}})
+            self.assertIsNone(ec.gateway(self.catalog))
+            self.assertEqual(probe("save",0)["status"],200)
+            self.assertEqual(ec.gateway(self.catalog),{"port":port,"keyFile":None})
+            self.assertIsNone(ec.gateway(other))
+            self.assertEqual(probe("save",0)["status"],409)
+            self.assertEqual(ec.discover(self.catalog)["magpieProvider"]["configuredPort"],port)
+        self.assertEqual(ec.discover(self.catalog)["magpieProvider"]["state"],"unavailable")
+        result=core_peer.local_call(self.catalog,"magpie-connect",{"action":"save","port":True,"expect":port})
+        self.assertEqual(result["status"],400)
+        self.assertEqual(ec.gateway(self.catalog)["port"],port)
+        result=core_peer.local_call(self.catalog,"magpie-connect",{"action":"save","port":port,"expect":port,"keyFile":"/tmp/not-allowed"})
+        self.assertEqual(result["status"],400)
+
+    def test_web_never_moves_credential_to_another_port_or_saves_failed_check(self):
+        with fake_gateway() as secured, fake_gateway() as wrong, fake_gateway(False) as open_port:
+            self.assertEqual(core_peer.local_call(self.catalog,"magpie-connect",
+                {"action":"save","port":wrong,"expect":0})["status"],409)
+            self.assertIsNone(ec.gateway(self.catalog))
+            ec.configure_gateway(self.catalog,secured,str(self.key))
+            self.assertEqual(core_peer.local_call(self.catalog,"magpie-connect",
+                {"action":"probe","port":secured,"expect":secured})["status"],200)
+            self.assertEqual(core_peer.local_call(self.catalog,"magpie-connect",
+                {"action":"save","port":open_port,"expect":secured})["status"],409)
+            self.assertEqual(ec.gateway(self.catalog),{"port":secured,"keyFile":str(self.key)})
+            self.assertTrue(ec.discover(self.catalog)["magpieProvider"]["credentialed"])
 
     def test_magpie_isolated_argv_resume_identity_and_failure_closed(self):
         with fake_gateway() as port:

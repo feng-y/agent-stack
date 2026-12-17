@@ -116,11 +116,51 @@ export function MachineSettings({ machine, onSelect, workbench }: { machine: str
 const RUNTIME_GROUPS = [['native','原生'],['magpie','Magpie'],['custom','自定义']] as const;
 const RUNTIME_ROLES = [['chief','主控'],['development','开发'],['review','Review'],['multica','回测']] as const;
 
+function MagpieEditor({machine,port,expect,credentialed,disabled,onSave,onCancel}: {
+  machine:string;port:number;expect:number;credentialed:boolean;disabled:boolean;onSave:(count:number)=>void;onCancel:()=>void;
+}) {
+  const [draft,setDraft]=useState(String(port));
+  const [checked,setChecked]=useState<{port:number;count:number}|null>(null);
+  const [feedback,setFeedback]=useState('');
+  const [busy,setBusy]=useState(false);
+  const locked=useRef(false);
+  const value=Number(draft);
+  const valid=/^[0-9]{1,5}$/.test(draft) && value>=1 && value<=65535;
+  async function submit(action:'probe'|'save') {
+    if(locked.current || disabled || !valid || (action==='save' && checked?.port!==value)) return;
+    locked.current=true;setBusy(true);setFeedback('');
+    if(action==='probe') setChecked(null);
+    try {
+      const r=await peers.editMagpie(machine,{action,port:value,expect});
+      if(r.port!==value || typeof r.modelCount!=='number' || r.saved!==(action==='save')) throw Error('没有收到可核对的配置回执。');
+      if(r.saved) onSave(r.modelCount);
+      else setChecked({port:value,count:r.modelCount});
+    } catch(e) {
+      setChecked(null);
+      setFeedback(e instanceof Error?e.message:'结果未确认，请刷新当前 Core 后核对。');
+    } finally {locked.current=false;setBusy(false);}
+  }
+  return <form className="peer-magpie-editor" onSubmit={e=>{e.preventDefault(); void submit('save');}}>
+    <label>Magpie 端口 <div><code>127.0.0.1:</code><input type="number" min={1} max={65535} step={1}
+      aria-label="Magpie 端口" value={draft} readOnly={credentialed} disabled={busy} onChange={e=>{setDraft(e.target.value);setChecked(null);setFeedback('');}}/></div></label>
+    {credentialed && <p>沿用这台 Core 已配置的凭据。要更改端口或凭据，请在这台机器上使用 CLI。</p>}
+    <div className="peer-provider-actions">
+      <button type="button" className="ct-button" disabled={busy || disabled || !valid} onClick={()=>void submit('probe')}>检查模型目录</button>
+      <button type="submit" className="ct-button" disabled={busy || disabled || !valid || checked?.port!==value}>保存</button>
+      <button type="button" className="ct-button" disabled={busy} onClick={onCancel}>取消</button>
+    </div>
+    {busy && <p role="status">正在联系当前 Core…</p>}
+    {checked && <p role="status">检查通过，读到 {checked.count} 个模型。尚未保存。</p>}
+    {feedback && <p role="status">{feedback}</p>}
+  </form>;
+}
+
 function RuntimeInventory({ machine, label }: { machine: string; label: string }) {
   const [load] = useState(() => (signal: AbortSignal) => peers.choices(machine,signal));
   const [version,reload]=useState(0);
   const [connecting,setConnecting]=useState(false);
   const [status,setStatus]=useState('');
+  const [editing,setEditing]=useState<{port:number;expect:number;credentialed:boolean}|null>(null);
   const {data,down} = useRead(load,version,15000);
   const provider=data?.magpieProvider;
   const available = data?.choices.filter(c=>c.source==='magpie' && c.ready) ?? [];
@@ -139,7 +179,10 @@ function RuntimeInventory({ machine, label }: { machine: string; label: string }
         : '连接此 Core 的本机 Magpie 后，就可以在任务里选模型。'}</p>
       {provider?.error && !down && <small role="status">{provider.error}</small>}
       <div className="peer-provider-actions">
-        {data && !data.magpie && <button type="button" className="ct-button" disabled={connecting || down} onClick={async()=>{
+        {!editing && provider?.configuredPort!==undefined && <button type="button" className="ct-button" disabled={down || !provider.port} onClick={()=>{
+          setStatus('');setEditing({port:provider.port!,expect:provider.configuredPort!,credentialed:!!provider.credentialed});
+        }}>{data?.magpie?'编辑连接':'配置 Magpie'}</button>}
+        {!editing && data && !data.magpie && provider?.configuredPort===undefined && <button type="button" className="ct-button" disabled={connecting || down} onClick={async()=>{
           setConnecting(true);
           try {
             const result=await peers.connectMagpie(machine);
@@ -148,8 +191,10 @@ function RuntimeInventory({ machine, label }: { machine: string; label: string }
             setStatus(e instanceof Error ? e.message : '无法连接此 Core 的 Magpie。');
           } finally { setConnecting(false);reload(v=>v+1); }
         }}>{connecting?'连接中…':'连接此 Core 的 Magpie'}</button>}
-        <button type="button" className="ct-button" disabled={connecting} onClick={()=>{setStatus('');reload(v=>v+1);}}>刷新模型目录</button>
+        <button type="button" className="ct-button" disabled={connecting} onClick={()=>{setEditing(null);setStatus('');reload(v=>v+1);}}>刷新模型目录</button>
       </div>
+      {editing && <MagpieEditor machine={machine} {...editing} disabled={down}
+        onCancel={()=>setEditing(null)} onSave={count=>{setEditing(null);setStatus(`已保存到 ${label}，读到 ${count} 个模型。`);reload(v=>v+1);}}/>}
       {status && <p role="status">{status}</p>}
       {!down && models.length > 0 && <details className="peer-provider-models"><summary>查看模型 · {models.length}</summary>
         <ul>{models.map(m=><li key={m.id}>{m.label}</li>)}</ul></details>}

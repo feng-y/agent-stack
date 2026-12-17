@@ -168,6 +168,28 @@ def connect_default_magpie(catalog):
         return {"configured":True,"host":"127.0.0.1","port":g["port"]}
 
 
+def edit_magpie(catalog, *, port, expected_port, save):
+    """Validate on the owning Core. The browser can never supply a credential or host."""
+    from .deployment import atomic_json
+    from .handoff import catalog_lock
+    if type(port) is not int or not 1<=port<=65535:
+        raise ValueError("Magpie 端口必须是 1–65535 的整数")
+    if type(expected_port) is not int or not 0<=expected_port<=65535:
+        raise ValueError("缺少 Magpie 配置版本，请刷新")
+    catalog=Path(catalog)
+    with catalog_lock(catalog):
+        current=gateway(catalog)
+        if expected_port!=(current["port"] if current else 0):
+            raise Conflict("Magpie 配置已变化，请刷新后再试")
+        if current and current["keyFile"] and port!=current["port"]:
+            raise Conflict("此连接使用本机凭据；请在所属 Core 的 CLI 上更改端口")
+        candidate={"port":port,"keyFile":current["keyFile"] if current else None}
+        models=magpie_models(candidate)
+        if save and current!=candidate:
+            atomic_json(catalog/GATEWAY_FILE,candidate)
+        return {"saved":save,"port":port,"modelCount":len(models)}
+
+
 def discover(catalog):
     g=gateway(catalog)
     models=[]; problem=None
@@ -194,6 +216,8 @@ def discover(catalog):
     return {"choices":entries,"magpie":g is not None,"nativeStartup":"not-tested",
             "magpieProvider":{"endpoint":"http://127.0.0.1:"+str(g["port"] if g else 3425),
                               "state":"unconfigured" if not g else "unavailable" if problem else "ready",
+                              "port":g["port"] if g else 3425,"configuredPort":g["port"] if g else 0,
+                              "credentialed":bool(g and g["keyFile"]),
                               "models":models,"error":problem}}
 
 

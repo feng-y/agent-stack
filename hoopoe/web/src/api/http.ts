@@ -87,6 +87,8 @@ export const peers = {
   runtimes: (key: string, signal?: AbortSignal) => machineCall<RuntimeDto[]>(`${machinePath(key)}/runtimes`, undefined, signal),
   choices: (key: string, signal?: AbortSignal) => machineCall<RuntimeChoicesDto>(`${machinePath(key)}/runtime-choices`, undefined, signal),
   connectMagpie: (key: string) => machineCall<{configured: boolean}>(`${machinePath(key)}/magpie`,{}),
+  editMagpie: (key: string, data: {action:'probe'|'save'; port:number; expect:number}) =>
+    machineCall<{saved:boolean; port:number; modelCount:number}>(`${machinePath(key)}/magpie-config`,data),
   selectRuntime: (key: string, goal: string, data: { profile: string; role: string; choice: string; model: string; expect: string }) =>
     machineCall<RuntimeBindingDto>(`${peerGoal(key,goal)}/runtime-selection`,data),
 

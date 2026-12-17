@@ -54,7 +54,7 @@ hoopoe-cli --goal <task> runtime-bindings
 
 在 Task 左侧选择「执行入口」；先选角色和入口。原生 Codex 读取执行机器的安全模型缓存（没有就显示原生默认），Claude Code 支持原生模型别名（是否能调用取决于账户）。Magpie 从该 Core 自己的网关读模型列表。自定义入口不显示、不接收模型字段。运行中的 Chief 保持原配置。
 
-- 在该机器已有 Magpie（yetone 模型网关）时，从「设置 → Runtime」点「连接本机 Magpie」，验证默认 loopback 端口后才绑定。也可用 `hoopoe-cli magpie-connect --port 3425`；网关需要鉴权时，在同一 Linux/Mac 用户下提供 `--key-file /absolute/owner-only-file`，权限 0600，不上传密钥或保存到启动参数。首版只连执行 Core 的 IPv4 loopback，不使用客户端电脑的地址。
+- 在该机器已有 Magpie（yetone 模型网关）时，在左上选择工作区（一个工作区对应一台运行 Hoopoe Core 的机器），从「设置 → 模型」配置 Magpie。填该 Core 的本机端口，先检查模型目录，再保存；失败不会覆盖原配置，Mac 也不会替远端保存。也可用 `hoopoe-cli magpie-connect --port 3425`；网关需要鉴权时，在同一 Linux/Mac 用户下提供 `--key-file /absolute/owner-only-file`，权限 0600，不上传密钥或保存到启动参数。首版只连执行 Core 的 IPv4 loopback，不使用客户端电脑的地址。
 - 可直接用 `hoopoe-cli --goal <task> runtime-select development magpie:codex --model <id>`。修改已有绑定时加 `--expect <旧 ref>`；同一选择可幂等重试，其他过期写入拒绝。从 `runtime-choices` 获得实际入口和模型。
 - Magpie 的独立进程 HOME 与原生配置分开。Codex 使用稳定 provider ID 和 Responses；Claude Code 使用 Anthropic Messages。不会切换用户的默认账号或改写 iscc/mscc/pro_cc。网关不可达或模型消失时锁住这次派发，不回退到原生；它也不等同于上游限额已通过。
 - UI 显示请求的模型/路由组，而非宣称实际 served upstream；若没有可关联到该次运行的网关回执，不推断最终模型。跨主机网关、原生 Codex 的模型菜单不在首版范围。

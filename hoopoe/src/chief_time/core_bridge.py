@@ -36,6 +36,8 @@ def route(handler, method, parts, query):
         op = tail[0]
     elif method == "POST" and tail == ["magpie"]:
         op,args="magpie-connect",handler.body({})
+    elif method=="POST" and tail==["magpie-config"]:
+        op,args="magpie-connect",handler.body({"action":str,"port":int,"expect":int})
     elif method=="POST" and tail==["tasks"]:
         op,args="task-create",handler.body({k:str for k in ("requestId","title","project","goal","acceptance","pipeline","scope")})
     elif len(tail) >= 3 and tail[0] == "goals" and tail[1]:
@@ -58,11 +60,11 @@ def route(handler, method, parts, query):
     else:
         reply = run("call", key, op, body=args)
     if not isinstance(reply, dict) or reply.get("status") not in (200, 400, 403, 404, 409, 502, 503):
-        reply = {"status": 502 if op in ("message","task-start","task-create") else 503, "error": "no Core receipt"}
+        reply = {"status": 502 if op in ("message","task-start","task-create","magpie-connect") else 503, "error": "no Core receipt"}
     status = reply["status"]
     if status == 200 and "data" in reply:
         return handler.reply(200, reply["data"])
     if status == 200:
-        status = 502 if op in ("message","task-start","task-create") else 503
+        status = 502 if op in ("message","task-start","task-create","magpie-connect") else 503
     code = {400: "invalid", 403: "forbidden", 404: "not_found", 409: "conflict", 502: "unknown", 503: "unavailable"}[status]
     raise ApiError(status, code, reply.get("error") or "peer request failed")

@@ -60,15 +60,23 @@ def local_call(catalog, op, args):
         return {"status": status, "error": error}
 
     try:
-        if op in ("status", "goals", "runtimes", "runtime-choices", "magpie-connect"):
+        if op == "magpie-connect":
+            from .execution_choices import connect_default_magpie, edit_magpie
+            if not args:
+                data=connect_default_magpie(catalog)  # compatibility with older Web clients
+            elif set(args)=={"action","port","expect"} and args["action"] in ("probe","save"):
+                try:
+                    data=edit_magpie(catalog,port=args["port"],expected_port=args["expect"],save=args["action"]=="save")
+                except ValueError as e:
+                    return fail(400,str(e))
+            else:
+                return fail(400,"invalid Magpie configuration request")
+        elif op in ("status", "goals", "runtimes", "runtime-choices"):
             if args:
                 return fail(400, "invalid arguments")
             if op == "runtimes":
                 from .runtime_catalog import list_runtimes
                 data=list_runtimes(catalog)
-            elif op == "magpie-connect":
-                from .execution_choices import connect_default_magpie
-                data=connect_default_magpie(catalog)
             elif op == "runtime-choices":
                 from .execution_choices import discover
                 data=discover(catalog)

@@ -494,3 +494,8 @@ body { min-width: 320px; }
 .peer-settings-nav button { padding:5px 10px; border:1px solid var(--peer-line); border-radius:6px; color:var(--peer-text); background:var(--peer-bg); cursor:pointer; font:inherit; }
 .peer-settings-nav button[aria-pressed=true] { background:#e8efeb; color:var(--peer-green); }
 @media(max-width:460px) { .peer-brandline { gap:4px; } .peer-v3 .peer-brand {font-size:13px; gap:4px} .peer-v3 .peer-topbar {padding-inline:7px;} }
+.peer-magpie-editor { margin:9px 0 0; border-top:1px solid var(--peer-line); padding-top:7px; }
+.peer-magpie-editor label { display:grid; gap:4px; }
+.peer-magpie-editor label div { display:flex; align-items:center; gap:3px; }
+.peer-magpie-editor code { margin:0; }
+.peer-magpie-editor input { min-width:0; width:105px; padding:5px; border:1px solid var(--peer-line); border-radius:5px; }
