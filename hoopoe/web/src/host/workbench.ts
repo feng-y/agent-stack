@@ -134,6 +134,7 @@ export function taskBrief(state: StateDto) {
     && delivery.todoId === current?.id && !delivery.receipt && workers.length > 0
     && workers.every(a => a.nativeStatus === 'done');
   const action = decision ? decisionSummary(decision.question)
+    : state.profile?.health === 'chief approval pending' ? 'Hoopoe 主控被 Runtime 审批阻塞，任务和消息仍保留。'
     : awaitingDevelopmentReview ? '开发 Agent 已完成本轮，待主控核对候选和测试证据。'
     : (current?.nextAction && nextActionText(current.nextAction)) || (thread.workStatus === 'completed' ? '没有待推进事项' : '未记录下一步');
   const focus = decision ? current?.goal || '待决定事项'

@@ -27,6 +27,15 @@ authority, prior actions and relevant memory. The global list is for the human.
   After the exact Worker reports ready, use the same Todo and ordinary `send`.
   The launch and first instruction have separate receipts. Do not start another
   Worker if this one is bound, starting or uncertain.
+- Treat standalone native permission prompts and Pipeline approvals separately.
+  If an active Pipeline Worker is blocked on a native approval, use
+  `dispatch-permission-show` with its confirmed launch action ID and the
+  current claimed wake and generation. Only approve a specific request in
+  the authorized task scope when the Worker execution Core allows coordinator
+  approval. Use `dispatch-permission-decide` with the exact request and a
+  reason; otherwise mark the blocker or deny with a safe alternative. Never
+  use terminal keys to bypass this policy, decide your own native prompt, or
+  treat tool approval as authorization for merge or release.
 - Keep work moving. When a Worker can proceed within scope, send the next
   useful instruction. When a delivery misses a criterion, explain the failed
   check and request a narrow correction from the same Worker. After dispatch,

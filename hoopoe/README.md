@@ -381,3 +381,10 @@ permission or completion. Current blocked/error reports can wake the
 Todo to check what actually happened. An exact native Ask/Approve still
 needs its Card and the normal authorized decision flow. No network
 listener or published deployment is installed by this example.
+
+### Runtime 审批：单 Agent 与 Pipeline
+
+- **单独 Agent**沿用执行机器配置的 Runtime；自定义入口原样执行，不叠加权限模式。原生审批仍由当前会话处理，不会获得 Pipeline 的审批委托。
+- **Pipeline**只对已确认派发的 Worker 开放委托。执行机器默认 `human`；工作区操作员可在 Web 的「设置 → 默认执行 → Pipeline 审批」切换，也可在 owning Core 上用 `hoopoe-cli pipeline-approval-policy coordinator` 显式开启，`human` 撤回，`show` 查看。这个设置不是任务导入字段，不会被另一台 Core 的设置覆盖。
+- 在当前已领取的 wake 内，主控用 `dispatch-permission-show --dispatch <派发ID> --generation <代次> --wake <唤醒ID>` 读取具体审批，再调用 `dispatch-permission-decide`，附同样的派发、代次与唤醒，加 `--request <请求ID> --decision allow_once|deny --reason <原因>`。默认模式下主控只可有理由地拒绝；批准须由操作者处理。共用现有一次性审批回执，结果不明不重发。
+- 主控自身的原生审批不是 Worker 派发授权。若它被阻塞，Core 保留任务和消息并标明原因。审批委托不会改变 Pipeline 的合入、发布等业务门禁；worktree 也不是 OS sandbox。

@@ -150,8 +150,15 @@ def tick(s,h):
         s.set_health("chief unavailable: "+str(e))
         page(s)
         return {"state":"unavailable"}
-    status=(t.get("status") or {}).get("state")
+    observed=t.get("status") or {}
+    status=observed.get("state")
     w=s.open_wake()
+    if status=="blocked" and observed.get("kind")=="permission":
+        # Own controller modals stop the turn, not the durable inbox. Do not
+        # relay the command text, infer a decision, or overwrite this as running.
+        s.set_health("chief approval pending")
+        page(s)
+        return {"state":"approval_pending","wake":w["id"] if w else None}
     # Check the live screen when a notification was not actually claimed.
     # Do not treat idle in a native modal as permission to send again.
     if status in ("idle","done") and w and not w["claimed"]:
@@ -477,6 +484,11 @@ def parser():
     p.add_argument("--outcome",choices=["confirmed","absent"],required=True);p.add_argument("--evidence",required=True)
     p=cmd("grant-environment");p.add_argument("--todo",required=True);p.add_argument("--runtime",choices=["claude-code"],required=True);p.add_argument("--home",required=True);p.add_argument("--claude-dir",required=True);p.add_argument("--operation",choices=["install"],required=True)
     cmd("revoke-environment","grant")
+    p=cmd("pipeline-approval-policy");p.add_argument("mode",choices=["show","human","coordinator"])
+    for approval_cmd in ("dispatch-permission-show","dispatch-permission-decide"):
+        p=cmd(approval_cmd);p.add_argument("--dispatch",required=True);p.add_argument("--generation",type=int,required=True);p.add_argument("--wake",required=True)
+        if approval_cmd.endswith("decide"):
+            p.add_argument("--request",required=True);p.add_argument("--decision",choices=["allow_once","deny"],required=True);p.add_argument("--reason",required=True)
     p=cmd("permission-show");p.add_argument("--todo",required=True);p.add_argument("--worker",required=True)
     p=cmd("grant-permission");p.add_argument("--todo",required=True);p.add_argument("--worker",required=True,help="bound worker address with a pending native approval or question");p.add_argument("--decision",choices=["allow_once","deny","answer"],required=True);p.add_argument("--request",help="exact request ID from permission-show for native-mode approvals")
     p.add_argument("--answers",type=json.loads,help='with --decision answer: JSON [{"question_id":"q0","picks":[0],"other":"..."}]')
@@ -505,6 +517,16 @@ def main():
     a=parser().parse_args()
     from . import deployment
     c=a.cmd
+    if c=="pipeline-approval-policy":
+        from .native_approval import workspace_policy
+        try:
+            if os.environ.get("HC_TERMINAL_ID") or a.goal_profile is not None or a.root is not None:
+                raise Conflict("manage approval policy from the owning Core's local workspace operator shell")
+            out(workspace_policy(CATALOG, None if a.mode=="show" else a.mode=="coordinator"))
+            return 0
+        except (Conflict, ValueError, OSError) as e:
+            print(json.dumps({"error":str(e)},ensure_ascii=False),file=sys.stderr)
+            return 2
     if c=="bot":
         if a.root is not None or a.goal_profile is not None:
             print('Bot conversations use the shared local registry, not a Goal profile',file=sys.stderr);return 2
@@ -1113,6 +1135,11 @@ def main():
             out({**s.grant_environment(a.todo,platform.node(),a.runtime,home,claude_dir,a.operation,health["version"],fingerprint),"doctor":health})
         elif c=="revoke-environment":
             group_chat.human_only(s);s.revoke_environment(a.grant);out({"revoked":a.grant})
+        elif c in ("dispatch-permission-show","dispatch-permission-decide"):
+            from .native_approval import dispatch_approval
+            actor(s,h,a.generation)
+            out(dispatch_approval(s,h,a.dispatch,a.generation,a.wake,request=getattr(a,"request",None),
+                                  decision=getattr(a,"decision",None),reason=getattr(a,"reason",None)))
         elif c=="permission-show":
             from .native_approval import inspect
             group_chat.human_only(s)

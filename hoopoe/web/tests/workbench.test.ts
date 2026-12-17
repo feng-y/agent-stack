@@ -137,3 +137,11 @@ test('a finished development turn waits for a real candidate review, not the obs
   s.thread.agents[0]!.nativeStatus='working';
   assert.equal(taskBrief(s).action,'Worker actively implementing');
 });
+
+test('controller approval is the actual blocker even when development worker has finished', () => {
+  const s=state([]);
+  s.profile={...s.profile,health:'chief approval pending'};
+  s.todos=[{id:'work',goal:'Rook Provider',status:'active',nextAction:'Worker actively implementing'}] as TodoDto[];
+  s.thread.agents=[{id:'a',todoId:'work',group:'active',routeState:'bound',nativeStatus:'done'}] as AgentDto[];
+  assert.equal(taskBrief(s).action,'Hoopoe 主控被 Runtime 审批阻塞，任务和消息仍保留。');
+});

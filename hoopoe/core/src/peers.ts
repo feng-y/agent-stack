@@ -8,7 +8,7 @@ const slug = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/;
 const hex = /^[0-9a-f]{32}$/;
 const cliPath = /^\/[a-zA-Z0-9_.\/-]+\/hoopoe-core$/;
 export interface Peer { key: string; label: string; ssh: string; node: string; cli: string }
-export type PeerOperation = 'status' | 'goals' | 'state' | 'agent' | 'message' | 'runtimes' | 'runtime-choices' | 'runtime-select' | 'runtime-default' | 'magpie-connect' | 'task-create' | 'task-start';
+export type PeerOperation = 'status' | 'goals' | 'state' | 'agent' | 'message' | 'runtimes' | 'runtime-choices' | 'runtime-select' | 'runtime-default' | 'pipeline-approval-policy' | 'magpie-connect' | 'task-create' | 'task-start';
 type Args = Record<string, string>;
 export interface PeerResponse { status: number; data?: unknown; error?: string }
 type Invoke = (peer: Peer, request: string) => Promise<string>;
@@ -54,7 +54,7 @@ export async function callPeer(peer: Peer, op: PeerOperation, args: Args, invoke
     return reply.status === 200 ? { status: 200, data: reply.data } : { status: reply.status, error: reply.error };
   } catch {
     // Never reroute a write or mint a new message ID on a dropped connection.
-    return ['runtime-select','runtime-default','magpie-connect','task-create','task-start'].includes(op) ? { status: 502, error: 'Configuration outcome unknown; reload before retrying' }
+    return ['runtime-select','runtime-default','pipeline-approval-policy','magpie-connect','task-create','task-start'].includes(op) ? { status: 502, error: 'Configuration outcome unknown; reload before retrying' }
       : op === 'message' ? { status: 502, error: 'message outcome unknown; read back or retry with the same message ID' }
       : { status: 503, error: 'peer unavailable' };
   }

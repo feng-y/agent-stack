@@ -46,6 +46,21 @@ class DriverTest(unittest.TestCase):
         self.assertIsNone(self.s.open_wake())
         self.assertEqual("working", self.s.workers()[0]["observed"]["status"])
 
+    def test_controller_permission_is_not_reported_as_running_or_resent(self):
+        chief = binding("t1", 1)
+        owner=self.s.profile()["id"]
+        self.h.add(chief, "/chief", {"chief.profile":owner,"chief.member":owner,"chief.role":"controller"})
+        self.s.activate(chief, auto=True)
+        self.s.event("incoming", "t", "worker.done", {})
+        wake = self.s.prepare_wake(1)
+        self.h.terminals["t1"]["status"]={"state":"blocked","kind":"permission","msg":"private tool command"}
+        with patch.object(self.h, "send", create=True) as send:
+            self.assertEqual({"state":"approval_pending","wake":wake},cli.tick(self.s,self.h))
+            send.assert_not_called()
+        self.assertEqual("chief approval pending",self.s.profile()["health"])
+        self.assertEqual(wake,self.s.open_wake()["id"])
+        self.assertEqual(0,self.s.row("SELECT settled FROM inbox WHERE id='incoming'")["settled"])
+
     def test_a_missed_completion_event_is_found_by_the_next_fact_pass(self):
         cli.reconcile_once(self.s, self.h)
         terminal = self.h.terminals["t2"]
