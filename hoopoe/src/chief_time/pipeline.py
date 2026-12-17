@@ -45,6 +45,20 @@ def _artifact(s, todo, ref):
                       "WHERE v.id=? AND a.todo_id=?", (ref[9:], todo)))
 
 
+def _development_dispatched(s, owner):
+    # Older tasks did not write the first Pipeline stage when they dispatched.
+    # Only a confirmed, associated launch on the Task's owned worktree proves
+    # it began. This can never stand in for the typed development receipt.
+    return bool(owner and s.row("""
+        SELECT 1 FROM actions a
+        JOIN todos t ON t.id=a.todo_id
+        JOIN workers w ON w.worker_id=a.worker_id AND w.todo_id=a.todo_id
+        JOIN worktrees wt ON wt.todo_id=a.todo_id AND wt.path=w.worktree AND wt.state='owned'
+        WHERE a.todo_id=? AND a.kind='launch' AND a.state='confirmed' AND a.association='bound'
+          AND w.route_state='bound' AND t.status IN ('active','reviewing','blocked') AND t.mode<>'paused'
+    """, (owner,)))
+
+
 def project(s, binding):
     if not isinstance(binding, dict) or binding.get("id") not in TEMPLATES:
         return None
@@ -63,6 +77,9 @@ def project(s, binding):
         if proof and proof.get("artifact"):
             exact=["artifact:"+proof["artifact"]]
         observed = row["status"] if row else "pending"
+        if not row and typed and index == 0 and _development_dispatched(s, owner):
+            observed = "active"
+
         conflict = len(records) > 1 or (row and (not prev_done and observed != "pending" or observed == "completed" and not (proof if typed else exact)))
         status = "unverified" if conflict else observed
         if typed and status=="completed" and stages:

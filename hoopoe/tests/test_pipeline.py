@@ -122,7 +122,14 @@ class DeliveryPipelineTests(unittest.TestCase):
                 s.prepare_action(g,"work",rev,"fixture-launch","launch",target,launch_intent)
                 s.begin_action("fixture-launch",g)
                 s.action_result("fixture-launch","confirmed",{"address":"t-dev"})
+                self.assertEqual(pipeline.project(s,bind)["stages"][0]["status"],"pending")
                 s.associate_launch("fixture-launch",worker,path,native_status="idle")
+                s.db.execute("UPDATE todos SET status='active' WHERE id='work'")
+                started=pipeline.project(s,bind)
+                self.assertEqual(started["currentId"],"development")
+                self.assertEqual(started["stages"][0]["status"],"active")
+                self.assertEqual(started["stages"][0]["evidence"],[])
+                self.assertEqual(started["stages"][1]["status"],"pending")
                 wid=s.workers()[0]["worker_id"]
                 h.disconnected=True
                 self.assertIsNone(lifecycle.recovery_plan(s,h,wid)["launch"])

@@ -128,7 +128,13 @@ export function taskBrief(state: StateDto) {
   const onPoint = assigned.filter(a=>a.currentWorkItem?.status === 'active' &&
     a.currentWorkItem.nextStep.trim() && a.currentWorkItem.nextStep === current?.nextAction);
   const owner = decision ? '你' : reviewer?.address || (onPoint.length === 1 ? onPoint[0]!.address : '');
+  const delivery = pipelineFocus(thread.pipeline).current;
+  const workers = state.thread.agents.filter(a => a.todoId === current?.id && a.routeState === 'bound');
+  const awaitingDevelopmentReview = delivery?.id === 'development' && delivery.status === 'active'
+    && delivery.todoId === current?.id && !delivery.receipt && workers.length > 0
+    && workers.every(a => a.nativeStatus === 'done');
   const action = decision ? decisionSummary(decision.question)
+    : awaitingDevelopmentReview ? '开发 Agent 已完成本轮，待主控核对候选和测试证据。'
     : (current?.nextAction && nextActionText(current.nextAction)) || (thread.workStatus === 'completed' ? '没有待推进事项' : '未记录下一步');
   const focus = decision ? current?.goal || '待决定事项'
     : thread.workStatus === 'completed' ? '任务已标完成' : current?.goal || phase?.title || '未记录当前阶段';

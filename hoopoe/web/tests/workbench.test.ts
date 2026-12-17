@@ -124,3 +124,16 @@ test('distinguish next unstarted stage from a real current stage',()=>{
   assert.equal(pipelineFocus({...pipe,currentId:'review'}).next,undefined);
   assert.equal(pipelineFocus({...pipe,currentId:'review'}).current?.id,'review');
 });
+
+
+test('a finished development turn waits for a real candidate review, not the obsolete running note', () => {
+  const s=state([]);
+  s.todos=[{id:'work',goal:'Rook Provider',status:'active',nextAction:'Worker actively implementing'}] as TodoDto[];
+  s.thread.pipeline={id:'rook-delivery@1',name:'Rook',currentId:'development',stages:[
+    {id:'development',title:'开发',status:'active',todoId:'work',evidence:[],ordinal:0,updated:null,acceptance:'candidate'},
+  ]} as StateDto['thread']['pipeline'];
+  s.thread.agents=[{id:'a',todoId:'work',group:'active',routeState:'bound',nativeStatus:'done'}] as AgentDto[];
+  assert.equal(taskBrief(s).action,'开发 Agent 已完成本轮，待主控核对候选和测试证据。');
+  s.thread.agents[0]!.nativeStatus='working';
+  assert.equal(taskBrief(s).action,'Worker actively implementing');
+});
