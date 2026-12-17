@@ -252,7 +252,7 @@ export interface ArtifactReadDto {
   provenance?: { sourceKind: string; sourceId: string | null; pinnedBy: string };
 }
 
-export type WorkStatus = 'completed' | 'paused' | 'active' | 'waiting' | 'not_started';
+export type WorkStatus = 'completed' | 'paused' | 'active' | 'waiting' | 'not_started' | 'blocked';
 
 export interface StalledDto {
   todoId: string;

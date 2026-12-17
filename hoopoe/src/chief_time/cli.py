@@ -154,6 +154,17 @@ def tick(s,h):
     observed=t.get("status") or {}
     status=observed.get("state")
     w=s.open_wake()
+    if status=="error":
+        # An observed runtime failure is not a settled wake. Retain all inbox
+        # events and action IDs; the operator may replace this task's runtime.
+        import re
+        raw=observed.get("msg")
+        limited=isinstance(raw,str) and re.search(r"\b429\b|rate.limit|frequency limit|out of its allowance",raw,re.I)
+        health="chief runtime rate limited" if limited else "chief runtime error"
+        s.set_health(health)
+        page(s)
+        return {"state":"runtime_blocked","reason":"rate_limit" if limited else "runtime_error",
+                "wake":w["id"] if w else None}
     if status=="blocked" and observed.get("kind")=="permission":
         # Own controller modals stop the turn, not the durable inbox. Do not
         # relay the command text, infer a decision, or overwrite this as running.
@@ -402,7 +413,7 @@ def parser():
     cmd("runtime-bindings")
     cmd("runtime-choices")
     p=cmd("magpie-connect");p.add_argument("--port",type=int,default=3425);p.add_argument("--key-file")
-    p=cmd("runtime-select","role","choice");p.add_argument("--model",default="");p.add_argument("--expect",default="")
+    p=cmd("runtime-select","role","choice");p.add_argument("--model",default="");p.add_argument("--expect",default="");p.add_argument("--replace-stopped-chief",action="store_true")
 
 
     p=cmd("topic-add","id","goal");p.add_argument("--brief",default="");p.add_argument("--generation",type=int)
@@ -570,7 +581,7 @@ def main():
                         group_chat.human_only(s)
                     if c=="runtime-select":
                         ref=execution_choices.ensure_choice(CATALOG,a.choice,a.model)
-                        out(runtime_catalog.pin(root,a.role,ref,a.expect or None,enforce_expected=True))
+                        out(runtime_catalog.pin(root,a.role,ref,a.expect or None,enforce_expected=True,replace_stopped=a.replace_stopped_chief))
                     else:
                         out(runtime_catalog.pin(root,a.role,a.ref))
                 else:

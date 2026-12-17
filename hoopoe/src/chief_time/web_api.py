@@ -304,6 +304,8 @@ def work_state(s, todos, asks, now_ts=None):
         status = "completed"
     elif unfinished and all(t["mode"] == "paused" for t in unfinished):
         status = "paused"
+    elif unfinished and s.profile()["mode"] == "auto" and s.profile()["health"] in ("chief runtime rate limited", "chief runtime error"):
+        status = "blocked"
     elif progressing:
         status = "active"
     elif unfinished or thread_asks:

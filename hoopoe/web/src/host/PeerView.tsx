@@ -641,7 +641,8 @@ function FixedTaskProgress({ state, goal, deepLink, machine, opened, close, fold
   const rookIds = [...new Set(state.todos.flatMap(t => t.rook?.task ? [t.rook.task] : []))];
   const displayId = rookIds.length === 1 ? rookIds[0] : null;
   const chiefApproval = state.profile.health === 'chief approval pending' && !brief.decision;
-  const taskStatus = live ? '已上线' : brief.decision?.kind === 'merge' ? '等你确认合入' : brief.decision ? r.status : chiefApproval ? '主控等待审批' : notStarted ? '未启动' : r.status;
+  const runtimeBlock = thread.workStatus === 'blocked' ? state.profile.health === 'chief runtime rate limited' ? '阻塞：模型限流' : '阻塞：运行环境报错' : null;
+  const taskStatus = live ? '已上线' : runtimeBlock ?? (brief.decision?.kind === 'merge' ? '等你确认合入' : brief.decision ? r.status : chiefApproval ? '主控等待审批' : notStarted ? '未启动' : r.status);
   const owner = brief.owner === '你' ? '你' : brief.owner ? nativeId(machine,brief.owner) || brief.owner : '未记录责任人';
   const review = brief.review;
   const proof = brief.evidence?.title || (review ? '独立验收：'+(review.state === 'passed' ? '通过' : review.state === 'failed' ? '未通过' : '未完成')+(review.sha ? ' · '+review.sha.slice(0,10) : '') : null);
