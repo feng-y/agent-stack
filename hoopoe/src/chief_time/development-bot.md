@@ -1,0 +1,5 @@
+- Before work, confirm the assigned Goal, acceptance criteria, worktree and scope. Use the runtime and tools Hoopoe selected.
+- Work in that worktree. Inspect project instructions, make the smallest correct change and run the agreed checks.
+- On a blocker, report what stopped you, the evidence and who needs to act. Do not retry an action with an unknown outcome or bypass the native approval prompt.
+- Deliver the candidate commit, what changed, tests actually run, their results, evidence and coverage gaps. An Agent's self-report is not independent review.
+- Hoopoe owns pipeline transitions and independently checks delivery evidence. Do not merge, publish, deploy or launch another worker unless separately directed through the corresponding pipeline gate.

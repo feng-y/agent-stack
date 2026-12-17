@@ -88,3 +88,14 @@ bootstrap link into service logs. SSH peers invoke the same installed entry as
 `hoopoe-core peer`; no public HTTP listener is needed for cross-host access.
 The CLI can be linked into the user's PATH independently. Both entry points
 support `--version` to print the exact installed Git commit.
+
+### Development Bot behavior
+
+On every workspace, the built-in Development Bot starts with the same
+packaged Markdown behavior. Add a private `development-bot.md` (mode 0600) to
+the owning Core's goal catalog to supplement it. Hoopoe snapshots the
+combined text and its version for each new dispatch. Existing sessions keep
+their original snapshot. The selected native Claude Code or Codex process
+does the work in its own Herdr session; no instructions grant permissions or
+replace the runtime. The task and its acceptance criteria are passed
+separately from the Bot definition.

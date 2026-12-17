@@ -3,23 +3,32 @@ from hashlib import sha256
 
 from .store import Conflict, decode, encode
 
-_DEFINITION = {
-    "id": "hoopoe-development",
-    "name": "Hoopoe Development",
-    "job": (
-        "Advance this goal in the assigned worktree. Inspect the code and the project's "
-        "instructions, make the smallest correct change, and run the agreed checks. "
-        "Report the changed files, exact candidate, checks actually run and their results, "
-        "and any remaining gaps. A claim is not independent verification. Stop at the "
-        "authorized scope. Do not merge, publish, deploy or start another worker."
-    ),
-}
+from pathlib import Path
+import os
+import stat
+
+_ID = "hoopoe-development"
+_NAME = "Hoopoe Development"
 READY_PROMPT = "Reply READY and wait for Hoopoe to send the development goal. Do not inspect files or take action yet."
-_VERSION = sha256(encode(_DEFINITION).encode()).hexdigest()[:16]
 
 
-def snapshot():
-    return {**_DEFINITION, "version": _VERSION}
+def snapshot(catalog=None):
+    job = Path(__file__).with_name("development-bot.md").read_text(encoding="utf-8").strip()
+    if catalog is not None:
+        override = Path(catalog) / "development-bot.md"
+        try:
+            with os.fdopen(os.open(override, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "r", encoding="utf-8") as f:
+                info = os.fstat(f.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_size > 4096:
+                    raise Conflict("invalid private development Bot behavior file")
+                extra = f.read().strip()
+        except FileNotFoundError:
+            pass
+        else:
+            if extra:
+                job += "\n\nWorkspace notes (do not extend operative authority):\n" + extra
+    definition = {"id": _ID, "name": _NAME, "job": job}
+    return {**definition, "version": sha256(encode(definition).encode()).hexdigest()[:16]}
 
 
 def bootstrap(runtime):
@@ -44,7 +53,7 @@ def instruction(s, todo_id, worker_id, text):
     job = decode(launches[0]["intent"]).get("bot")
     if not job:
         return text
-    if set(job) != {"id", "name", "job", "version"} or job["id"] != _DEFINITION["id"] or any(
+    if set(job) != {"id", "name", "job", "version"} or job["id"] != _ID or any(
         not isinstance(v,str) for v in job.values()
     ) or sha256(encode({k:v for k,v in job.items() if k!="version"}).encode()).hexdigest()[:16] != job["version"]:
         raise Conflict("development Bot launch receipt has an invalid definition snapshot")
