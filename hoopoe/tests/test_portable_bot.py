@@ -15,7 +15,6 @@ class PortableBotTest(TestCase):
                          files={"SOUL.md":"role\n", "MEMORY.md":"memory\n"},
                          dependencies={"required":["skill:delivery"],"inactiveAutomations":[]},
                          skillSnapshot={"names":["delivery"],"files":{"skills/delivery/SKILL.md":"scope and evidence\n"}})
-        self.runtime={"kind":"claude-code","model":"baseline"}
 
     def write(self):
         self.file.write_text(json.dumps({"version":portable_bot._version(self.bundle),"bundle":self.bundle}))
@@ -23,31 +22,36 @@ class PortableBotTest(TestCase):
 
     def test_preserves_text_and_checks_version(self):
         self.write()
-        r=portable_bot.snapshot(self.file,self.runtime)
+        r=portable_bot.snapshot(self.file)
         self.assertEqual(r["sourceVersion"],portable_bot._version(self.bundle))
         self.assertIn("scope and evidence\n",r["job"])
         self.assertIn("role\n",r["job"])
         self.file.write_text(self.file.read_text().replace("scope and evidence","changed"))
         with self.assertRaisesRegex(Conflict,"pinned revision"):
-            portable_bot.snapshot(self.file,self.runtime)
+            portable_bot.snapshot(self.file)
 
-    def test_mismatched_runtime_model_and_dependencies_refuse(self):
+    def test_definition_has_no_runtime_and_ignores_foreign_launch_metadata(self):
+        self.bundle["bot"].pop("agent")
         self.write()
-        with self.assertRaisesRegex(Conflict,"different or unsupported"):
-            portable_bot.snapshot(self.file,{"kind":"codex"})
-        self.bundle["bot"]["launch"]={"model":"other"}
+        baseline = portable_bot.snapshot(self.file)
+        self.bundle["bot"].update(agent="foreign-agent", launch={
+            "model": "foreign-model", "options": ["--foreign-runtime-arg"]})
         self.write()
-        with self.assertRaisesRegex(Conflict,"model"):
-            portable_bot.snapshot(self.file,self.runtime)
-        self.bundle["bot"].pop("launch")
+        result = portable_bot.snapshot(self.file)
+        self.assertNotEqual(result["sourceVersion"], baseline["sourceVersion"])
+        self.assertEqual({k:v for k,v in result.items() if k not in ("sourceVersion", "version")},
+                         {k:v for k,v in baseline.items() if k not in ("sourceVersion", "version")})
+        self.assertNotIn("foreign", result["job"])
+
+    def test_missing_bot_capabilities_still_refuse(self):
         self.bundle["dependencies"]["required"].append("tool:absent")
         self.write()
         with self.assertRaisesRegex(Conflict,"capabilities"):
-            portable_bot.snapshot(self.file,self.runtime)
+            portable_bot.snapshot(self.file)
 
     def test_receipt_is_used_by_existing_first_send(self):
         self.write()
-        record=portable_bot.snapshot(self.file,self.runtime)
+        record=portable_bot.snapshot(self.file)
         class Store:
             def rows(self,*args):return [{"intent":json.dumps({"bot":record})}]
             def todo(self,*args):return dict(goal="implementation goal",acceptance="coverage result")
@@ -57,9 +61,14 @@ class PortableBotTest(TestCase):
 
     def test_outbound_home_pins_role_without_any_local_state_or_overwrite(self):
         folder=self.root/"hoopoe-development"
-        result=portable_bot.export_development_home(folder,"codex")
+        result=portable_bot.export_development_home(folder)
         self.assertEqual(set(x.name for x in folder.iterdir()),{"bot.json","SOUL.md","MEMORY.md"})
-        self.assertEqual(json.loads((folder/"bot.json").read_text())["agent"],"codex")
+        self.assertNotIn("agent",json.loads((folder/"bot.json").read_text()))
+        target=self.root/"orca-target"
+        tagged=portable_bot.export_development_home(target,"codex")
+        self.assertEqual(json.loads((target/"bot.json").read_text())["agent"],"codex")
+        self.assertEqual(result["version"],tagged["version"])
+        self.assertEqual((folder/"SOUL.md").read_bytes(),(target/"SOUL.md").read_bytes())
         self.assertEqual((folder/"SOUL.md").read_text(),development_bot.snapshot()["job"]+"\n")
         self.assertEqual(result["version"],development_bot.snapshot()["version"])
         with self.assertRaises(FileExistsError):

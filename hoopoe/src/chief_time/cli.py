@@ -530,7 +530,7 @@ def parser():
     p=cmd("service-spec");p.add_argument("--platform",choices=["linux","macos"],required=True);p.add_argument("--out",required=True)
     cmd("skill-path")
     p=cmd("bot");p.add_argument("bot_args",nargs=argparse.REMAINDER)
-    p=cmd("orca-bot-export","directory");p.add_argument("--agent",choices=("codex","claude"),required=True)
+    p=cmd("orca-bot-export","directory");p.add_argument("--agent",choices=("codex","claude"),help="optional target Orca agent hint; not part of the Bot definition")
     p=cmd("install-skill");p.add_argument("--home");p.add_argument("--replace",action="store_true");p.add_argument("--bot",action="store_true")
     p=cmd("install-herdr");p.add_argument("--machine",default="");p.add_argument("--remote-cli")
     p.add_argument("--profile-root");p.add_argument("--app-home",default="~/.config/herdr-app");p.add_argument("--update",action="store_true")
@@ -1158,7 +1158,7 @@ def main():
                 if use_bot and not recovery_launch:
                     if orca_export:
                         from .portable_bot import snapshot
-                        intent["bot"]=snapshot(orca_export,pinned)
+                        intent["bot"]=snapshot(orca_export)
                     else:
                         from .development_bot import snapshot
                         intent["bot"]=snapshot(s.root.parent)

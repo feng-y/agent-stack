@@ -110,17 +110,18 @@ revision into an owner-only local file (create it with `umask 077`):
 
 In a managed development dispatch, select it with
 `hoopoe-cli ... launch TODO --orca-bot-export exported-bot.json ...`.
-The owning Core checks the pinned Runtime kind/model against the Bot, verifies
-the Bot Host revision, and snapshots the role, memory and bound Markdown
-references in the existing dispatch receipt. The first task message passes
-that definition into the actual native Herdr session. Repository instructions,
-runtime ownership, launch admission and native permission choices are unchanged.
-Unsupported runtime options, missing dependencies and tool/connector bindings
-are not silently accepted. Automations are not activated. Executable Skills or
-native Skill asset mounts are not supported by this slice.
+The owning Core verifies the Bot Host revision and snapshots the role, memory
+and bound Markdown references separately from the execution receipt's Runtime.
+The Core uses its existing development Runtime selection; source agent, model
+and launch options are never used to select, configure or authorize the process.
+The first task message passes the Bot definition into the actual native Herdr
+session. Missing dependencies and unsupported tool/connector bindings still
+block launch. Automations are not activated. Executable Skills and native Skill
+asset mounts are not supported by this slice.
 
-For the reverse direction, `hoopoe-cli orca-bot-export NEW_DIRECTORY --agent codex`
-(or `--agent claude`) exports the built-in development Bot as a local Orca Home
-handoff, without credentials, workspace overrides, task memory or automations.
-The receiving Orca owner still needs to import/register the Bot and confirm the
-native Runtime. A valid exported folder is not proof of an actual Orca run.
+For the reverse direction, `hoopoe-cli orca-bot-export NEW_DIRECTORY` writes a
+local Orca import folder, without a Runtime, credentials, workspace overrides,
+task memory or automations. Choose the receiving Runtime in Orca. The optional
+`--agent codex` or `--agent claude` supplies a target Orca metadata hint only;
+it does not change the Bot's definition or version. The receiving owner still
+needs to approve native registration. A folder is not evidence of an Orca run.
