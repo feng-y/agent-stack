@@ -336,7 +336,7 @@ def driver(s,h,interval):
 
 
 def parser():
-    ap=argparse.ArgumentParser(description=__doc__)
+    ap=argparse.ArgumentParser(prog="hoopoe-cli",description=__doc__)
     ap.add_argument("--version",action="version",version=__version__)
     scope=ap.add_mutually_exclusive_group()
     scope.add_argument("--root")
@@ -351,6 +351,7 @@ def parser():
     p=cmd("mode","mode"); p.add_argument("--generation",type=int)
     cmd("status");cmd("page");cmd("brief");cmd("inspect","id")
     cmd("goals");cmd("pi-extension-path");cmd("core-peer");cmd("core-peer-id")
+    p=cmd("open-web");p.add_argument("--start-file",type=Path)
     p=cmd("serve");p.add_argument("--port",type=int,default=8765)
     p.add_argument("--host",default="127.0.0.1")
     p.add_argument("--start-file",type=Path,help="write the private bootstrap link here instead of logging it")
@@ -559,6 +560,13 @@ def main():
             return core_peer.stdio(CATALOG)
         print(core_peer.identity(CATALOG, create=True))
         return 0
+    if c=="open-web":
+        from .web_open import open_local
+        try:
+            return open_local(a.start_file)
+        except (ValueError, OSError) as e:
+            print("hoopoe-core open: %s" % e,file=sys.stderr)
+            return 2
     if c=="serve":
         from .web_api import serve
         if a.root is not None or a.goal_profile is not None:

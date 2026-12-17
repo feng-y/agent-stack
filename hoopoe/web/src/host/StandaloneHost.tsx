@@ -37,7 +37,7 @@ const TABS = new Set<ThreadTab>(['chat', 'progress', 'artifacts', 'management'])
 function projectLabel(project: string): string {
   if (!project || project === '其他') return '其他';
   if (/rook/i.test(project)) return 'Rook';
-  if (/skill-chief|chief[-_ ]?time|chief-local-web/i.test(project)) return 'Chief Time';
+  if (/skill-chief|chief[-_ ]?time|chief-local-web/i.test(project)) return 'Hoopoe';
   return project;
 }
 
@@ -136,7 +136,7 @@ export function StandaloneHost() {
 
   let content: ReactNode;
   if (error === 'unauthenticated' && !threads) {
-    content = <Notice onRail={() => setRailOpen(true)}>未登录。请在本机打开 <code>chief-time serve</code> 打印的启动链接，再重新打开此链接。</Notice>;
+    content = <Notice onRail={() => setRailOpen(true)}>浏览器会话已失效。在运行 Hoopoe Core 的本机执行 <code>hoopoe-core open</code>，然后重新打开这个任务。</Notice>;
   } else if (page.view === 'peer') {
     content = <PeerView key={page.machine} machine={page.machine} goal={page.goal} onMachine={machine => go({ view: 'peer', machine, goal: null })}
       onOpen={goal => go({ ...page, goal })} draftStore={draftStore} />;
@@ -237,7 +237,7 @@ function ThreadRow({ t, page, onOpen }: { t: Live; page: Page; onOpen: (thread: 
       <button type="button" className="host-thread-open" aria-current={current ? 'page' : undefined}
         title={`${t.thread}\n${t.title}`} onClick={() => onOpen(t.thread)}>
         <span className="host-line"><i className="host-dot" data-tone={tone} aria-hidden /><b>{threadName(t.thread, t.title)}</b></span>
-        <span className="host-small">{status}{state ? ` · ${state}` : t.chief.bound ? '' : ' · Chief ' + label(t.chief.health)}</span>
+        <span className="host-small">{status}{state ? ` · ${state}` : t.chief.bound ? '' : ' · 主控 ' + label(t.chief.health)}</span>
         {t.stalled.length ? (
           <span className="host-small host-warn" title={t.stalled.map(x => `${x.todoId} · ${x.goal}`).join('\n')}>
             长时间未推进：{t.stalled.map(x => `${x.todoId}（${stalledText(x)}）`).join('；')}
@@ -268,7 +268,7 @@ function PageHead({ title, sub, onRail }: { title: string; sub?: string; onRail:
 function Notice({ children, onRail }: { children: ReactNode; onRail: () => void }) {
   return (
     <div data-chief-time="" className="ct-root"><main className="ct-main">
-      <PageHead title="Chief" onRail={onRail} />
+      <PageHead title="Hoopoe" onRail={onRail} />
       <p className="ct-scroll">{children}</p>
     </main></div>
   );
@@ -379,7 +379,7 @@ function NewThread({ project: initial, draftStore, onCreated, onRail }: {
       </header>
       <section className="ct-scroll ct-blank-page">
         <div>
-          <h2 className="ct-h1">开始与 Chief 协作</h2>
+          <h2 className="ct-h1">开始与 Hoopoe 协作</h2>
           <p className="ct-meta">从讨论开始，或关联已有方案、会话、Agent。</p>
           {context === null
             ? <button type="button" className="ct-button" onClick={() => setContext('')}><Plus size={14} aria-hidden /> 关联已有上下文（可选）</button>
@@ -393,7 +393,7 @@ function NewThread({ project: initial, draftStore, onCreated, onRail }: {
           onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(); } }} />
         <div className="ct-row">
           <button type="button" className="ct-icon-button" aria-label="关联文件或链接" title="关联文件或链接" onClick={() => setContext(context ?? '')}><Paperclip size={16} aria-hidden /></button>
-          <span className="ct-meta ct-grow">{busy ? '正在创建 Thread 并启动 Chief…' : 'Ctrl/⌘ + Enter 发送'}</span>
+          <span className="ct-meta ct-grow">{busy ? '正在创建任务并启动 Hoopoe 主控…' : 'Ctrl/⌘ + Enter 发送'}</span>
           <button type="submit" className="ct-send" aria-label="发送" disabled={!body.trim() || busy}><ArrowUp size={16} aria-hidden /></button>
         </div>
       </form>

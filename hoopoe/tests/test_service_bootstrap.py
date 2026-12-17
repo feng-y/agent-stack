@@ -28,3 +28,33 @@ class ServiceBootstrapTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 publish_start_link(path, 'do-not-expose')
             self.assertFalse(path.exists())
+
+    def test_service_session_survives_restart_and_is_bound_to_origin(self):
+        from chief_time.web_session import issue, load_key, valid
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'start.url'
+            a=load_key(p)
+            origin='http://127.0.0.1:18769'
+            cookie=issue(a,origin)
+            b=load_key(p)
+            self.assertEqual(a,b)
+            self.assertTrue(valid(b,origin,cookie))
+            self.assertFalse(valid(b,origin,cookie[:-1]+('0' if cookie[-1]!='0' else '1')))
+            self.assertFalse(valid(b,'https://example.com',cookie))
+            key=p.with_name(p.name+'.session-key')
+            key.unlink()
+            self.assertFalse(valid(load_key(p),origin,cookie))
+
+    def test_open_local_only_uses_private_loopback_file(self):
+        from chief_time.web_open import open_local
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'start.url'
+            url='http://127.0.0.1:18769/#cap='+'a'*43
+            publish_start_link(p,url)
+            with patch('chief_time.web_open.webbrowser.open',return_value=True) as browser:
+                self.assertEqual(open_local(p),0)
+                browser.assert_called_once_with(url)
+            publish_start_link(p,'https://example.com/#cap='+'a'*43)
+            with self.assertRaisesRegex(ValueError,'invalid local'):
+                open_local(p)

@@ -105,7 +105,8 @@ def install(home, archive, digest, node):
             cli.write_text("#!/bin/sh\n" + version + "exec "+shlex.join([str(py),"-I","-m","chief_time"])+' "$@"\n')
             core.write_text("#!/bin/sh\n" + version + "export HOOPOE_LOCAL_CLI="+shlex.quote(str(cli))+"\n"
                             'if [ "${1:-}" = serve ]; then shift; export HOOPOE_CORE_HELPER=' + shlex.quote(str(core)) +
-                            '; exec "$HOOPOE_LOCAL_CLI" serve "$@"; fi\nexec ' +
+                            '; exec "$HOOPOE_LOCAL_CLI" serve "$@"; fi\n'
+                            'if [ "${1:-}" = open ]; then shift; exec "$HOOPOE_LOCAL_CLI" open-web "$@"; fi\nexec ' +
                             shlex.join([str(node), str(dest/"core/dist/peer-cli.js")])+' "$@"\n')
             for p in (cli,core):
                 p.chmod(0o700)

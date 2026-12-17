@@ -1,5 +1,5 @@
 """Local loopback HTTP surface for the Chief Web: allowlisted DTOs over the existing core."""
-from . import pipeline, runtime_catalog
+from . import pipeline, runtime_catalog, web_session
 from contextlib import closing
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -907,7 +907,7 @@ def herdr_read(*args):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ChiefTime"
+    server_version = "HoopoeCore"
     sys_version = ""
 
     def do_GET(self):
@@ -924,7 +924,7 @@ class Handler(BaseHTTPRequestHandler):
         except Conflict as e:
             self.reply(409, {"error": {"code": "conflict", "message": str(e)}})
         except sqlite3.OperationalError as e:
-            self.reply(503, {"error": {"code": "unavailable", "message": "Chief profile unavailable: " + str(e)}})
+            self.reply(503, {"error": {"code": "unavailable", "message": "Hoopoe task unavailable: " + str(e)}})
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception as e:
@@ -948,7 +948,7 @@ class Handler(BaseHTTPRequestHandler):
         if method == "POST" and parts == ["session"] and not url.query:
             return self.session(self.body({"capability": str}))
         if not self.authenticated():
-            raise ApiError(401, "unauthenticated", "open the launch URL printed by chief-time serve")
+            raise ApiError(401, "unauthenticated", "open the local workbench with hoopoe-core open")
         if parts[:1] == ["machines"]:
             from . import core_bridge
             return core_bridge.route(self, method, parts, url.query)
@@ -1100,13 +1100,24 @@ class Handler(BaseHTTPRequestHandler):
         except CookieError:
             return False
         m = c.get(self.cookie_name())
-        return bool(m) and m.value in self.server.sessions
+        if not m:
+            return False
+        key = self.server.session_key
+        return (web_session.valid(key, self.session_audience(), m.value)
+                if key else m.value in self.server.sessions)
+
+    def session_audience(self):
+        host = self.headers.get("Host", "").lower()
+        origin = self.server.public_origin
+        return origin if origin and host == urlsplit(origin).netloc.lower() else "http://" + host
 
     def session(self, b):
         if not secrets.compare_digest(b["capability"].encode(), self.server.capability.encode()):
-            raise ApiError(401, "unauthenticated", "capability rejected; use the URL printed at startup")
-        sid = secrets.token_urlsafe(32)
-        self.server.sessions.add(sid)
+            raise ApiError(401, "unauthenticated", "launch link expired; run hoopoe-core open")
+        key = self.server.session_key
+        sid = web_session.issue(key, self.session_audience()) if key else secrets.token_urlsafe(32)
+        if not key:
+            self.server.sessions.add(sid)
         secure = self.server.public_origin and self.headers.get("Origin") == self.server.public_origin
         self.reply(200, {"authenticated": True},
                    {"Set-Cookie": "%s=%s; HttpOnly; SameSite=Strict; Path=/api/chief/v1/%s" %
@@ -1173,6 +1184,7 @@ def make_server(catalog, host="127.0.0.1", port=8765):
     except OSError as e:
         raise StartupError("cannot listen on %s:%d: %s" % (host, port, e.strerror or e))
     server.catalog, server.capability, server.sessions = catalog, secrets.token_urlsafe(32), set()
+    server.session_key = None
     try:
         server.public_origin = push_bridge.public_origin(os.environ.get("CHIEF_WEB_ORIGIN", ""))
         server.push = push_bridge.PushBridge(catalog, lambda: push_snapshot(catalog))
@@ -1206,7 +1218,7 @@ def serve(catalog, host, port, *, start_file=None):
     try:
         server = make_server(catalog, host, port)
     except StartupError as e:
-        print("chief-time serve: %s" % e, file=sys.stderr)
+        print("hoopoe-core serve: %s" % e, file=sys.stderr)
         return 2
     # Handoff and thread-status build Thread links from this entry unless CHIEF_TIME_WEB_URL says otherwise.
     origin = server.public_origin or "http://127.0.0.1:%d" % server.server_address[1]
@@ -1216,6 +1228,7 @@ def serve(catalog, host, port, *, start_file=None):
             print(link, flush=True)
         else:
             try:
+                server.session_key = web_session.load_key(start_file)
                 publish_start_link(start_file, link)
             except (OSError, ValueError) as e:
                 print("hoopoe-core: bootstrap file not written: %s" % e, file=sys.stderr)
