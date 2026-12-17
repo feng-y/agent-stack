@@ -43,6 +43,51 @@ class DeliveryPipelineTests(unittest.TestCase):
                        check=True,stdout=subprocess.DEVNULL)
         return str(path),subprocess.check_output(["git","rev-parse","HEAD"],cwd=path,text=True).strip()
 
+    def test_development_bootstrap_does_not_pass_args_to_custom_commands(self):
+        from chief_time.development_bot import READY_PROMPT, bootstrap
+        self.assertEqual(bootstrap({"source":"native","argv":["codex","--no-daemon"]})[-1],READY_PROMPT)
+        self.assertEqual(bootstrap({"source":"magpie","argv":["launcher"]}),["launcher","--hoopoe-development-ready"])
+        self.assertEqual(bootstrap({"source":"custom","argv":["my-wrapper","--quiet"]}),["my-wrapper","--quiet"])
+
+    def test_builtin_development_bot_pins_and_passes_the_real_goal(self):
+        from chief_time import development_bot, superagent_bridge
+        with TemporaryDirectory() as d:
+            root=handoff.create(Path(d)/"goals","one","Fixture","Developer",owner_todo_id="work",
+                initial_todo={"goal":"Fix the fixture","acceptance":"One local check passes","authority":["launch","send","worktree"]})
+            with closing(Store(root)) as s:
+                g=s.activate(binding("t-chief",1),auto=True)["generation"]
+                path,_=self._worktree(s,d,"work")
+                worker={**binding("t-dev",3,"claude:id:11111111-1111-4111-8111-111111111111"),"core":"isolated"}
+                intent={"argv":["claude"],"bot":development_bot.snapshot()}
+                t={"cwd":path,"machine":None}
+                revision=s.todo("work")["revision"]
+                with self.assertRaisesRegex(Conflict, "owned local worktree"):
+                    s.prepare_action(g,"work",revision,"wrong-path","launch",{"cwd":d},intent)
+                s.prepare_action(g,"work",revision,"launch-one","launch",t,intent)
+                s.begin_action("launch-one",g)
+                s.action_result("launch-one","confirmed",{"address":"t-dev"})
+                s.associate_launch("launch-one",worker,path,native_status="idle")
+                revision=s.todo("work")["revision"]
+                with self.assertRaisesRegex(Conflict,"already has"):
+                    s.prepare_action(g,"work",revision,"launch-two","launch",t,{**intent,"intent_ref":"different"})
+                fake=FakeHC()
+                sent=[]
+                def send(target,text,ready_only=False):
+                    sent.append((target,text,ready_only))
+                    return {"started":True,"turn":"one"}
+                fake.send=send
+                req={"root":str(root),"todo":"work","target":"t-dev","revision":revision,"operationId":"first",
+                     "text":"Start work"}
+                with patch.object(superagent_bridge,"managed_store",return_value=s), patch.object(superagent_bridge,"HC",return_value=fake), patch.object(superagent_bridge,"paused",return_value=False):
+                    response=superagent_bridge.send(req)
+                self.assertEqual(response["status"],"confirmed",response)
+                self.assertEqual(len(sent),1)
+                for value in ("hoopoe-development@"+intent["bot"]["version"],"Fix the fixture","One local check passes","Start work"):
+                    self.assertIn(value,sent[0][1])
+                self.assertTrue(sent[0][2])
+                self.assertNotIn(s.todo("work")["status"],("completed","cancelled"))
+                self.assertEqual(development_bot.instruction(s,"work","other-worker","other"),"other")
+
     def test_five_gates_forge_guard_and_historical_transfer(self):
         with TemporaryDirectory() as d:
             catalog=Path(d)/"src"

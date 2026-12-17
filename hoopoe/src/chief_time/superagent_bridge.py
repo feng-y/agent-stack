@@ -300,15 +300,18 @@ def send(req):
     w = bound(store, req["todo"], req["target"])
     aid, generation = action_id(req["operationId"]), store.profile()["generation"]
     try:
-        store.prepare_action(generation, req["todo"], req["revision"], aid, "send", w["binding"], {"message": req["text"]})
-        target = store.begin_action(aid, generation)["target"]
+        from .development_bot import instruction
+        message = instruction(store, req["todo"], w["worker_id"], req["text"])
+        store.prepare_action(generation, req["todo"], req["revision"], aid, "send", w["binding"], {"message": message})
+        admitted = store.begin_action(aid, generation)
+        target = admitted["target"]
     except Conflict as e:
         store.cancel_action(aid, str(e))
         if paused(store):
             return DEFERRED
         return {"status": "failed", "retryable": False, "error": str(e), "action": aid}
     try:
-        r = HC().send(target, marked(req["text"], "chief-msg", aid), ready_only=True)
+        r = HC().send(target, marked(admitted["intent"]["message"], "chief-msg", aid), ready_only=True)
     except Conflict as e:
         store.action_result(aid, "absent", {"error": str(e)})
         return {"status": "failed", "retryable": False, "error": str(e), "action": aid}

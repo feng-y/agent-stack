@@ -467,7 +467,7 @@ def parser():
     p=cmd("reconcile-wake","wake","evidence");p.add_argument("--not-delivered",action="store_true",required=True)
     p=cmd("send","id","address","message");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake");p.add_argument("--intent-ref")
     p=cmd("launch","id");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake");p.add_argument("--cwd",required=True);p.add_argument("--on");p.add_argument("--intent-ref")
-    group=p.add_mutually_exclusive_group(required=True);group.add_argument("--argv-json");group.add_argument("--profile");group.add_argument("--runtime-role")
+    group=p.add_mutually_exclusive_group(required=True);group.add_argument("--argv-json");group.add_argument("--profile");group.add_argument("--runtime-role");group.add_argument("--development-bot",action="store_true")
     p=cmd("reconcile-action","action","state","evidence")
     p=cmd("resolve-effect");p.add_argument("--todo",required=True);p.add_argument("--operation",required=True)
     p.add_argument("--outcome",choices=["confirmed","absent"],required=True);p.add_argument("--evidence",required=True)
@@ -992,6 +992,7 @@ def main():
                 recovery_launch=plan["launch"]
                 if recovery_launch.get("runtime"):
                     recovering.update(runtime=recovery_launch["runtime"],expected_native_session=recovery_launch["expected_native_session"])
+                if recovery_launch.get("bot"):recovering["bot"]=recovery_launch["bot"]
                 a.id=plan["todo_id"];a.cwd=plan["launch"]["cwd"];a.on=plan["launch"]["machine"]
                 a.intent_ref=plan["launch"]["intent_ref"];a.argv_json=None;a.runtime_role=None
                 c="launch"
@@ -1002,9 +1003,12 @@ def main():
                 t=h.checked(target)
                 if not identity.labels_match(t.get("labels") or {},s.profile()["id"],{"role":"worker","member_id":m["member_id"],"todo_id":m["todo_id"]}):
                     raise Conflict("Worker ownership is not verified")
-                intent={"message":a.message}
+                from .development_bot import instruction
+                intent={"message":instruction(s,a.id,m["member_id"],a.message)}
             else:
                 pinned=None
+                use_bot=getattr(a,"development_bot",False) or getattr(a,"runtime_role",None)=="development"
+                if use_bot:a.runtime_role="development"
                 if recovery_launch:
                     argv=recovery_launch["argv"]
                 elif getattr(a,"runtime_role",None):
@@ -1013,6 +1017,9 @@ def main():
                     from . import runtime_catalog
                     pinned=runtime_catalog.select(s.root,a.runtime_role)
                     argv=pinned["argv"]
+                    if use_bot:
+                        from .development_bot import bootstrap
+                        argv=bootstrap(pinned)
                 else:
                     argv=s.launch_profile(a.profile) if a.profile else json.loads(a.argv_json)
                 if not isinstance(argv,list) or not argv or any(not isinstance(v,str) for v in argv):
@@ -1026,6 +1033,9 @@ def main():
                 intent={"argv":argv}
                 if a.profile:intent["profile"]=a.profile
                 if pinned:intent["runtime"]={"role":a.runtime_role,**{k:v for k,v in pinned.items() if k!="argv"}}
+                if use_bot and not recovery_launch:
+                    from .development_bot import snapshot
+                    intent["bot"]=snapshot()
                 if recovering:intent.update(recovering)
             if a.intent_ref:intent["intent_ref"]=a.intent_ref
             live_rook(s,h,a.id)
@@ -1046,7 +1056,7 @@ def main():
                 raise
             try:
                 if c=="send":
-                    r=h.send(target,group_chat.marked(a.message,"chief-msg",key))
+                    r=h.send(target,group_chat.marked(admitted["intent"]["message"],"chief-msg",key))
                 else:
                     r=h.launch(a.id,key,a.cwd,argv,a.on,s.profile()["id"])
                 # A successful hc receipt establishes the dispatch operation,

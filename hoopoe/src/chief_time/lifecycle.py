@@ -415,6 +415,7 @@ def recovery_plan(s,h,worker_id,profile=None):
     plan["launch"]={"profile":profile,"argv":argv,"cwd":cwd,"machine":machine,"intent_ref":ref,"git":facts}
     if configured:
         plan["launch"].update(runtime=configured,expected_native_session=w["native_session"])
+        if exact.get("bot"):plan["launch"]["bot"]=exact["bot"]
     plan["previous_binding"]=b
     plan["steps"]+=["Use recover-worker with the current Todo revision and claimed wake; keep the logical Worker binding."]
     return plan
