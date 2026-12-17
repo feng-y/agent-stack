@@ -476,7 +476,8 @@ def parser():
     p.add_argument("--outcome",choices=["confirmed","absent"],required=True);p.add_argument("--evidence",required=True)
     p=cmd("grant-environment");p.add_argument("--todo",required=True);p.add_argument("--runtime",choices=["claude-code"],required=True);p.add_argument("--home",required=True);p.add_argument("--claude-dir",required=True);p.add_argument("--operation",choices=["install"],required=True)
     cmd("revoke-environment","grant")
-    p=cmd("grant-permission");p.add_argument("--todo",required=True);p.add_argument("--worker",required=True,help="bound worker address with a pending native approval or question");p.add_argument("--decision",choices=["allow_once","deny","answer"],required=True)
+    p=cmd("permission-show");p.add_argument("--todo",required=True);p.add_argument("--worker",required=True)
+    p=cmd("grant-permission");p.add_argument("--todo",required=True);p.add_argument("--worker",required=True,help="bound worker address with a pending native approval or question");p.add_argument("--decision",choices=["allow_once","deny","answer"],required=True);p.add_argument("--request",help="exact request ID from permission-show for native-mode approvals")
     p.add_argument("--answers",type=json.loads,help='with --decision answer: JSON [{"question_id":"q0","picks":[0],"other":"..."}]')
     p=cmd("revoke-permission");p.add_argument("--todo",required=True);p.add_argument("--worker",required=True,help="bound worker address whose pending native prompt you decided")
     p=cmd("note","id","kind","scope","body","source");p.add_argument("--generation",type=int)
@@ -1104,9 +1105,22 @@ def main():
             out({**s.grant_environment(a.todo,platform.node(),a.runtime,home,claude_dir,a.operation,health["version"],fingerprint),"doctor":health})
         elif c=="revoke-environment":
             group_chat.human_only(s);s.revoke_environment(a.grant);out({"revoked":a.grant})
+        elif c=="permission-show":
+            from .native_approval import inspect
+            group_chat.human_only(s)
+            out(inspect(s,h,a.todo,a.worker))
         elif c=="grant-permission":
             group_chat.human_only(s)
-            out(s.queue_native_decision(a.todo,a.worker,h.herdr_read("card",a.worker),a.decision,a.answers))
+            from .store import engine
+            if engine(s.root)=="superagent":
+                if a.request:
+                    raise Conflict("SuperAgent permission decisions use its existing queue")
+                out(s.queue_native_decision(a.todo,a.worker,h.herdr_read("card",a.worker),a.decision,a.answers))
+            else:
+                from .native_approval import decide
+                if not a.request or a.answers is not None:
+                    raise Conflict("inspect the native approval with permission-show and pass its exact --request")
+                out(decide(s,h,a.todo,a.worker,a.request,a.decision))
         elif c=="revoke-permission":
             group_chat.human_only(s)
             out(s.queue_native_decision(a.todo,a.worker,h.herdr_read("card",a.worker),"revoke"))
