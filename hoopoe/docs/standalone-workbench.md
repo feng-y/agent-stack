@@ -125,3 +125,25 @@ task memory or automations. Choose the receiving Runtime in Orca. The optional
 `--agent codex` or `--agent claude` supplies a target Orca metadata hint only;
 it does not change the Bot's definition or version. The receiving owner still
 needs to approve native registration. A folder is not evidence of an Orca run.
+
+### Native Worker startup blockers
+
+A confirmed Worker launch is not a native readiness or task-delivery receipt.
+On the owning Core, Hoopoe checks the matching Herdr terminal and live
+viewport before binding it. A recognized directory-trust or hook-review
+prompt becomes a durable `worker.startup_blocked` event and a blocked task
+status with the exact session and checkout. The existing launch remains
+pending; the Core polls it, and associates it only after the known blocker
+has cleared and the native process is ready. Transport loss and incomplete
+screen reads do not clear a previously observed prompt. The controller can
+finish its own turn without advancing delivery.
+
+The operator handles the original native confirmation; this change does not
+click through the dialog, write runtime trust configuration, approve hooks, or
+turn on unattended approvals. A workspace with an already configured native
+trust policy continues to use that policy. Directory-trust grants for specific
+managed checkouts are separate from native tool Approve/Ask and should not
+silently inherit a whole-home, repository-parent, or global bypass. Login and
+provider failures, native updates/onboarding, and portable replay of missing
+receipts remain separate decisions. In particular, no unavailable check is
+permission to resend or launch another Worker.

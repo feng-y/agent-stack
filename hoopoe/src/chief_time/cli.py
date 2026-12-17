@@ -89,6 +89,12 @@ def reconcile_launches(s,h):
         if t.get("state")=="finished":
             s.associate_launch(a["id"],reason="native process finished before binding")
             continue
+        # The terminal can already report idle even while a startup modal holds
+        # its input. Inspect its live viewport before exposing it as a Worker.
+        from . import launch_readiness
+        blocked = launch_readiness.observe(s, h, a, address, (t.get("status") or {}).get("state"))
+        if blocked:
+            continue
         try:b=h.identify(address,t)
         except (Conflict,HCError):
             if now()-a["updated"]>120:

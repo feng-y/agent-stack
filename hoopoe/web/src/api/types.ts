@@ -150,6 +150,7 @@ export interface PipelineDto {
     todoId: string | null;
     updated: Epoch | null;
     observed?: { status:string; candidate:string; source:string; updated:Epoch; run?:string; mergeCommit?:string };
+    startupBlocker?: { reason: 'directory_trust' | 'hooks_review'; address: string; worktree: string; actor: 'workspace_operator' };
     receipt?: { source: 'operator-readback' | 'core-review' | 'core-merge';
       candidate: string; ref: string; merge_commit?: string; environment?: string;
       upload_id?: string; evaluation_id?: string; deployment_id?: string };

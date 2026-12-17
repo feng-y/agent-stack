@@ -68,6 +68,9 @@ def project(s, binding):
     typed=binding["id"]==ROOK
     from . import pipeline_observed
     observed_facts = pipeline_observed.current(s,owner) if typed else {}
+    from . import launch_readiness
+    startup = next((v for v in launch_readiness.pending(s)
+                    if v["todoId"] == owner), None) if owner else None
     stages, prev_done, current = [], True, None
     for index, d in enumerate(binding["stages"]):
         records = s.rows("SELECT todo_id,status,evidence,updated FROM phases WHERE phase_key=? "
@@ -82,6 +85,9 @@ def project(s, binding):
         observed = row["status"] if row else "pending"
         if not row and typed and index == 0 and _development_dispatched(s, owner):
             observed = "active"
+        startup_blocker = startup if index == 0 and observed in ("pending", "active", "blocked") else None
+        if startup_blocker:
+            observed = "blocked"
 
         conflict = len(records) > 1 or (row and (not prev_done and observed != "pending" or observed == "completed" and not (proof if typed else exact)))
         status = "unverified" if conflict else observed
@@ -97,6 +103,7 @@ def project(s, binding):
             current = d["id"]
         stages.append({**d, "ordinal": index, "status": status, "evidence": exact,
                        "todoId": row["todo_id"] if row else owner, "updated": row["updated"] if row else None,
+                       **({"startupBlocker": startup_blocker} if startup_blocker else {}),
                        **({"receipt":proof} if proof else {}),
                        **({"observed":observed_facts[d["id"]]} if d["id"] in observed_facts else {})})
         prev_done = prev_done and status == "completed"

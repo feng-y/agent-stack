@@ -685,7 +685,9 @@ function FixedTaskProgress({ state, goal, deepLink, machine, opened, close, fold
           {p.id === active?.id && <div className="peer-current-stage">
             <strong>当前阶段 · {p.title}</strong><p>{p.acceptance}</p>
             <p>{exactEvidence.length ? <button type="button" onClick={()=>dialog.current?.showModal()}>查看 {exactEvidence.length} 条阶段证据</button> : '当前阶段未记录已核验证据'}</p>
-            {p.todoId && p.todoId === brief.decision?.todoId
+            {p.startupBlocker ? <p>Worker 已启动，当前会话尚未就绪。请在 Herdr 会话 <code>{p.startupBlocker.address}</code>
+              确认{p.startupBlocker.reason === 'directory_trust' ? '目录信任' : ' Hook 审核'}：<code>{p.startupBlocker.worktree}</code>。</p>
+              : p.todoId && p.todoId === brief.decision?.todoId
               ? <button type="button" onClick={()=>decisionDialog.current?.showModal()}>{brief.action} ↗</button>
               : <p>{p.todoId && p.todoId === brief.currentTodoId ? excerpt(brief.action,118) : '阶段下一步未记录'}</p>}
           </div>}

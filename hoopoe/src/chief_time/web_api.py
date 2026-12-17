@@ -294,8 +294,10 @@ def work_state(s, todos, asks, now_ts=None):
     completed = [t for t in todos if t["status"] == "completed"]
     thread_asks = [a for a in asks if a["agentId"] is None]
     workers = s.workers(active_only=False)
+    from . import launch_readiness
+    startup_blocked = {v["todoId"] for v in launch_readiness.pending(s)}
     progressing = any(
-        t["mode"] != "paused" and not t["unmet_dependencies"] and not t["decision"]
+        t["id"] not in startup_blocked and t["mode"] != "paused" and not t["unmet_dependencies"] and not t["decision"]
         and (t["status"] in ("active", "reviewing")
              or any(w["todo_id"] == t["id"] and w["route_state"] != "detached"
                     and (w["observed"] or {}).get("status") == "working" for w in workers))
@@ -308,6 +310,8 @@ def work_state(s, todos, asks, now_ts=None):
         status = "blocked"
     elif progressing:
         status = "active"
+    elif any(t["id"] in startup_blocked for t in unfinished):
+        status = "blocked"
     elif unfinished or thread_asks:
         status = "waiting"
     else:
