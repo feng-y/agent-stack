@@ -1,4 +1,5 @@
-import type { AgentDto, StateDto } from '../api/types.ts';
+import { nextActionText } from "../components/coreText.ts";
+import type { AgentDto, PipelineDto, StateDto, ThreadSummary } from '../api/types.ts';
 import { rows } from '../features/chat/provenance.ts';
 
 const line = (value?: string | null) => value?.split(/\r?\n/).map(s => s.trim()).find(Boolean) ?? '';
@@ -10,6 +11,22 @@ export function taskName(key: string, title?: string | null, goal?: string | nul
   if (!useful) return '未命名任务';
   const chars = Array.from(useful);
   return chars.length > 54 ? chars.slice(0, 53).join('') + '…' : useful;
+}
+
+type ListedTask = Exclude<ThreadSummary, {unavailable: true}>;
+
+export function taskBuckets(tasks: ListedTask[]) {
+  const history = tasks.filter(t => t.ended || t.workStatus === 'completed');
+  const open = tasks.filter(t => !history.includes(t));
+  const attention = open.filter(t => t.counts.asks > 0);
+  const active = open.filter(t => t.workStatus === 'active' && !attention.includes(t));
+  return { all: tasks, attention, active, history };
+}
+
+/** A pending stage is a next step, never an in-flight receipt. */
+export function pipelineFocus(pipeline?: PipelineDto | null) {
+  const current = pipeline?.stages.find(p => p.id === pipeline.currentId);
+  return { current, next: current ? undefined : pipeline?.stages.find(p => p.status === 'pending') };
 }
 
 function wakeKey(m: { relation: string | null; id: string }) {
@@ -35,8 +52,10 @@ export function workbenchChat(state: StateDto, sent: ReadonlySet<string>) {
       if (wake) pairs.add(wake);
     }
   }
-  const latestPending = history.filter(r => r.kind === 'user' && r.m.kind === 'human_input' && r.m.state === 'queued').at(-1);
-  if (latestPending) kept.add(latestPending.m.id);
+  // Supervisory input lives in the task inbox and survives reload. Operational
+  // messages and raw terminal output are still not promoted to this view.
+  const recentInput = history.filter(r => r.kind === 'user' && r.m.kind === 'human_input').slice(-6);
+  for (const row of recentInput) kept.add(row.m.id);
   const featured = history.filter(r => {
     if (kept.has(r.m.id) || (r.kind === 'ask' && openDecisions.has(r.decisionId))) return true;
     const wake = wakeKey(r.m);
@@ -110,7 +129,7 @@ export function taskBrief(state: StateDto) {
     a.currentWorkItem.nextStep.trim() && a.currentWorkItem.nextStep === current?.nextAction);
   const owner = decision ? '你' : reviewer?.address || (onPoint.length === 1 ? onPoint[0]!.address : '');
   const action = decision ? decisionSummary(decision.question)
-    : current?.nextAction || (thread.workStatus === 'completed' ? '没有待推进事项' : '未记录下一步');
+    : (current?.nextAction && nextActionText(current.nextAction)) || (thread.workStatus === 'completed' ? '没有待推进事项' : '未记录下一步');
   const focus = decision ? current?.goal || '待决定事项'
     : thread.workStatus === 'completed' ? '任务已标完成' : current?.goal || phase?.title || '未记录当前阶段';
   const evidence = decision

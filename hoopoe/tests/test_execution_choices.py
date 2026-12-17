@@ -73,6 +73,22 @@ class ExecutionChoiceTests(unittest.TestCase):
             self.assertEqual((self.home/"config.toml").read_text(),"native-home-not-touched")
             self.assertNotIn("test-key",json.dumps(ec.discover(self.catalog)))
 
+    def test_provider_snapshot_states_do_not_expose_credentials(self):
+        self.assertEqual(ec.discover(self.catalog)["magpieProvider"]["state"],"unconfigured")
+        with fake_gateway() as port:
+            ec.configure_gateway(self.catalog,port,str(self.key))
+            result=ec.discover(self.catalog)["magpieProvider"]
+            self.assertEqual(result["state"],"ready")
+            self.assertEqual(result["endpoint"],f"http://127.0.0.1:{port}")
+            self.assertEqual(len(result["models"]),2)
+            self.assertNotIn(str(self.key),json.dumps(result))
+            self.assertNotIn("test-key",json.dumps(result))
+            self.key.chmod(0o644)
+            result=ec.discover(self.catalog)["magpieProvider"]
+            self.assertEqual(result["state"],"unavailable")
+            self.assertEqual(result["models"],[])
+            self.assertNotIn(str(self.key),json.dumps(result))
+
     def test_magpie_isolated_argv_resume_identity_and_failure_closed(self):
         with fake_gateway() as port:
             ec.configure_gateway(self.catalog,port,str(self.key))

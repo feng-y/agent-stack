@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assignmentSections, agentRuntimeName, agentUpdate, decisionText, goalName, taskBrief, taskName, workbenchChat } from '../src/host/workbench.ts';
-import type { AgentDto, MessageDto, StateDto, TodoDto } from '../src/api/types.ts';
+import { assignmentSections, agentRuntimeName, agentUpdate, decisionText, goalName, pipelineFocus, taskBrief, taskBuckets, taskName, workbenchChat } from '../src/host/workbench.ts';
+import type { AgentDto, MessageDto, PipelineDto, StateDto, ThreadSummary, TodoDto } from '../src/api/types.ts';
 const m = (id: string, kind: MessageDto['kind'], other: Partial<MessageDto> = {}) =>
   ({id, kind, speaker:'Chief', body:id, deliveryTodoIds:[], relation:null, ...other} as MessageDto);
 const state = (messages: MessageDto[]) => ({
@@ -26,9 +26,9 @@ test('show decisions and task-bound progress; preserve prior human and Chief cha
     m('tool:partial','terminal_output'),
   ];
   const res=workbenchChat(state(records),new Set());
-  assert.deepEqual(res.featured.map(r=>r.m.id), ['input:ask','native:same','outbox:decision:d','outbox:answer:d']);
+  assert.deepEqual(res.featured.map(r=>r.m.id), ['input:old','input:ask','native:same','outbox:decision:d','outbox:answer:d']);
   assert.deepEqual(res.history.map(r=>r.m.id),records.slice(0,-1).map(r=>r.id));
-  assert.equal(res.hidden,3);
+  assert.equal(res.hidden,2);
 });
 
 test('keep just-sent input and exact native reply even without Todo evidence; never guess by time',()=>{
@@ -101,4 +101,26 @@ test('a paused review and a remembered worker binding cannot displace the record
   assert.equal(taskBrief(s).owner,'');
   a.currentWorkItem={status:'active',nextStep:'跑回测'} as AgentDto['currentWorkItem'];
   assert.equal(taskBrief(s).owner,'t1aa');
+});
+
+
+test('only actual user decisions need attention; an unstarted task is not in progress',()=>{
+  const idle={thread:'idle',counts:{asks:0,pending:1},workStatus:'waiting',ended:false};
+  const active={thread:'working',counts:{asks:0,pending:0},workStatus:'active',ended:false};
+  const pending={thread:'asked',counts:{asks:1,pending:0},workStatus:'waiting',ended:false};
+  const ended={thread:'done',counts:{asks:0,pending:0},workStatus:'completed',ended:true};
+  type Listed = Exclude<ThreadSummary,{unavailable:true}>;
+  const r=taskBuckets([idle,active,pending,ended] as unknown as Listed[]);
+  assert.deepEqual(r.all.map(t=>t.thread),['idle','working','asked','done']);
+  assert.deepEqual(r.active.map(t=>t.thread),['working']);
+  assert.deepEqual(r.attention.map(t=>t.thread),['asked']);
+  assert.deepEqual(r.history.map(t=>t.thread),['done']);
+});
+
+test('distinguish next unstarted stage from a real current stage',()=>{
+  const pipe={currentId:null, stages:[{id:'dev',status:'completed'},{id:'review',status:'pending'}]} as unknown as PipelineDto;
+  assert.equal(pipelineFocus(pipe).next?.id,'review');
+  assert.equal(pipelineFocus(pipe).current,undefined);
+  assert.equal(pipelineFocus({...pipe,currentId:'review'}).next,undefined);
+  assert.equal(pipelineFocus({...pipe,currentId:'review'}).current?.id,'review');
 });
