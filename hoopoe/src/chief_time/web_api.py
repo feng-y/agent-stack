@@ -435,6 +435,7 @@ def thread_summary(root):
         statuses = [r["status"] for r in s.rows("SELECT id,status FROM todos") if not s.transferred_out(r["id"])]
         todos = [s.todo(r["id"]) for r in s.rows("SELECT id FROM todos")]
         work = work_state(s, todos, v["asks"])
+        delivery = (pipeline.project(s, m.get("pipeline")) or {}).get("delivery")
     # A blank Thread whose Chief has not started yet is new, not ended.
     ended = p["mode"] == "stopped" and bool(statuses) and all(x in TERMINAL for x in statuses) and not v["counts"]["asks"]
     asks = v["asks"]
@@ -448,7 +449,7 @@ def thread_summary(root):
                          "firstQuestion": asks[0]["question"] if asks else "",
                          "threadAsks": v["counts"]["threadAsks"]},
             "conclusion": v["conclusion"], "chiefConclusion": v["chiefConclusion"], "updated": v["updated"], "ended": ended,
-            "workStatus": work["status"], "stalled": work["stalled"]}
+            "workStatus": work["status"], "stalled": work["stalled"], **({"delivery": delivery} if delivery else {})}
 
 
 def push_snapshot(catalog):

@@ -100,7 +100,14 @@ def project(s, binding):
                        **({"receipt":proof} if proof else {}),
                        **({"observed":observed_facts[d["id"]]} if d["id"] in observed_facts else {})})
         prev_done = prev_done and status == "completed"
-    return {"id": binding["id"], "name": binding["name"], "stages": stages, "currentId": current}
+    result = {"id": binding["id"], "name": binding["name"], "stages": stages, "currentId": current}
+    # The verified external rollout and the native gate ledger serve different purposes.
+    live = observed_facts.get("production")
+    if live and live["status"] == "live":
+        result["delivery"] = {"status": "live", "version": live["mergeCommit"], "run": live["run"],
+                              "verifiedAt": live["updated"],
+                              "unrecordedGates": [p["id"] for p in stages if p["status"] != "completed"]}
+    return result
 
 
 def record(s, binding, todo, stage_id, status, evidence, generation, revision):

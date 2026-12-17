@@ -502,7 +502,7 @@ export function PeerView({ machine, goal, onOpen, onMachine, draftStore }: {
         {down && <p role="status">列表暂不可用{data ? '，显示上次读取的结果' : ''}。</p>}
         {visible.map(t => <button type="button" className="peer-task" key={t.thread}
           aria-current={selectedId === t.thread ? 'true' : undefined} onClick={() => { onOpen(t.thread); showMobile(null); }}>
-          <b>{goalName(t.thread, t.title, t.goal)}</b><small>{t.counts.asks ? '待你决定' : workStatusText(t.workStatus)}{date(t.updated) ? ` · ${date(t.updated)}` : ''}{t.counts.asks ? ` · ${t.counts.asks} 待决策` : ''}</small>
+          <b>{goalName(t.thread, t.title, t.goal)}</b><small>{t.delivery?.status === 'live' ? '已上线' : t.counts.asks ? '待你决定' : workStatusText(t.workStatus)}{date(t.updated) ? ` · ${date(t.updated)}` : ''}{t.counts.asks ? ` · ${t.counts.asks} 待决策` : ''}</small>
         </button>)}
         {!down && !visible.length && <p className="peer-muted">{data ? '暂无这一类任务' : '正在读取…'}</p>}
         {data?.some(t => t.unavailable) && <p className="peer-muted">{data.filter(t => t.unavailable).length} 个任务暂不可读</p>}
@@ -547,25 +547,26 @@ function TaskReport({ state, goal, deepLink }: { state: StateDto; goal: string; 
   const full = preview && raw !== preview ? raw.slice(first.length).trim() : preview ? '' : raw;
   const phases = [...(thread.pipeline?.stages || thread.phases)].sort((a,b)=>a.ordinal-b.ordinal);
   const phaseHeading = thread.pipeline ? '流水线' : '历史检查清单';
+  const live = thread.pipeline?.delivery;
   const milestones = thread.managementFacts.filter(f=>f.kind==='milestone').sort((a,b)=>b.at-a.at);
   const launch = state.management.filter(a=>['dispatch','review','merge'].includes(a.kind) && ['confirmed','passed','failed'].includes(a.state));
   const times = [['接管时间',r.times[0]], ['约定交付',r.times[1]], ['实际交付',r.times[2]]] as const;
   const question = state.thread.asks.length > 0;
-  const next = question ? '待你给出正式决定' : taskBrief(state).action;
+  const next = live ? '本次上线已核验，无待执行发布步骤。' : question ? '待你给出正式决定' : taskBrief(state).action;
   return <article className="peer-report" aria-label="Hoopoe 进展汇报">
     <header className="peer-report-header">
       <div className="peer-breadcrumb">{thread.project && !thread.project.startsWith('/') ? thread.project : 'Hoopoe'} / 任务对话</div>
-      <div className="peer-title-row"><h1>{goalName(goal, thread.title, thread.goal)}</h1><span className="peer-status" data-state={thread.workStatus}>{r.status}</span></div>
+      <div className="peer-title-row"><h1>{goalName(goal, thread.title, thread.goal)}</h1><span className="peer-status" data-state={live ? 'completed' : thread.workStatus}>{live ? '已上线' : r.status}</span></div>
       <p className="peer-report-by">{deepLink ? <a href={deepLink}>{goal}</a> : goal}{date(thread.updated) && <time dateTime={new Date(thread.updated*1000).toISOString()}>任务状态记录于 {date(thread.updated)} · 北京时间</time>}</p>
       <dl className="peer-metrics" data-known={r.times.some(Boolean) || undefined}>{times.map(([key,value])=><div key={key}><dt>{key}</dt><dd>{date(value) || '未记录'}</dd></div>)}</dl>
-      {phases.length ? <ol className="peer-phases" aria-label={phaseHeading}>{phases.map(p=><li key={p.id} data-state={p.status}><b>{p.title}{p.status==='completed' ? ' ✓' : ''}</b><small>{phaseLabels[p.status] || p.status}</small></li>)}</ol>
+      {phases.length ? <ol className="peer-phases" aria-label={phaseHeading}>{phases.map(p=><li key={p.id} data-state={p.status}><b>{p.title}{p.status==='completed' ? ' ✓' : ''}</b><small>{live && p.status !== 'completed' ? '原门禁未归档' : phaseLabels[p.status] || p.status}</small></li>)}</ol>
         : <p className="peer-report-gap">未记录流水线阶段。</p>}
       <p className="peer-report-next-line"><b>下一步</b> {next}</p>
     </header>
     <p className="peer-report-speaker"><b>Hoopoe</b>{latest && date(latest.created) ? <time>{date(latest.created)}</time> : null}</p>
-    <p className="peer-lead"><strong>{r.status}。</strong>{thread.progress.total > 0 && <span> {thread.progress.total} 项里，{r.completion.length} 项标记完成。</span>}
-      {r.current?.status === 'blocked' && !ask && <span> 当前卡在「{r.current.goal}」。</span>}</p>
-    {ask && <section className="peer-report-next" aria-label="需要你确认">
+    <p className="peer-lead"><strong>{live ? '已上线 · '+live.version.slice(0,8) : r.status}。</strong>{!live && thread.progress.total > 0 && <span> {thread.progress.total} 项里，{r.completion.length} 项标记完成。</span>}
+      {!live && r.current?.status === 'blocked' && !ask && <span> 当前卡在「{r.current.goal}」。</span>}</p>
+    {!live && ask && <section className="peer-report-next" aria-label="需要你确认">
       <h2>现在需要你确认{r.asks.length > 1 ? `（${r.asks.length} 件事）` : ''}</h2>
       {r.asks.map(a => <details key={a.id} open={a.question.length <= 120 || undefined}>
         <summary>{a.question.length > 120 ? a.question.slice(0, 108) + '…' : a.question}</summary>
@@ -630,7 +631,9 @@ function FixedTaskProgress({ state, goal, deepLink, machine, opened, close, fold
   const decisionDialog = useRef<HTMLDialogElement>(null);
   const times = [['接管时间',r.times[0]], ['约定交付',r.times[1]], ['实际交付',r.times[2]]] as const;
   const phases = thread.pipeline?.stages ?? [];
-  const { current: active, next } = pipelineFocus(thread.pipeline);
+  const live = thread.pipeline?.delivery;
+  const focus = pipelineFocus(thread.pipeline);
+  const { current: active, next } = live ? { current: undefined, next: undefined } : focus;
   const notStarted = state.profile.mode === 'stopped' && !state.profile.bindingPresent && Boolean(next?.ordinal === 0) && thread.workStatus === 'waiting';
   const needsChiefRuntime = !thread.runtimeBindings?.chief && !state.profile.bindingPresent;
   const activeArtifacts = new Set(active?.evidence.map(ref=>ref.replace(/^artifact:/,'')) ?? []);
@@ -638,7 +641,7 @@ function FixedTaskProgress({ state, goal, deepLink, machine, opened, close, fold
   const rookIds = [...new Set(state.todos.flatMap(t => t.rook?.task ? [t.rook.task] : []))];
   const displayId = rookIds.length === 1 ? rookIds[0] : null;
   const chiefApproval = state.profile.health === 'chief approval pending' && !brief.decision;
-  const taskStatus = brief.decision?.kind === 'merge' ? '等你确认合入' : brief.decision ? r.status : chiefApproval ? '主控等待审批' : notStarted ? '未启动' : r.status;
+  const taskStatus = live ? '已上线' : brief.decision?.kind === 'merge' ? '等你确认合入' : brief.decision ? r.status : chiefApproval ? '主控等待审批' : notStarted ? '未启动' : r.status;
   const owner = brief.owner === '你' ? '你' : brief.owner ? nativeId(machine,brief.owner) || brief.owner : '未记录责任人';
   const review = brief.review;
   const proof = brief.evidence?.title || (review ? '独立验收：'+(review.state === 'passed' ? '通过' : review.state === 'failed' ? '未通过' : '未完成')+(review.sha ? ' · '+review.sha.slice(0,10) : '') : null);
@@ -649,15 +652,15 @@ function FixedTaskProgress({ state, goal, deepLink, machine, opened, close, fold
     <div className="peer-progress-bar">
       <div className="peer-progress-name">
         <div className="peer-breadcrumb">交付 · {machine}</div>
-        <div className="peer-title-row"><h2>任务进展</h2><span className="peer-status" data-state={chiefApproval ? 'blocked' : thread.workStatus}>{taskStatus}</span></div>
+        <div className="peer-title-row"><h2>任务进展</h2><span className="peer-status" data-state={live ? 'completed' : chiefApproval ? 'blocked' : thread.workStatus}>{taskStatus}</span></div>
       </div>
       <div className="peer-progress-actions">
         <button type="button" onClick={() => dialog.current?.showModal()} aria-haspopup="dialog">进展与证据</button>
       </div>
     </div>
     <section className="peer-delivery-overview" aria-label="交付摘要">
-      <h3>{brief.progress?.result || thread.workStatus === 'completed' ? '交付摘要' : '交付目标'}</h3>
-      <p>{brief.progress?.result ? excerpt(brief.progress.result,115)
+      <h3>{live || brief.progress?.result || thread.workStatus === 'completed' ? '交付摘要' : '交付目标'}</h3>
+      <p>{live ? '主流量已上线 · '+live.version.slice(0,8)+' · 发布 '+live.run.replace(/^caster:/,'') : brief.progress?.result ? excerpt(brief.progress.result,115)
         : thread.goal && thread.goal !== goalName(goal,thread.title,thread.goal) ? excerpt(thread.goal,115)
         : thread.workStatus === 'completed' ? '任务已标完成。' : '尚未记录交付摘要。'}</p>
     </section>
@@ -669,7 +672,7 @@ function FixedTaskProgress({ state, goal, deepLink, machine, opened, close, fold
     <section className="peer-tracking-pipeline" aria-label="任务流水线">
       {phases.length
         ? <><h3>交付 Pipeline <small>{thread.pipeline?.name}</small></h3><ol aria-label="流水线">{phases.map(p=><li key={p.id} data-state={p.status} aria-current={p.id === active?.id ? 'step' : undefined} data-next={p.id === next?.id || undefined}>
-          <div className="peer-stage-label"><span title={p.title}>{p.title}</span><small>{p.id === active?.id ? '当前 · ' : p.id === next?.id ? '下一阶段 · ' : ''}{p.observed && '门禁 · '}{p.status === 'unverified' ? '待核对' : phaseLabels[p.status] || p.status}</small></div>
+          <div className="peer-stage-label"><span title={p.title}>{p.title}</span><small>{p.id === active?.id ? '当前 · ' : p.id === next?.id ? '下一阶段 · ' : ''}{live && p.status !== 'completed' ? (!p.observed ? '回执未归档' : '') : <>{p.observed && '门禁 · '}{p.status === 'unverified' ? '待核对' : phaseLabels[p.status] || p.status}</>}</small></div>
           {p.observed && <small title={`${p.observed.candidate} · ${p.observed.run || p.observed.source}`}>
             实际进度 · {({merged:'已合入',opened:'MR 已开启',closed:'MR 已关闭',building:'构建中',deploying:'部署中',live:'已上线',deployed:'已部署',evaluating:'评估中',passed:'评估通过',failed:'失败',blocked:'阻塞','missing-merge-sha':'缺少合入 SHA','wrong-target':'目标分支不符',unknown:'待核对'} as Record<string,string>)[p.observed.status] || p.observed.status}
           </small>}
@@ -684,21 +687,22 @@ function FixedTaskProgress({ state, goal, deepLink, machine, opened, close, fold
         : <p>未绑定 Pipeline。{thread.phases.length ? '原工作清单保留在「进展与证据」。' : ''}</p>}
     </section>
     <dl className="peer-tracking-times">
-      {times.map(([name,time])=><div key={name}><dt>{name}</dt><dd>{date(time) || '未记录'}</dd></div>)}
+      {times.filter(([name])=>!live || name !== '实际交付').map(([name,time])=><div key={name}><dt>{name}</dt><dd>{date(time) || '未记录'}</dd></div>)}
+      {live && <div><dt>上线核验</dt><dd>{date(live.verifiedAt)}</dd></div>}
     </dl>
     <div className="peer-tracking-next">
       <b>任务下一步</b>
-      {brief.decision
+      {live ? <span>上线已核验，无待执行发布步骤。{live.unrecordedGates.includes('review') && ' Review 回执未归档，不影响已上线结论。'}</span> : brief.decision
         ? <button className="peer-decision-open" type="button" aria-haspopup="dialog" onClick={()=>decisionDialog.current?.showModal()}>{brief.action} <span aria-hidden="true">↗</span></button>
         : <span title={brief.action}>{!notStarted && thread.workStatus !== 'completed' && <small>{owner}：</small>}{notStarted ? (needsChiefRuntime ? '选择主控执行入口，再启动 Hoopoe。' : '启动 Hoopoe 后进入开发。') : excerpt(brief.action,118)}</span>}
     </div>
     <div className="peer-delivery-record">
-      {proof
+      {live ? <button type="button" onClick={()=>dialog.current?.showModal()}><b>依据</b> 发布 {live.run.replace(/^caster:/,'')}</button> : proof
         ? <button type="button" onClick={()=>dialog.current?.showModal()} title={proof}><b>依据</b> {excerpt(proof,74)}</button>
         : brief.progress ? <button type="button" onClick={()=>dialog.current?.showModal()} title={brief.progress.title}><b>最近进展</b> {excerpt(brief.progress.title,74)}</button> : null}
-      {brief.decision && brief.decision.basis && !proof && <button type="button" onClick={()=>decisionDialog.current?.showModal()}><b>依据</b> 查看原决策记录</button>}
+      {!live && brief.decision && brief.decision.basis && !proof && <button type="button" onClick={()=>decisionDialog.current?.showModal()}><b>依据</b> 查看原决策记录</button>}
     </div>
-    <section className="peer-execution-controls" aria-label="执行设置">
+    {!live && <section className="peer-execution-controls" aria-label="执行设置">
       <h3>执行设置</h3>
     <RuntimePicker key={state.served.profileId} machine={machine} goal={goal} state={state} changed={refresh} initialRole={needsChiefRuntime ? 'chief' : 'development'}/>
     <StartTask key={state.served.profileId+'-start'} machine={machine} goal={goal} state={state} refresh={refresh}/>
@@ -706,7 +710,7 @@ function FixedTaskProgress({ state, goal, deepLink, machine, opened, close, fold
       <summary>Task Runtime 绑定</summary>
       <ul>{Object.entries(thread.runtimeBindings ?? {}).map(([role,b])=><li key={role}><small>{role}</small><code>{b.ref}{b.model ? ` · ${b.model}` : ''}</code></li>)}</ul>
     </details>}
-    </section>
+    </section>}
     <dialog ref={dialog} className="peer-progress-dialog" aria-labelledby="progress-details-title">
       <div className="peer-dialog-head"><h2 id="progress-details-title">任务进展详情</h2><button type="button" className="ct-icon-button" aria-label="关闭进展详情" onClick={()=>dialog.current?.close()}><X size={18}/></button></div>
       <TaskReport state={state} goal={goal} deepLink={deepLink}/>
@@ -763,7 +767,7 @@ function PeerThread({ machine, goal, title, deepLink, draftStore, mobile, closeM
     <main className="ct-main peer-thread">
       {down && <p className="peer-offline" role="status">远端暂不可用{state ? '，下方为上次读取的状态' : ''}。<button className="ct-button" type="button" onClick={() => reload(x => x + 1)}>重试</button></p>}
       {state ? <>
-        <header className="peer-chat-heading"><h1>{goalName(goal,state.thread.title,state.thread.goal)}</h1><small>监管对话</small></header>
+        <header className="peer-chat-heading"><h1>{goalName(goal,state.thread.title,state.thread.goal)}</h1><small>{state.thread.pipeline?.delivery ? '历史监管对话' : '监管对话'}</small></header>
         <div className="ct-chat peer-chat" aria-label="Hoopoe 对话">
           {(fullHistory || hidden > 0) && <div className="peer-chat-bar">
             <span>{fullHistory ? '近期对话记录' : ''}</span>

@@ -144,6 +144,7 @@ export interface PipelineDto {
   id: string;
   name: string;
   currentId: string | null;
+  delivery?: { status: "live"; version: string; run: string; verifiedAt: Epoch; unrecordedGates: string[] };
   stages: Array<Omit<PhaseDto,'status'> & {
     status: PhaseDto['status'] | 'unverified';
     todoId: string | null;
@@ -483,6 +484,7 @@ export interface ChiefStart {
 
 export type ThreadSummary = { thread: string; unavailable: true } | {
   pipeline?: Pick<PipelineDto, "id" | "name"> | null;
+  delivery?: PipelineDto["delivery"];
   thread: string;
   unavailable?: false;
   project: string;
