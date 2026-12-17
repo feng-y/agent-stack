@@ -99,3 +99,28 @@ their original snapshot. The selected native Claude Code or Codex process
 does the work in its own Herdr session; no instructions grant permissions or
 replace the runtime. The task and its acceptance criteria are passed
 separately from the Bot definition.
+
+### Orca Bot runtime bridge (Markdown-only slice)
+
+Use the existing Bot Host to inspect, install, and explicitly enable a
+reviewed Orca Home, share, or community template. Export that exact installed
+revision into an owner-only local file (create it with `umask 077`):
+
+    agent-stack-bot STATE export BOT_ID > exported-bot.json
+
+In a managed development dispatch, select it with
+`hoopoe-cli ... launch TODO --orca-bot-export exported-bot.json ...`.
+The owning Core checks the pinned Runtime kind/model against the Bot, verifies
+the Bot Host revision, and snapshots the role, memory and bound Markdown
+references in the existing dispatch receipt. The first task message passes
+that definition into the actual native Herdr session. Repository instructions,
+runtime ownership, launch admission and native permission choices are unchanged.
+Unsupported runtime options, missing dependencies and tool/connector bindings
+are not silently accepted. Automations are not activated. Executable Skills or
+native Skill asset mounts are not supported by this slice.
+
+For the reverse direction, `hoopoe-cli orca-bot-export NEW_DIRECTORY --agent codex`
+(or `--agent claude`) exports the built-in development Bot as a local Orca Home
+handoff, without credentials, workspace overrides, task memory or automations.
+The receiving Orca owner still needs to import/register the Bot and confirm the
+native Runtime. A valid exported folder is not proof of an actual Orca run.

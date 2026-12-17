@@ -501,7 +501,7 @@ def parser():
     p=cmd("reconcile-wake","wake","evidence");p.add_argument("--not-delivered",action="store_true",required=True)
     p=cmd("send","id","address","message");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake");p.add_argument("--intent-ref")
     p=cmd("launch","id");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake");p.add_argument("--cwd",required=True);p.add_argument("--on");p.add_argument("--intent-ref")
-    group=p.add_mutually_exclusive_group(required=True);group.add_argument("--argv-json");group.add_argument("--profile");group.add_argument("--runtime-role");group.add_argument("--development-bot",action="store_true")
+    group=p.add_mutually_exclusive_group(required=True);group.add_argument("--argv-json");group.add_argument("--profile");group.add_argument("--runtime-role");group.add_argument("--development-bot",action="store_true");group.add_argument("--orca-bot-export", type=Path)
     p=cmd("reconcile-action","action","state","evidence")
     p=cmd("resolve-effect");p.add_argument("--todo",required=True);p.add_argument("--operation",required=True)
     p.add_argument("--outcome",choices=["confirmed","absent"],required=True);p.add_argument("--evidence",required=True)
@@ -530,6 +530,7 @@ def parser():
     p=cmd("service-spec");p.add_argument("--platform",choices=["linux","macos"],required=True);p.add_argument("--out",required=True)
     cmd("skill-path")
     p=cmd("bot");p.add_argument("bot_args",nargs=argparse.REMAINDER)
+    p=cmd("orca-bot-export","directory");p.add_argument("--agent",choices=("codex","claude"),required=True)
     p=cmd("install-skill");p.add_argument("--home");p.add_argument("--replace",action="store_true");p.add_argument("--bot",action="store_true")
     p=cmd("install-herdr");p.add_argument("--machine",default="");p.add_argument("--remote-cli")
     p.add_argument("--profile-root");p.add_argument("--app-home",default="~/.config/herdr-app");p.add_argument("--update",action="store_true")
@@ -549,6 +550,14 @@ def main():
             return 0
         except (Conflict, ValueError, OSError) as e:
             print(json.dumps({"error":str(e)},ensure_ascii=False),file=sys.stderr)
+            return 2
+    if c=="orca-bot-export":
+        from .portable_bot import export_development_home
+        try:
+            out(export_development_home(a.directory,a.agent))
+            return 0
+        except (Conflict,OSError,ValueError) as exc:
+            print(json.dumps({"error":str(exc)},ensure_ascii=False),file=sys.stderr)
             return 2
     if c=="bot":
         if a.root is not None or a.goal_profile is not None:
@@ -1119,7 +1128,8 @@ def main():
                 intent={"message":instruction(s,a.id,m["member_id"],a.message)}
             else:
                 pinned=None
-                use_bot=getattr(a,"development_bot",False) or getattr(a,"runtime_role",None)=="development"
+                orca_export=getattr(a,"orca_bot_export",None)
+                use_bot=bool(orca_export) or getattr(a,"development_bot",False) or getattr(a,"runtime_role",None)=="development"
                 if use_bot:a.runtime_role="development"
                 if recovery_launch:
                     argv=recovery_launch["argv"]
@@ -1146,8 +1156,12 @@ def main():
                 if a.profile:intent["profile"]=a.profile
                 if pinned:intent["runtime"]={"role":a.runtime_role,**{k:v for k,v in pinned.items() if k!="argv"}}
                 if use_bot and not recovery_launch:
-                    from .development_bot import snapshot
-                    intent["bot"]=snapshot(s.root.parent)
+                    if orca_export:
+                        from .portable_bot import snapshot
+                        intent["bot"]=snapshot(orca_export,pinned)
+                    else:
+                        from .development_bot import snapshot
+                        intent["bot"]=snapshot(s.root.parent)
                 if recovering:intent.update(recovering)
             if a.intent_ref:intent["intent_ref"]=a.intent_ref
             live_rook(s,h,a.id)

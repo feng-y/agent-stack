@@ -53,9 +53,11 @@ def instruction(s, todo_id, worker_id, text):
     job = decode(launches[0]["intent"]).get("bot")
     if not job:
         return text
-    if set(job) != {"id", "name", "job", "version"} or job["id"] != _ID or any(
-        not isinstance(v,str) for v in job.values()
-    ) or sha256(encode({k:v for k,v in job.items() if k!="version"}).encode()).hexdigest()[:16] != job["version"]:
+    base = {"id","name","job","version"}
+    if (not isinstance(job, dict) or not all(isinstance(v,str) for v in job.values())
+            or not ((set(job) == base and job["id"] == _ID)
+                    or (set(job) == base | {"sourceVersion","origin"} and job["origin"] == "orca"))
+            or sha256(encode({k:v for k,v in job.items() if k!="version"}).encode()).hexdigest()[:16] != job["version"]):
         raise Conflict("development Bot launch receipt has an invalid definition snapshot")
     todo = s.todo(todo_id)
     return (
