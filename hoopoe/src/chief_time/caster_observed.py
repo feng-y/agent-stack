@@ -28,17 +28,33 @@ def read_connector(name, operation, params):
         raise Conflict(f"{name} {operation} readback unavailable; keep the existing release ID") from e
 
 
-def observe(store, todo, stage, deployment_id, transport=None, read=read_connector):
-    if stage not in APPS or type(deployment_id) is not int or deployment_id <= 0:
-        raise Conflict("expected a Rook Pipeline stage and positive Caster release ID")
-    app = APPS[stage]
-    target = delivery.target(store,todo)
-    mr = delivery._remote_mr(transport or delivery.Transport(),target)
-    candidate = mr["sha"]
-    merge = mr.get("merge_commit_sha")
+def bound_revision(store, todo, stage, transport=None):
+    if stage not in APPS:
+        raise Conflict("expected a Rook Pipeline release stage")
+    bound=handoff.meta(store.root).get("pipeline") or {}
+    if bound.get("id")!=pipeline.ROOK or bound.get("ownerTodoId")!=todo or store.transferred_out(todo):
+        raise Conflict("release is not owned by this Workspace task")
+    target=delivery.target(store,todo)
+    mr=delivery._remote_mr(transport or delivery.Transport(),target)
+    merge=mr.get("merge_commit_sha")
     if mr["target_branch"]!="main" or (stage=="production" and (mr.get("state")!="merged" or not pipeline_observed._sha(merge))):
         raise Conflict("release must belong to the bound MR and target branch")
-    sha = merge if stage=="production" else candidate
+    return target,mr,merge if stage=="production" else mr["sha"]
+
+
+def preflight(store,todo,stage,commit,transport=None):
+    _,_,expected=bound_revision(store,todo,stage,transport)
+    if expected!=commit:
+        raise Conflict("release image does not match the exact bound MR revision")
+    return {"stage":stage,"revision":expected,"app":APPS[stage]}
+
+
+def observe(store, todo, stage, deployment_id, transport=None, read=read_connector):
+    if type(deployment_id) is not int or deployment_id <= 0:
+        raise Conflict("expected a positive Caster release ID")
+    target,mr,sha=bound_revision(store,todo,stage,transport)
+    app=APPS[stage]
+    candidate,merge=mr["sha"],mr.get("merge_commit_sha")
     dep = read("caster","get_deployment",{"deployment_id":deployment_id})
     if (not isinstance(dep,dict) or dep.get("id")!=deployment_id or
         (dep.get("application") or {}).get("id")!=app or

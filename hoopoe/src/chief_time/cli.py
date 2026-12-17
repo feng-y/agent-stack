@@ -463,6 +463,7 @@ def parser():
     p=cmd("pipeline-bind","id","template")
     cmd("pipeline-observe-release","id","stage","file")
     p=cmd("pipeline-caster-readback","id","stage");p.add_argument("deployment",type=int)
+    cmd("pipeline-caster-preflight","id","stage","commit")
     p=cmd("pipeline-receipt","id","stage","file");p.add_argument("--generation",type=int);p.add_argument("--wake")
     p=cmd("pipeline-return-development","id");p.add_argument("--candidate",required=True);p.add_argument("--review-artifact",required=True);p.add_argument("--revision",type=int,required=True)
     p=cmd("pipeline-enter-review","id");p.add_argument("--receipt",required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--generation",type=int);p.add_argument("--wake")
@@ -837,12 +838,12 @@ def main():
                 if existing is None:
                     pipeline_handoff.atomic_json(s.root / pipeline_handoff.META,{**m,"pipeline":bound})
                 out(bound)
-        elif c=="pipeline-caster-readback":
-            from .caster_observed import observe
+        elif c in ("pipeline-caster-readback","pipeline-caster-preflight"):
+            from .caster_observed import observe,preflight
             group_chat.human_only(s)
             if os.environ.get("HC_TERMINAL_ID"):
                 raise Conflict("Caster release callback requires a local operator shell")
-            out(observe(s,a.id,a.stage,a.deployment))
+            out(observe(s,a.id,a.stage,a.deployment) if c=="pipeline-caster-readback" else preflight(s,a.id,a.stage,a.commit))
         elif c=="pipeline-observe-release":
             from .pipeline_observed import record_release
             group_chat.human_only(s)

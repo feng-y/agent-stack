@@ -387,6 +387,9 @@ class ObservedPipelineTests(unittest.TestCase):
                     return instances
                 def callback():
                     return caster_observed.observe(s,"work","production",9,gl,read)
+                self.assertEqual(caster_observed.preflight(s,"work","production","d"*40,gl)["app"],45104)
+                with self.assertRaisesRegex(Conflict,"exact bound MR"):
+                    caster_observed.preflight(s,"work","production","e"*40,gl)
                 dep["application"]["id"]=44960
                 with self.assertRaisesRegex(Conflict,"app and revision"):
                     callback()
