@@ -461,6 +461,7 @@ def parser():
     p=cmd("answer","id","decision_id","answer");p.add_argument("--revision",type=int,required=True)
     p=cmd("pipeline-bind","id","template")
     cmd("pipeline-receipt","id","stage","file")
+    p=cmd("pipeline-return-development","id");p.add_argument("--candidate",required=True);p.add_argument("--review-artifact",required=True);p.add_argument("--revision",type=int,required=True)
     p=cmd("pipeline-enter-review","id");p.add_argument("--receipt",required=True);p.add_argument("--revision",type=int,required=True)
     p=cmd("pipeline-set","id","stage");p.add_argument("--status",choices=["pending","active","reviewing","completed","blocked"],required=True);p.add_argument("--evidence",action="append",default=[]);p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True)
     p=cmd("phase-set","id","phase_key","title");p.add_argument("--status",choices=["pending","active","reviewing","completed","blocked"],required=True);p.add_argument("--ordinal",type=int,default=0);p.add_argument("--acceptance",default="");p.add_argument("--evidence",action="append",default=[]);p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int)
@@ -842,12 +843,16 @@ def main():
                 raise Conflict("pipeline receipt file exceeds size limit")
             with proof_handoff.catalog_lock(s.root.parent):
                 out(pipeline_proofs.attest(s,proof_handoff.meta(s.root).get("pipeline"),a.id,a.stage,json.loads(raw)))
-        elif c=="pipeline-enter-review":
+        elif c in ("pipeline-enter-review","pipeline-return-development"):
             from . import delivery, handoff, pipeline
             if os.environ.get("HC_TERMINAL_ID"):
                 raise Conflict("Pipeline takeover requires a local operator shell outside hc")
             group_chat.human_only(s)
-            out(pipeline.enter_rook_review(s,handoff.meta(s.root).get("pipeline"),a.id,a.receipt,a.revision,delivery.Transport()))
+            b=handoff.meta(s.root).get("pipeline")
+            if c=="pipeline-enter-review":
+                out(pipeline.enter_rook_review(s,b,a.id,a.receipt,a.revision,delivery.Transport()))
+            else:
+                out(pipeline.return_rook_development(s,b,a.id,a.candidate,a.review_artifact,a.revision))
         elif c=="pipeline-set":
             from . import handoff as pipeline_handoff, pipeline
             actor(s,h,a.generation)

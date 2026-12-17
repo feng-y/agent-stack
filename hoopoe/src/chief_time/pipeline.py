@@ -177,6 +177,38 @@ def enter_rook_review(s,binding,todo,ref,revision,transport):
         return {"pipeline":project(s,binding),"mr":target["mr"],"candidate":proof["candidate"],"alreadyApplied":False}
 
 
+def return_rook_development(s,binding,todo,candidate,artifact,revision):
+    """Record a Review rejection without deleting the previous candidate or receipts."""
+    from . import handoff, delivery
+    if not binding or binding.get("id")!=ROOK or binding.get("ownerTodoId")!=todo:
+        raise Conflict("operator Review return requires the Todo's bound Rook Pipeline")
+    with handoff.catalog_lock(s.root.parent), s.tx():
+        t=s.todo(todo)
+        if t["mode"]!="manual" or t["status"] not in ("active","reviewing") or t["decision"] or t["unmet_dependencies"]:
+            raise Conflict("operator Review return requires an active manual Todo with no open decision or dependency")
+        if handoff.meta(s.root).get("pipeline")!=binding:
+            raise Conflict("Pipeline binding changed")
+        target=delivery.target(s,todo)
+        if not pipeline_proofs._artifact(s,todo,artifact,"review"):
+            raise Conflict("a versioned Review artifact belonging to this Todo is required")
+        p=project(s,binding)
+        dev,review,*later=p["stages"]
+        entry="operator-review-return:"+sha256(encode([target,candidate,artifact]).encode()).hexdigest()
+        if dev["status"]=="active" and review["status"]=="pending" and s.row("SELECT 1 FROM inbox WHERE id=? AND todo_id=?",(entry,todo)):
+            return {"pipeline":p,"candidate":candidate,"alreadyApplied":True}
+        if t["revision"]!=revision:
+            raise Conflict("Todo revision changed")
+        proof=dev.get("receipt") or {}
+        if dev["status"]!="completed" or proof.get("candidate")!=candidate or review["status"] not in ("active","reviewing","blocked") or any(x["status"]!="pending" for x in later):
+            raise Conflict("only the current reviewed candidate can return before later stages start")
+        for phase,status in ((review,"pending"),(dev,"active")):
+            s._upsert_phase_row(todo,key(binding,phase["id"]),phase["title"],phase["ordinal"],status,
+                                phase["acceptance"],[],s.todo(todo)["revision"])
+        s._event(entry,todo,"pipeline.review_returned",{"actor":"operator","candidate":candidate,
+                 "mr":target["mr"],"developmentReceipt":proof["ref"],"reviewArtifact":artifact})
+        return {"pipeline":project(s,binding),"candidate":candidate,"alreadyApplied":False}
+
+
 def guard_development_launch(s,todo,target,intent,action_id):
     """Bound Rook development slots. Run within the Store admission transaction."""
     from .handoff import meta

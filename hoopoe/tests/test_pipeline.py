@@ -259,6 +259,39 @@ class DeliveryPipelineTests(unittest.TestCase):
                 self.assertEqual(s.rows("SELECT * FROM delivery_reviews"),[])
                 self.assertEqual(gl.merges(),[])
 
+    def test_operator_rejection_returns_to_development_and_retains_old_proof(self):
+        with TemporaryDirectory() as d:
+            root=handoff.create(Path(d)/"goals","task","Rook","task",pipeline_id=pipeline.ROOK,owner_todo_id="work",
+                initial_todo={"goal":"fixture","acceptance":"verified build","authority":["worktree","launch","send"]})
+            with closing(Store(root)) as s:
+                bound=handoff.meta(root)["pipeline"]
+                path,sha=self._worktree(s,d,"work")
+                t=s.todo("work")
+                s.change_todo("work",t["revision"],mode="manual",status="reviewing")
+                def artifact(category,label):
+                    return s.pin_artifact("work",url="https://example.org/"+label,version=sha,title=label,
+                                          category=category,created_by="user",pinned_by="user")["versionId"]
+                v=artifact("code","proof")
+                report=artifact("review","findings")
+                r=pipeline_proofs.attest(s,bound,"work","development",
+                    {"candidate":sha,"artifact":v,"check_id":"ci:9","environment":"worktree","worktree":path})
+                gl=FakeGitLab();gl.set(sha);gl.mr_state["diff_refs"]["base_sha"]=r["proof"]["base"]
+                delivery.register_target(s,"work",HOST,PROJECT,IID,["test"])
+                pipeline.enter_rook_review(s,bound,"work",r["ref"],s.todo("work")["revision"],gl)
+                current=s.todo("work")["revision"]
+                with self.assertRaisesRegex(Conflict,"current reviewed candidate"):
+                    pipeline.return_rook_development(s,bound,"work","0"*40,report,current)
+                with self.assertRaisesRegex(Conflict,"Review artifact"):
+                    pipeline.return_rook_development(s,bound,"work",sha,v,current)
+                returned=pipeline.return_rook_development(s,bound,"work",sha,report,current)
+                self.assertEqual([x["status"] for x in returned["pipeline"]["stages"]],
+                                 ["active","pending","pending","pending","pending"])
+                self.assertEqual(pipeline_proofs.read(s,"work",bound,"development",[r["ref"]])["candidate"],sha)
+                evt=json.loads(s.row("SELECT payload FROM inbox WHERE kind='pipeline.review_returned'")["payload"])
+                self.assertEqual((evt["candidate"],evt["developmentReceipt"],evt["reviewArtifact"]),(sha,r["ref"],report))
+                self.assertTrue(pipeline.return_rook_development(s,bound,"work",sha,report,current)["alreadyApplied"])
+                self.assertEqual(gl.merges(),[])
+
     def test_old_bare_artifacts_show_unverified_and_cap_counts_live_and_unassociated(self):
         with TemporaryDirectory() as d:
             root=handoff.create(Path(d)/"goals","task","Rook","task",pipeline_id=pipeline.ROOK)
