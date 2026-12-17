@@ -246,20 +246,6 @@ def guard_development_launch(s,todo,target,intent,action_id):
     """Bound Rook development slots. Run within the Store admission transaction."""
     from .handoff import meta
     b=meta(s.root).get("pipeline")
-    if intent.get("bot"):
-        # The Bot slot is an execution constraint. Checkout placement belongs
-        # to the Pipeline below, never to the portable role definition.
-        if not intent.get("recover_worker"):
-            for row in s.rows(
-                "SELECT a.intent,a.association,w.observed,w.route_state FROM actions a "
-                "LEFT JOIN workers w ON w.worker_id=a.worker_id WHERE a.todo_id=? AND a.kind='launch' "
-                "AND a.id<>? AND a.state IN ('prepared','unknown','confirmed')", (todo,action_id),
-            ):
-                if decode(row["intent"]).get("bot") and (
-                    row["association"] is None or (row["association"]=="bound" and
-                    (row["route_state"]=="detached" or (decode(row["observed"]) or {}).get("status")!="finished"))
-                ):
-                    raise Conflict("the development Bot already has a live or unresolved Worker for this Todo")
     if not b or b.get("id")!=ROOK:
         return
     t=s.todo(todo)

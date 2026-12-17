@@ -104,7 +104,7 @@ export function MachineSettings({ machine, onSelect, workbench }: { machine: str
           <button type="button" aria-pressed={tab==='layout'} onClick={()=>setTab('layout')}>界面</button>
         </nav>
         {tab==='models' && <RuntimeInventory key={machine} machine={machine} label={machineLabel}/>}
-        {tab==='defaults' && <><RuntimeDefaults key={machine} machine={machine} label={machineLabel}/><PipelineApprovals key={'approvals:'+machine} machine={machine} label={machineLabel}/></>}
+        {tab==='defaults' && <RuntimeDefaults key={machine} machine={machine} label={machineLabel}/>}
         {tab==='layout' && <section aria-label="界面布局"><h3>界面布局</h3>
           <label>显示任务列表 <input type="checkbox" checked={!workbench.catalogFolded} onChange={() => workbench.toggle('catalog')}/></label>
           <label>显示任务进展 <input type="checkbox" checked={!workbench.progressFolded} onChange={() => workbench.toggle('progress')}/></label>
@@ -155,34 +155,6 @@ function MagpieEditor({machine,port,expect,credentialed,disabled,onSave,onCancel
     {checked && <p role="status">检查通过，读到 {checked.count} 个模型。尚未保存。</p>}
     {feedback && <p role="status">{feedback}</p>}
   </form>;
-}
-
-function PipelineApprovals({machine,label}:{machine:string;label:string}) {
-  const [read]=useState(()=>(signal:AbortSignal)=>peers.approvalPolicy(machine,signal));
-  const [version,reload]=useState(0);
-  const {data,down}=useRead(read,version);
-  const [busy,setBusy]=useState(false);
-  const [message,notice]=useState('');
-  const lock=useRef(false);
-  const save=async()=>{
-    if(lock.current||down||!data) return;
-    lock.current=true;setBusy(true);notice('');
-    const previous=data.allowCoordinator;
-    try {
-      const r=await peers.setApprovalPolicy(machine,{mode:previous?'human':'coordinator',expect:previous?'coordinator':'human'});
-      if(!r || r.allowCoordinator!==!previous) throw Error('未确认保存，请刷新。');
-      notice(r.allowCoordinator?'已允许主控处理具体审批。':'已恢复为仅人工批准。');
-    } catch(e) {notice(e instanceof Error?e.message:'未确认保存，请刷新。');}
-    finally {reload(v=>v+1);setBusy(false);lock.current=false;}
-  };
-  return <section className="peer-runtime-picker" aria-label="Pipeline 审批">
-    <h3>Pipeline 审批 · {label}</h3>
-    <p>仅适用于这台 Core 上由 Pipeline 派发的 Agent，不影响单独启动的 Agent，也不授权合入或发布。</p>
-    {down ? <p role="status">无法读取当前 Core 的审批设置。</p> : !data ? <p>正在读取…</p> :
-      <><p>当前：{data.allowCoordinator?'允许主控单次批准':'仅人工批准'}</p>
-      <button type="button" className="ct-button" disabled={busy} onClick={()=>void save()}>{data.allowCoordinator?'恢复仅人工批准':'允许主控单次批准'}</button></>}
-    {message && <p role="status">{message}</p>}
-  </section>;
 }
 
 function RuntimeDefaults({machine,label}:{machine:string;label:string}) {

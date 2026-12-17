@@ -174,7 +174,7 @@ class ExecutionChoiceTests(unittest.TestCase):
             self.assertNotIn("test-key"," ".join(argv))
             self.assertEqual(env["HOOPOE_MAGPIE_TOKEN"],"test-key")
             ca,ce=ec.isolated_launch(self.catalog,claude)
-            self.assertIn("--setting-sources",ca)
+            self.assertNotIn("--setting-sources",ca)
             self.assertEqual(ce["ANTHROPIC_BASE_URL"],f"http://127.0.0.1:{port}")
             self.assertEqual((self.home/"config.toml").read_text(),"native-home-not-touched")
         with self.assertRaisesRegex(Conflict,"unavailable"):

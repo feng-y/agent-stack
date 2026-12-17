@@ -1,4 +1,4 @@
-"""Exact operator and opted-in Pipeline decisions for native Worker approvals."""
+"""Exact operator decisions and Pipeline observation of native Worker prompts."""
 import fcntl
 from hashlib import sha256
 import json
@@ -174,39 +174,6 @@ def decide(s, h, todo, address, request, decision, *, delegated=None):
         _complete(s, pending, key, out)
         return _public(out)
 
-POLICY_FILE = "pipeline-approval-policy.json"
-
-
-def workspace_policy(catalog, new_value=None, *, expected=None):
-    """Stored only on the owning Core; never inherited from a peer or task export."""
-    from .core_peer import identity
-    from .handoff import catalog_lock
-    path = catalog / POLICY_FILE
-    with catalog_lock(catalog):
-        owner = identity(catalog)
-        if new_value is not None:
-            if expected is not None and _read_policy(path, owner)["allowCoordinator"] is not expected:
-                raise Conflict("审批委托设置已变更，请刷新后再试")
-            if type(new_value) is not bool:
-                raise Conflict("invalid coordinator approval policy")
-            atomic_json(path, {"machine": owner, "allowCoordinator": new_value})
-        return _read_policy(path, owner)
-
-
-def _read_policy(path, owner):
-    try:
-        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "r", encoding="utf-8") as f:
-            info = os.fstat(f.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-                raise Conflict("invalid local approval policy file")
-            r = json.loads(f.read(4096))
-        if not isinstance(r, dict) or set(r) != {"machine", "allowCoordinator"} or r["machine"] != owner or type(r["allowCoordinator"]) is not bool:
-            raise Conflict("invalid local approval policy")
-        return r
-    except FileNotFoundError:
-        return {"machine": owner, "allowCoordinator": False}
-
-
 def _dispatch_worker(s, h, dispatch, generation, wake):
     from .handoff import meta
     from .pipeline import TEMPLATES
@@ -243,25 +210,8 @@ def _dispatch_worker(s, h, dispatch, generation, wake):
     return todo, x["address"]
 
 
-def dispatch_approval(s, h, dispatch, generation, wake, *, request=None, decision=None, reason=None):
-    """Called only by the CLI's verified bound coordinator, never by a Worker."""
-    from .core_peer import identity
-    from .handoff import catalog_lock
-    catalog = s.root.parent
-    with catalog_lock(catalog):
-        machine = identity(catalog)
-        policy = _read_policy(catalog / POLICY_FILE, machine)
-        s.check_generation(generation)
-        todo, address = _dispatch_worker(s, h, dispatch, generation, wake)
-        if decision is None:
-            return {**inspect(s,h,todo,address), "dispatch": dispatch,
-                    "allowCoordinator": policy["allowCoordinator"]}
-        why = (reason or "").strip()
-        if not why or len(why) > 1000:
-            raise Conflict("a decision requires a reason (1–1000 characters)")
-        if decision == "allow_once" and not policy["allowCoordinator"]:
-            raise Conflict("human approval required by the Worker execution Core")
-        return decide(s,h,todo,address,request,decision,delegated={
-            "dispatch": dispatch, "coordinatorGeneration": generation,
-            "decidedBy": "coordinator", "reason": why, "machine": machine,
-        })
+def dispatch_approval(s, h, dispatch, generation, wake):
+    """Read a pending native prompt. The runtime/operator retains decision authority."""
+    s.check_generation(generation)
+    todo, address = _dispatch_worker(s, h, dispatch, generation, wake)
+    return {**inspect(s,h,todo,address), "dispatch": dispatch}

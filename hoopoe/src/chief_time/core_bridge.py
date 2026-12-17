@@ -32,7 +32,7 @@ def route(handler, method, parts, query):
     key = parts[1]
     tail = parts[2:]
     op, args = "", {}
-    if method == "GET" and tail in (["status"], ["goals"], ["runtimes"], ["runtime-choices"], ["pipeline-approval-policy"]):
+    if method == "GET" and tail in (["status"], ["goals"], ["runtimes"], ["runtime-choices"]):
         op = tail[0]
     elif method == "POST" and tail == ["magpie"]:
         op,args="magpie-connect",handler.body({})
@@ -40,8 +40,6 @@ def route(handler, method, parts, query):
         body=handler.body({"action":str,"port":int,"expect":int})
         # The existing Core peer CLI carries string-valued arguments.
         op,args="magpie-connect",{k:str(v) for k,v in body.items()}
-    elif method=="POST" and tail==["pipeline-approval-policy"]:
-        op,args="pipeline-approval-policy",handler.body({"mode":str,"expect":str})
     elif method=="POST" and tail==["runtime-default"]:
         op,args="runtime-default",handler.body({"role":str,"choice":str,"model":str,"expect":str})
     elif method=="POST" and tail==["tasks"]:
@@ -66,11 +64,11 @@ def route(handler, method, parts, query):
     else:
         reply = run("call", key, op, body=args)
     if not isinstance(reply, dict) or reply.get("status") not in (200, 400, 403, 404, 409, 502, 503):
-        reply = {"status": 502 if op in ("message","task-start","task-create","magpie-connect","runtime-default","pipeline-approval-policy") else 503, "error": "no Core receipt"}
+        reply = {"status": 502 if op in ("message","task-start","task-create","magpie-connect","runtime-default") else 503, "error": "no Core receipt"}
     status = reply["status"]
     if status == 200 and "data" in reply:
         return handler.reply(200, reply["data"])
     if status == 200:
-        status = 502 if op in ("message","task-start","task-create","magpie-connect","runtime-default","pipeline-approval-policy") else 503
+        status = 502 if op in ("message","task-start","task-create","magpie-connect","runtime-default") else 503
     code = {400: "invalid", 403: "forbidden", 404: "not_found", 409: "conflict", 502: "unknown", 503: "unavailable"}[status]
     raise ApiError(status, code, reply.get("error") or "peer request failed")

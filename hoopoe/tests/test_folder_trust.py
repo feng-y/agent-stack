@@ -39,48 +39,35 @@ class FolderTrustTests(TestCase):
         with patch.object(folder_trust, "_claude_config", return_value=self.cfg):
             return folder_trust.prepare(self.s, self.admitted)
 
-    def test_default_does_not_write_and_exact_authorization_is_idempotent(self):
-        before = self.cfg.read_bytes()
-        self.assertEqual([], folder_trust.policy(self.catalog, "show")["rules"])
+    def test_unadmitted_launch_does_not_change_native_config(self):
+        before=self.cfg.read_bytes()
         self.assertIsNone(self.run_prepare())
-        self.assertEqual(before, self.cfg.read_bytes())
-        folder_trust.policy(self.catalog, "allow", self.repo, self.ref)
-        self.assertEqual("granted", self.run_prepare())
-        self.assertEqual("already-trusted", self.run_prepare())
-        data = json.loads(self.cfg.read_bytes())
-        self.assertEqual({"keep": True}, data["other"])
-        self.assertEqual({"/different": {"hasTrustDialogAccepted": False},
-                          self.tree: {"hasTrustDialogAccepted": True}}, data["projects"])
-        self.assertEqual(1, len(self.s.rows("SELECT id FROM inbox WHERE kind='worker.folder_trust'")))
-        folder_trust.policy(self.catalog, "revoke", self.repo, self.ref)
-        self.assertIsNone(self.run_prepare())
+        self.assertEqual(before,self.cfg.read_bytes())
 
-    def test_repo_settings_remote_checkout_and_locked_config_do_not_gain_trust(self):
-        folder_trust.policy(self.catalog, "allow", self.repo, self.ref)
-        before = self.cfg.read_bytes()
-        lock = self.cfg.with_name(self.cfg.name + ".lock")
-        lock.mkdir()
-        self.assertEqual("config-busy", self.run_prepare())
-        self.assertTrue(lock.is_dir())
-        lock.rmdir()
-        hook_file = Path(self.tree) / ".mcp.json"
-        hook_file.write_text("{}")
-        self.assertEqual("repository-settings-need-review", self.run_prepare())
-        hook_file.unlink()
-        self.admitted["target"]["cwd"] = self.repo
-        self.assertIsNone(self.run_prepare())
-        self.admitted["target"].update(cwd=self.tree, machine="other")
-        self.assertIsNone(self.run_prepare())
-        self.assertEqual(before, self.cfg.read_bytes())
+    def test_pipeline_launch_supplies_its_own_exact_worktree_authority(self):
+        from chief_time import handoff, pipeline
+        self.s.db.execute("UPDATE todos SET authority='[\"launch\",\"worktree\"]',mode='auto' WHERE id='work'")
+        handoff.atomic_json(self.s.root / "thread.json", {"pipeline":pipeline.bind(pipeline.ROOK, "work")})
+        g=self.s.activate({"address":"t-chief","core":"test-core","created_ms":1,"pid":1,
+                           "foreground_pid":1,"app":"claude-code","session":None},auto=True)["generation"]
+        a=self.admitted
+        a["intent"]["argv"]=[str(self.exe)]
+        self.assertIsNone(self.run_prepare())  # task authority alone does not grant an unadmitted launch
+        self.s.prepare_action(g,"work",self.s.todo("work")["revision"],a["id"],"launch",a["target"],a["intent"])
+        self.assertIsNone(self.run_prepare())  # only after begin_action
+        self.s.begin_action(a["id"],g)
+        self.assertEqual("granted",self.run_prepare())
+        proof=json.loads(self.s.row("SELECT payload FROM inbox WHERE kind='worker.folder_trust'")["payload"])
+        self.assertEqual("pipeline-launch",proof["authority"])
+        self.assertEqual([self.tree]+["/different"],sorted(json.loads(self.cfg.read_bytes())["projects"],key=lambda x:x=="/different"))
 
-    def test_wrapper_needs_owner_selected_native_config(self):
-        wrapper = runtime_catalog.register(self.catalog, "iscc-test", "claude-code", str(self.exe), [])
-        with self.assertRaisesRegex(Exception, "explicitly selected"):
-            folder_trust.policy(self.catalog, "allow", self.repo, wrapper["ref"])
-        folder_trust.policy(self.catalog, "allow", self.repo, wrapper["ref"], str(self.cfg))
-        self.admitted["intent"]["runtime"].update(source="custom", ref=wrapper["ref"])
-        self.assertEqual("granted", self.run_prepare())
-        self.assertTrue(json.loads(self.cfg.read_bytes())["projects"][self.tree]["hasTrustDialogAccepted"])
+    def test_bundle_does_not_offer_second_authorization_controls(self):
+        from chief_time.cli import parser
+        commands=next(x.choices for x in parser()._actions if isinstance(x.choices,dict))
+        for obsolete in ("folder-trust-policy","pipeline-approval-policy","dispatch-permission-decide"):
+            self.assertNotIn(obsolete,commands)
+        self.assertIn("permission-show",commands)
+        self.assertIn("grant-permission",commands)
 
     def test_symlink_config_not_modified(self):
         src = self.cfg.with_name(".linked.json")

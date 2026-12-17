@@ -68,8 +68,10 @@ class DeliveryPipelineTests(unittest.TestCase):
                 s.action_result("launch-one","confirmed",{"address":"t-dev"})
                 s.associate_launch("launch-one",worker,path,native_status="idle")
                 revision=s.todo("work")["revision"]
-                with self.assertRaisesRegex(Conflict,"already has"):
-                    s.prepare_action(g,"work",revision,"launch-two","launch",t,{**intent,"intent_ref":"different"})
+                s.prepare_action(g,"work",revision,"launch-two","launch",t,{**intent,"intent_ref":"second-slot"})
+                with self.assertRaisesRegex(Conflict,"at most two"):
+                    pipeline.guard_development_launch(s,"work",t,{**intent,"intent_ref":"third-slot"},"launch-three")
+                s.cancel_action("launch-two","fixture complete")
                 fake=FakeHC()
                 sent=[]
                 def send(target,text,ready_only=False):

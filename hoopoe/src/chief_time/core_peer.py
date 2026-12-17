@@ -84,14 +84,6 @@ def local_call(catalog, op, args):
                 data=discover(catalog)
             else:
                 data = {"version": __version__} if op == "status" else web.list_threads(catalog)
-        elif op=="pipeline-approval-policy":
-            from .native_approval import workspace_policy
-            if not args:
-                data=workspace_policy(catalog)
-            elif set(args)=={"mode","expect"} and all(v in ("human","coordinator") for v in args.values()):
-                data=workspace_policy(catalog,args["mode"]=="coordinator",expected=args["expect"]=="coordinator")
-            else:
-                return fail(400,"invalid Pipeline approval policy")
         elif op=="runtime-default":
             from .execution_choices import ensure_choice
             from .runtime_catalog import DEFAULT_ROLES, set_default

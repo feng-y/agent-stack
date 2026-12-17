@@ -117,19 +117,11 @@ class WebApiTest(unittest.TestCase):
             with self.assertRaises(web_api.StartupError):
                 web_api.make_server(self.catalog)
 
-    def test_workspace_pipeline_approval_policy_requires_auth_origin_and_current_value(self):
-        from chief_time.core_peer import identity
-        who=identity(self.catalog,create=True)
-        route="machines/local/pipeline-approval-policy"
-        opt_in={"mode":"coordinator","expect":"human"}
-        self.assertEqual(self.request(route,opt_in)[0],401)
+    def test_pipeline_does_not_offer_a_parallel_approval_policy(self):
         self.login()
-        self.assertEqual(self.request(route,opt_in,origin="http://localhost:9999")[0],403)
-        self.assertEqual(self.request(route)[1],{"machine":who,"allowCoordinator":False})
-        self.assertEqual(self.request(route,opt_in)[1],{"machine":who,"allowCoordinator":True})
-        self.assertEqual(self.request(route,opt_in)[0],409)
-        self.assertEqual(self.request(route,{"mode":True,"expect":"coordinator"})[0],400)
-        self.assertEqual(self.request(route,{"mode":"human","expect":"coordinator"})[1]["allowCoordinator"],False)
+        route="machines/local/pipeline-approval-policy"
+        self.assertEqual(self.request(route)[0],404)
+        self.assertEqual(self.request(route,{"mode":"coordinator","expect":"human"})[0],404)
 
     def test_peer_routes_keep_existing_auth_and_unknown_receipts(self):
         from chief_time import core_bridge

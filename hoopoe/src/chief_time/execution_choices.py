@@ -364,7 +364,7 @@ def isolated_launch(catalog, ref, session=None):
         env["CLAUDE_CONFIG_DIR"]=str(home)
         env["ANTHROPIC_BASE_URL"]=base
         env["ANTHROPIC_AUTH_TOKEN"]=token or "magpie"
-        argv=list(r["argv"])+["--setting-sources",""]
+        argv=list(r["argv"])
         if session:
             argv.extend(["--resume",session])
     return argv,env

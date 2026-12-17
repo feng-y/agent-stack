@@ -141,23 +141,17 @@ finish its own turn without advancing delivery.
 A Bot does not decide whether work takes place in a worktree. Pipeline and
 the executing Core select the checkout and hand the Bot its scope.
 
-Folder trust defaults to asking in the native terminal. The workspace operator
-can opt in for one repository and one exact Claude Code Runtime ref:
+For a task whose Pipeline already authorizes both a managed worktree and its
+development launch, the executing Core uses that exact admitted worktree
+and the pinned Claude Code entry to prepare directory trust. There is no second
+workspace rule to configure. Worktree identity, ownership and local native
+configuration must agree; no global provider, Hook, tool permission or native
+permission mode is changed. Unrecognized paths, checkout-defined startup
+settings and genuinely unresolved native prompts stay visible in the original
+dispatch. Worktree trust is not a sandbox or merge/publish authorization.
 
-    hoopoe-cli folder-trust-policy show
-    hoopoe-cli folder-trust-policy allow --repo /absolute/repo --runtime runtime@version
-    hoopoe-cli folder-trust-policy revoke --repo /absolute/repo --runtime runtime@version
-
-For wrappers such as iscc, pass `--claude-config /absolute/.claude.json` on
-`allow` to identify the actual private config; Hoopoe does not infer this
-from the wrapper name or change the runtime's environment. The current
-adapter applies only to local Claude Code development launches. It checks
-the owned checkout and repository identity, writes only the exact checkout
-entry before spawn using the native config lock, and records the outcome.
-It does not break existing locks, broaden native tool permissions, or write
-trust for checkouts that contain project Claude settings or local MCP config.
-If no rule matches or the config cannot be safely written, the current native
-dialog path remains available. Revocation stops future writes; it does not
-remove native trust the operator or a previous launch already recorded.
-Login/provider failures, updates, and missing delivery receipts are separate.
-An unavailable check does not authorize a resend or a new Worker.
+Registered custom commands are invoked verbatim; do not add defaults that
+remove native capabilities or change the user's permission mode. Rook's
+Pipeline governs its worktree and concurrency limit even when a Bot is present.
+Check the native prompt through the existing operator path if it actually
+appears; do not add a management-layer approval switch.

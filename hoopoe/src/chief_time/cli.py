@@ -513,13 +513,8 @@ def parser():
     p.add_argument("--outcome",choices=["confirmed","absent"],required=True);p.add_argument("--evidence",required=True)
     p=cmd("grant-environment");p.add_argument("--todo",required=True);p.add_argument("--runtime",choices=["claude-code"],required=True);p.add_argument("--home",required=True);p.add_argument("--claude-dir",required=True);p.add_argument("--operation",choices=["install"],required=True)
     cmd("revoke-environment","grant")
-    p=cmd("folder-trust-policy");p.add_argument("mode",choices=["show","allow","revoke"])
-    p.add_argument("--repo");p.add_argument("--runtime");p.add_argument("--claude-config")
-    p=cmd("pipeline-approval-policy");p.add_argument("mode",choices=["show","human","coordinator"])
-    for approval_cmd in ("dispatch-permission-show","dispatch-permission-decide"):
-        p=cmd(approval_cmd);p.add_argument("--dispatch",required=True);p.add_argument("--generation",type=int,required=True);p.add_argument("--wake",required=True)
-        if approval_cmd.endswith("decide"):
-            p.add_argument("--request",required=True);p.add_argument("--decision",choices=["allow_once","deny"],required=True);p.add_argument("--reason",required=True)
+    p=cmd("dispatch-permission-show");p.add_argument("--dispatch",required=True)
+    p.add_argument("--generation",type=int,required=True);p.add_argument("--wake",required=True)
     p=cmd("permission-show");p.add_argument("--todo",required=True);p.add_argument("--worker",required=True)
     p=cmd("grant-permission");p.add_argument("--todo",required=True);p.add_argument("--worker",required=True,help="bound worker address with a pending native approval or question");p.add_argument("--decision",choices=["allow_once","deny","answer"],required=True);p.add_argument("--request",help="exact request ID from permission-show for native-mode approvals")
     p.add_argument("--answers",type=json.loads,help='with --decision answer: JSON [{"question_id":"q0","picks":[0],"other":"..."}]')
@@ -549,26 +544,6 @@ def main():
     a=parser().parse_args()
     from . import deployment
     c=a.cmd
-    if c=="folder-trust-policy":
-        from .folder_trust import policy
-        try:
-            if os.environ.get("HC_TERMINAL_ID") or a.goal_profile is not None or a.root is not None:
-                raise Conflict("manage folder trust from the owning Core's operator shell")
-            out(policy(CATALOG, a.mode, a.repo, a.runtime, a.claude_config))
-            return 0
-        except (Conflict,ValueError,OSError) as e:
-            print(json.dumps({"error":str(e)},ensure_ascii=False),file=sys.stderr)
-            return 2
-    if c=="pipeline-approval-policy":
-        from .native_approval import workspace_policy
-        try:
-            if os.environ.get("HC_TERMINAL_ID") or a.goal_profile is not None or a.root is not None:
-                raise Conflict("manage approval policy from the owning Core's local workspace operator shell")
-            out(workspace_policy(CATALOG, None if a.mode=="show" else a.mode=="coordinator"))
-            return 0
-        except (Conflict, ValueError, OSError) as e:
-            print(json.dumps({"error":str(e)},ensure_ascii=False),file=sys.stderr)
-            return 2
     if c=="orca-bot-export":
         from .portable_bot import export_development_home
         try:
@@ -1231,11 +1206,10 @@ def main():
             out({**s.grant_environment(a.todo,platform.node(),a.runtime,home,claude_dir,a.operation,health["version"],fingerprint),"doctor":health})
         elif c=="revoke-environment":
             group_chat.human_only(s);s.revoke_environment(a.grant);out({"revoked":a.grant})
-        elif c in ("dispatch-permission-show","dispatch-permission-decide"):
+        elif c=="dispatch-permission-show":
             from .native_approval import dispatch_approval
             actor(s,h,a.generation)
-            out(dispatch_approval(s,h,a.dispatch,a.generation,a.wake,request=getattr(a,"request",None),
-                                  decision=getattr(a,"decision",None),reason=getattr(a,"reason",None)))
+            out(dispatch_approval(s,h,a.dispatch,a.generation,a.wake))
         elif c=="permission-show":
             from .native_approval import inspect
             group_chat.human_only(s)

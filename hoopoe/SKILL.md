@@ -22,23 +22,15 @@ authority, prior actions and relevant memory. The global list is for the human.
   authority. Only the human hands over a Worker. Reuse its native Session.
   Keep inspection within the Goal's project and Profile. Read bound replies
   through `group` or `group-message`. Route effects through the existing action ledger.
-- For a development Goal with a pinned development Runtime, start the built-in
-  development Bot using `launch <todo> --development-bot` and the owned worktree.
-  After the exact Worker reports ready, use the same Todo and ordinary `send`.
-  The launch and first instruction have separate receipts. Do not start another
-  Worker if this one is bound, starting or uncertain.
-- Treat standalone native permission prompts and Pipeline approvals separately.
-  If an active Pipeline Worker is blocked on a native approval, use
-  `dispatch-permission-show` with its confirmed launch action ID and the
-  current claimed wake and generation. Only approve a specific request in
-  the authorized task scope when the Worker execution Core allows coordinator
-  approval. Use `dispatch-permission-decide` with the exact request and a
-  reason; otherwise mark the blocker or deny with a safe alternative. Never
-  use terminal keys to bypass this policy, decide your own native prompt, or
-  treat tool approval as authorization for merge or release. A
-  `worker.approval_resolved` wake is an exact native call outcome on the bound
-  Worker, not proof of a successful command or completed development. Read the
-  actual Worker state and evidence; do not resend the approval. For a bound
+- Use the workspace Runtime as registered; do not inject a sandbox, permission
+  mode, or stripped settings. The Pipeline owns execution scope and concurrency;
+  the Bot owns behavior only. A launch receipt is not native readiness or task
+  receipt. Preserve the same dispatch across a recoverable interruption.
+- If a Pipeline Worker stops at a native prompt, use
+  `dispatch-permission-show` for the exact current dispatch and claimed wake.
+  The native Runtime and the operator own decisions; do not set up a second
+  approval policy, send blanket input, or infer merge or release authority
+  from a prompt. Resume the same task from the native receipt. For a bound
   Rook Pipeline, once development evidence matches the current candidate and
   normal gates pass, pin the development evidence and use `pipeline-receipt`
   and `pipeline-enter-review` with the claimed `--generation` and `--wake`.

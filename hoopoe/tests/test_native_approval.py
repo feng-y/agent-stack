@@ -132,40 +132,15 @@ class PipelineApprovalTest(unittest.TestCase):
         from chief_time.native_approval import dispatch_approval
         return dispatch_approval(self.s,self.h,args.pop("dispatch","d1"),args.pop("generation",3),"wake",**args)
 
-    def policy(self,enable=None):
-        from chief_time.native_approval import workspace_policy
-        return workspace_policy(self.catalog,enable)
-
-    def test_default_human_standalone_unchanged_and_deny_possible(self):
-        self.assertEqual(self.policy(), {"machine":self.key, "allowCoordinator":False})
+    def test_coordinator_can_inspect_but_does_not_decide_native_prompt(self):
         self.assertEqual(self.delegate()["request"],"r1")
-        with self.assertRaisesRegex(Conflict,"human approval required"):
-            self.delegate(request="r1",decision="allow_once",reason="inspect")
         self.assertEqual(self.h.keys,0)
-        r=self.delegate(request="r1",decision="deny",reason="not needed")
-        self.assertEqual((r["decision"],r["reason"],self.h.keys),("deny","not needed",1))
-
-    def test_opt_in_exact_prompt_first_decision_and_revoke(self):
-        self.policy(True)
-        with self.assertRaisesRegex(Conflict,"reason"):
+        with self.assertRaises(TypeError):
             self.delegate(request="r1",decision="allow_once")
-        with self.assertRaisesRegex(Conflict,"request changed"):
-            self.delegate(request="stale",decision="allow_once",reason="verify candidate")
         self.assertEqual(self.h.keys,0)
-        r=self.delegate(request="r1",decision="allow_once",reason="verify candidate")
-        self.assertEqual((r["dispatch"],r["decidedBy"],r["state"]),("d1","coordinator","returned"))
-        with self.assertRaisesRegex(Conflict,"already exists"):
-            decide(self.s,self.h,"work","t1","r1","deny")
-        self.assertEqual(decide(self.s,self.h,"work","t1","r1","allow_once"),r)
-        self.policy(False)
-        self.h.request="r2"
-        with self.assertRaisesRegex(Conflict,"human approval required"):
-            self.delegate(request="r2",decision="allow_once",reason="verify candidate")
-        self.assertEqual(self.h.keys,1)
+        self.assertEqual(decide(self.s,self.h,"work","t1","r1","allow_once")["state"],"returned")
 
-    def test_standalone_stale_dispatch_wrong_wake_or_generation_cannot_delegate(self):
-        from chief_time.deployment import atomic_json
-        self.policy(True)
+    def test_inspection_is_scoped_to_current_dispatch_and_wake(self):
         with self.assertRaisesRegex(Conflict,"stale generation"):
             self.delegate(generation=2)
         self.s.wake_ok=False
@@ -179,16 +154,4 @@ class PipelineApprovalTest(unittest.TestCase):
         self.s.active="d2"
         with self.assertRaisesRegex(Conflict,"stale Pipeline dispatch"):
             self.delegate()
-        atomic_json(self.meta,{})
-        with self.assertRaisesRegex(Conflict,"bound Pipeline"):
-            self.delegate(dispatch="d2")
-        self.assertEqual(self.h.keys,0)
-        self.assertEqual(decide(self.s,self.h,"work","t1","r1","allow_once")["state"],"returned")
-
-    def test_policy_from_another_machine_is_rejected(self):
-        from chief_time.deployment import atomic_json
-        from chief_time.native_approval import POLICY_FILE
-        atomic_json(self.catalog/POLICY_FILE,{"machine":"0"*32,"allowCoordinator":True})
-        with self.assertRaisesRegex(Conflict,"invalid local approval policy"):
-            self.delegate(request="r1",decision="allow_once",reason="verify candidate")
         self.assertEqual(self.h.keys,0)

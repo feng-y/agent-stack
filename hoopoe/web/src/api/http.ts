@@ -89,10 +89,6 @@ export const peers = {
   connectMagpie: (key: string) => machineCall<{configured: boolean}>(`${machinePath(key)}/magpie`,{}),
   editMagpie: (key: string, data: {action:'probe'|'save'; port:number; expect:number}) =>
     machineCall<{saved:boolean; port:number; modelCount:number}>(`${machinePath(key)}/magpie-config`,data),
-  approvalPolicy: (key: string, signal?: AbortSignal) =>
-    machineCall<{allowCoordinator:boolean}>(`${machinePath(key)}/pipeline-approval-policy`,undefined,signal),
-  setApprovalPolicy: (key: string, data:{mode:'human'|'coordinator';expect:'human'|'coordinator'}) =>
-    machineCall<{allowCoordinator:boolean}>(`${machinePath(key)}/pipeline-approval-policy`,data),
   setRuntimeDefault: (key: string, data:{role:'chief'|'development'; choice:string; model:string; expect:string}) =>
     machineCall<RuntimeChoicesDto['defaults']>(`${machinePath(key)}/runtime-default`,data),
   selectRuntime: (key: string, goal: string, data: { profile: string; role: string; choice: string; model: string; expect: string }) =>
