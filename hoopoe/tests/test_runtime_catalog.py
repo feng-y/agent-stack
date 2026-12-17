@@ -48,6 +48,17 @@ class RuntimeCatalogTests(unittest.TestCase):
         with self.assertRaisesRegex(Conflict,"verified executable"):
             rt.pin(self.task,"review",first["ref"])
 
+    def test_workspace_custom_default_preserves_registered_entry_for_both_roles(self):
+        from chief_time.development_bot import bootstrap
+        entry = self.register("iscc")
+        for role in rt.DEFAULT_ROLES:
+            rt.set_default(self.catalog, role, entry["ref"], None)
+        task = handoff.create(self.catalog, "next", "test", "Next")
+        self.assertEqual(rt.bindings(self.task), {})
+        self.assertEqual(rt.select(task, "chief")["argv"], [str(self.wrapper)])
+        self.assertEqual(bootstrap(rt.select(task, "development")), [str(self.wrapper)])
+        self.assertEqual(set(rt.bindings(task)), {"chief", "development"})
+
     def test_never_translate_shell_alias_or_store_tokens(self):
         with patch("chief_time.runtime_catalog.shutil.which",return_value=None):
             with self.assertRaisesRegex(Conflict,"absolute executable wrapper"):
