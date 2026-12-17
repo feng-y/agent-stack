@@ -77,7 +77,7 @@ class FakeHC:
         self.keys += 1
         if self.fail:
             raise HCError("unknown","unconfirmed")
-        return {"request_id":request,"action":"approval","submission":"hc_returned","native_outcome":"settled"},None
+        return {"binding":binding,"request_id":request,"action":"approval","submission":"hc_returned","native_outcome":"settled"},None
 
 class PipelineApprovalTest(unittest.TestCase):
     def setUp(self):

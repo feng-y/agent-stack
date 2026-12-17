@@ -27,7 +27,7 @@ def _artifact(s,todo,version,category):
                  (version,todo,category))
 
 
-def attest(s,binding,todo,stage,attestation):
+def attest(s,binding,todo,stage,attestation,*,coordinator=None):
     """Create a typed receipt from the local operator's readback or a Core-owned ledger.
     Does not deploy, merge, or mark a stage complete.
     """
@@ -37,6 +37,10 @@ def attest(s,binding,todo,stage,attestation):
     if not isinstance(attestation,dict):
         raise Conflict("stage receipt must be a structured JSON object")
     with s.tx():
+        if coordinator is not None:
+            if stage!="development":
+                raise Conflict("automatic Rook receipt is limited to Development")
+            pipeline.claimed_rook_wake(s,todo,*coordinator)
         t=s.todo(todo)
         contract=delivery.contract(t)
         p=pipeline.project(s,binding)
@@ -73,21 +77,32 @@ def attest(s,binding,todo,stage,attestation):
             fields,category,environment=shapes[stage]
             if set(attestation)!=fields or attestation["environment"]!=environment or not all(_text_id(v) for v in attestation.values()):
                 raise Conflict("stage requires the right environment and its exact structured readback identifiers")
-            if not _sha(attestation["candidate"]) or not _artifact(s,todo,attestation["artifact"],category):
+            artifact = _artifact(s,todo,attestation["artifact"],category)
+            if not _sha(attestation["candidate"]) or not artifact:
                 raise Conflict("stage requires an exact candidate SHA and its matching versioned evidence type")
             if stage=="development":
-                from .lifecycle import checkout_facts
+                from .lifecycle import _read, checkout_facts
                 work=s.row("SELECT * FROM worktrees WHERE path=? AND todo_id=? AND state='owned'",(attestation["worktree"],todo))
                 facts=checkout_facts(work["repo"],work["path"]) if work else None
                 if not facts or facts["head"]!=attestation["candidate"] or facts["branch"]!=work["branch"]:
                     raise Conflict("development proof must name the actual candidate HEAD of an owned worktree")
+                if coordinator is not None:
+                    from .handoff import artifacts
+                    if artifact["kind"]!="file" or _read(work["path"],"status","--porcelain")!="":
+                        raise Conflict("coordinator Development proof requires a clean owned worktree and a pinned local evidence file")
+                    try:
+                        actual = artifacts([{"path":artifact["path"]}])[0]
+                    except (OSError, ValueError) as e:
+                        raise Conflict("pinned Development evidence is unavailable") from e
+                    if actual["sha256"]!=artifact["sha256"] or not actual["size"]:
+                        raise Conflict("pinned Development evidence changed or is empty")
                 snapshot["base"]=work["base"]
             if stage=="production":
                 merge=next((x.get("receipt") for x in p["stages"] if x["id"]=="merge"),None) or {}
                 if (attestation["traffic"]!="main" or not _sha(attestation["merge_commit"]) or
                     attestation["merge_commit"]!=merge.get("merge_commit")):
                     raise Conflict("production requires the confirmed merge commit and actual main-traffic readback")
-            snapshot.update(source="operator-readback")
+            snapshot.update(source="coordinator-readback" if coordinator is not None else "operator-readback")
         previous=p["stages"][0].get("receipt") if p["stages"] else None
         if stage!="development" and (not previous or previous.get("candidate")!=snapshot["candidate"]):
             raise Conflict("stage readback does not match the development candidate")

@@ -3,6 +3,8 @@ import fcntl
 from hashlib import sha256
 import json
 import os
+import re
+import time
 import stat
 from pathlib import Path
 
@@ -33,6 +35,98 @@ def inspect(s, h, todo, address):
     return {"todo": todo, "worker": address, **p}
 
 
+_RESOLVED = {"ran": "confirmed", "rejected": "declined"}
+_PRIVATE = {"workerId", "workerBinding", "requestBinding", "resolution"}
+_PENDING_DIGEST = re.compile(r"[a-f0-9]{64}")
+
+
+def _fingerprint(binding):
+    return sha256(encode(binding).encode()).hexdigest()
+
+
+def _resolution(out, receipt):
+    if (not isinstance(receipt, dict) or receipt.get("action") != "approval"
+            or receipt.get("binding") != out["requestBinding"] or receipt.get("request_id") != out["request"]):
+        return None
+    result = receipt.get("native_outcome")
+    return result if result in _RESOLVED and receipt.get("native_result") == _RESOLVED[result] else None
+
+
+def _publish(s, key, out):
+    """Atomically fence the old Worker binding and admit one durable observation."""
+    with s.tx():
+        if s.profile()["transfer_id"] or s.transferred_out(out["todo"]):
+            return
+        if not any(w["worker_id"] == out["workerId"] and w["todo_id"] == out["todo"]
+                   and w["address"] == out["worker"] and w["route_state"] == "bound"
+                   and _fingerprint(w["binding"]) == out["workerBinding"] for w in s.workers()):
+            return
+        s._event("native-approval-resolved:" + key, out["todo"], "worker.approval_resolved", {
+            "address": out["worker"], "request": out["request"], "decision": out["decision"],
+            "outcome": out["resolution"], "dispatch": out.get("dispatch"),
+        })
+
+
+def _complete(s, pending, key, out):
+    if out.get("resolution") in _RESOLVED:
+        _publish(s, key, out)
+        pending.unlink(missing_ok=True)
+    elif out["state"] == "refused":
+        pending.unlink(missing_ok=True)
+
+
+def _public(out):
+    return {k: v for k, v in out.items() if k not in _PRIVATE}
+
+
+def reconcile(s, h):
+    """Recover the oldest due approval once per driver tick; read only, never resend."""
+    if engine(s.root) == "superagent":
+        return
+    path = Path(s.root) / "native-approval-receipts"
+    candidates = []
+    for pending in path.glob("*.pending"):
+        if _PENDING_DIGEST.fullmatch(pending.stem):
+            try:
+                candidates.append((pending.stat().st_mtime, pending))
+            except FileNotFoundError:
+                pass
+    for stamp, pending in sorted(candidates):
+        key = pending.stem
+        if stamp > time.time():
+            break
+        with (path / (key + ".lock")).open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
+            if not pending.exists():
+                continue
+            record = path / (key + ".json")
+            out = json.loads(record.read_text(encoding="utf-8"))
+            if out.get("resolution") not in _RESOLVED and out["state"] != "refused":
+                try:
+                    w = _bound(s, h, out["todo"], out["worker"])
+                    if w["worker_id"] != out["workerId"] or _fingerprint(w["binding"]) != out["workerBinding"]:
+                        pending.unlink()
+                        return
+                    data = h.herdr_read("interaction-receipt", out["worker"],
+                                        "--binding=" + out["requestBinding"], "--request=" + out["request"]).get("receipt")
+                except (HCError, Conflict):
+                    data = None
+                resolved = _resolution(out, data)
+                if resolved:
+                    out.update(resolution=resolved, nativeOutcome=resolved)
+                    atomic_json(record, out)
+                else:
+                    # The transcript can arrive after HC returns. Defer this item
+                    # so one unresolved request cannot starve other receipts.
+                    retry = time.time() + 30
+                    os.utime(pending, (retry, retry))
+            _complete(s, pending, key, out)
+            return
+
+
 def decide(s, h, todo, address, request, decision, *, delegated=None):
     if decision not in ("allow_once", "deny") or not request or len(request) > 256:
         raise Conflict("native approval requires an exact request and allow_once or deny")
@@ -41,6 +135,7 @@ def decide(s, h, todo, address, request, decision, *, delegated=None):
     path = Path(s.root) / "native-approval-receipts"
     path.mkdir(mode=0o700, exist_ok=True)
     record = path / (key + ".json")
+    pending = path / (key + ".pending")
     with (path / (key + ".lock")).open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if record.is_file():
@@ -49,16 +144,18 @@ def decide(s, h, todo, address, request, decision, *, delegated=None):
                 raise Conflict("a decision already exists for this request")
             if prior["state"] == "admitted":
                 prior["state"] = "unknown"  # the prior process may have sent the key
-            return prior
+            return _public(prior)
         p = inspect(s, h, todo, address)
         if p["request"] != request:
             raise Conflict("native approval request changed; inspect again")
         h.checked(w["binding"])
         out = {"todo": todo, "worker": address, "request": request,
-               "decision": decision, "state": "admitted"}
+               "decision": decision, "state": "admitted", "workerId": w["worker_id"],
+               "workerBinding": _fingerprint(w["binding"]), "requestBinding": p["binding"]}
         if delegated:
             out.update(delegated)
         atomic_json(record, out)
+        atomic_json(pending, {})  # persist the replay anchor before sending a key
         try:
             receipt, refused = h.herdr_respond(address, p["binding"], request, decision)
         except HCError:
@@ -67,12 +164,15 @@ def decide(s, h, todo, address, request, decision, *, delegated=None):
             if refused:
                 out.update(state="refused", reason=refused)
             elif (isinstance(receipt, dict) and receipt.get("request_id") == request
-                  and receipt.get("action") == "approval" and receipt.get("submission") == "hc_returned"):
+                  and receipt.get("binding") == p["binding"] and receipt.get("action") == "approval" and receipt.get("submission") == "hc_returned"):
                 out.update(state="returned", nativeOutcome=receipt.get("native_outcome"))
             else:
                 out["state"] = "unknown"
+            if not refused and (resolved := _resolution(out, receipt)):
+                out.update(resolution=resolved, nativeOutcome=resolved)
         atomic_json(record, out)
-        return out
+        _complete(s, pending, key, out)
+        return _public(out)
 
 POLICY_FILE = "pipeline-approval-policy.json"
 

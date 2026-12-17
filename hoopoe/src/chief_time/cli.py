@@ -120,7 +120,8 @@ def observe_workers(s,h,stall_seconds=900):
         if observed.get("status")=="working" and observed==w["observed"] and now()-w["progress_at"]>=stall_seconds:
             key=f"inspect:{w['todo_id']}:{w['address']}:{observed.get('turn')}:{int(now()//stall_seconds)}"
             s.event(key,w["todo_id"],"worker.inspect",{"address":w["address"],"reason":"no new root status; inspect actual progress"})
-    from . import survey, rook
+    from . import native_approval, survey, rook
+    native_approval.reconcile(s,h)
     survey.poll_watch(s,h)
     if s.row("SELECT 1 FROM rook_account WHERE slot=1"):
         rook.poll(s,rook.transport(s,h))
@@ -460,9 +461,9 @@ def parser():
     p=cmd("ask","id","question");p.add_argument("--basis",required=True);p.add_argument("--option",action="append",default=[],help="answer button label; the user can always reply otherwise");p.add_argument("--kind",choices=("product","merge","scope","retire"),help="decision kind; merge is voided only by a candidate change");p.add_argument("--agent",help="bound worker_id that owns this Ask; omit for Thread-level");p.add_argument("--candidate");p.add_argument("--checklist",action="append",default=[]);p.add_argument("--report-ref");p.add_argument("--ask-key");p.add_argument("--revision",type=int,required=True);p.add_argument("--generation",type=int,required=True)
     p=cmd("answer","id","decision_id","answer");p.add_argument("--revision",type=int,required=True)
     p=cmd("pipeline-bind","id","template")
-    cmd("pipeline-receipt","id","stage","file")
+    p=cmd("pipeline-receipt","id","stage","file");p.add_argument("--generation",type=int);p.add_argument("--wake")
     p=cmd("pipeline-return-development","id");p.add_argument("--candidate",required=True);p.add_argument("--review-artifact",required=True);p.add_argument("--revision",type=int,required=True)
-    p=cmd("pipeline-enter-review","id");p.add_argument("--receipt",required=True);p.add_argument("--revision",type=int,required=True)
+    p=cmd("pipeline-enter-review","id");p.add_argument("--receipt",required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--generation",type=int);p.add_argument("--wake")
     p=cmd("pipeline-set","id","stage");p.add_argument("--status",choices=["pending","active","reviewing","completed","blocked"],required=True);p.add_argument("--evidence",action="append",default=[]);p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True)
     p=cmd("phase-set","id","phase_key","title");p.add_argument("--status",choices=["pending","active","reviewing","completed","blocked"],required=True);p.add_argument("--ordinal",type=int,default=0);p.add_argument("--acceptance",default="");p.add_argument("--evidence",action="append",default=[]);p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int)
     p=cmd("work-item-set","id","agent","item_key","title");p.add_argument("--status",choices=["pending","active","reviewing","accepted","blocked"],required=True);p.add_argument("--ordinal",type=int,default=0);p.add_argument("--next-step",default="");p.add_argument("--evidence",action="append",default=[]);p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int)
@@ -836,21 +837,35 @@ def main():
                 out(bound)
         elif c=="pipeline-receipt":
             from . import handoff as proof_handoff, pipeline_proofs
-            group_chat.human_only(s)
+            coordinator=None
+            if a.generation is not None or a.wake is not None:
+                if a.generation is None or not a.wake:
+                    raise Conflict("provide both the coordinator generation and claimed wake")
+                actor(s,h,a.generation)
+                coordinator=(a.generation,a.wake)
+            else:
+                group_chat.human_only(s)
             with open(a.file,encoding="utf-8") as proof_file:
                 raw=proof_file.read(16385)
             if len(raw)>16384:
                 raise Conflict("pipeline receipt file exceeds size limit")
             with proof_handoff.catalog_lock(s.root.parent):
-                out(pipeline_proofs.attest(s,proof_handoff.meta(s.root).get("pipeline"),a.id,a.stage,json.loads(raw)))
+                out(pipeline_proofs.attest(s,proof_handoff.meta(s.root).get("pipeline"),a.id,a.stage,json.loads(raw),coordinator=coordinator))
         elif c in ("pipeline-enter-review","pipeline-return-development"):
             from . import delivery, handoff, pipeline
-            if os.environ.get("HC_TERMINAL_ID"):
-                raise Conflict("Pipeline takeover requires a local operator shell outside hc")
-            group_chat.human_only(s)
+            coordinator=None
+            if c=="pipeline-enter-review" and (a.generation is not None or a.wake is not None):
+                if a.generation is None or not a.wake:
+                    raise Conflict("provide both the coordinator generation and claimed wake")
+                actor(s,h,a.generation)
+                coordinator=(a.generation,a.wake)
+            else:
+                if os.environ.get("HC_TERMINAL_ID"):
+                    raise Conflict("Pipeline takeover requires a local operator shell outside hc")
+                group_chat.human_only(s)
             b=handoff.meta(s.root).get("pipeline")
             if c=="pipeline-enter-review":
-                out(pipeline.enter_rook_review(s,b,a.id,a.receipt,a.revision,delivery.Transport()))
+                out(pipeline.enter_rook_review(s,b,a.id,a.receipt,a.revision,delivery.Transport(),coordinator=coordinator))
             else:
                 out(pipeline.return_rook_development(s,b,a.id,a.candidate,a.review_artifact,a.revision))
         elif c=="pipeline-set":

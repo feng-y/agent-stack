@@ -400,3 +400,9 @@ hoopoe-cli --goal <task> pipeline-enter-review <todo> --receipt <development-rec
 Core 重新核对同一 Todo 的开发回执、干净 worktree、已绑定且仍打开的 MR（head/base 都一致），一次写入「开发完成、Review 进行中」。重复提交不会重复推进。这个动作不批准 Review，不触发 Multica、合入或发布，也不给原主控扩大权限。
 
 Review 退回时，先保存带候选标识的 Review 证据，再用 `hoopoe-cli --goal <task> pipeline-return-development <todo> --candidate <rejected-sha> --review-artifact <version-id> --revision <current-revision>`。Core 保留旧开发回执和退回记录，当前阶段回到开发。该命令只适用于尚未开始 Multica 的原任务，不撤销、更改已执行的外部操作。
+
+### Rook Pipeline：审批后接续 Review
+
+- 原生 Worker 审批只有拿到同一绑定、同一请求的原生 `ran` 或 `rejected` 回执才进入任务收件箱，重启后可以只读补记。一次对应一个事件，不重发按键；只有 HC 传输返回、弹窗消失或 Worker idle 不算确认。审批回执也不等于命令成功或任务验收。
+- 已领取当前任务 wake 的主控，可以固定同一 Todo 的本地开发检查产物，再用 `pipeline-receipt work development <json> --generation <g> --wake <w>` 和 `pipeline-enter-review work --receipt <ref> --revision <rev> --generation <g> --wake <w>`。Core 核对主控身份、wake、干净的自有 worktree、证据版本以及 MR 的 HEAD / base。再用 `review-open` 绑定独立 reviewer 并通过现有派发账本发出审核请求。
+- 独立 reviewer 和 MR 需要已绑定；这不新增主控自身的审批授权，也不授权 Multica 部署、合入或主流量发布。人工接管和驳回仍用既有操作员入口。

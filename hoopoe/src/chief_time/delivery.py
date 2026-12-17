@@ -325,6 +325,15 @@ def open_review(s, transport, todo_id, reviewer):
         if _target_ref(s,todo_id)!=encode(tgt):raise Conflict("delivery target changed during review opening")
         _check_independent(s, todo_id, reviewer)
         b = _binding(t, encode(tgt), mr)
+        from . import handoff, pipeline, pipeline_proofs
+        bound = handoff.meta(s.root).get("pipeline") or {}
+        if bound.get("id") == pipeline.ROOK and bound.get("ownerTodoId") == todo_id:
+            dev, review, *_ = pipeline.project(s,bound)["stages"]
+            proof = dev.get("receipt") or {}
+            if (dev["status"] != "completed" or review["status"] not in ("active","reviewing")
+                    or (proof.get("candidate"),proof.get("base")) != (b["head_sha"],b["base_sha"])
+                    or b["target_branch"] != "main" or not pipeline_proofs.still_current(s,todo_id,proof)):
+                raise Conflict("Rook Review requires the current MR to match the sealed Development proof")
         _invalidate(s, todo_id, b, "candidate head, target or contract changed")
         if any(_same(r, b) for r in s.rows("SELECT * FROM delivery_reviews WHERE todo_id=? AND state='failed'", (todo_id,))):
             raise Conflict("this candidate failed independent review; a new head or contract is required")

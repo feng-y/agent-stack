@@ -35,7 +35,16 @@ authority, prior actions and relevant memory. The global list is for the human.
   approval. Use `dispatch-permission-decide` with the exact request and a
   reason; otherwise mark the blocker or deny with a safe alternative. Never
   use terminal keys to bypass this policy, decide your own native prompt, or
-  treat tool approval as authorization for merge or release.
+  treat tool approval as authorization for merge or release. A
+  `worker.approval_resolved` wake is an exact native call outcome on the bound
+  Worker, not proof of a successful command or completed development. Read the
+  actual Worker state and evidence; do not resend the approval. For a bound
+  Rook Pipeline, once development evidence matches the current candidate and
+  normal gates pass, pin the development evidence and use `pipeline-receipt`
+  and `pipeline-enter-review` with the claimed `--generation` and `--wake`.
+  Use `review-open` with an independent bound reviewer and send the returned
+  request once, keyed on review ID and exact candidate SHA. Do not approve
+  your own work or advance on an approval receipt.
 - Keep work moving. When a Worker can proceed within scope, send the next
   useful instruction. When a delivery misses a criterion, explain the failed
   check and request a narrow correction from the same Worker. After dispatch,

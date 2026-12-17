@@ -149,10 +149,6 @@ class DeliveryPipelineTests(unittest.TestCase):
                 delivery.register_target(s,"work",HOST,PROJECT,IID,["test","lint"])
                 s.bind("reviewer",binding("t-review",7))
                 reviewer=next(r for r in group.members(s) if r["address"]=="t-review")
-                review=delivery.open_review(s,gl,"work",reviewer["member_id"])
-                s.capture_group(reviewer,[{"id":uuid.uuid4().hex,"kind":"native_reply","created":now(),"source":"fixture",
-                                "body":f"checked the same candidate\n[chief-review:{review['id']} sha={sha} verdict=pass]"}])
-                delivery.collect_verdicts(s)
                 def version(category,label):
                     return s.pin_artifact("work",url="https://example.org/"+label,version=sha,
                                           title=label,category=category,created_by="user",pinned_by="user")["versionId"]
@@ -164,6 +160,12 @@ class DeliveryPipelineTests(unittest.TestCase):
                 with self.assertRaisesRegex(Conflict,"typed receipt"):
                     pipeline.record(s,bind,"work","development","completed",["artifact:"+unrelated],g,s.todo("work")["revision"])
                 gate("development",{"candidate":sha,"artifact":code,"check_id":"ci:100","environment":"worktree","worktree":path})
+                gl.mr_state["diff_refs"]["base_sha"]=s.row("SELECT base FROM worktrees WHERE path=?", (path,))["base"]
+                pipeline.record(s,bind,"work","review","active",[],g,s.todo("work")["revision"])
+                review=delivery.open_review(s,gl,"work",reviewer["member_id"])
+                s.capture_group(reviewer,[{"id":uuid.uuid4().hex,"kind":"native_reply","created":now(),"source":"fixture",
+                                "body":f"checked the same candidate\n[chief-review:{review['id']} sha={sha} verdict=pass]"}])
+                delivery.collect_verdicts(s)
                 gate("review",{"review_id":review["id"]})
                 with self.assertRaisesRegex(Conflict,"Multica"):
                     delivery.merge(s,gl,g,"work")

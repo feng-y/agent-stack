@@ -136,17 +136,32 @@ def record(s, binding, todo, stage_id, status, evidence, generation, revision):
                           generation=generation,expected_revision=revision)
 
 
-def enter_rook_review(s,binding,todo,ref,revision,transport):
-    """Operator handover: apply existing evidence; never approve or skip Review."""
+def claimed_rook_wake(s,todo,generation,wake):
+    """Deny stale or unrelated coordinator turns; caller checks native identity."""
+    if generation is None or not wake:
+        raise Conflict("provide both the coordinator generation and claimed wake")
+    s.check_generation(generation)
+    w = s.open_wake()
+    if (not w or w["state"] != "running" or w["id"] != wake or w["generation"] != generation
+            or not s.row("SELECT 1 FROM inbox WHERE todo_id=? AND wake_id=? AND settled=0", (todo,wake))
+            or not s.ready(s.todo(todo))):
+        raise Conflict("current claimed wake must cover this active Rook Todo")
+
+
+def enter_rook_review(s,binding,todo,ref,revision,transport,*,coordinator=None):
+    """Apply existing evidence atomically; never approve or skip Review."""
     from . import delivery, lifecycle, handoff
     if not binding or binding.get("id")!=ROOK or binding.get("ownerTodoId")!=todo:
-        raise Conflict("operator Review entry requires the Todo's bound Rook Pipeline")
+        raise Conflict("Review entry requires the Todo's bound Rook Pipeline")
     target=delivery.target(s,todo)
     mr=delivery._remote_mr(transport,target)
     with handoff.catalog_lock(s.root.parent), s.tx():
         t=s.todo(todo)
-        if t["mode"]!="manual" or t["status"] not in ("active","reviewing") or t["decision"] or t["unmet_dependencies"]:
-            raise Conflict("operator Review entry requires an active manual Todo with no open decision or dependency")
+        if coordinator is not None:
+            claimed_rook_wake(s,todo,*coordinator)
+        expected_mode = "auto" if coordinator is not None else "manual"
+        if t["mode"]!=expected_mode or t["status"] not in ("active","reviewing") or t["decision"] or t["unmet_dependencies"] or s.transferred_out(todo):
+            raise Conflict("Review entry requires an active Todo in " + expected_mode + " mode with no open decision or dependency")
         if handoff.meta(s.root).get("pipeline")!=binding or delivery.target(s,todo)!=target:
             raise Conflict("Pipeline or MR target changed during readback")
         proof=pipeline_proofs.read(s,todo,binding,"development",[ref])
@@ -173,7 +188,8 @@ def enter_rook_review(s,binding,todo,ref,revision,transport):
             s._upsert_phase_row(todo,key(binding,phase["id"]),phase["title"],phase["ordinal"],status,
                                 phase["acceptance"],evidence,s.todo(todo)["revision"])
         s._event(entry,todo,
-                 "pipeline.review_started",{"actor":"operator","candidate":proof["candidate"],"mr":target["mr"],"receipt":ref})
+                 "pipeline.review_started",{"actor":"chief" if coordinator else "operator","candidate":proof["candidate"],"mr":target["mr"],"receipt":ref,
+                                             **({"wake":coordinator[1]} if coordinator else {})})
         return {"pipeline":project(s,binding),"mr":target["mr"],"candidate":proof["candidate"],"alreadyApplied":False}
 
 
