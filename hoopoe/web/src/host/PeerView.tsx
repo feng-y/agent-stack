@@ -674,7 +674,7 @@ function FixedTaskProgress({ state, goal, deepLink, machine, opened, close, fold
         ? <><h3>交付 Pipeline <small>{thread.pipeline?.name}</small></h3><ol aria-label="流水线">{phases.map(p=><li key={p.id} data-state={p.status} aria-current={p.id === active?.id ? 'step' : undefined} data-next={p.id === next?.id || undefined}>
           <div className="peer-stage-label"><span title={p.title}>{p.title}</span><small>{p.id === active?.id ? '当前 · ' : p.id === next?.id ? '下一阶段 · ' : ''}{live && p.status !== 'completed' ? (!p.observed ? '回执未归档' : '') : <>{p.observed && '门禁 · '}{p.status === 'unverified' ? '待核对' : phaseLabels[p.status] || p.status}</>}</small></div>
           {p.observed && <small title={`${p.observed.candidate} · ${p.observed.run || p.observed.source}`}>
-            实际进度 · {({merged:'已合入',opened:'MR 已开启',closed:'MR 已关闭',building:'构建中',deploying:'部署中',live:'已上线',deployed:'已部署',evaluating:'评估中',passed:'评估通过',failed:'失败',blocked:'阻塞','missing-merge-sha':'缺少合入 SHA','wrong-target':'目标分支不符',unknown:'待核对'} as Record<string,string>)[p.observed.status] || p.observed.status}
+            实际进度 · {({created:'已创建发布单',merged:'已合入',opened:'MR 已开启',closed:'MR 已关闭',building:'构建中',deploying:'部署中',live:'已上线',deployed:'已部署',evaluating:'评估中',passed:'评估通过',failed:'失败',blocked:'阻塞','missing-merge-sha':'缺少合入 SHA','wrong-target':'目标分支不符',unknown:'待核对'} as Record<string,string>)[p.observed.status] || p.observed.status}
           </small>}
           {p.id === active?.id && <div className="peer-current-stage">
             <strong>当前阶段 · {p.title}</strong><p>{p.acceptance}</p>

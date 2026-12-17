@@ -410,3 +410,7 @@ Review 退回时，先保存带候选标识的 Review 证据，再用 `hoopoe-cl
 ### 显示外部执行进度
 
 对已绑定 Rook Pipeline 的任务，用 `review-status <id> --refresh` 读取 MR；只有目标 main、候选/base SHA、合入 SHA 齐全的合入读回才显示实际「已合入」。对于手动推进的 Multica 或主流量，先固定实际评估或发布报告，再由本地操作员执行 `pipeline-observe-release <id> <multica|production> <json>`。输入包含 `status`、`candidate`、`run`（实际构建、发布或评估编号）、`artifact`（同任务已固定证据版本）；主流量还须提供与 MR 合入读回一致的 `mergeCommit`。Web 单独显示实际进度和正式门禁。观察记录不能批准 Review，也不能作为合入/发布权限或阶段回执。
+
+### Rook 发布执行回执
+
+每个 Workspace 的 Core 保存自己的任务状态。发布执行器在创建发布单后、状态变化时以及上线验收时，调用本机 `hoopoe-cli --goal <goal> pipeline-caster-readback <todo> production <deployment-id>`（Multica 用 `multica`）。该命令只读 GitLab、Caster 和实例状态，不创建或重新审批发布。它校验任务绑定的 MR、目标应用和精确 SHA；只有发布单完成、所有目标实例都是该版本且健康，才记录已上线。事件和页面读模型在一个 SQLite 事务提交；重复回执不重复写历史，不补造独立评审回执。回传失败，保留原发布单 ID，使用原 ID 继续，不重发发布。

@@ -79,7 +79,7 @@ def current(s,todo):
     for stage in ("multica","production"):
         d=facts.get(stage)
         if d and (d["candidate"]!=merge.get("candidate") or d["base"]!=merge.get("base")
-                  or not _artifact(s,todo,d["artifact"],"report" if stage=="production" else "backtest") or
+                  or (d.get("source")!="caster-readback" and not _artifact(s,todo,d.get("artifact"),"report" if stage=="production" else "backtest")) or
                   (stage=="production" and (merge.get("status")!="merged" or d["mergeCommit"]!=merge.get("mergeCommit")))):
             facts.pop(stage)
     return facts

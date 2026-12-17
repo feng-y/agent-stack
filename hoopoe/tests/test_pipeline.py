@@ -365,3 +365,43 @@ class ObservedPipelineTests(unittest.TestCase):
                 delivery.refresh(s,gl,"work")
                 self.assertNotIn("observed",pipeline.project(s,bound)["stages"][-1])
                 self.assertNotIn("delivery",pipeline.project(s,bound))
+
+    def test_caster_callback_requires_exact_app_sha_and_healthy_instances(self):
+        from chief_time import caster_observed
+        with TemporaryDirectory() as d:
+            root=handoff.create(Path(d)/"goals","task","Rook","Task",pipeline_id=pipeline.ROOK,owner_todo_id="work",
+                                initial_todo={"goal":"fix","acceptance":"proof","authority":["send"]})
+            with closing(Store(root)) as s:
+                delivery.register_target(s,"work",HOST,PROJECT,IID,["test"])
+                gl=FakeGitLab()
+                gl.mr_state.update(state="merged",merge_commit_sha="d"*40)
+                dep={"id":9,"status":"init","application":{"id":45104},
+                     "pod_template":{"version":"d"*40+"-nyx"},"scale_instances":2}
+                instance={"version":"d"*40+"-nyx","status":"Running","health":"healthy"}
+                instances=[instance]
+                def read(connector, operation, params):
+                    if connector=="caster":
+                        self.assertEqual(params,{"deployment_id":9})
+                        return dep
+                    self.assertEqual(params,{"app_id":"45104","zone":""})
+                    return instances
+                def callback():
+                    return caster_observed.observe(s,"work","production",9,gl,read)
+                dep["application"]["id"]=44960
+                with self.assertRaisesRegex(Conflict,"app and revision"):
+                    callback()
+                dep["application"]["id"]=45104
+                dep["pod_template"]["version"]="e"*40+"-nyx"
+                with self.assertRaisesRegex(Conflict,"app and revision"):
+                    callback()
+                dep["pod_template"]["version"]="d"*40+"-nyx"
+                self.assertEqual(callback()["status"],"created")
+                dep["status"]="finished"
+                self.assertEqual(callback()["status"],"deploying")
+                instances.append(instance)
+                self.assertTrue(callback()["changed"])
+                self.assertFalse(callback()["changed"])
+                p=web_api.get_state(s,"")["thread"]["pipeline"]
+                self.assertEqual(p["delivery"]["status"],"live")
+                self.assertEqual([x["status"] for x in p["stages"]],["pending"]*5)
+                self.assertTrue(all(x["settled"] for x in s.rows("SELECT settled FROM inbox WHERE kind='pipeline.observed'")))
