@@ -1,4 +1,6 @@
 """Readbacks shown with, but never consumed as, Pipeline gates."""
+from hashlib import sha256
+
 from .store import Conflict, decode, encode, now
 from .pipeline_proofs import _artifact, _sha, _text_id
 
@@ -9,10 +11,41 @@ DDL = """CREATE TABLE IF NOT EXISTS delivery_observations (
 
 
 def _save(s, todo, stage, target, fact):
+    """Record a transition in the existing inbox and update its read model atomically."""
+    if not s.db.in_transaction:
+        raise RuntimeError("delivery observation requires a SQLite transaction")
     s.db.execute(DDL)
+    target_ref, payload = encode(target), encode(fact)
+    prior = s.row("SELECT target,fact,updated FROM delivery_observations WHERE todo_id=? AND stage=?", (todo,stage))
+    if prior and prior["target"] == target_ref:
+        previous = decode(prior["fact"])
+        if prior["fact"] == payload:
+            return False
+        same = (previous.get("candidate"),previous.get("base")) == (fact.get("candidate"),fact.get("base"))
+        if same and stage in ("multica","production"):
+            before, after = previous.get("status"), fact.get("status")
+            same_run = previous.get("run") == fact.get("run")
+            terminals = {"multica":{"deployed","passed","failed"}, "production":{"live","failed"}}[stage]
+            if before in terminals and same_run and before != after and not (stage == "multica" and before == "deployed" and after == "passed"):
+                raise Conflict("stale observation cannot overwrite a terminal release")
+            if stage == "production" and before in ("deploying","live") and after == "building":
+                raise Conflict("stale build observation cannot overwrite a production release")
+        if same and stage == "merge" and previous.get("status") == "merged" and fact.get("status") != "merged":
+            raise Conflict("stale forge observation cannot overwrite a merged result")
+    snapshot = {"stage":stage,"target":target,"previous":decode(prior["fact"]) if prior else None,"current":fact}
+    # A repeated legitimate state cycle has a different predecessor; identical retries are no-ops.
+    previous_at = prior["updated"] if prior else 0
+    updated = max(now(),previous_at+0.000001)
+    event_id = "pipeline-observed:" + sha256(encode([todo,previous_at,snapshot]).encode()).hexdigest()
+    if s.row("SELECT 1 FROM inbox WHERE id=?", (event_id,)):
+        return False
+    s._event(event_id,todo,"pipeline.observed",snapshot)
+    # History of observed facts is not an instruction to take release actions.
+    s.db.execute("UPDATE inbox SET settled=1,disposition='delivery readback' WHERE id=?", (event_id,))
     s.db.execute("INSERT INTO delivery_observations VALUES(?,?,?,?,?) "
                  "ON CONFLICT(todo_id,stage) DO UPDATE SET target=excluded.target,fact=excluded.fact,updated=excluded.updated",
-                 (todo,stage,encode(target),encode(fact),now()))
+                 (todo,stage,target_ref,payload,updated))
+    return True
 
 
 def observe_forge(s,todo,target,mr):

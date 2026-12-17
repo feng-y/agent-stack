@@ -343,12 +343,24 @@ class ObservedPipelineTests(unittest.TestCase):
                 self.assertEqual([p.get("observed",{}).get("status") for p in stages],[None,None,None,"merged","building"])
                 self.assertFalse(any(p.get("receipt") for p in stages))
                 self.assertNotIn("delivery",pipeline.project(s,bound))
+                from unittest.mock import patch
+                with patch.object(s,"_event",side_effect=RuntimeError("admission failed")):
+                    with self.assertRaisesRegex(RuntimeError,"admission failed"):
+                        pipeline_observed.record_release(s,"work","production",{**fact,"status":"live","run":"caster:9"})
+                self.assertNotIn("delivery",pipeline.project(s,bound))
                 pipeline_observed.record_release(s,"work","production",{**fact,"status":"live","run":"caster:9"})
                 current=pipeline.project(s,bound)
                 self.assertEqual(current["delivery"]["status"],"live")
                 self.assertEqual(current["delivery"]["version"],"d"*40)
                 self.assertIn("review",current["delivery"]["unrecordedGates"])
                 self.assertEqual([p["status"] for p in current["stages"]],["pending"]*5)
+                self.assertEqual(s.row("SELECT count(*) AS n FROM inbox WHERE kind='pipeline.observed'")["n"],3)
+                pipeline_observed.record_release(s,"work","production",{**fact,"status":"live","run":"caster:9"})
+                self.assertEqual(s.row("SELECT count(*) AS n FROM inbox WHERE kind='pipeline.observed'")["n"],3)
+                with self.assertRaisesRegex(Conflict,"stale"):
+                    pipeline_observed.record_release(s,"work","production",fact)
+                self.assertEqual(pipeline.project(s,bound)["delivery"]["status"],"live")
+                self.assertEqual(s.row("SELECT count(*) AS n FROM inbox WHERE kind='pipeline.observed' AND settled=0")["n"],0)
                 gl.set("b"*40)
                 delivery.refresh(s,gl,"work")
                 self.assertNotIn("observed",pipeline.project(s,bound)["stages"][-1])
