@@ -37,7 +37,9 @@ def route(handler, method, parts, query):
     elif method == "POST" and tail == ["magpie"]:
         op,args="magpie-connect",handler.body({})
     elif method=="POST" and tail==["magpie-config"]:
-        op,args="magpie-connect",handler.body({"action":str,"port":int,"expect":int})
+        body=handler.body({"action":str,"port":int,"expect":int})
+        # The existing Core peer CLI carries string-valued arguments.
+        op,args="magpie-connect",{k:str(v) for k,v in body.items()}
     elif method=="POST" and tail==["tasks"]:
         op,args="task-create",handler.body({k:str for k in ("requestId","title","project","goal","acceptance","pipeline","scope")})
     elif len(tail) >= 3 and tail[0] == "goals" and tail[1]:

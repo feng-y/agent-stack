@@ -95,7 +95,7 @@ class ExecutionChoiceTests(unittest.TestCase):
         other=self.base/"other-core";other.mkdir()
         with fake_gateway(False) as port:
             probe=lambda action,expect: core_peer.local_call(self.catalog,"magpie-connect",
-                {"action":action,"port":port,"expect":expect})
+                {"action":action,"port":str(port),"expect":str(expect)})
             self.assertEqual(probe("probe",0),{"status":200,"data":{"saved":False,"port":port,"modelCount":2}})
             self.assertIsNone(ec.gateway(self.catalog))
             self.assertEqual(probe("save",0)["status"],200)

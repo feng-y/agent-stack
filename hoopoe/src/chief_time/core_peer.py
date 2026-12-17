@@ -66,7 +66,9 @@ def local_call(catalog, op, args):
                 data=connect_default_magpie(catalog)  # compatibility with older Web clients
             elif set(args)=={"action","port","expect"} and args["action"] in ("probe","save"):
                 try:
-                    data=edit_magpie(catalog,port=args["port"],expected_port=args["expect"],save=args["action"]=="save")
+                    def port_value(value):
+                        return int(value) if isinstance(value,str) and re.fullmatch(r"[0-9]{1,5}",value) else value
+                    data=edit_magpie(catalog,port=port_value(args["port"]),expected_port=port_value(args["expect"]),save=args["action"]=="save")
                 except ValueError as e:
                     return fail(400,str(e))
             else:
