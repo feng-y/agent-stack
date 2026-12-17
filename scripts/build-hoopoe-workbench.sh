@@ -12,9 +12,12 @@ node -e 'const [m,n]=process.versions.node.split(".").map(Number);if(m!==22||n<2
 commit="$(git rev-parse HEAD)"
 build="$(mktemp -d)"
 trap 'rm -rf -- "$build"' EXIT
-mkdir -p "$build/bundle/wheel" "$build/bundle/core" "$build/source"
+mkdir -p "$build/bundle/wheel" "$build/bundle/core" "$build/bundle/herdr-tools" "$build/source"
 (cd hoopoe/web && npm run typecheck && npm run build)
 (cd hoopoe/core && npm run build -- --outDir "$build/bundle/core/dist")
+# Keep native receipt replay available even when an older system helper is installed.
+(cd herdr-tools && npm run build -- --outDir "$build/bundle/herdr-tools/dist")
+cp herdr-tools/package.json "$build/bundle/herdr-tools/"
 # Install only committed sources and the just-built Web bundle. Old setuptools build/
 # trees can otherwise reinsert a previous version's hashed assets into a new wheel.
 git archive "$commit" hoopoe | tar -x -C "$build/source"
@@ -41,11 +44,13 @@ with zipfile.ZipFile(wheel) as z:
         raise SystemExit("unexpected stale Web asset")
 if not (bundle/"core/dist/peer-cli.js").is_file():
     raise SystemExit("missing Core binary")
+if not (bundle/"herdr-tools/dist/cli.js").is_file():
+    raise SystemExit("missing native receipt helper")
 files={p.relative_to(bundle).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(bundle.rglob("*")) if p.is_file()}
-(bundle/"manifest.json").write_text(json.dumps({"format":1,"commit":sys.argv[2],"files":files},sort_keys=True)+"\n")
+(bundle/"manifest.json").write_text(json.dumps({"format":2,"commit":sys.argv[2],"files":files},sort_keys=True)+"\n")
 PY
 base="hoopoe-workbench-${commit:0:12}.tar.gz"
-tar -C "$build/bundle" -czf "$dest/$base" manifest.json wheel core
+tar -C "$build/bundle" -czf "$dest/$base" manifest.json wheel core herdr-tools
 cp scripts/install-hoopoe-workbench.py "$dest/install-hoopoe-workbench.py"
 (cd "$dest" && shasum -a 256 "$base" install-hoopoe-workbench.py > "$base.sha256")
 printf 'COMMIT=%s\nRELEASE=%s\n' "$commit" "$dest/$base"

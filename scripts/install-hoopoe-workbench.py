@@ -41,7 +41,7 @@ def unpack(archive, temp):
             total += m.size
             if key in files or total > MAX:
                 raise ValueError("duplicate or oversized release")
-            if key != "manifest.json" and p.parts[0] not in ("wheel", "core"):
+            if key != "manifest.json" and p.parts[0] not in ("wheel", "core", "herdr-tools"):
                 raise ValueError("unexpected release member")
             files.add(key)
             dst = temp / key
@@ -49,8 +49,12 @@ def unpack(archive, temp):
             with dst.open("xb") as out, reader.extractfile(m) as inp:
                 shutil.copyfileobj(inp, out)
     manifest = json.loads((temp/"manifest.json").read_text())
-    if manifest.get("format") != 1 or not COMMIT.fullmatch(manifest.get("commit","")):
+    fmt = manifest.get("format")
+    if fmt not in (1, 2) or not COMMIT.fullmatch(manifest.get("commit","")):
         raise ValueError("unrecognized release manifest")
+    helper = {f for f in files if f.startswith("herdr-tools/")}
+    if (fmt == 1 and helper) or (fmt == 2 and "herdr-tools/dist/cli.js" not in helper):
+        raise ValueError("release requires the matching native receipt helper inventory")
     expected = manifest["files"]
     if not isinstance(expected,dict) or set(expected) != files - {"manifest.json"}:
         raise ValueError("release file inventory mismatch")
@@ -102,7 +106,17 @@ def install(home, archive, digest, node):
             bin_dir=dest/"bin";bin_dir.mkdir()
             cli,core=bin_dir/"hoopoe-cli",bin_dir/"hoopoe-core"
             version = 'if [ "$#" -eq 1 ] && [ "$1" = --version ]; then printf "%s\\n" ' + shlex.quote(commit) + '; exit 0; fi\n'
-            cli.write_text("#!/bin/sh\n" + version + "exec "+shlex.join([str(py),"-I","-m","chief_time"])+' "$@"\n')
+            native = ""
+            if (prepared/"herdr-tools").exists():
+                shutil.copytree(prepared/"herdr-tools",dest/"herdr-tools")
+                helper=bin_dir/"hoopoe-herdr-tools"
+                helper.write_text("#!/bin/sh\nexec "+shlex.join([str(node),str(dest/"herdr-tools/dist/cli.js")])+' "$@"\n')
+                helper.chmod(0o700)
+                capabilities=json.loads(subprocess.check_output([helper,"version"],text=True))
+                if capabilities.get("ok") is not True or "interaction-receipt" not in capabilities.get("result", {}).get("commands", []):
+                    raise ValueError("packaged helper does not support native receipt readback")
+                native='if [ -z "${CHIEF_HERDR_TOOLS:-}" ]; then export CHIEF_HERDR_TOOLS='+shlex.quote(str(helper))+'; fi\n'
+            cli.write_text("#!/bin/sh\n" + version + native + "exec "+shlex.join([str(py),"-I","-m","chief_time"])+' "$@"\n')
             core.write_text("#!/bin/sh\n" + version + "export HOOPOE_LOCAL_CLI="+shlex.quote(str(cli))+"\n"
                             'if [ "${1:-}" = serve ]; then shift; export HOOPOE_CORE_HELPER=' + shlex.quote(str(core)) +
                             '; exec "$HOOPOE_LOCAL_CLI" serve "$@"; fi\n'
