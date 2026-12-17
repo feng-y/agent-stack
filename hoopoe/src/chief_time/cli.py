@@ -171,6 +171,12 @@ def tick(s,h):
         s.set_health("chief approval pending")
         page(s)
         return {"state":"approval_pending","wake":w["id"] if w else None}
+    if status=="blocked":
+        # Some native modals have no structured permission request (e.g.
+        # runtime onboarding). Keep their wake pending without a resend.
+        s.set_health("chief native dialog pending")
+        page(s)
+        return {"state":"native_dialog","wake":w["id"] if w else None}
     # Check the live screen when a notification was not actually claimed.
     # Do not treat idle in a native modal as permission to send again.
     if status in ("idle","done") and w and not w["claimed"]:

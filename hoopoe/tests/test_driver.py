@@ -79,6 +79,22 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(0,self.s.row("SELECT settled FROM inbox WHERE id='pending-on-limit'")["settled"])
         self.assertEqual(wake,self.s.open_wake()["id"])
 
+    def test_unclassified_dialog_preserves_the_wake_and_is_blocked(self):
+        from chief_time import web_api
+        chief = binding("t1", 1)
+        owner = self.s.profile()["id"]
+        self.h.add(chief, "/chief", {"chief.profile":owner,"chief.member":owner,"chief.role":"controller"})
+        self.s.activate(chief, auto=True)
+        self.s.event("pending-dialog", "t", "worker.done", {})
+        wake = self.s.prepare_wake(1)
+        self.h.terminals["t1"]["status"] = {"state":"blocked","msg":"dialog open"}
+        with patch.object(self.h, "send", create=True) as send:
+            self.assertEqual({"state":"native_dialog","wake":wake},cli.tick(self.s,self.h))
+            send.assert_not_called()
+        self.assertEqual("blocked",web_api.work_state(self.s,[self.s.todo("t")],[])["status"])
+        self.assertEqual(0,self.s.row("SELECT settled FROM inbox WHERE id='pending-dialog'")["settled"])
+        self.assertEqual(wake,self.s.open_wake()["id"])
+
     def test_a_missed_completion_event_is_found_by_the_next_fact_pass(self):
         cli.reconcile_once(self.s, self.h)
         terminal = self.h.terminals["t2"]
