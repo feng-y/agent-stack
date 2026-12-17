@@ -398,3 +398,5 @@ hoopoe-cli --goal <task> pipeline-enter-review <todo> --receipt <development-rec
 ```
 
 Core 重新核对同一 Todo 的开发回执、干净 worktree、已绑定且仍打开的 MR（head/base 都一致），一次写入「开发完成、Review 进行中」。重复提交不会重复推进。这个动作不批准 Review，不触发 Multica、合入或发布，也不给原主控扩大权限。
+
+Review 退回时，先保存带候选标识的 Review 证据，再用 `hoopoe-cli --goal <task> pipeline-return-development <todo> --candidate <rejected-sha> --review-artifact <version-id> --revision <current-revision>`。Core 保留旧开发回执和退回记录，当前阶段回到开发。该命令只适用于尚未开始 Multica 的原任务，不撤销、更改已执行的外部操作。
