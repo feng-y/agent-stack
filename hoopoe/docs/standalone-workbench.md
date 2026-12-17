@@ -60,3 +60,13 @@ hoopoe-cli --goal <task> runtime-bindings
 - 可直接用 `hoopoe-cli --goal <task> runtime-select development magpie:codex --model <id>`。修改已有绑定时加 `--expect <旧 ref>`；同一选择可幂等重试，其他过期写入拒绝。从 `runtime-choices` 获得实际入口和模型。
 - Magpie 的独立进程 HOME 与原生配置分开。Codex 使用稳定 provider ID 和 Responses；Claude Code 使用 Anthropic Messages。不会切换用户的默认账号或改写 iscc/mscc/pro_cc。网关不可达或模型消失时锁住这次派发，不回退到原生；它也不等同于上游限额已通过。
 - UI 显示请求的模型/路由组，而非宣称实际 served upstream；若没有可关联到该次运行的网关回执，不推断最终模型。跨主机网关、原生 Codex 的模型菜单不在首版范围。
+
+## Orca Task 定义导入（首个兼容切片）
+
+在 Orca 的协调者上下文里用 `orca orchestration task-list --run <run-id> --full --json` 导出同一个 Run 的全部任务；也可用 `task-create --full --json` 的单条回执导入没有依赖的任务。把 JSON 原样交给执行侧 Hoopoe Core：
+
+```sh
+hoopoe-cli orca-task-import orca-tasks.json --source orca-workstation --project demo --scope develop
+```
+
+`--source` 是同一 Orca 安装的稳定本地名字，不是运行时连接。保留 Task ID、原样 spec、依赖和父子关系；父子归属不等于依赖。不带入 Orca 会话、凭据、结果或完成状态。相同的来源和 Run 重试只返回原 Goal；变更后的定义不能覆盖在跑的任务。先用 `--scope observe` 可导入和查看任务定义但不授予执行权限，`develop` 才给本地 worktree、launch、send 范围；这两个范围不能在导入重试时互换。导入只建立本地 Todo 和依赖门，不自动启动 Chief 或 Worker。回执中的状态是本地 Todo 状态，并非 Orca 六态协议；原生 run/dispatch 回执映射和一键接管仍需另验。

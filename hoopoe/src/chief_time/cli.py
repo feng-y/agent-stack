@@ -354,6 +354,8 @@ def parser():
     p=cmd("serve");p.add_argument("--port",type=int,default=8765)
     p.add_argument("--host",default="127.0.0.1")
     p=cmd("handoff","file");p.add_argument("--chief-argv-json");p.add_argument("--herdr-space");p.add_argument("--herdr-tab")
+    p=cmd("orca-task-import","file");p.add_argument("--source",required=True);p.add_argument("--project",required=True)
+    p.add_argument("--scope",choices=("observe","develop"),required=True);p.add_argument("--pipeline")
     p=cmd("transfer-todo","todo");p.add_argument("--to",required=True);p.add_argument("--request",required=True)
     p.add_argument("--revision",type=int,required=True);p.add_argument("--authorization",required=True)
     p=cmd("thread-status","thread");p.add_argument("--request")
@@ -560,6 +562,22 @@ def main():
         if a.root is not None or a.goal_profile is not None:
             print("serve uses the named Goal catalog (CHIEF_TIME_CATALOG or XDG_STATE_HOME)",file=sys.stderr);return 2
         return serve(CATALOG,a.host,a.port)
+    if c=="orca-task-import":
+        from . import orca_tasks, pipeline
+        if a.root is not None or a.goal_profile is not None:
+            print("Orca import uses the named Goal catalog",file=sys.stderr);return 2
+        try:
+            if a.file=="-":
+                raw=sys.stdin.buffer.read(orca_tasks.MAX_INPUT+1)
+            else:
+                with Path(a.file).open("rb") as f:
+                    raw=f.read(orca_tasks.MAX_INPUT+1)
+            if len(raw)>orca_tasks.MAX_INPUT:
+                raise Conflict("Orca export exceeds size limit")
+            out(orca_tasks.import_definitions(CATALOG,a.source,a.project,json.loads(raw),scope=a.scope,
+                                            pipeline_id=a.pipeline or pipeline.DEFAULT));return 0
+        except (Conflict,ValueError,OSError) as e:
+            print(json.dumps({"error":str(e)},ensure_ascii=False),file=sys.stderr);return 2
     if c in ("handoff","thread-status"):
         from . import handoff
         if a.root is not None or a.goal_profile is not None:

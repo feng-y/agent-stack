@@ -1,0 +1,29 @@
+{
+  "ok": true,
+  "result": {
+    "tasks": [
+      {
+        "id": "task_cc62e6d48aaf",
+        "run_id": "run_15c40a26b316",
+        "parent_id": null,
+        "task_title": "Probe fixture README",
+        "display_name": "Probe fixture README",
+        "spec": "Only in the disposable Orca trial worktree, read README.md. Do not edit, install, commit, push or read other files. Report the exact first line as evidence using the native Orca worker_done contract for this active Dispatch.\n",
+        "status": "ready",
+        "deps": "[]",
+        "result": null
+      },
+      {
+        "id": "task_544d08c7928f",
+        "run_id": "run_15c40a26b316",
+        "parent_id": null,
+        "task_title": "Dependent receipt check",
+        "display_name": "Dependent receipt check",
+        "spec": "Inspect the upstream result; do not modify files.",
+        "status": "pending",
+        "deps": "[\"task_cc62e6d48aaf\"]",
+        "result": null
+      }
+    ]
+  }
+}

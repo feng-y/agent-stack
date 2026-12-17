@@ -210,9 +210,11 @@ def find(catalog, key):
     return hits[0] if hits else None
 
 
-def create(catalog, name, project, title, source=None, chief_argv=None, pipeline_id=None, owner_todo_id=None, *, initial_todo=None, metadata=None):
+def create(catalog, name, project, title, source=None, chief_argv=None, pipeline_id=None, owner_todo_id=None, *, initial_todo=None, initial_todos=None, metadata=None):
     """Publish a Profile and its initial bindings; a blank Thread still has no executable Todo."""
     from .runtime_catalog import TASK_FILE, defaults
+    if initial_todo and initial_todos:
+        raise Conflict("provide one initial Todo or an ordered batch")
     runtime_bindings=defaults(catalog)
     if chief_argv:
         runtime_bindings.pop("chief",None)  # an explicit operator launch profile still wins
@@ -231,6 +233,11 @@ def create(catalog, name, project, title, source=None, chief_argv=None, pipeline
             if initial_todo:
                 s.create_todo(owner_todo_id, initial_todo["goal"], initial_todo["acceptance"], initial_todo["authority"],
                               auto=bool(initial_todo["authority"]),project=project)
+            if initial_todos:
+                with s.tx():
+                    for item in initial_todos:
+                        s._create_todo(item["id"], item["goal"], item["acceptance"], item["authority"],
+                                       auto=bool(item["authority"]), project=project, depends_on=item["depends_on"])
         atomic_json(staged / META, {"project": project, "title": title, "source": source, "created": now(), "artifacts": [],
                                     "pipeline": binding, **(metadata or {})})
         if runtime_bindings:
