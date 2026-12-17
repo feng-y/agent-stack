@@ -70,3 +70,21 @@ hoopoe-cli orca-task-import orca-tasks.json --source orca-workstation --project 
 ```
 
 `--source` 是同一 Orca 安装的稳定本地名字，不是运行时连接。保留 Task ID、原样 spec、依赖和父子关系；父子归属不等于依赖。不带入 Orca 会话、凭据、结果或完成状态。相同的来源和 Run 重试只返回原 Goal；变更后的定义不能覆盖在跑的任务。先用 `--scope observe` 可导入和查看任务定义但不授予执行权限，`develop` 才给本地 worktree、launch、send 范围；这两个范围不能在导入重试时互换。导入只建立本地 Todo 和依赖门，不自动启动 Chief 或 Worker。回执中的状态是本地 Todo 状态，并非 Orca 六态协议；原生 run/dispatch 回执映射和一键接管仍需另验。
+
+## Background service
+
+After activating the release, run the installed Core entry with the workspace owner's catalog, not a temporary preview or a Git checkout:
+
+```sh
+mkdir -p -m 700 "$HOME/.local/state/hoopoe/run"
+"$HOME/.local/share/hoopoe-workbench/current/bin/hoopoe-core" serve \
+  --host 127.0.0.1 --port 18769 --start-file "$HOME/.local/state/hoopoe/run/start.url"
+```
+
+On Mac use a user LaunchAgent (RunAtLoad + KeepAlive); on Linux use the host's
+user systemd or its existing service supervisor. Keep the same catalog and peer
+registry across upgrades. The start file is owner-only; do not copy the
+bootstrap link into service logs. SSH peers invoke the same installed entry as
+`hoopoe-core peer`; no public HTTP listener is needed for cross-host access.
+The CLI can be linked into the user's PATH independently. Both entry points
+support `--version` to print the exact installed Git commit.

@@ -11,6 +11,7 @@ import re
 import secrets
 import sqlite3
 import sys
+import tempfile
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import __version__
@@ -1181,7 +1182,27 @@ def make_server(catalog, host="127.0.0.1", port=8765):
     return server
 
 
-def serve(catalog, host, port):
+def publish_start_link(path, link):
+    target = Path(path).expanduser().absolute()
+    parent = target.parent
+    parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    st = parent.stat()
+    if parent.is_symlink() or st.st_uid != os.getuid() or st.st_mode & 0o077:
+        raise ValueError("bootstrap file requires an owner-only directory")
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=parent, delete=False) as out:
+            tmp = Path(out.name)
+            out.write(link + "\n")
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(tmp, target)
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+
+
+def serve(catalog, host, port, *, start_file=None):
     try:
         server = make_server(catalog, host, port)
     except StartupError as e:
@@ -1189,10 +1210,19 @@ def serve(catalog, host, port):
         return 2
     # Handoff and thread-status build Thread links from this entry unless CHIEF_TIME_WEB_URL says otherwise.
     origin = server.public_origin or "http://127.0.0.1:%d" % server.server_address[1]
-    handoff.record_web_url(server.catalog, origin)
-    print("%s/#cap=%s" % (origin, server.capability), flush=True)
-    server.push.start()
+    link = "%s/#cap=%s" % (origin, server.capability)
     try:
+        if start_file is None:
+            print(link, flush=True)
+        else:
+            try:
+                publish_start_link(start_file, link)
+            except (OSError, ValueError) as e:
+                print("hoopoe-core: bootstrap file not written: %s" % e, file=sys.stderr)
+                return 2
+            print("Hoopoe Core ready on %s" % origin, flush=True)
+        handoff.record_web_url(server.catalog, origin)
+        server.push.start()
         server.serve_forever()
     except KeyboardInterrupt:
         pass

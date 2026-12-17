@@ -353,6 +353,7 @@ def parser():
     cmd("goals");cmd("pi-extension-path");cmd("core-peer");cmd("core-peer-id")
     p=cmd("serve");p.add_argument("--port",type=int,default=8765)
     p.add_argument("--host",default="127.0.0.1")
+    p.add_argument("--start-file",type=Path,help="write the private bootstrap link here instead of logging it")
     p=cmd("handoff","file");p.add_argument("--chief-argv-json");p.add_argument("--herdr-space");p.add_argument("--herdr-tab")
     p=cmd("orca-task-import","file");p.add_argument("--source",required=True);p.add_argument("--project",required=True)
     p.add_argument("--scope",choices=("observe","develop"),required=True);p.add_argument("--pipeline")
@@ -561,7 +562,7 @@ def main():
         from .web_api import serve
         if a.root is not None or a.goal_profile is not None:
             print("serve uses the named Goal catalog (CHIEF_TIME_CATALOG or XDG_STATE_HOME)",file=sys.stderr);return 2
-        return serve(CATALOG,a.host,a.port)
+        return serve(CATALOG,a.host,a.port,start_file=a.start_file)
     if c=="orca-task-import":
         from . import orca_tasks, pipeline
         if a.root is not None or a.goal_profile is not None:
