@@ -415,6 +415,7 @@ export interface TodoDetailDto {
   members: MemberDto[];
   timers: { id: string; due: Epoch }[];
   memory: MemoryDto[];
+  decisionMemory?: { authority: 'none'; notes: (MemoryDto & { truncated: 0 | 1 })[] };
   worktrees: { path: string; branch: string; state: string }[];
 }
 

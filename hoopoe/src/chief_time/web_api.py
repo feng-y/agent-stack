@@ -688,10 +688,15 @@ def get_memory_item(s, memory_id):
 
 def get_todo(s, todo_id):
     exists(s, "todos", todo_id)
-    d = inspect_todo(s, todo_id)
+    d = inspect_todo(s, todo_id, include_learning=True)
+    # The effective brief is inspectable without widening where note bodies are returned.
+    learning = d["learning"]
     return {"todo": todos(s, [todo_id])[0], "topic": topic_dto(s, d["topic"]["id"]) if d["topic"] else None,
             "members": members(s, lambda m: m["todo_id"] == todo_id),
             "timers": [{"id": t["id"], "due": t["due"]} for t in d["timers"]], "memory": d["memory"],
+            "decisionMemory": {"authority": learning["authority"], "notes": [
+                {k: n[k] for k in ("id", "kind", "scope", "source", "updated", "truncated")}
+                for n in learning["notes"]]},
             "worktrees": [{k: w[k] for k in ("path", "branch", "state")} for w in d["worktrees"]]}
 
 

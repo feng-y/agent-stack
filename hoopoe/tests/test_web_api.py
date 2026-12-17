@@ -74,6 +74,33 @@ class WebApiTest(unittest.TestCase):
             s.create_todo("work", text, "test output", [], auto=True)
         return root
 
+    def test_task_decision_memory_matches_brief_without_leaking_bodies(self):
+        root = self.create("main")
+        self.create("other")
+        with closing(Store(root)) as s:
+            s.note("one-owner", "preference", "global", "Prefer one owner", "operator example")
+            s.note("limit", "preference", "work", "Stop after tests", "task boundary example")
+            s.note("unrelated", "lesson", "different-task", "Not this task", "other task")
+            s.note("retired", "lesson", "work", "Outdated", "old example")
+            s.retire_note("retired")
+        endpoint = "goals/main/todos/work"
+        self.assertEqual(self.request(endpoint)[0], 401)
+        self.login()
+        status, result, _ = self.request(endpoint)
+        self.assertEqual(status, 200)
+        memory = result["decisionMemory"]
+        self.assertEqual(memory["authority"], "none")
+        with closing(Store(root)) as s:
+            brief_notes = web_api.inspect_todo(s, "work", include_learning=True)["learning"]["notes"]
+        self.assertEqual(
+            [n["id"] for n in memory["notes"]],
+            [n["id"] for n in brief_notes],
+        )
+        self.assertEqual({n["id"] for n in memory["notes"]}, {"one-owner", "limit"})
+        self.assertTrue(all("body" not in n for n in memory["notes"]))
+        self.assertEqual(self.request("goals/other/todos/work")[1]["decisionMemory"]["notes"], [])
+        self.assertEqual(self.request("goals/main/memory/limit")[1]["body"], "Stop after tests")
+
     def test_auth_and_origin_guards_leave_catalog_untouched(self):
         self.assertEqual(self.request("goals")[0], 401)
         self.assertEqual(self.request("session", {"capability": "bad"})[0], 401)
