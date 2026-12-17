@@ -513,6 +513,8 @@ def parser():
     p.add_argument("--outcome",choices=["confirmed","absent"],required=True);p.add_argument("--evidence",required=True)
     p=cmd("grant-environment");p.add_argument("--todo",required=True);p.add_argument("--runtime",choices=["claude-code"],required=True);p.add_argument("--home",required=True);p.add_argument("--claude-dir",required=True);p.add_argument("--operation",choices=["install"],required=True)
     cmd("revoke-environment","grant")
+    p=cmd("folder-trust-policy");p.add_argument("mode",choices=["show","allow","revoke"])
+    p.add_argument("--repo");p.add_argument("--runtime");p.add_argument("--claude-config")
     p=cmd("pipeline-approval-policy");p.add_argument("mode",choices=["show","human","coordinator"])
     for approval_cmd in ("dispatch-permission-show","dispatch-permission-decide"):
         p=cmd(approval_cmd);p.add_argument("--dispatch",required=True);p.add_argument("--generation",type=int,required=True);p.add_argument("--wake",required=True)
@@ -547,6 +549,16 @@ def main():
     a=parser().parse_args()
     from . import deployment
     c=a.cmd
+    if c=="folder-trust-policy":
+        from .folder_trust import policy
+        try:
+            if os.environ.get("HC_TERMINAL_ID") or a.goal_profile is not None or a.root is not None:
+                raise Conflict("manage folder trust from the owning Core's operator shell")
+            out(policy(CATALOG, a.mode, a.repo, a.runtime, a.claude_config))
+            return 0
+        except (Conflict,ValueError,OSError) as e:
+            print(json.dumps({"error":str(e)},ensure_ascii=False),file=sys.stderr)
+            return 2
     if c=="pipeline-approval-policy":
         from .native_approval import workspace_policy
         try:
@@ -1190,6 +1202,8 @@ def main():
                 if c=="send":
                     r=h.send(target,group_chat.marked(admitted["intent"]["message"],"chief-msg",key))
                 else:
+                    from .folder_trust import prepare
+                    prepare(s, admitted)
                     r=h.launch(a.id,key,a.cwd,argv,a.on,s.profile()["id"])
                 # A successful hc receipt establishes the dispatch operation,
                 # never the completion of the Todo. Launch binding is explicit

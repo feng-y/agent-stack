@@ -52,7 +52,7 @@ class DeliveryPipelineTests(unittest.TestCase):
     def test_builtin_development_bot_pins_and_passes_the_real_goal(self):
         from chief_time import development_bot, superagent_bridge
         with TemporaryDirectory() as d:
-            root=handoff.create(Path(d)/"goals","one","Fixture","Developer",owner_todo_id="work",
+            root=handoff.create(Path(d)/"goals","one","Fixture","Developer",pipeline_id=pipeline.ROOK,owner_todo_id="work",
                 initial_todo={"goal":"Fix the fixture","acceptance":"One local check passes","authority":["launch","send","worktree"]})
             with closing(Store(root)) as s:
                 g=s.activate(binding("t-chief",1),auto=True)["generation"]
@@ -61,7 +61,7 @@ class DeliveryPipelineTests(unittest.TestCase):
                 intent={"argv":["claude"],"bot":development_bot.snapshot()}
                 t={"cwd":path,"machine":None}
                 revision=s.todo("work")["revision"]
-                with self.assertRaisesRegex(Conflict, "owned local worktree"):
+                with self.assertRaisesRegex(Conflict, "owned Task worktree"):
                     s.prepare_action(g,"work",revision,"wrong-path","launch",{"cwd":d},intent)
                 s.prepare_action(g,"work",revision,"launch-one","launch",t,intent)
                 s.begin_action("launch-one",g)
@@ -87,6 +87,18 @@ class DeliveryPipelineTests(unittest.TestCase):
                 self.assertTrue(sent[0][2])
                 self.assertNotIn(s.todo("work")["status"],("completed","cancelled"))
                 self.assertEqual(development_bot.instruction(s,"work","other-worker","other"),"other")
+
+    def test_portable_bot_does_not_impose_worktree_on_generic_pipeline(self):
+        from chief_time import development_bot
+        with TemporaryDirectory() as d:
+            root=handoff.create(Path(d)/"goals","generic","Fixture","Review a checkout",
+                                pipeline_id=pipeline.DEFAULT,owner_todo_id="work")
+            with closing(Store(root)) as s:
+                s.create_todo("work","Read code","Record observations",["launch"],auto=True)
+                pipeline.guard_development_launch(s,"work",{"cwd":d,"machine":None},
+                    {"bot":development_bot.snapshot()},"launch-generic")
+                self.assertIn("assigned scope",development_bot.snapshot()["job"])
+                self.assertNotIn("worktree",development_bot.snapshot()["job"])
 
     def test_five_gates_forge_guard_and_historical_transfer(self):
         with TemporaryDirectory() as d:

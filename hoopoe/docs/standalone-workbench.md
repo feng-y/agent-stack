@@ -138,12 +138,26 @@ has cleared and the native process is ready. Transport loss and incomplete
 screen reads do not clear a previously observed prompt. The controller can
 finish its own turn without advancing delivery.
 
-The operator handles the original native confirmation; this change does not
-click through the dialog, write runtime trust configuration, approve hooks, or
-turn on unattended approvals. A workspace with an already configured native
-trust policy continues to use that policy. Directory-trust grants for specific
-managed checkouts are separate from native tool Approve/Ask and should not
-silently inherit a whole-home, repository-parent, or global bypass. Login and
-provider failures, native updates/onboarding, and portable replay of missing
-receipts remain separate decisions. In particular, no unavailable check is
-permission to resend or launch another Worker.
+A Bot does not decide whether work takes place in a worktree. Pipeline and
+the executing Core select the checkout and hand the Bot its scope.
+
+Folder trust defaults to asking in the native terminal. The workspace operator
+can opt in for one repository and one exact Claude Code Runtime ref:
+
+    hoopoe-cli folder-trust-policy show
+    hoopoe-cli folder-trust-policy allow --repo /absolute/repo --runtime runtime@version
+    hoopoe-cli folder-trust-policy revoke --repo /absolute/repo --runtime runtime@version
+
+For wrappers such as iscc, pass `--claude-config /absolute/.claude.json` on
+`allow` to identify the actual private config; Hoopoe does not infer this
+from the wrapper name or change the runtime's environment. The current
+adapter applies only to local Claude Code development launches. It checks
+the owned checkout and repository identity, writes only the exact checkout
+entry before spawn using the native config lock, and records the outcome.
+It does not break existing locks, broaden native tool permissions, or write
+trust for checkouts that contain project Claude settings or local MCP config.
+If no rule matches or the config cannot be safely written, the current native
+dialog path remains available. Revocation stops future writes; it does not
+remove native trust the operator or a previous launch already recorded.
+Login/provider failures, updates, and missing delivery receipts are separate.
+An unavailable check does not authorize a resend or a new Worker.

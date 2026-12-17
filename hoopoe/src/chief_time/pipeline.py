@@ -247,11 +247,8 @@ def guard_development_launch(s,todo,target,intent,action_id):
     from .handoff import meta
     b=meta(s.root).get("pipeline")
     if intent.get("bot"):
-        if target.get("machine") or not s.row(
-            "SELECT 1 FROM worktrees WHERE path=? AND todo_id=? AND state='owned'",
-            (target.get("cwd"),todo),
-        ):
-            raise Conflict("the development Bot must run in this Todo's owned local worktree")
+        # The Bot slot is an execution constraint. Checkout placement belongs
+        # to the Pipeline below, never to the portable role definition.
         if not intent.get("recover_worker"):
             for row in s.rows(
                 "SELECT a.intent,a.association,w.observed,w.route_state FROM actions a "
