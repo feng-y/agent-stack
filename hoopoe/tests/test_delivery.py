@@ -157,6 +157,22 @@ class DeliveryTests(DeliveryCase):
         self.assertEqual([{"review": r["id"], "state": "passed", "message_id": mid}], d.collect_verdicts(self.s))
         self.assertEqual(1, self.s.row("SELECT count(*) n FROM inbox WHERE kind='review.verdict'")["n"])
 
+    def test_verdict_line_may_be_followed_by_remarks_but_stays_exact(self):
+        r = d.open_review(self.s, self.gl, "impl", self.reviewer)
+        mark = f"[chief-review:{r['id']} sha={A} verdict=pass]"
+        self.post("t2", f"done\n{mark}\nRemarks: none")  # the implementer's copy is not the reviewer's verdict
+        self.post("t3", f"checked it\n[chief-review:{r['id']} sha={B} verdict=pass]\nRemarks: none")
+        self.post("t3", f"checked it\n[chief-review:{'f' * 32} sha={A} verdict=pass]\nRemarks: none")
+        self.post("t3", f"checked it\n{mark}\nRemarks: quoting\n{mark}")
+        self.post("t3", f"checked it\nthe template said {mark} but tests fail\nRemarks: none")
+        self.assertEqual([], d.collect_verdicts(self.s))
+        mid = self.post("t3", f"Method: ran tests\n{mark}\nRemarks: lint warnings predate this MR.\nFollow-up: none")
+        self.assertEqual([{"review": r["id"], "state": "passed", "message_id": mid}], d.collect_verdicts(self.s))
+        self.gl.set(B)  # a new head voids the pass; the old SHA never reaches merge
+        with self.assertRaisesRegex(Conflict, "no passed"):
+            d.merge(self.s, self.gl, self.g, "impl")
+        self.assertEqual([], self.gl.merges())
+
     def test_failed_review_blocks_merge_and_same_candidate_reshopping(self):
         r = d.open_review(self.s, self.gl, "impl", self.reviewer)
         self.post("t3", self.verdict(r, A, "fail"))

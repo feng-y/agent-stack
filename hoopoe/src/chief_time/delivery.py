@@ -363,11 +363,12 @@ def collect_verdicts(s):
             for m in s.rows("SELECT id,body FROM group_native WHERE worker_id=? AND role='worker'"
                             " AND kind IN ('native_reply','worker_post') AND created>=? AND instr(body,?)>0 ORDER BY created,id",
                             (r["reviewer"], r["created"], "[chief-review:" + r["id"])):
-                marks = {(sha, v) for i, sha, v in VERDICT.findall(m["body"]) if i == r["id"]}
-                lines=m["body"].strip().splitlines()
-                if len(marks) != 1 or len(lines)<2 or not VERDICT.fullmatch(lines[-1].strip()):
+                # Exactly one marker for this review, alone on its line; remarks may follow it.
+                marks = [x for x in VERDICT.finditer(m["body"]) if x.group(1) == r["id"]]
+                lines = [l.strip() for l in m["body"].strip().splitlines()]
+                if len(marks) != 1 or len(lines) < 2 or marks[0].group(0) not in lines:
                     continue
-                sha, verdict = marks.pop()
+                sha, verdict = marks[0].group(2, 3)
                 if sha != r["head_sha"]:
                     continue
                 state = "passed" if verdict == "pass" else "failed"
