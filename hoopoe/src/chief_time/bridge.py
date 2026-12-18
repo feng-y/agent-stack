@@ -233,7 +233,7 @@ class HC:
                            "todo":labels.get("chief.todo")})
         return result
 
-    def launch(self,todo_id,action_id,cwd,argv,machine=None,profile_id=None):
+    def launch(self,todo_id,action_id,cwd,argv,machine=None,profile_id=None,extra=()):
         tag=hashlib.sha256(action_id.encode()).hexdigest()[:18]
         args=["run","--json","--bg","--no-parent","--outlive-parent",
               "--name","chief-w-"+tag,"--label","chief.action="+action_id,
@@ -242,7 +242,7 @@ class HC:
             args+=["--label","chief.profile="+profile_id,"--label","chief.role=worker"]
         if machine:
             args+=["--on",machine]
-        return self.call(*args,"--",*argv,timeout=80)
+        return self.call(*args,*extra,"--",*argv,timeout=80)
 
 
 def action_key(todo_id,revision,kind,target,intent):

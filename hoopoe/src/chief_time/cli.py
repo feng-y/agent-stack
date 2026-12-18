@@ -410,6 +410,8 @@ def parser():
     for name,args in (("worktree-create",("id","repo","commit","name")),("worktree-cleanup",("path","ref"))):
         p=cmd(name,*args);p.add_argument("--generation",type=int);p.add_argument("--revision",type=int);p.add_argument("--wake")
     p=cmd("dispatch","id");p.add_argument("--bot",required=True);p.add_argument("--worktree",required=True,help="a worktree-create path for this Todo")
+    p.add_argument("--host",choices=["hc"],help="host the Bot drain in a kept hc terminal instead of this process")
+    p.add_argument("--herdr-space");p.add_argument("--herdr-tab")
     p=cmd("dispatch-status");p.add_argument("--todo");p.add_argument("--worker");p.add_argument("--session",help="native session id")
     p=cmd("dispatch-resume","worker");p.add_argument("--message")
     p=cmd("recover-plan","member");p.add_argument("--profile",required=True)
@@ -794,8 +796,12 @@ def main():
             from . import bot_worker
             if c=="dispatch-status":out(bot_worker.status(s,STATE/"bots",a.todo,a.worker,a.session));return 0
             group_chat.human_only(s)
-            if c=="dispatch":out(bot_worker.dispatch(s,STATE/"bots",a.id,a.bot,a.worktree))
-            else:out(bot_worker.resume(s,STATE/"bots",a.worker,a.message))
+            if c=="dispatch":
+                if (a.herdr_space is None)!=(a.herdr_tab is None) or (a.herdr_space and a.host!="hc"):
+                    raise Conflict("--herdr-space and --herdr-tab go together, with --host hc")
+                labels=["herdr.space="+a.herdr_space,"herdr.tab="+a.herdr_tab] if a.herdr_space else []
+                out(bot_worker.dispatch(s,STATE/"bots",a.id,a.bot,a.worktree,h if a.host=="hc" else None,labels))
+            else:out(bot_worker.resume(s,STATE/"bots",a.worker,a.message,h))
         elif c=="recover-plan":
             from . import lifecycle
             out(lifecycle.recovery_plan(s,h,a.member,a.profile));return 0

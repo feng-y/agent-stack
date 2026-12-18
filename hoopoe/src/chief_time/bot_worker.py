@@ -1,7 +1,8 @@
 """A Bot-backed Worker: one Todo attempt runs through the shared Bot Runtime in a worktree Hoopoe created.
 
 The actions ledger owns the dispatch receipt (kind 'launch', association 'bot:<work>').
-BotHost and SuperAgent own the run, Wait, native session and recovery; no hc terminal is involved.
+BotHost and SuperAgent own the run, Wait, native session and recovery. By default the dispatching
+process hosts the Bot drain; an hc terminal can host the very same drain command instead.
 """
 import json
 import os
@@ -66,7 +67,7 @@ def bot_rows(s, todo=None, worker=None):
     return s.rows(sql + " ORDER BY created,id", tuple(args))
 
 
-def dispatch(s, state, todo_id, bot_id, worktree):
+def dispatch(s, state, todo_id, bot_id, worktree, hc=None, labels=()):
     """Explicit user dispatch of a Todo to a Bot. Same Bot version, model and worktree is one attempt.
 
     The Runtime is the Bot's own; switching it is `bot set`, which makes a new Bot version and so a new attempt."""
@@ -102,8 +103,16 @@ def dispatch(s, state, todo_id, bot_id, worktree):
         # BotHost admits an event atomically and idempotently, so its own record settles the receipt.
         settle(s, state, key, bot_id, work, event, str(e))
         raise Conflict("dispatch " + key + " not accepted: " + str(e)) from e
-    s.action_result(key, "confirmed", {"work": work, "events": [event], "accepted": accepted})
-    drain(state, bot_id, work)
+    receipt = {"work": work, "events": [event], "accepted": accepted}
+    if not hc:
+        s.action_result(key, "confirmed", receipt)
+        drain(state, bot_id, work)
+        return status(s, state, worker=work)[0]
+    # Confirmed before hc is asked, so a failed launch leaves an accepted event, never an unknown dispatch.
+    s.action_result(key, "confirmed", {**receipt, "host": {"kind": "hc", "address": None, "labels": list(labels)}})
+    host = launch(state, todo_id, key, path, bot_id, work, hc, labels)
+    with s.tx():
+        s.db.execute("UPDATE actions SET receipt=? WHERE id=?", (encode({**receipt, "host": host}), key))
     return status(s, state, worker=work)[0]
 
 
@@ -113,6 +122,12 @@ def drain(state, bot_id, work):
     except BotFailed:
         pass  # The turn's outcome is read from BotHost status; a failed drain is not a lost dispatch.
 
+
+def launch(state, todo_id, key, path, bot_id, work, hc, labels):
+    """hc only hosts the same Bot drain; BotHost leases keep two hosts from running one turn."""
+    extra = ["--keep"] + [x for label in labels for x in ("--label", label)]
+    r = hc.launch(todo_id, key, path, [bot_executable(), str(state), "drain", bot_id, work], extra=extra)
+    return {"kind": "hc", "address": r.get("address"), "labels": list(labels)}
 
 
 def settle(s, state, key, bot_id, work, event, error):
@@ -152,7 +167,7 @@ def status(s, state, todo=None, worker=None, session=None):
             "todo": a["todo_id"], "action": a["id"], "dispatch": s.row("SELECT state FROM actions WHERE id=?", (a["id"],))["state"],
             "attempt": intent["attempt"], "worker": work, "event": event, "bot": intent["bot"], "botVersion": intent["version"],
             "runtime": target["runtime"], "model": b.get("model", target["model"]), "effort": b.get("effort"),
-            "worktree": target["worktree"],
+            "worktree": target["worktree"], "host": receipt.get("host", {"kind": "dispatcher"}),
             "nativeSession": thread, "run": (b.get("event") or {}).get("state"),
             "lastActivity": max(a["updated"], updated / 1000 if updated else 0, seen.get("lastActivity") or 0), "pending": pending,
             "scene": {k: seen.get(k) for k in ("source", "model", "effort", "step", "lastActivity", "gap")},
@@ -189,7 +204,7 @@ def scene(s, action_id, runtime, thread):
     return seen
 
 
-def resume(s, state, worker, message):
+def resume(s, state, worker, message, hc=None):
     """Explicit recovery: close the unknown native turn and continue the same native session."""
     rows = bot_rows(s, worker=worker)
     if not rows or rows[0]["state"] != "confirmed":
@@ -199,6 +214,9 @@ def resume(s, state, worker, message):
     t = s.todo(a["todo_id"])
     if t["status"] in lifecycle.TERMINAL:
         raise Conflict("Todo has ended")
+    host = (decode(a["receipt"]) or {}).get("host") or {"kind": "dispatcher"}
+    if host["kind"] == "hc" and not hc:
+        raise Conflict("this Worker is hosted in hc; run dispatch-resume where hc is available")
     # BotHost accepts a resume only while the native outcome is unknown, so a repeat cannot send twice.
     event = "resume:" + uuid.uuid4().hex
     text = message or "Continue the Todo from where the interrupted turn stopped. Check the worktree state first."
@@ -210,7 +228,10 @@ def resume(s, state, worker, message):
         receipt = decode(s.row("SELECT receipt FROM actions WHERE id=?", (a["id"],))["receipt"])
         receipt["events"] = receipt.get("events", []) + [event]
         s.db.execute("UPDATE actions SET receipt=?,updated=? WHERE id=?", (encode(receipt), now(), a["id"]))
-    drain(state, bot_id, worker)
+    if host["kind"] == "hc":
+        launch(state, a["todo_id"], a["id"] + ":" + event, decode(a["target"])["worktree"], bot_id, worker, hc, host["labels"])
+    else:
+        drain(state, bot_id, worker)
     return status(s, state, worker=worker)[0]
 
 

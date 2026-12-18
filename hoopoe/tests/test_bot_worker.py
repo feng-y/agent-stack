@@ -70,8 +70,8 @@ class BotWorkerTests(unittest.TestCase):
         path=self.bots/"calls.jsonl"
         return [json.loads(l) for l in path.read_text().splitlines()] if path.exists() else []
 
-    def dispatch(self):
-        return bot_worker.dispatch(self.s,self.bots,"t","b1",self.worktree)
+    def dispatch(self,**host):
+        return bot_worker.dispatch(self.s,self.bots,"t","b1",self.worktree,**host)
 
     def switch(self,agent):
         bot_worker.call(self.bots,"set","b1","--agent",agent)
@@ -142,6 +142,21 @@ class BotWorkerTests(unittest.TestCase):
                          (resumed["worker"],resumed["nativeSession"],resumed["run"],resumed["pending"]))
         self.assertTrue(resumed["event"].startswith("resume:"))
         self.assertEqual(["send","turn","resume","turn"],[c["cmd"] for c in self.calls()])
+
+    def test_hc_hosts_the_same_bot_drain_and_dispatch(self):
+        class HC:
+            calls=[]
+            def launch(self,*args,extra=()):self.calls.append((args,list(extra)));return {"address":"t9"}
+        hc=HC()
+        row=self.dispatch(hc=hc,labels=["herdr.space=s1","herdr.tab=t1"])
+        (todo,key,cwd,argv),extra=hc.calls[0]
+        self.assertEqual(("t",row["action"],self.worktree),(todo,key,cwd))
+        self.assertEqual([os.environ["HOOPOE_BOT_CLI"],str(self.bots),"drain","b1",row["worker"]],argv)
+        self.assertEqual(["--keep","--label","herdr.space=s1","--label","herdr.tab=t1"],extra)
+        self.assertEqual((["send"],"pending",{"kind":"hc","address":"t9","labels":["herdr.space=s1","herdr.tab=t1"]}),
+                         ([c["cmd"] for c in self.calls()],row["run"],row["host"]))
+        self.assertTrue(self.dispatch(hc=hc)["duplicate"])
+        self.assertEqual(1,len(hc.calls))
 
     def test_scene_reads_the_native_record_by_cursor_and_shows_gaps(self):
         self.switch("claude")
