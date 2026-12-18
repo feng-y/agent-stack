@@ -137,6 +137,9 @@ def command(s,todo,op,body,request):
         return request(req)
     if t["status"] in ("completed","cancelled") or t["mode"]=="paused":
         raise Conflict("native execution requires a live task")
+    if op in ("register","submit","select") and s.row(
+            "SELECT 1 FROM inbox WHERE id=?", ("native-pipeline:"+todo,)):
+        raise Conflict("native Pipeline owns this lane; use the Pipeline entry point")
     if op=="register":
         if not {"launch","worktree"}.issubset(t["authority"]):
             raise Conflict("the Task has no development launch scope")

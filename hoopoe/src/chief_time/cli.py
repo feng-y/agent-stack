@@ -532,6 +532,7 @@ def parser():
     cmd("attach","member","address")
     p=cmd("start");p.add_argument("--engine",choices=("native","superagent"),default="native");p.add_argument("--terminal");p.add_argument("--pi-ref");p.add_argument("--profile");p.add_argument("--cwd");p.add_argument("--manual",action="store_true");p.add_argument("--replace",action="store_true")
     cmd("stop")
+    p=cmd("native-pipeline","id","file");p.add_argument("--socket");p.add_argument("--wait",type=float,default=0)
     p=cmd("native-execution","id","operation","file");p.add_argument("--socket")
     p=cmd("takeover");p.add_argument("--generation",type=int,required=True);p.add_argument("--reason",required=True)
     p=cmd("service-spec");p.add_argument("--platform",choices=["linux","macos"],required=True);p.add_argument("--out",required=True)
@@ -719,6 +720,23 @@ def main():
                     selected="runtime:chief"
                 out(deployment.start(s,h,a.terminal,selected,a.cwd,not a.manual,a.replace,a.pi_ref))
             page(s);return 0
+        if c=="native-pipeline":
+            if os.environ.get("HC_TERMINAL_ID"):
+                raise Conflict("native Pipeline requires local operator invocation")
+            from . import native_execution, native_pipeline
+            path=a.socket or native_execution.configured_socket()
+            if not path:
+                raise Conflict("configure this Workspace's native Runtime host socket first")
+            with open(a.file,encoding="utf-8") as config_file:
+                plan=json.loads(config_file.read(500001))
+            if not isinstance(plan,dict):
+                raise Conflict("native Pipeline plan must be an object")
+            deadline=time.monotonic()+a.wait
+            while True:
+                result=native_pipeline.step(s,a.id,plan,lambda req:native_execution.local_request(path,req))
+                if result["state"] not in ("running","dispatched","stage_completed") or time.monotonic()>=deadline:
+                    out(result);return 0
+                time.sleep(1)
         if c=="native-execution":
             if os.environ.get("HC_TERMINAL_ID"):
                 raise Conflict("native execution currently accepts local operator input only")

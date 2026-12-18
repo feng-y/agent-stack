@@ -1,0 +1,221 @@
+"""Core-owned, opt-in native development/verification for a bound Pipeline."""
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+
+from . import delivery, handoff, lifecycle, native_execution, pipeline, pipeline_proofs
+from .store import Conflict, decode, encode, now
+
+
+def _step(s, todo, config, request, transport):
+    """Advance from durable exact-turn observations; do not retry uncertain work."""
+    t = s.todo(todo)
+    binding = handoff.meta(s.root).get("pipeline")
+    if not binding or binding.get("ownerTodoId") != todo:
+        raise Conflict("native Pipeline requires a Pipeline bound to this Todo")
+    if not s.ready(t) or not {"launch", "send", "worktree"}.issubset(t["authority"]):
+        raise Conflict("native Pipeline requires a ready Todo with development authority")
+    if s.profile()["transfer_id"]:
+        raise Conflict("transferred source cannot run a native Pipeline")
+    if set(config) != {"worktree", "development", "review", "checks"}:
+        raise Conflict("configure worktree, development, review and checks")
+    root = native_execution.owned_root(s, todo, config["worktree"])
+    picks = (config["development"], config["review"])
+    if any(not isinstance(p, dict) or set(p) - {"runtime", "model"} or
+           p.get("runtime") not in {"claude", "codex"} or
+           ("model" in p and (not isinstance(p["model"], str) or not p["model"])) for p in picks):
+        raise Conflict("select configured Claude Code or Codex for each stage")
+    checks = config["checks"]
+    if not isinstance(checks, list) or not 1 <= len(checks) <= 12 or any(
+            not isinstance(argv, list) or not argv or any(not isinstance(arg, str) or not arg or "\0" in arg for arg in argv)
+            for argv in checks):
+        raise Conflict("provide explicit local verification commands as argv")
+    typed = binding["id"] == pipeline.ROOK
+    contract = delivery.contract(t)
+    key = s.profile()["id"] + ":" + todo
+    ident = hashlib.sha256(encode([key, contract, config]).encode()).hexdigest()
+    marker = "native-pipeline:" + todo
+    with s.tx():
+        prior = s.row("SELECT payload FROM inbox WHERE id=?", (marker,))
+        if prior and decode(prior["payload"])["identity"] != ident:
+            raise Conflict("native Pipeline is already pinned to another contract or plan")
+        lane = s.row("SELECT 1 FROM inbox WHERE id=?", ("direct-runtime:" + todo,))
+        if lane and not prior:
+            raise Conflict("existing native interactive lane must be reconciled first")
+        s._event(marker, todo, "pipeline.native_plan", {"identity": ident})
+        s.db.execute("UPDATE inbox SET settled=1 WHERE id=?", (marker,))
+    p = pipeline.project(s, binding)
+    first, review, *_ = p["stages"]
+    if first["status"] != "completed":
+        stage = first
+        runtime_task, cwd, pick = key, root, picks[0]
+        native_execution.reserve_lane(s, todo, root)
+        prompt = (f"Implement this approved task in the current owned worktree and commit the change. "
+                  f"Do not push, merge or deploy.\nGoal: {t['goal']}\nAcceptance: {t['acceptance']}\n"
+                  f"Core will run these checks independently: {json.dumps(checks)}")
+    elif review["status"] == "completed":
+        return {"state": "verified", "pipeline": p}
+    else:
+        stage = review
+        proof = _recorded(s, todo, ident, first["id"])
+        candidate = proof["candidate"]
+        if typed:
+            if not s.row("SELECT 1 FROM delivery_targets WHERE todo_id=?", (todo,)):
+                return {"state": "awaiting_forge_review", "pipeline": p}
+            forge_binding = _rook_candidate(s, todo, proof, transport)
+            if s.row("SELECT 1 FROM delivery_reviews WHERE todo_id=? AND state IN ('open','passed','failed') "
+                     "AND reviewer<>? AND head_sha=?", (todo, key + ":review:" + ident[:16], candidate)):
+                raise Conflict("a different reviewer already owns this Rook candidate")
+        owned = s.row("SELECT * FROM worktrees WHERE todo_id=? AND path=?", (todo, root))
+        if (lifecycle.checkout_facts(owned["repo"], root) or {}).get("head") != candidate:
+            raise Conflict("development candidate changed after sealing")
+        review_dir = s.root / ("native-review-" + ident[:16])
+        _review_checkout(root, review_dir, candidate)
+        runtime_task, cwd, pick = key + ":review:" + ident[:16], str(review_dir), picks[1]
+        prompt = (f"Independently review exact candidate {candidate} against the goal. "
+                  f"This is a disposable reviewer checkout. Do not edit code, push, merge or deploy. "
+                  f"Write concrete findings and end with exactly REVIEW-PASS {candidate} or REVIEW-FAIL {candidate}.\n"
+                  f"Goal: {t['goal']}\nAcceptance: {t['acceptance']}\n"
+                  f"Git base: {proof['base']}. Core checks: {json.dumps(checks)}")
+    if stage["status"] not in ("pending", "active", "reviewing"):
+        return {"state": "blocked", "stage": stage["id"], "pipeline": p}
+    with s.tx():
+        if stage["status"] == "pending":
+            s._upsert_phase_row(todo, pipeline.key(binding, stage["id"]), stage["title"], stage["ordinal"],
+                                "active", stage["acceptance"], [], s.todo(todo)["revision"])
+    turn_id = "pipeline-" + ident + "-" + stage["id"]
+    actual = request({"op": "register", "task": runtime_task, "worktree": cwd, **pick})
+    snap = request({"op": "state", "task": runtime_task})
+    if snap["task"]["id"] != runtime_task or snap["task"]["cwd"] != cwd or actual["cwd"] != cwd:
+        raise Conflict("native Pipeline runtime does not own the stage worktree")
+    dispatch_id = "native-pipeline-dispatch:" + turn_id
+    dispatch = s.row("SELECT payload FROM inbox WHERE id=?", (dispatch_id,))
+    exact = {"instance": snap.get("instance"), "task": runtime_task, "epoch": actual["epoch"]}
+    if dispatch and decode(dispatch["payload"]) != exact:
+        raise Conflict("native Pipeline dispatch belongs to a different host or runtime epoch")
+    turn = next((v for v in snap["turns"] if v["id"] == turn_id), None)
+    if turn and not dispatch:
+        raise Conflict("existing native turn has no matching authorized Pipeline dispatch")
+    if not turn:
+        if dispatch:
+            return {"state": "blocked", "stage": stage["id"], "reason": "original native dispatch unconfirmed", "turn": turn_id}
+        if snap["turns"] or snap["pending"] or actual["runtime"] != pick["runtime"] or actual["model"] != pick.get("model"):
+            raise Conflict("native Pipeline cannot send into a reused or changed session")
+        with s.tx():
+            if not s.ready(s.todo(todo)) or delivery.contract(s.todo(todo)) != contract:
+                raise Conflict("Todo changed before dispatch")
+            s._event(dispatch_id, todo, "pipeline.native_dispatch", exact)
+            s.db.execute("UPDATE inbox SET settled=1 WHERE id=?", (dispatch_id,))
+        request({"op": "submit", "task": runtime_task, "turn": turn_id, "epoch": actual["epoch"], "text": prompt})
+        return {"state": "dispatched", "stage": stage["id"], "turn": turn_id}
+    if turn["state"] == "unknown":
+        return {"state": "blocked", "stage": stage["id"], "reason": "native turn outcome unknown", "turn": turn_id}
+    if turn["state"] != "settled":
+        return {"state": "running", "stage": stage["id"], "turn": turn_id}
+    if turn["outcome"] != "succeeded" or not snap["task"].get("session"):
+        return {"state": "blocked", "stage": stage["id"], "reason": "native turn did not succeed", "turn": turn_id}
+    owned = s.row("SELECT * FROM worktrees WHERE todo_id=? AND path=?", (todo, root))
+    facts = lifecycle.checkout_facts(owned["repo"], root)
+    candidate = facts and facts["head"]
+    if (not candidate or candidate == owned["base"]
+            or lifecycle.git(root, "merge-base", "--is-ancestor", owned["base"], candidate).returncode
+            or lifecycle._read(cwd, "status", "--porcelain") != ""):
+        return {"state": "blocked", "stage": stage["id"], "reason": "no clean committed candidate"}
+    if stage is review:
+        response = (turn.get("response") or "").strip().splitlines()
+        if snap["task"]["session"] == proof["session"] or lifecycle._read(cwd, "rev-parse", "HEAD") != candidate:
+            raise Conflict("Review is not an independent exact-candidate session")
+        if len(response) < 2 or response[-1] != "REVIEW-PASS " + candidate:
+            return {"state": "blocked", "stage": stage["id"], "reason": "independent Review did not pass", "turn": turn_id}
+    results = []
+    for argv in checks:
+        try:
+            result = subprocess.run(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    text=True, errors="replace", timeout=90, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            return {"state": "blocked", "stage": stage["id"], "reason": "verification could not execute"}
+        results.append({"argv": argv, "exit": result.returncode, "output": result.stdout[-5000:]})
+        if result.returncode:
+            return {"state": "blocked", "stage": stage["id"], "reason": "verification failed", "checks": results}
+    if lifecycle._read(cwd, "rev-parse", "HEAD") != candidate or lifecycle._read(cwd, "status", "--porcelain") != "":
+        raise Conflict("verification changed the candidate")
+    evidence = {"candidate": candidate, "base": owned["base"], "checks": results, "turn": turn_id,
+                "session": snap["task"]["session"], "runtime": snap["task"]["runtime"], "response": turn.get("response")}
+    artifact_path = s.root / ("native-checks-" + turn_id + ".json")
+    handoff.atomic_json(artifact_path, evidence)
+    artifact = s.pin_artifact(todo, path=str(artifact_path), category="code", title="Native Pipeline check evidence",
+                              created_by="user", pinned_by="user", source_kind="user_attach")
+    ref = "artifact:" + artifact["versionId"]
+    if typed and stage is first:
+        ref = pipeline_proofs.attest(s, binding, todo, "development", {
+            "candidate": candidate, "artifact": artifact["versionId"], "environment": "worktree",
+            "worktree": root, "check_id": turn_id})["ref"]
+    if typed and stage is review:
+        if _rook_candidate(s, todo, proof, transport) != forge_binding:
+            raise Conflict("Rook MR changed during independent Review")
+        receipt_id = hashlib.sha256(turn_id.encode()).hexdigest()[:32]
+        with s.tx():
+            current = s.todo(todo)
+            if (not s.ready(current) or delivery.contract(current) != contract or
+                    delivery._target_ref(s, todo) != forge_binding["target"]):
+                raise Conflict("Rook contract or MR binding changed before Review receipt")
+            delivery._invalidate(s,todo,forge_binding,"exact candidate changed")
+            live=s.row("SELECT * FROM delivery_reviews WHERE todo_id=? AND state IN ('open','passed')",(todo,))
+            if live and live["id"] != receipt_id:
+                raise Conflict("another reviewer already holds the Rook candidate")
+            s.db.execute("INSERT OR IGNORE INTO delivery_reviews(id,todo_id,target,head_sha,target_branch,base_sha,"
+                         "contract,reviewer,state,message_id,created,updated) VALUES(?,?,?,?,?,?,?,?,'passed',?,?,?)",
+                         (receipt_id,todo,forge_binding["target"],candidate,forge_binding["target_branch"],proof["base"],
+                          contract,runtime_task,ref,now(),now()))
+        ref = pipeline_proofs.attest(s, binding, todo, "review", {"review_id":receipt_id})["ref"]
+    with s.tx():
+        if not s.ready(s.todo(todo)) or delivery.contract(s.todo(todo)) != contract:
+            raise Conflict("Todo changed before the verification receipt was applied")
+        if lifecycle._read(root, "rev-parse", "HEAD") != candidate:
+            raise Conflict("development candidate changed before sealing")
+        s._upsert_phase_row(todo, pipeline.key(binding, stage["id"]), stage["title"], stage["ordinal"],
+                            "completed", stage["acceptance"], [ref], s.todo(todo)["revision"])
+        event_id = ident + ":" + stage["id"]
+        s._event(event_id, todo, "pipeline.native_verified", evidence)
+        s.db.execute("UPDATE inbox SET settled=1 WHERE id=?", (event_id,))
+    return {"state": "stage_completed", "stage": stage["id"], "receipt": ref, "pipeline": pipeline.project(s, binding)}
+
+
+def _rook_candidate(s, todo, proof, transport):
+    target=delivery.target(s,todo)
+    observed=delivery._remote_mr(transport or delivery.Transport(),target)
+    if (observed["state"],observed["target_branch"],observed["sha"],observed["diff_refs"]["base_sha"]) != (
+            "opened","main",proof["candidate"],proof["base"]):
+        raise Conflict("Rook Review requires the current open main MR for the sealed candidate and base")
+    return delivery._binding(s.todo(todo),encode(target),observed)
+
+
+def _recorded(s, todo, ident, stage):
+    item = s.row("SELECT payload FROM inbox WHERE todo_id=? AND id=? AND kind='pipeline.native_verified'",
+                 (todo, ident + ":" + stage))
+    if not item:
+        raise Conflict("prior stage lacks a native Pipeline verification receipt")
+    return decode(item["payload"])
+
+
+def _review_checkout(root, destination, candidate):
+    if not destination.exists():
+        result = lifecycle.git(root, "clone", "--no-local", "--no-hardlinks", "--no-checkout", root, str(destination))
+        if result.returncode or lifecycle.git(destination, "checkout", "--detach", candidate).returncode:
+            raise Conflict("could not prepare an isolated reviewer checkout")
+        lifecycle.git(destination, "remote", "remove", "origin")
+    if (destination.is_symlink() or destination.resolve() != destination or
+            lifecycle._read(destination, "rev-parse", "HEAD") != candidate or
+            lifecycle._read(destination, "status", "--porcelain") != ""):
+        raise Conflict("reviewer checkout does not match the sealed candidate")
+
+
+def step(s, todo, config, request, *, transport=None):
+    import fcntl
+    with (s.root / "native-pipeline.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise Conflict("a native Pipeline step is already advancing this task") from exc
+        return _step(s, todo, config, request, transport)

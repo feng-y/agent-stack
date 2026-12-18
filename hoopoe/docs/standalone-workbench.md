@@ -155,3 +155,36 @@ remove native capabilities or change the user's permission mode. Rook's
 Pipeline governs its worktree and concurrency limit even when a Bot is present.
 Check the native prompt through the existing operator path if it actually
 appears; do not add a management-layer approval switch.
+
+### Direct native Pipeline (opt-in)
+
+The owner can run eligible Development and Review from the local Core without
+a Herdr coordinator. This does not change the default launcher for existing jobs.
+Create a Todo with the bound Pipeline and development authority (`launch`,
+`send`, `worktree`), then create its managed worktree as usual. On that Workspace,
+save a local operator-owned plan, for example:
+
+```json
+{
+  "worktree": "/absolute/owned/worktree",
+  "development": {"runtime": "codex"},
+  "review": {"runtime": "claude"},
+  "checks": [["python3", "-B", "-m", "unittest", "test_pricing"]]
+}
+```
+
+```sh
+hoopoe-cli --goal TASK native-pipeline TODO /path/to/plan.json --wait 180
+```
+
+The plan is pinned to the Todo contract on first execution. The Core records the
+dispatch before calling the Runtime; repeating the same command polls the existing
+turn, not a new one. A pending or uncertain turn is not verification. Core records
+a clean committed candidate and runs the supplied checks itself. Verification runs
+in a fresh detached checkout and separate native session, then rechecks the exact
+candidate. The standard Pipeline stops at Verification. For the Rook Pipeline
+an operator must register the existing current open main MR with the same head/base
+before Review can run; the runner stops before Multica, merge, or release. No
+reviewer inherits authority to publish, and the command never performs remote
+write operations. Use local checks appropriate for the selected checkout; credentials
+and Runtime policies remain owned by the Workspace.

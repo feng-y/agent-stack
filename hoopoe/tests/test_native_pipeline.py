@@ -1,0 +1,113 @@
+from contextlib import closing
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from chief_time import handoff, native_pipeline, pipeline
+from chief_time.store import Conflict, Store
+from test_pipeline import DeliveryPipelineTests as Fixtures
+
+
+class Wire:
+    def __init__(self, sha):
+        self.sessions, self.sends, self.sha = {}, [], sha
+        self.settle = "succeeded"
+
+    def __call__(self, req):
+        k = req["task"]
+        op = req["op"]
+        if op == "register":
+            found = self.sessions.setdefault(k, {"task": {
+                "id": k, "cwd": req["worktree"], "runtime": req["runtime"],
+                "model": req.get("model"), "epoch": 1,
+                "session": None}, "turns": [], "pending": []})
+            return found["task"]
+        s = self.sessions[k]
+        if op == "state":
+            return s
+        assert op == "submit"
+        self.sends.append(k)
+        s["task"]["session"] = "fixture-" + str(len(self.sends))
+        s["turns"].append({"id": req["turn"], "state": "unknown" if self.settle == "unknown" else "settled",
+                           "outcome": self.settle, "response": "Reviewed candidate diff\nREVIEW-PASS " + self.sha})
+        return {"replayed": False}
+
+
+class NativePipelineTest(unittest.TestCase):
+    def fixture(self, d, pipeline_id):
+        root = handoff.create(Path(d)/"goals", "task", "sample", "Runtime",
+                              pipeline_id=pipeline_id, owner_todo_id="work",
+                              initial_todo={"goal":"repair", "acceptance":"test", "authority":["launch","send","worktree"]})
+        s = Store(root)
+        path, sha = Fixtures()._worktree(s,d,"work")
+        return s, sha, {"worktree": path, "development": {"runtime":"codex"},
+                        "review":{"runtime":"claude"}, "checks":[["git","diff","--check"]]}
+
+    def test_two_exact_independent_turns_and_same_candidate_through_restart(self):
+        with TemporaryDirectory() as d:
+            s, sha, plan = self.fixture(d,pipeline.DEFAULT)
+            wire = Wire(sha)
+            with closing(s):
+                self.assertEqual(native_pipeline.step(s,"work",plan,wire)["state"],"dispatched")
+            with closing(Store(s.root)) as s:
+                self.assertEqual(native_pipeline.step(s,"work",plan,wire)["stage"],"implementation")
+                self.assertEqual(native_pipeline.step(s,"work",plan,wire)["state"],"dispatched")
+                self.assertEqual(native_pipeline.step(s,"work",plan,wire)["stage"],"verification")
+                got = native_pipeline.step(s,"work",plan,wire)
+                self.assertEqual(got["state"],"verified")
+                self.assertEqual([x["status"] for x in got["pipeline"]["stages"]],["completed","completed","pending"])
+                self.assertEqual(len(set(wire.sends)),2)
+                self.assertEqual(len(wire.sends),2)
+
+    def test_uncertain_turn_does_not_replay_or_promote(self):
+        with TemporaryDirectory() as d:
+            s, sha, plan = self.fixture(d,pipeline.DEFAULT)
+            wire = Wire(sha)
+            wire.settle="unknown"
+            with closing(s):
+                native_pipeline.step(s,"work",plan,wire)
+                for _ in range(2):
+                    self.assertEqual(native_pipeline.step(s,"work",plan,wire)["state"],"blocked")
+                self.assertEqual(len(wire.sends),1)
+                with self.assertRaisesRegex(Conflict,"pinned"):
+                    native_pipeline.step(s,"work",{**plan,"checks":[["false"]]},wire)
+
+    def test_rook_requires_existing_independent_forge_review(self):
+        with TemporaryDirectory() as d:
+            s, sha, plan = self.fixture(d,pipeline.ROOK)
+            wire = Wire(sha)
+            with closing(s):
+                native_pipeline.step(s,"work",plan,wire)
+                self.assertEqual(native_pipeline.step(s,"work",plan,wire)["stage"],"development")
+                got=native_pipeline.step(s,"work",plan,wire)
+                self.assertEqual(got["state"],"awaiting_forge_review")
+                self.assertEqual(got["pipeline"]["stages"][0]["receipt"]["candidate"],sha)
+                self.assertEqual(got["pipeline"]["stages"][1]["status"],"pending")
+                self.assertEqual(len(wire.sends),1)
+
+    def test_rook_native_review_seals_only_same_open_main_mr(self):
+        from chief_time import delivery
+        from test_delivery import FakeGitLab, HOST, PROJECT, IID
+        with TemporaryDirectory() as d:
+            s, sha, plan = self.fixture(d,pipeline.ROOK)
+            wire = Wire(sha)
+            gl=FakeGitLab()
+            with closing(s):
+                native_pipeline.step(s,"work",plan,wire)
+                got=native_pipeline.step(s,"work",plan,wire)
+                base=got["pipeline"]["stages"][0]["receipt"]["base"]
+                delivery.register_target(s,"work",HOST,PROJECT,IID,["test"])
+                gl.set(sha)
+                gl.mr_state["diff_refs"]["base_sha"]=base
+                native_pipeline.step(s,"work",plan,wire,transport=gl)
+                gl.set("c"*40)
+                gl.mr_state["diff_refs"]["base_sha"]=base
+                with self.assertRaisesRegex(Conflict,"open main MR"):
+                    native_pipeline.step(s,"work",plan,wire,transport=gl)
+                gl.set(sha)
+                gl.mr_state["diff_refs"]["base_sha"]=base
+                got=native_pipeline.step(s,"work",plan,wire,transport=gl)
+                self.assertEqual([r["status"] for r in got["pipeline"]["stages"]],
+                                 ["completed","completed","pending","pending","pending"])
+                self.assertEqual(got["pipeline"]["stages"][1]["receipt"]["candidate"],sha)
+                self.assertEqual(len(wire.sends),2)
