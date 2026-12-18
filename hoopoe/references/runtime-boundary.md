@@ -94,3 +94,17 @@ The existing `native-execution <todo> <operation> <json-file>` CLI also accepts:
 - `queue_cancel` or `queue_resume`: `{"turn":"stable-id","revision":1}`
 
 Use `state` to read the current pending queue, revision and blocking reason after an uncertain result.
+
+### Continue a Rook Pipeline at Review
+
+An operator may pass `adopt_development` in the existing `native-pipeline` plan:
+use the exact typed Development receipt reference shown by Hoopoe, alongside the
+original owned worktree, runtime picks and local verification commands.
+This does not adopt an arbitrary branch or an agent's textual success report.
+The worktree must be clean and point at the sealed candidate, the open main MR
+must have the same candidate and diff base, and no unresolved worker or competing
+review may own the candidate. Hoopoe dispatches only the independent Review in
+a separate checkout/session. It reruns the configured checks, retains the original
+Development receipt, and will not start Multica evaluation, merge or publish.
+Without `adopt_development`, a native Review still requires the preceding native
+Development receipt in the same plan.

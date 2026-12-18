@@ -21,7 +21,8 @@ def _step(s, todo, config, request, transport, socket_path):
         raise Conflict("native Pipeline requires a ready Todo with development authority")
     if s.profile()["transfer_id"]:
         raise Conflict("transferred source cannot run a native Pipeline")
-    if set(config) != {"worktree", "development", "review", "checks"}:
+    if set(config) not in ({"worktree", "development", "review", "checks"},
+                           {"worktree", "development", "review", "checks", "adopt_development"}):
         raise Conflict("configure worktree, development, review and checks")
     root = native_execution.owned_root(s, todo, config["worktree"])
     picks = (config["development"], config["review"])
@@ -36,6 +37,23 @@ def _step(s, todo, config, request, transport, socket_path):
         raise Conflict("provide explicit local verification commands as argv")
     typed = binding["id"] == pipeline.ROOK
     contract = delivery.contract(t)
+    p = pipeline.project(s, binding)
+    first, review, *_ = p["stages"]
+    adoption = config.get("adopt_development")
+    adopted_forge = None
+    if "adopt_development" in config:
+        proof = first.get("receipt") or {}
+        if (not typed or not isinstance(adoption,str) or first["status"]!="completed" or
+                proof.get("ref")!=adoption or proof.get("worktree")!=root or
+                not pipeline_proofs.still_current(s,todo,proof) or
+                not pipeline_proofs._artifact(s,todo,proof.get("artifact"),"code")):
+            raise Conflict("adopt Review only from the current, exact typed Rook Development receipt")
+        owned=s.row("SELECT * FROM worktrees WHERE todo_id=? AND path=? AND state='owned'",(todo,root))
+        facts=lifecycle.checkout_facts(owned["repo"],root) if owned else None
+        if not facts or facts["head"]!=proof["candidate"] or lifecycle._read(root,"status","--porcelain")!="":
+            raise Conflict("adopted Development requires the same clean candidate worktree")
+        # No adoption or durable fence for an unbound or drifted candidate.
+        adopted_forge = _rook_candidate(s,todo,proof,transport)
     key = s.profile()["id"] + ":" + todo
     ident = hashlib.sha256(encode([key, contract, config]).encode()).hexdigest()
     marker = "native-pipeline:" + todo
@@ -46,6 +64,12 @@ def _step(s, todo, config, request, transport, socket_path):
         lane = s.row("SELECT 1 FROM inbox WHERE id=?", ("direct-runtime:" + todo,))
         if lane and not prior:
             raise Conflict("existing native interactive lane must be reconciled first")
+        if adoption and not prior and (
+                s.row("SELECT 1 FROM workers WHERE todo_id=? AND route_state='bound' LIMIT 1",(todo,)) or
+                s.row("SELECT 1 FROM actions WHERE todo_id=? AND kind='launch' AND "
+                      "(state IN ('prepared','unknown') OR (state='confirmed' AND association IS NULL)) LIMIT 1",(todo,))
+            ):
+            raise Conflict("reconcile previous worker before adopting Rook Review")
         prior_plan = decode(prior["payload"]) if prior else {}
         if prior_plan.get("socket") and socket_path and prior_plan["socket"] != socket_path:
             raise Conflict("native Pipeline is pinned to its original Workspace socket")
@@ -54,8 +78,6 @@ def _step(s, todo, config, request, transport, socket_path):
         s._event(marker, todo, "pipeline.native_plan", plan)
         if plan != prior_plan:
             s.db.execute("UPDATE inbox SET payload=?,settled=1 WHERE id=?", (encode(plan),marker))
-    p = pipeline.project(s, binding)
-    first, review, *_ = p["stages"]
     if first["status"] != "completed":
         stage = first
         runtime_task, cwd, pick = key, root, picks[0]
@@ -67,12 +89,12 @@ def _step(s, todo, config, request, transport, socket_path):
         return {"state": "verified", "pipeline": p}
     else:
         stage = review
-        proof = _recorded(s, todo, ident, first["id"])
+        proof = first["receipt"] if adoption else _recorded(s, todo, ident, first["id"])
         candidate = proof["candidate"]
         if typed:
             if not s.row("SELECT 1 FROM delivery_targets WHERE todo_id=?", (todo,)):
                 return {"state": "awaiting_forge_review", "pipeline": p}
-            forge_binding = _rook_candidate(s, todo, proof, transport)
+            forge_binding = adopted_forge or _rook_candidate(s, todo, proof, transport)
             if s.row("SELECT 1 FROM delivery_reviews WHERE todo_id=? AND state IN ('open','passed','failed') "
                      "AND reviewer<>? AND head_sha=?", (todo, key + ":review:" + ident[:16], candidate)):
                 raise Conflict("a different reviewer already owns this Rook candidate")
@@ -83,7 +105,7 @@ def _step(s, todo, config, request, transport, socket_path):
         _review_checkout(root, review_dir, candidate)
         runtime_task, cwd, pick = key + ":review:" + ident[:16], str(review_dir), picks[1]
         prompt = (f"Independently review exact candidate {candidate} against the goal. "
-                  f"This is a disposable reviewer checkout. Do not edit code, push, merge or deploy. "
+                  f"This is a disposable reviewer checkout. Do not edit code, create additional agents, push, merge or deploy. "
                   f"Write concrete findings and end with exactly REVIEW-PASS {candidate} or REVIEW-FAIL {candidate}.\n"
                   f"Goal: {t['goal']}\nAcceptance: {t['acceptance']}\n"
                   f"Git base: {proof['base']}. Core checks: {json.dumps(checks)}")
@@ -133,7 +155,7 @@ def _step(s, todo, config, request, transport, socket_path):
         return {"state": "blocked", "stage": stage["id"], "reason": "no clean committed candidate"}
     if stage is review:
         response = (turn.get("response") or "").strip().splitlines()
-        if snap["task"]["session"] == proof["session"] or lifecycle._read(cwd, "rev-parse", "HEAD") != candidate:
+        if snap["task"]["session"] == proof.get("session") or lifecycle._read(cwd, "rev-parse", "HEAD") != candidate:
             raise Conflict("Review is not an independent exact-candidate session")
         if len(response) < 2 or response[-1] != "REVIEW-PASS " + candidate:
             return {"state": "blocked", "stage": stage["id"], "reason": "independent Review did not pass", "turn": turn_id}
@@ -150,7 +172,8 @@ def _step(s, todo, config, request, transport, socket_path):
     if lifecycle._read(cwd, "rev-parse", "HEAD") != candidate or lifecycle._read(cwd, "status", "--porcelain") != "":
         raise Conflict("verification changed the candidate")
     evidence = {"candidate": candidate, "base": owned["base"], "checks": results, "turn": turn_id,
-                "session": snap["task"]["session"], "runtime": snap["task"]["runtime"], "response": turn.get("response")}
+                "session": snap["task"]["session"], "runtime": snap["task"]["runtime"], "response": turn.get("response"),
+                **({"adopted_development":adoption} if adoption else {})}
     artifact_path = s.root / ("native-checks-" + turn_id + ".json")
     handoff.atomic_json(artifact_path, evidence)
     artifact = s.pin_artifact(todo, path=str(artifact_path), category="code", title="Native Pipeline check evidence",
@@ -161,6 +184,8 @@ def _step(s, todo, config, request, transport, socket_path):
             "candidate": candidate, "artifact": artifact["versionId"], "environment": "worktree",
             "worktree": root, "check_id": turn_id})["ref"]
     if typed and stage is review:
+        if adoption and (pipeline.project(s,binding)["stages"][0].get("receipt") or {}).get("ref")!=adoption:
+            raise Conflict("adopted Development receipt changed during Review")
         if _rook_candidate(s, todo, proof, transport) != forge_binding:
             raise Conflict("Rook MR changed during independent Review")
         receipt_id = hashlib.sha256(turn_id.encode()).hexdigest()[:32]

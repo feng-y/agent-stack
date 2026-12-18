@@ -173,3 +173,42 @@ class NativePipelineTest(unittest.TestCase):
                 from chief_time.store import decode
                 row=s.row("SELECT payload FROM inbox WHERE id='native-pipeline:work'")
                 self.assertEqual(decode(row["payload"])["checkpoint"]["reason"],"original native dispatch unconfirmed")
+
+    def test_adopts_exact_existing_rook_development_without_dispatching_it_again(self):
+        from chief_time import delivery, pipeline_proofs
+        from test_delivery import FakeGitLab, HOST, PROJECT, IID
+        with TemporaryDirectory() as d:
+            s, sha, plan = self.fixture(d,pipeline.ROOK)
+            wire=Wire(sha)
+            gl=FakeGitLab()
+            with closing(s):
+                binding=handoff.meta(s.root)["pipeline"]
+                dev=binding["stages"][0]
+                artifact_path=s.root/"proven-development.txt"
+                artifact_path.write_text("Previously verified on the exact candidate")
+                v=s.pin_artifact("work",path=str(artifact_path),category="code",title="Development evidence",
+                                 created_by="user",pinned_by="user",source_kind="user_attach")["versionId"]
+                receipt=pipeline_proofs.attest(s,binding,"work","development",{
+                    "candidate":sha,"artifact":v,"environment":"worktree","worktree":plan["worktree"],"check_id":"earlier-check"})
+                with s.tx():
+                    s._upsert_phase_row("work",pipeline.key(binding,"development"),dev["title"],0,"completed",
+                                        dev["acceptance"],[receipt["ref"]],s.todo("work")["revision"])
+                delivery.register_target(s,"work",HOST,PROJECT,IID,["test"])
+                gl.set("c"*40)
+                gl.mr_state["diff_refs"]["base_sha"]=receipt["proof"]["base"]
+                adopted={**plan,"adopt_development":receipt["ref"]}
+                with self.assertRaisesRegex(Conflict,"current open main MR"):
+                    native_pipeline.step(s,"work",adopted,wire,transport=gl)
+                self.assertIsNone(s.row("SELECT id FROM inbox WHERE id='native-pipeline:work'"))
+                with self.assertRaisesRegex(Conflict,"current, exact typed Rook"):
+                    native_pipeline.step(s,"work",{**adopted,"adopt_development":"receipt:"+"0"*64},wire,transport=gl)
+                gl.set(sha)
+                gl.mr_state["diff_refs"]["base_sha"]=receipt["proof"]["base"]
+                self.assertEqual(native_pipeline.step(s,"work",adopted,wire,transport=gl)["stage"],"review")
+                result=native_pipeline.step(s,"work",adopted,wire,transport=gl)
+                self.assertEqual([p["status"] for p in result["pipeline"]["stages"]],
+                                 ["completed","completed","pending","pending","pending"])
+                self.assertEqual(result["pipeline"]["stages"][0]["receipt"]["ref"],receipt["ref"])
+                self.assertEqual(len(wire.sends),1)
+                self.assertIn(":review:",wire.sends[0])
+                self.assertEqual(wire.sessions[wire.sends[0]]["task"]["runtime"],"claude")

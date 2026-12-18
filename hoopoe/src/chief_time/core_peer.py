@@ -122,7 +122,7 @@ def local_call(catalog, op, args):
                     return fail(409,"the Task moved to another Workspace")
                 from .handoff import meta
                 todo=(meta(root).get("pipeline") or {}).get("ownerTodoId")
-                if not todo or not store.row("SELECT 1 FROM inbox WHERE id=?",("direct-runtime:"+todo,)):
+                if not todo or not store.row("SELECT 1 FROM inbox WHERE id IN (?,?)",("direct-runtime:"+todo,"native-pipeline:"+todo)):
                     return fail(409,"bind this Todo to direct Runtime on its owning Workspace first")
                 def request(req):return native_execution.local_request(path,req)
                 if op=="native-runtime-select":

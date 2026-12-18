@@ -1618,7 +1618,7 @@ class Store:
             from .rook import gate,gated
             spec=gate(self,t,kind) if gated(kind,intent) else None
             if kind=="launch":
-                if self.row("SELECT 1 FROM inbox WHERE id=?",("direct-runtime:"+todo_id,)):
+                if self.row("SELECT 1 FROM inbox WHERE id IN (?,?)",("direct-runtime:"+todo_id,"native-pipeline:"+todo_id)):
                     raise Conflict("this Todo is bound to the direct Runtime, not a terminal Worker")
                 if self.row("SELECT a.id FROM actions a JOIN inbox i ON i.id='chief-takeover:' || a.generation "
                             "WHERE a.todo_id=? AND a.kind='launch' AND a.state='confirmed' AND a.association IS NULL LIMIT 1",
