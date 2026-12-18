@@ -666,6 +666,21 @@ function FixedTaskProgress({ state, goal, deepLink, machine, opened, close, fold
         </li>)}</ol></>
         : <p>未绑定 Pipeline。{thread.phases.length ? '原工作清单保留在「进展与证据」。' : ''}</p>}
     </section>
+    {thread.pipeline?.directRuntime && <details className="peer-task-id" open>
+      <summary>原生 Runtime</summary>
+      {(() => {
+        const event=thread.pipeline?.directRuntime?.event;
+        if (!event) return null;
+        const status=({
+          session: '会话已建立', submitted: '已提交，待原生确认', input: '原生已确认接收',
+          request: event.requestKind === 'approval' ? '等待原生审批' : '等待原生输入',
+          settled: '原生轮次已结束', model_selected: '下一轮模型已选择', runtime_switched: '已切换 Runtime，待新派发',
+        } as Record<string,string>)[event.kind] ?? event.kind;
+        return <p>{event.runtime || event.to ? <><code>{event.runtime || event.to}</code> · </> : null}{status}
+          {event.model && <> · <code>{event.model}</code></>}
+          {event.outcome && <> · {({succeeded:'成功',failed:'失败',interrupted:'已中断',unknown:'结果未确认'} as Record<string,string>)[event.outcome] || event.outcome}</>}</p>;
+      })()}
+    </details>}
     {thread.pipeline?.dispatches?.length ? <details className="peer-task-id" open>
       <summary>开发派发 · {thread.pipeline.dispatches.length}</summary>
       <ul>{thread.pipeline.dispatches.map(d => <li key={d.id}>

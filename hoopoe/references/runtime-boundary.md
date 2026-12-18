@@ -49,3 +49,31 @@ worktree, pinned test evidence and open MR before entering Review. Manual
 takeover may instead record independently verified operator evidence.
 A late report remains tied to the original dispatch and cannot satisfy the
 replacement's gate. No gate advances merge or release authority.
+
+### Direct native Runtime host (opt-in)
+
+Herdr is not needed for this execution lane. The Workspace operator starts
+`hoopoe-core native-host <runtime.db> <programs.json> <private-socket>` with
+the host account's own Claude Code and Codex executable paths. The program
+configuration must be owner-only; the socket must live in an owner-only
+directory. The host does not rewrite either program's login, project-trust,
+or permission profile. Codex uses its App Server; Claude uses its native
+stream-json control and event protocol.
+
+A local operator selects an owned worktree with
+`hoopoe-cli --goal <goal> native-execution <todo> register <json-file>`
+using `{"runtime":"codex","worktree":"<exact owned worktree>"}`.
+Set `HOOPOE_NATIVE_RUNTIME_SOCKET` or pass `--socket`. The same command
+accepts `state`, `submit` (epoch, turn, text), `select` (epoch, runtime,
+optional model), `answer` (exact request), `interrupt`, and `reconcile`.
+An admitted unresolved send must be read back, not submitted again.
+Switching models affects a new turn. Switching runtimes keeps the Todo and
+worktree, retires the old connection, and carries a bounded excerpt to the
+new runtime without reusing the old native session ID.
+
+Direct binding refuses an existing or uncertain terminal launch. After binding,
+the same Todo cannot start another Worker through Herdr. Canonical execution
+observations can be imported by `state` or the Core tick. A received native
+turn can mark Development active; it never substitutes for a candidate receipt,
+independent Review, merge or release. This operator lane does not, by itself,
+start an unattended controller or install a production service.

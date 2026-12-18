@@ -136,6 +136,8 @@ def observe_workers(s,h,stall_seconds=900):
 
 
 def tick(s,h):
+    from . import native_execution
+    native_execution.refresh_configured(s)
     from .retirement import advance
     advance(s,h)
     observe_workers(s,h)
@@ -530,6 +532,7 @@ def parser():
     cmd("attach","member","address")
     p=cmd("start");p.add_argument("--engine",choices=("native","superagent"),default="native");p.add_argument("--terminal");p.add_argument("--pi-ref");p.add_argument("--profile");p.add_argument("--cwd");p.add_argument("--manual",action="store_true");p.add_argument("--replace",action="store_true")
     cmd("stop")
+    p=cmd("native-execution","id","operation","file");p.add_argument("--socket")
     p=cmd("takeover");p.add_argument("--generation",type=int,required=True);p.add_argument("--reason",required=True)
     p=cmd("service-spec");p.add_argument("--platform",choices=["linux","macos"],required=True);p.add_argument("--out",required=True)
     cmd("skill-path")
@@ -716,6 +719,22 @@ def main():
                     selected="runtime:chief"
                 out(deployment.start(s,h,a.terminal,selected,a.cwd,not a.manual,a.replace,a.pi_ref))
             page(s);return 0
+        if c=="native-execution":
+            if os.environ.get("HC_TERMINAL_ID"):
+                raise Conflict("native execution currently accepts local operator input only")
+            from . import native_execution
+            path=a.socket or os.environ.get("HOOPOE_NATIVE_RUNTIME_SOCKET")
+            if not path:
+                raise Conflict("configure this Workspace's native Runtime host socket first")
+            file=sys.stdin if a.file=="-" else open(a.file,encoding="utf-8")
+            try:raw=file.read(500001)
+            finally:
+                if file is not sys.stdin:file.close()
+            if len(raw)>500000:raise Conflict("native request exceeds size limit")
+            body=json.loads(raw)
+            if not isinstance(body,dict):raise Conflict("native request must be an object")
+            out(native_execution.command(s,a.id,a.operation,body,lambda req:native_execution.local_request(path,req)))
+            return 0
         if c=="takeover":
             if os.environ.get("HC_TERMINAL_ID"):
                 raise Conflict("takeover requires a local operator shell outside hc")

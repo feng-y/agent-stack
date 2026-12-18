@@ -144,6 +144,8 @@ export interface PipelineDto {
   id: string;
   name: string;
   currentId: string | null;
+  directRuntime?: { epoch: number; event: { kind: string; runtime?: string; model?: string;
+    outcome?: string; to?: string; nativeTurnId?: string; requestKind?: string } };
   dispatches?: Array<{ id: string; state: string; address: string | null;
     report: { candidate: string; message: string } | null }>;
   delivery?: { status: "live"; version: string; run: string; verifiedAt: Epoch; unrecordedGates: string[] };

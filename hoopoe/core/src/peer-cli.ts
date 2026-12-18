@@ -24,6 +24,26 @@ async function input(): Promise<Record<string, string>> {
 function write(value: unknown) { process.stdout.write(JSON.stringify(value) + '\n'); }
 
 async function main() {
+  if (cmd === 'native-host') {
+    if (!key || rest.length<1 || rest.length>2 || !rest[0]) throw new Error('usage: hoopoe-core native-host <database> <local-program-config> [private-socket]');
+    const [{readFile,stat},{NativeRuntimeHost},{serveNativeRuntime,serveNativeSocket},{openClaude},{openCodex}] = await Promise.all([
+      import('node:fs/promises'),import('./native/host.js'),import('./native/stdio.js'),
+      import('./native/claude.js'),import('./native/codex.js'),
+    ]);
+    const info=await stat(rest[0]);
+    if (!info.isFile() || info.uid!==process.getuid?.() || (info.mode & 0o077) || info.size>16384) throw Error('invalid local native runtime config');
+    const raw=JSON.parse(await readFile(rest[0],'utf8')) as Record<string,unknown>;
+    const load=(name:string)=>{
+      const r=raw[name] as {executable?:unknown;args?:unknown};
+      if (!r || typeof r.executable!=='string' || !r.executable.startsWith('/') ||
+          (r.args!==undefined && (!Array.isArray(r.args)||!r.args.every(x=>typeof x==='string')))) throw Error('invalid configured native runtime');
+      return {executable:r.executable,args:r.args as string[]|undefined};
+    };
+    const host=new NativeRuntimeHost(key,{claude:load('claude'),codex:load('codex')},{claude:openClaude,codex:openCodex});
+    if (rest[1]) await serveNativeSocket(host,rest[1]);
+    else await serveNativeRuntime(host,process.stdin,process.stdout);
+    return;
+  }
   if (cmd === 'peer' && !key) {
     // Same Core binary on both machines. The owner-side adapter alone opens its existing catalog.
     const child = spawn(process.env.HOOPOE_LOCAL_CLI || 'hoopoe-cli', ['core-peer'], { stdio: 'inherit' });

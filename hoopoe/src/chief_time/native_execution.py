@@ -1,0 +1,143 @@
+"""Owner-side bridge from a Hoopoe Todo to the direct Runtime host."""
+import json
+import os
+from pathlib import Path
+import socket
+import stat
+import uuid
+
+from .store import Conflict, decode
+
+
+def local_request(path, request):
+    path=Path(path).expanduser()
+    try:
+        inode=path.lstat()
+        parent=path.parent.resolve()
+        directory=parent.stat()
+    except OSError as exc:
+        raise Conflict("native host is not running on this Workspace") from exc
+    if (not path.is_absolute() or path.parent != parent or inode.st_uid != os.getuid()
+            or not stat.S_ISSOCK(inode.st_mode) or inode.st_mode & 0o077
+            or directory.st_uid != os.getuid() or directory.st_mode & 0o077):
+        raise Conflict("native host needs an owner-only local socket")
+    ident=uuid.uuid4().hex
+    body=json.dumps({**request,"id":ident},ensure_ascii=False).encode()+b"\n"
+    if len(body)>600000:
+        raise Conflict("native request exceeds size limit")
+    try:
+        with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as peer:
+            peer.settimeout(5 if request.get("op")=="state" else 95)
+            peer.connect(str(path))
+            peer.sendall(body)
+            # Leave the stream writable until a result is observed. A timeout
+            # is uncertainty, not an instruction to replay a native send.
+            with peer.makefile("rb") as stream:
+                raw=stream.readline(8*1024*1024)
+        result=json.loads(raw)
+    except (OSError,ValueError,TypeError) as exc:
+        raise Conflict("native command result unconfirmed; inspect before acting again") from exc
+    if not isinstance(result,dict) or result.get("id")!=ident:
+        raise Conflict("native command response did not match its request")
+    if result.get("ok") is not True:
+        raise Conflict(result.get("error") or "native command refused")
+    return result.get("data")
+
+
+def owned_root(s,todo,path):
+    from .lifecycle import checkout_facts, _listed
+    if not isinstance(path,str) or not path:
+        raise Conflict("select an exact owned worktree")
+    p=Path(path)
+    if not p.is_absolute() or p.resolve()!=p:
+        raise Conflict("select an exact owned worktree")
+    w=s.row("SELECT * FROM worktrees WHERE todo_id=? AND path=? AND state='owned'",(todo,path))
+    facts=checkout_facts(w["repo"],p) if w else None
+    if not facts or facts["branch"]!=w["branch"] or not _listed(w["repo"],p):
+        raise Conflict("native execution requires the Todo's owned worktree")
+    return path
+
+
+def reserve_lane(s,todo,path):
+    with s.tx():
+        path=owned_root(s,todo,path)
+        existing=s.row("SELECT payload FROM inbox WHERE id=?",("direct-runtime:"+todo,))
+        if existing and decode(existing["payload"])["worktree"]!=path:
+            raise Conflict("a different direct Runtime worktree is already recorded")
+        if (s.row("SELECT 1 FROM workers WHERE todo_id=? LIMIT 1",(todo,)) or
+            s.row("SELECT 1 FROM actions WHERE todo_id=? AND kind='launch' AND "
+                  "(state IN ('prepared','unknown') OR (state='confirmed' AND association IS NULL)) LIMIT 1",(todo,))):
+            raise Conflict("reconcile the existing Worker before selecting direct Runtime")
+        s._event("direct-runtime:"+todo,todo,"worker.direct_runtime_selected",{"worktree":path})
+
+
+def refresh(s,todo,request):
+    lane=s.row("SELECT payload FROM inbox WHERE id=?",("direct-runtime:"+todo,))
+    if not lane:
+        return None
+    key=s.profile()["id"]+":"+todo
+    last=s.row("SELECT payload FROM inbox WHERE id=?",("direct-runtime-cursor:"+todo,))
+    checkpoint=decode(last["payload"]) if last else {"sequence":0}
+    cursor=checkpoint["sequence"]
+    snapshot=request({"op":"state","task":key,"after":cursor})
+    task=(snapshot or {}).get("task") or {}
+    if (task.get("id")!=key or task.get("cwd")!=decode(lane["payload"])["worktree"]
+            or (last and checkpoint.get("instance")!=snapshot.get("instance"))):
+        raise Conflict("native host does not match the original Todo binding")
+    with s.tx():
+        current=s.row("SELECT payload FROM inbox WHERE id=?",("direct-runtime-cursor:"+todo,))
+        if (decode(current["payload"]) if current else {"sequence":0})!=checkpoint:
+            return snapshot
+        for row in snapshot.get("events",[]):
+            seq=row.get("sequence")
+            content=row.get("event")
+            if not isinstance(seq,int) or seq<=cursor or not isinstance(content,dict):
+                raise Conflict("native host returned an invalid event page")
+            stage=content.get("kind")
+            if stage in ("session","submitted","input","request","settled","model_selected","runtime_switched"):
+                safe={k:content[k] for k in ("kind","turnId","nativeTurnId","sessionId","runtime","model","outcome",
+                                            "requestId","requestKind","from","to") if k in content}
+                s._event("direct-runtime-event:"+todo+":"+str(seq),todo,"worker.direct_runtime_observation",
+                         {"sequence":seq,"epoch":row.get("epoch"),"event":safe})
+            cursor=seq
+        s._event("direct-runtime-cursor:"+todo,todo,"worker.direct_runtime_cursor",
+                 {"sequence":cursor,"instance":snapshot.get("instance")})
+        # This is an internal checkpoint, not work for the coordinator.
+        s.db.execute("UPDATE inbox SET payload=?,settled=1 WHERE id=?",
+          (json.dumps({"sequence":cursor,"instance":snapshot.get("instance")}),"direct-runtime-cursor:"+todo))
+    return snapshot
+
+
+def refresh_configured(s):
+    path=os.environ.get("HOOPOE_NATIVE_RUNTIME_SOCKET")
+    if not path:return
+    for lane in s.rows("SELECT todo_id FROM inbox WHERE kind='worker.direct_runtime_selected'"):
+        try:refresh(s,lane["todo_id"],lambda req:local_request(path,req))
+        except Conflict:pass
+
+
+def command(s,todo,op,body,request):
+    t=s.todo(todo)
+    key=s.profile()["id"]+":"+todo
+    req={**body,"op":op,"task":key}
+    if s.profile()["transfer_id"] or s.transferred_out(todo):
+        raise Conflict("native execution is disabled on the transferred source")
+    if op=="state":
+        refresh(s,todo,request)
+        return request(req)
+    if t["status"] in ("completed","cancelled") or t["mode"]=="paused":
+        raise Conflict("native execution requires a live task")
+    if op=="register":
+        if not {"launch","worktree"}.issubset(t["authority"]):
+            raise Conflict("the Task has no development launch scope")
+        reserve_lane(s,todo,body.get("worktree"))
+    elif op in ("submit","select"):
+        if not s.row("SELECT 1 FROM inbox WHERE id=?",("direct-runtime:"+todo,)):
+            raise Conflict("bind this Todo to the direct Runtime first")
+        if not {"launch","send"}.issubset(t["authority"]) or t["unmet_dependencies"]:
+            raise Conflict("the Task has no ready execution scope")
+        actual=request({"op":"state","task":key})
+        owned_root(s,todo,(actual or {}).get("task",{}).get("cwd"))
+    elif op not in ("answer","interrupt","reconcile"):
+        raise Conflict("unknown native operation")
+    return request(req)

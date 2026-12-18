@@ -73,6 +73,11 @@ def project(s, binding):
                     if v["todoId"] == owner), None) if owner else None
     from . import dispatch_receipts
     attempts = dispatch_receipts.project(s, owner) if typed else []
+    direct = s.rows("SELECT payload FROM inbox WHERE todo_id=? AND kind='worker.direct_runtime_observation' "
+                    "ORDER BY json_extract(payload,'$.sequence') DESC LIMIT 50",(owner,)) if typed and owner else []
+    direct = [decode(r["payload"]) for r in direct]
+    epoch=max((r["epoch"] for r in direct),default=None)
+    direct_input=any(r["epoch"]==epoch and r["event"].get("kind")=="input" for r in direct)
     stages, prev_done, current = [], True, None
     for index, d in enumerate(binding["stages"]):
         records = s.rows("SELECT todo_id,status,evidence,updated FROM phases WHERE phase_key=? "
@@ -85,7 +90,7 @@ def project(s, binding):
         if proof and proof.get("artifact"):
             exact=["artifact:"+proof["artifact"]]
         observed = row["status"] if row else "pending"
-        if not row and typed and index == 0 and (any(a["state"] in ("input_received","candidate_reported") for a in attempts[:1]) if attempts else _development_dispatched(s, owner)):
+        if not row and typed and index == 0 and (direct_input or (any(a["state"] in ("input_received","candidate_reported") for a in attempts[:1]) if attempts else _development_dispatched(s, owner))):
             observed = "active"
         startup_blocker = startup if index == 0 and observed in ("pending", "active", "blocked") else None
         if startup_blocker:
@@ -112,6 +117,8 @@ def project(s, binding):
     result = {"id": binding["id"], "name": binding["name"], "stages": stages, "currentId": current}
     if attempts:
         result["dispatches"] = attempts
+    if direct:
+        result["directRuntime"] = direct[0]
     # The verified external rollout and the native gate ledger serve different purposes.
     live = observed_facts.get("production")
     if live and live["status"] == "live":

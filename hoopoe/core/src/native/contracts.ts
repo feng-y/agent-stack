@@ -1,0 +1,27 @@
+/** Runtime wire contract. A transport write is not proof that the native turn started. */
+export type NativeOpen = {
+  executable: string;
+  args?: readonly string[];
+  cwd: string;
+  model?: string;
+  nativeSessionId?: string;
+  env?: NodeJS.ProcessEnv;
+};
+export type NativeTurn = { id: string; text: string; model?: string };
+export type NativeAnswer = { kind: 'allow' | 'deny' | 'input'; text?: string };
+export type NativeEvent =
+  | { kind: 'session'; sessionId: string; model?: string }
+  | { kind: 'input'; turnId: string; nativeTurnId?: string }
+  | { kind: 'text'; turnId: string; text: string }
+  | { kind: 'request'; turnId: string; requestId: string; requestKind: 'approval' | 'input'; detail?: string }
+  | { kind: 'settled'; turnId: string; outcome: 'succeeded' | 'failed' | 'interrupted' | 'unknown'; detail?: string };
+export type NativeEmit = (event: NativeEvent) => void;
+export interface NativeConnection {
+  submit(request: NativeTurn): Promise<void>;
+  answer(requestId: string, answer: NativeAnswer): Promise<void>;
+  interrupt(): Promise<void>;
+  close(): Promise<void>;
+  lookup?(turn: { id: string; nativeTurnId: string }): Promise<"succeeded" | "failed" | "interrupted" | "unknown">;
+}
+export type NativeOpener = (options: NativeOpen, emit: NativeEmit) => Promise<NativeConnection>;
+export type NativeKind = 'claude' | 'codex';
