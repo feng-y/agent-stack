@@ -1222,6 +1222,8 @@ def publish_start_link(path, link):
 
 
 def serve(catalog, host, port, *, start_file=None):
+    from .native_pipeline import Runner
+    native_runner = None
     try:
         server = make_server(catalog, host, port)
     except StartupError as e:
@@ -1243,10 +1245,14 @@ def serve(catalog, host, port, *, start_file=None):
             print("Hoopoe Core ready on %s" % origin, flush=True)
         handoff.record_web_url(server.catalog, origin)
         server.push.start()
+        native_runner = Runner(server.catalog)
+        native_runner.start()
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        if native_runner:
+            native_runner.stop()
         server.push.stop()
         server.server_close()
     return 0

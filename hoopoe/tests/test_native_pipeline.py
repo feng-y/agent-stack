@@ -111,3 +111,44 @@ class NativePipelineTest(unittest.TestCase):
                                  ["completed","completed","pending","pending","pending"])
                 self.assertEqual(got["pipeline"]["stages"][1]["receipt"]["candidate"],sha)
                 self.assertEqual(len(wire.sends),2)
+
+    def test_owner_core_restart_resumes_persisted_plan_without_a_cli_or_duplicate_submission(self):
+        with TemporaryDirectory() as d:
+            s, sha, plan = self.fixture(d,pipeline.DEFAULT)
+            wire = Wire(sha)
+            path = str(Path(d)/"private.sock")
+            with closing(s):
+                native_pipeline.step(s,"work",plan,wire,socket_path=path)
+                catalog = s.root.parent
+            # Each poll opens a fresh Store, just as a restarted Core would.
+            native_pipeline.resume_workspace(catalog, path+".wrong", wire)
+            self.assertEqual(len(wire.sends),1)
+            for _ in range(5):
+                native_pipeline.resume_workspace(catalog,path,wire)
+            self.assertEqual(len(set(wire.sends)),2)
+            self.assertEqual(len(wire.sends),2)
+            with closing(Store(s.root)) as s:
+                from chief_time.store import decode
+                row = s.row("SELECT payload FROM inbox WHERE id='native-pipeline:work'")
+                self.assertEqual(decode(row["payload"])["checkpoint"],{"state":"verified"})
+
+    def test_owner_core_does_not_retry_when_ack_and_dispatch_readback_are_missing(self):
+        with TemporaryDirectory() as d:
+            s, sha, plan = self.fixture(d,pipeline.DEFAULT)
+            wire = Wire(sha)
+            path = str(Path(d)/"private.sock")
+            def uncertain(req):
+                if req["op"] == "submit":
+                    raise Conflict("native command result unconfirmed")
+                return wire(req)
+            with closing(s):
+                with self.assertRaisesRegex(Conflict,"unconfirmed"):
+                    native_pipeline.step(s,"work",plan,uncertain,socket_path=path)
+                catalog=s.root.parent
+            for _ in range(3):
+                native_pipeline.resume_workspace(catalog,path,wire)
+            self.assertEqual(wire.sends,[])
+            with closing(Store(s.root)) as s:
+                from chief_time.store import decode
+                row=s.row("SELECT payload FROM inbox WHERE id='native-pipeline:work'")
+                self.assertEqual(decode(row["payload"])["checkpoint"]["reason"],"original native dispatch unconfirmed")

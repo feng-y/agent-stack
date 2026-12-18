@@ -731,9 +731,13 @@ def main():
                 plan=json.loads(config_file.read(500001))
             if not isinstance(plan,dict):
                 raise Conflict("native Pipeline plan must be an object")
+            path=str(Path(path).expanduser().absolute())
             deadline=time.monotonic()+a.wait
             while True:
-                result=native_pipeline.step(s,a.id,plan,lambda req:native_execution.local_request(path,req))
+                try:
+                    result=native_pipeline.step(s,a.id,plan,lambda req:native_execution.local_request(path,req),socket_path=path)
+                except native_pipeline.Busy:
+                    result={"state":"running"}
                 if result["state"] not in ("running","dispatched","stage_completed") or time.monotonic()>=deadline:
                     out(result);return 0
                 time.sleep(1)

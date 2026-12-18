@@ -179,7 +179,10 @@ hoopoe-cli --goal TASK native-pipeline TODO /path/to/plan.json --wait 180
 
 The plan is pinned to the Todo contract on first execution. The Core records the
 dispatch before calling the Runtime; repeating the same command polls the existing
-turn, not a new one. A pending or uncertain turn is not verification. Core records
+turn, not a new one. The owner-side Core service continues explicitly
+started plans on its configured socket if the CLI exits, and resumes them after
+Core restarts. No plan is discovered or started merely by opening a Task. A
+pending or uncertain turn is not verification. Core records
 a clean committed candidate and runs the supplied checks itself. Verification runs
 in a fresh detached checkout and separate native session, then rechecks the exact
 candidate. The standard Pipeline stops at Verification. For the Rook Pipeline

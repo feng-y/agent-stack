@@ -3,12 +3,15 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import sqlite3
+from contextlib import closing
+import threading
 
 from . import delivery, handoff, lifecycle, native_execution, pipeline, pipeline_proofs
 from .store import Conflict, decode, encode, now
 
 
-def _step(s, todo, config, request, transport):
+def _step(s, todo, config, request, transport, socket_path):
     """Advance from durable exact-turn observations; do not retry uncertain work."""
     t = s.todo(todo)
     binding = handoff.meta(s.root).get("pipeline")
@@ -43,8 +46,14 @@ def _step(s, todo, config, request, transport):
         lane = s.row("SELECT 1 FROM inbox WHERE id=?", ("direct-runtime:" + todo,))
         if lane and not prior:
             raise Conflict("existing native interactive lane must be reconciled first")
-        s._event(marker, todo, "pipeline.native_plan", {"identity": ident})
-        s.db.execute("UPDATE inbox SET settled=1 WHERE id=?", (marker,))
+        prior_plan = decode(prior["payload"]) if prior else {}
+        if prior_plan.get("socket") and socket_path and prior_plan["socket"] != socket_path:
+            raise Conflict("native Pipeline is pinned to its original Workspace socket")
+        plan = {"identity": ident, "config": config, "profile": s.profile()["id"], "contract": contract,
+                "socket": prior_plan.get("socket") or socket_path, **({"checkpoint":prior_plan["checkpoint"]} if "checkpoint" in prior_plan else {})}
+        s._event(marker, todo, "pipeline.native_plan", plan)
+        if plan != prior_plan:
+            s.db.execute("UPDATE inbox SET payload=?,settled=1 WHERE id=?", (encode(plan),marker))
     p = pipeline.project(s, binding)
     first, review, *_ = p["stages"]
     if first["status"] != "completed":
@@ -211,11 +220,94 @@ def _review_checkout(root, destination, candidate):
         raise Conflict("reviewer checkout does not match the sealed candidate")
 
 
-def step(s, todo, config, request, *, transport=None):
+class Busy(Conflict):
+    pass
+
+
+def step(s, todo, config, request, *, transport=None, socket_path=None):
     import fcntl
     with (s.root / "native-pipeline.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
-            raise Conflict("a native Pipeline step is already advancing this task") from exc
-        return _step(s, todo, config, request, transport)
+            raise Busy("a native Pipeline step is already advancing this task") from exc
+        try:
+            result = _step(s, todo, config, request, transport, socket_path)
+        except Conflict as exc:
+            with s.tx():
+                _checkpoint(s, todo, {"state":"waiting", "reason":str(exc)[:240]})
+            raise
+        with s.tx():
+            _checkpoint(s, todo, result)
+        return result
+
+
+def _checkpoint(s, todo, result):
+    marker = "native-pipeline:" + todo
+    row = s.row("SELECT payload FROM inbox WHERE id=?", (marker,))
+    if not row:
+        return
+    plan = decode(row["payload"])
+    state = {k:result[k] for k in ("state","stage","turn","reason") if k in result}
+    dispatch = s.row("SELECT payload FROM inbox WHERE id=? AND todo_id=?",
+                     ("native-pipeline-dispatch:"+str(result.get("turn","")),todo))
+    if dispatch:
+        state["nativeTask"] = decode(dispatch["payload"])["task"]
+    if plan.get("checkpoint") == state:
+        return
+    plan["checkpoint"] = state
+    s.db.execute("UPDATE inbox SET payload=?,settled=1 WHERE id=?", (encode(plan), marker))
+
+
+def resume_workspace(catalog, socket_path, request, stop=None):
+    # No discovery of new work; only resume explicit, persisted operator plans.
+    from .web_api import ApiError, open_store
+    from .views import goal_roots
+    for root in goal_roots(catalog):
+        if root.is_symlink() or (root/"chief.db").is_symlink():
+            continue
+        if stop and stop.is_set():
+            return
+        try:
+            with closing(open_store(root)) as reader:
+                rows = reader.rows("SELECT todo_id,payload FROM inbox WHERE kind='pipeline.native_plan'")
+            for row in rows:
+                plan = decode(row["payload"])
+                if plan.get("socket") != socket_path or plan.get("checkpoint",{}).get("state") in ("verified","blocked"):
+                    continue
+                with closing(open_store(root,write=True)) as s:
+                    if (s.profile()["transfer_id"] or s.profile()["id"] != plan.get("profile") or
+                            not s.ready(s.todo(row["todo_id"])) or
+                            delivery.contract(s.todo(row["todo_id"])) != plan.get("contract")):
+                        continue
+                    try:
+                        step(s,row["todo_id"],plan["config"],request,socket_path=socket_path)
+                    except Conflict:
+                        # Already projected as waiting if it was this runner's lock.
+                        # A transport timeout is not permission to resend original turns.
+                        continue
+        except (OSError, sqlite3.Error, Conflict, ValueError, KeyError, TypeError, ApiError):
+            # One inaccessible/old catalog entry must not stop another Task.
+            continue
+
+
+class Runner:
+    def __init__(self, catalog, interval=3):
+        self.catalog, self.interval = catalog, interval
+        self.stop_event = threading.Event()
+        self.thread = threading.Thread(target=self._serve, name="hoopoe-native-pipeline", daemon=True)
+
+    def _serve(self):
+        while not self.stop_event.is_set():
+            path = native_execution.configured_socket()
+            if path:
+                path = str(Path(path).expanduser().absolute())
+                resume_workspace(self.catalog,path,lambda req:native_execution.local_request(path,req),self.stop_event)
+            self.stop_event.wait(self.interval)
+
+    def start(self):
+        self.thread.start()
+
+    def stop(self):
+        self.stop_event.set()
+        self.thread.join(timeout=0.5)
