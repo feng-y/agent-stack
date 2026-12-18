@@ -136,7 +136,25 @@ def scan(fmt,cwd,joined,allowed):
     return hits
 
 
-def read_exact(fmt,sid,cursor=None,inode=None):
+def scene_record(d,fmt):
+    """Execution facts of one native record for a headless session: model, effort and tool steps, never text."""
+    created=ts(d.get("timestamp"))
+    if created is None:return None
+    r={"created":created}
+    p=d.get("payload") or {};m=d.get("message") or {}
+    if fmt=="claude" and not d.get("isSidechain"):
+        if d.get("type")=="assistant" and m.get("model"):r["model"]=m["model"]
+        for c in m.get("content") if isinstance(m.get("content"),list) else []:
+            if isinstance(c,dict) and c.get("type")=="tool_use":r.setdefault("calls",[]).append([c.get("id"),c.get("name")])
+            if isinstance(c,dict) and c.get("type")=="tool_result":r.setdefault("results",[]).append(c.get("tool_use_id"))
+    elif fmt=="codex":
+        if d.get("type")=="turn_context":r.update({k:p[k] for k in ("model","effort") if p.get(k)})
+        if d.get("type")=="response_item" and p.get("type") in ("function_call","custom_tool_call"):r["calls"]=[[p.get("call_id"),p.get("name")]]
+        if d.get("type")=="response_item" and p.get("type") in ("function_call_output","custom_tool_call_output"):r["results"]=[p.get("call_id")]
+    return r
+
+
+def read_exact(fmt,sid,cursor=None,inode=None,parse=parse_record):
     value=exact(fmt,sid)
     if value is None:return None
     path=Path(value)
@@ -160,7 +178,7 @@ def read_exact(fmt,sid,cursor=None,inode=None):
             except (ValueError,UnicodeError):
                 gap={"reason":"invalid_record","offset":pos};f.seek(pos);break
             try:
-                r=parse_record(obj,fmt) if isinstance(obj,dict) else None
+                r=parse(obj,fmt) if isinstance(obj,dict) else None
             except (ValueError,TypeError,AttributeError):
                 gap={"reason":"invalid_record","offset":pos};f.seek(pos);break
             if not r:continue

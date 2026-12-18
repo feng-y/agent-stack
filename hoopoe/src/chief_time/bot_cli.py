@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 # No native, ingress, worker-dispatch or raw export entry from this bridge.
-COMMANDS = {"guide", "doctor", "list", "inspect", "install", "inspect-share", "install-share", "readiness", "enable",
+COMMANDS = {"guide", "doctor", "list", "inspect", "install", "inspect-share", "install-share", "readiness", "enable", "set",
             "pause", "ask", "reply", "status"}
 
 

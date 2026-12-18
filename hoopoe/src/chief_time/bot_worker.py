@@ -12,9 +12,10 @@ import uuid
 from .bot_cli import bot_executable
 from .bridge import action_key
 from .store import Conflict, decode, encode, now
-from . import lifecycle
+from . import lifecycle, native_reader
 
 RUNTIMES = ("claude", "codex")
+ASKS = ("AskUserQuestion", "request_user_input")
 # Profile-level model per Runtime, used only when the Bot's own launch does not name one for that Runtime.
 DEFAULTS = "bot-models.json"
 
@@ -65,8 +66,10 @@ def bot_rows(s, todo=None, worker=None):
     return s.rows(sql + " ORDER BY created,id", tuple(args))
 
 
-def dispatch(s, state, todo_id, bot_id, worktree, runtime=None):
-    """Explicit user dispatch of a Todo to a Bot. Same Bot, version, Runtime, model and worktree is one attempt."""
+def dispatch(s, state, todo_id, bot_id, worktree):
+    """Explicit user dispatch of a Todo to a Bot. Same Bot version, model and worktree is one attempt.
+
+    The Runtime is the Bot's own; switching it is `bot set`, which makes a new Bot version and so a new attempt."""
     t = s.todo(todo_id)
     path = os.path.realpath(worktree)
     w = s.row("SELECT * FROM worktrees WHERE path=?", (path,))
@@ -77,23 +80,22 @@ def dispatch(s, state, todo_id, bot_id, worktree, runtime=None):
     except BotFailed as e:
         raise Conflict("Bot " + bot_id + " unavailable: " + str(e)) from e
     spec = installed["bundle"]["bot"]
-    runtime = runtime or spec["agent"]
+    runtime = spec["agent"]
     if runtime not in RUNTIMES:
-        raise Conflict("a Bot Worker runs on " + " or ".join(RUNTIMES))
-    own = runtime == spec["agent"] and (spec.get("launch") or {}).get("model")
-    model = None if own else default_model(s, runtime)
+        raise Conflict("a Bot Worker runs on " + " or ".join(RUNTIMES) + "; switch it with `bot set BOT --agent`")
+    model = None if (spec.get("launch") or {}).get("model") else default_model(s, runtime)
     target = {"worktree": path, "runtime": runtime, "model": model}
     intent = {"bot": bot_id, "version": installed["version"]}
     key = action_key(todo_id, 0, "launch", target, intent)
-    work, event = "hoopoe-" + key, "dispatch:" + key
+    work, event = "hoopoe-" + key, "todo:" + key
     previous = s.row("SELECT state FROM actions WHERE id=?", (key,))
     if previous and previous["state"] in ("confirmed", "unknown"):
         return {"duplicate": True, **status(s, state, worker=work)[0]}
-    # A changed Runtime, model, Bot version or worktree is a new attempt with its own native session.
+    # A changed Bot version (Runtime, model, effort), Workspace model or worktree is a new attempt with its own native session.
     attempt = len([r for r in bot_rows(s, todo_id) if r["id"] != key]) + 1
     lifecycle._admit(s, key, todo_id, target, {**intent, "attempt": attempt}, "explicit local user dispatch", None, None, None,
                      kind="launch", association="bot:" + work)
-    args = ["send", bot_id, work, event, brief(t, path), "--cwd", path, "--agent", runtime] + (["--model", model] if model else [])
+    args = ["send", bot_id, work, event, brief(t, path), "--cwd", path] + (["--model", model] if model else [])
     try:
         accepted = call(state, *args)
     except BotFailed as e:
@@ -101,11 +103,16 @@ def dispatch(s, state, todo_id, bot_id, worktree, runtime=None):
         settle(s, state, key, bot_id, work, event, str(e))
         raise Conflict("dispatch " + key + " not accepted: " + str(e)) from e
     s.action_result(key, "confirmed", {"work": work, "events": [event], "accepted": accepted})
+    drain(state, bot_id, work)
+    return status(s, state, worker=work)[0]
+
+
+def drain(state, bot_id, work):
     try:
         call(state, "drain", bot_id, work)
     except BotFailed:
-        pass  # The turn's outcome is read from BotHost status below; a failed drain is not a lost dispatch.
-    return status(s, state, worker=work)[0]
+        pass  # The turn's outcome is read from BotHost status; a failed drain is not a lost dispatch.
+
 
 
 def settle(s, state, key, bot_id, work, event, error):
@@ -122,7 +129,7 @@ def status(s, state, todo=None, worker=None, session=None):
     for a in bot_rows(s, todo, worker):
         target, intent, receipt = decode(a["target"]), decode(a["intent"]), decode(a["receipt"]) or {}
         work = a["association"][len("bot:"):]
-        event = (receipt.get("events") or ["dispatch:" + a["id"]])[-1]
+        event = (receipt.get("events") or ["todo:" + a["id"]])[-1]
         try:
             b = call(state, "status", intent["bot"], work, event)
         except BotFailed as e:
@@ -136,19 +143,50 @@ def status(s, state, todo=None, worker=None, session=None):
         if session and thread != session:
             continue
         updated = (b.get("event") or {}).get("updatedAt")
+        seen = scene(s, a["id"], target["runtime"], thread) if thread else {"gap": "no native session yet"}
         pending = [{"wait": w["id"], "question": w["question"]} for w in b.get("waits", []) if w["state"] == "open"]
+        pending += [{"ask": tool, "call": call_id, "source": "native record"} for call_id, tool in (seen.get("open") or {}).items() if tool in ASKS]
         if b.get("blocked"):
             pending.append({"blocked": b["blocked"], "next": "dispatch-resume " + work})
         result.append({
             "todo": a["todo_id"], "action": a["id"], "dispatch": s.row("SELECT state FROM actions WHERE id=?", (a["id"],))["state"],
             "attempt": intent["attempt"], "worker": work, "event": event, "bot": intent["bot"], "botVersion": intent["version"],
-            "runtime": target["runtime"], "model": b.get("model", target["model"]), "worktree": target["worktree"],
+            "runtime": target["runtime"], "model": b.get("model", target["model"]), "effort": b.get("effort"),
+            "worktree": target["worktree"],
             "nativeSession": thread, "run": (b.get("event") or {}).get("state"),
-            "lastActivity": max(a["updated"], updated / 1000 if updated else 0), "pending": pending,
+            "lastActivity": max(a["updated"], updated / 1000 if updated else 0, seen.get("lastActivity") or 0), "pending": pending,
+            "scene": {k: seen.get(k) for k in ("source", "model", "effort", "step", "lastActivity", "gap")},
             "reply": (b.get("reply") or {}).get("text"), "head": git(target["worktree"], "rev-parse", "HEAD"),
             "changes": git(target["worktree"], "status", "--porcelain"), **({"error": b["error"]} if "error" in b else {}),
         })
     return result
+
+
+def scene(s, action_id, runtime, thread):
+    """The native session's own record, read by a durable cursor. Unknown stays None; a lost source is a gap."""
+    receipt = decode(s.row("SELECT receipt FROM actions WHERE id=?", (action_id,))["receipt"]) or {}
+    seen = receipt.get("scene") if (receipt.get("scene") or {}).get("session") == thread else {"session": thread, "open": {}}
+    page = native_reader.read_exact(runtime, thread, seen.get("cursor"), seen.get("inode"), parse=native_reader.scene_record)
+    if page is None:
+        return {**seen, "gap": "native session record not found"}
+    if (page["gap"] or {}).get("reason") == "source_replaced_or_truncated":
+        return {**seen, "gap": "native session record replaced or truncated at byte " + str(seen.get("cursor"))}
+    for r in page["records"]:
+        seen["lastActivity"] = max(seen.get("lastActivity") or 0, r["created"])
+        seen.update({k: r[k] for k in ("model", "effort") if k in r})
+        for call_id, tool in r.get("calls", []):
+            seen["open"][call_id] = tool
+            seen["step"] = {"tool": tool, "call": call_id, "state": "running"}
+        for call_id in r.get("results", []):
+            seen["open"].pop(call_id, None)
+            if (seen.get("step") or {}).get("call") == call_id:
+                seen["step"]["state"] = "returned"
+    seen.update(source=page["path"], inode=page["inode"], cursor=page["cursor"],
+                gap=page["gap"] and page["gap"]["reason"] + " at byte " + str(page["gap"]["offset"]))
+    with s.tx():
+        receipt = decode(s.row("SELECT receipt FROM actions WHERE id=?", (action_id,))["receipt"]) or {}
+        s.db.execute("UPDATE actions SET receipt=? WHERE id=?", (encode({**receipt, "scene": seen}), action_id))
+    return seen
 
 
 def resume(s, state, worker, message):
@@ -172,10 +210,7 @@ def resume(s, state, worker, message):
         receipt = decode(s.row("SELECT receipt FROM actions WHERE id=?", (a["id"],))["receipt"])
         receipt["events"] = receipt.get("events", []) + [event]
         s.db.execute("UPDATE actions SET receipt=?,updated=? WHERE id=?", (encode(receipt), now(), a["id"]))
-    try:
-        call(state, "drain", bot_id, worker)
-    except BotFailed:
-        pass
+    drain(state, bot_id, worker)
     return status(s, state, worker=worker)[0]
 
 

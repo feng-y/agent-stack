@@ -7,7 +7,7 @@ import { tuiGuide, tuiProtocol } from './tui-guide.js';
 import { SlackGitHubEvidence } from './triage-evidence.js';
 import { BotHost, BotRuntimeRegistry, ClaudeBotRuntime, CodexBotRuntime, PiBotRuntime, codexCallerNeedsHost, loadOrcaBundle, loadOrcaShare, versionOf } from './index.js';
 
-const usage = 'usage: agent-stack-bot STATE_DIR guide | doctor | list | ask BOT WORK REQUEST TEXT | reply BOT WORK WAIT TEXT | inspect RECORD HOME | inspect-share ORCA_LINK | install-share ORCA_LINK ARCHIVE_SHA256 [PREVIOUS_VERSION] | install RECORD HOME [PREVIOUS_VERSION] | send BOT WORK EVENT TEXT [--cwd WORKTREE --agent claude|codex [--model MODEL]] | resume BOT WORK EVENT TEXT | answer BOT WORK WAIT TEXT | drain BOT WORK | status BOT WORK EVENT | bind-skills BOT CHECKOUT COMMIT [REFERENCE_PATH ...] | bind-toolkit BOT NAME CHECKOUT COMMIT SKILL [SKILL ...] [--references PATH ...] | bind-mcp BOT ALIAS TOOL [TOOL ...] | derive-readonly SOURCE NEW_BOT SKILL [SKILL ...] | dispatch BOT WORK EVENT WORKER TASK_KEY TASK_TEXT | worker-status BOT DISPATCH_ID | bind-route BOT SOURCE ACCOUNT CHANNEL KIND SKILL [GITHUB_OWNER/REPO] | ingest BOT EVENT_FILE|- | readiness BOT | pause BOT | enable BOT | export BOT';
+const usage = 'usage: agent-stack-bot STATE_DIR guide | doctor | list | ask BOT WORK REQUEST TEXT | reply BOT WORK WAIT TEXT | inspect RECORD HOME | inspect-share ORCA_LINK | install-share ORCA_LINK ARCHIVE_SHA256 [PREVIOUS_VERSION] | install RECORD HOME [PREVIOUS_VERSION] | send BOT WORK EVENT TEXT [--cwd WORKTREE [--model MODEL]] | set BOT [--agent AGENT] [--model MODEL] [--effort EFFORT] | resume BOT WORK EVENT TEXT | answer BOT WORK WAIT TEXT | drain BOT WORK | status BOT WORK EVENT | bind-skills BOT CHECKOUT COMMIT [REFERENCE_PATH ...] | bind-toolkit BOT NAME CHECKOUT COMMIT SKILL [SKILL ...] [--references PATH ...] | bind-mcp BOT ALIAS TOOL [TOOL ...] | derive-readonly SOURCE NEW_BOT SKILL [SKILL ...] | dispatch BOT WORK EVENT WORKER TASK_KEY TASK_TEXT | worker-status BOT DISPATCH_ID | bind-route BOT SOURCE ACCOUNT CHANNEL KIND SKILL [GITHUB_OWNER/REPO] | ingest BOT EVENT_FILE|- | readiness BOT | pause BOT | enable BOT | export BOT';
 
 async function readSourceFile(path: string) {
   const fh = await open(path === '-' ? '/dev/stdin' : path,
@@ -26,16 +26,20 @@ async function readSourceFile(path: string) {
   } finally { await fh.close(); }
 }
 
-function workerFlags(rest: string[]) {
-  if (!rest.length) return undefined;
+function flagsOf(rest: string[], names: string[]) {
   const flags = new Map<string, string>();
   for (let i = 0; i < rest.length; i += 2) {
-    if (!['--cwd', '--agent', '--model'].includes(rest[i]) || !rest[i + 1] || flags.has(rest[i])) throw new Error(usage);
-    flags.set(rest[i], rest[i + 1]);
+    if (!names.includes(rest[i]) || !rest[i + 1] || flags.has(rest[i])) throw new Error(usage);
+    flags.set(rest[i].slice(2), rest[i + 1]);
   }
-  const cwd = flags.get('--cwd'), agent = flags.get('--agent'), model = flags.get('--model');
-  if (!cwd || !agent) throw new Error(usage);
-  return { cwd, agent, ...(model ? { model } : {}) };
+  return Object.fromEntries(flags);
+}
+
+function workerFlags(rest: string[]) {
+  if (!rest.length) return undefined;
+  const { cwd, model } = flagsOf(rest, ['--cwd', '--model']);
+  if (!cwd) throw new Error(usage);
+  return { cwd, ...(model ? { model } : {}) };
 }
 
 async function main([directory, command, ...args]: string[]) {
@@ -113,6 +117,7 @@ async function main([directory, command, ...args]: string[]) {
         const receipt = await bot.resume(a, b, c, text);
         return { eventId: receipt.record.eventId, state: receipt.record.state, duplicate: receipt.duplicate };
       } break;
+      case 'set': if (args.length >= 3) return await bot.setLaunch(a, flagsOf(args.slice(1), ['--agent', '--model', '--effort'])); break;
       case 'answer': if (args.length === 4 && text !== undefined) return await bot.answer(a, b, c, text); break;
       case 'drain': if (args.length === 2) return { runs: await bot.drain(a, b) }; break;
       case 'status': if (args.length === 3) return await bot.status(a, b, c); break;

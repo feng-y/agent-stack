@@ -18,8 +18,10 @@ export type BotTurn = { instructions: string; data: unknown; signal: AbortSignal
   key: string; thread?: string; bot: OrcaBot; skillSnapshot?: SkillSnapshot; mcpBindings?: McpBinding[];
   /** Persists a new native session before its turn can finish, so a crash leaves it resumable. */
   onThread?: (thread: string) => Promise<void> } & BotTurnAccess;
-/** Pinned per work: the Runtime and model a caller chose for this attempt, and its writable worktree. */
-export type BotWorker = { cwd: string; agent: string; model?: string };
+/** Pinned per work: its writable worktree, and the Workspace's model for when the Bot's launch names none. */
+export type BotWorker = { cwd: string; model?: string };
+/** Orca's `bot set` flags plus its Home Chat agent switch. */
+export type BotLaunchEdit = { agent?: string; model?: string; effort?: string };
 export type McpToolReceipt = { server: string; tool: string };
 export type BotTurnResult = { thread: string; kind: 'reply' | 'ask'; text: string; discoveredSkills?: string[]; discoveredMcp?: McpToolReceipt[]; mcpCalls?: McpToolReceipt[] };
 export interface BotRuntime {
@@ -48,12 +50,21 @@ type SourceReceipt = { fingerprint: string; workRef: string; eventId: string; sk
 const exec = promisify(execFile);
 const sameWorker = (a?: BotWorker, b?: BotWorker) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
-/** The caller's launch choice replaces the Bot's only when it names a model or another Runtime. */
+/** A Worker always runs on the Bot's own Runtime and launch; the Workspace model fills only an unset model. */
 export function runAs(bot: OrcaBot, worker?: BotWorker): OrcaBot {
-  if (!worker) return bot;
+  if (!worker?.model || bot.launch?.model) return bot;
+  return { ...bot, launch: { ...bot.launch, model: worker.model } };
+}
+
+/** Orca's applyBotAgentSetupEdit: a launch belongs to its Runtime, so switching Runtime drops it. */
+export function editLaunch(bot: OrcaBot, edit: BotLaunchEdit): OrcaBot {
   const { launch, ...rest } = bot;
-  const chosen = worker.model ? { model: worker.model } : worker.agent === bot.agent ? launch : undefined;
-  return { ...rest, agent: worker.agent, ...(chosen ? { launch: chosen } : {}) };
+  const agent = edit.agent ?? bot.agent;
+  const kept = agent === bot.agent ? launch : undefined;
+  const model = edit.model ?? kept?.model;
+  const options = { ...kept?.options, ...(edit.effort ? { effort: edit.effort } : {}) };
+  const next = { ...(model ? { model } : {}), ...(Object.keys(options).length ? { options } : {}) };
+  return { ...rest, agent, ...(Object.keys(next).length ? { launch: next } : {}) };
 }
 
 /** A Worker writes only in a canonical linked Git worktree, never a main checkout. */
@@ -119,6 +130,15 @@ export class BotHost {
     const installed = (await this.store.read<Installed | null>(registry, digest(botId), localOwner, () => null)).value;
     if (!installed) throw new Error('bot_not_installed');
     return installed;
+  }
+
+  /** Applies to new work only: existing work keeps the Bot version, Runtime and native session it pinned. */
+  async setLaunch(botId: string, edit: BotLaunchEdit) {
+    const current = await this.installed(botId);
+    const bot = editLaunch(current.bundle.bot, edit);
+    // Refused here, before any work admits it, rather than at a turn: unknown Runtime or unsupported options.
+    await this.runtimeFor(bot).check(bot);
+    return { ...(await this.install({ ...current.bundle, bot }, current.version)), agent: bot.agent, launch: bot.launch ?? null };
   }
 
   async setPaused(botId: string, paused: boolean) {
@@ -505,8 +525,9 @@ export class BotHost {
         digest([scopeId(scope), eventId]), scope.owner, () => null)).value;
       const binding = (await this.store.read<Native>(native, scopeId(scope), scope.owner, () => ({}))).value;
       return { version: work.version, session: work.session, thread: binding.thread,
-        ...(work.worker ? { worker: work.worker, runtime: runAs(work.bundle.bot, work.worker).agent,
-          model: runAs(work.bundle.bot, work.worker).launch?.model ?? null } : {}),
+        ...(work.worker ? { worker: work.worker, runtime: work.bundle.bot.agent,
+          model: runAs(work.bundle.bot, work.worker).launch?.model ?? null,
+          effort: work.bundle.bot.launch?.options?.effort ?? null } : {}),
         event: event ? { state: event.state, ack: event.ack, ...(work.worker ? { updatedAt: event.updatedAt } : {}) } : null, waits,
         origin: ((event?.payload as { sourceEvent?: BotSourceEvent } | undefined)?.sourceEvent ?
           (({text: _text, ...origin}) => origin)((event!.payload as { sourceEvent: BotSourceEvent }).sourceEvent) : undefined),
