@@ -1,4 +1,6 @@
 import { waitForWriterExit } from './writer-exit.js';
+import { fileURLToPath } from "node:url";
+import { claudeInputId } from "./claude-receipt.js";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
@@ -11,21 +13,25 @@ function object(value: unknown): Json {
 const string = (value: unknown) => typeof value === "string" ? value : undefined;
 
 export async function openClaude(options: NativeOpen, emit: NativeEmit): Promise<NativeConnection> {
-  const sessionId = options.nativeSessionId ?? randomUUID();
+  const sessionId = options.nativeSessionId ?? options.newClaudeSessionId ?? randomUUID();
   if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(sessionId))
     throw new Error("Claude Code requires an exact native session UUID");
   const args = options.args ?? [];
   const provided = (flag: string) => args.some((arg) => arg === flag || arg.startsWith(flag + "="));
   if (["--resume", "-r", "--continue", "-c", "--session-id", "--fork-session", "--no-session-persistence"].some(provided))
     throw new Error("Claude Code profile cannot override the task session binding");
-  const child = spawn(options.executable, [
+  const launch = [
     ...args,
     "-p", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json",
     "--replay-user-messages",
     ...(provided("--permission-prompt-tool") ? [] : ["--permission-prompt-tool", "stdio"]),
     ...(options.nativeSessionId ? ["--resume", sessionId] : ["--session-id", sessionId]),
     ...(options.model ? ["--model", options.model] : []),
-  ], { cwd: options.cwd, env: options.env ?? process.env, stdio: ["pipe", "pipe", "pipe"], shell: false });
+  ];
+  const relay = options.claudeReceiptDir;
+  const child = spawn(relay ? process.execPath : options.executable,
+    relay ? [fileURLToPath(new URL('./claude-relay.js',import.meta.url)),relay,sessionId,options.executable,...launch] : launch,
+    { cwd: options.cwd, env: options.env ?? process.env, stdio: ["pipe", "pipe", "pipe"], shell: false });
   child.stderr.resume(); // Native stderr may contain sensitive local configuration.
   const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
   type Pending = { ok: () => void; fail: (error: Error) => void; timer: NodeJS.Timeout };
@@ -180,7 +186,7 @@ export async function openClaude(options: NativeOpen, emit: NativeEmit): Promise
           model = override;
           if (sessionConfirmed) emit({ kind: "session", sessionId, ...(model ? { model } : {}) });
         }
-        const uuid = randomUUID();
+        const uuid = relay ? claudeInputId(turn.id) : randomUUID();
         active = { turn, uuid, acknowledged: false, interrupted: false };
         await write({ type: "user", uuid, session_id: sessionId, parent_tool_use_id: null,
           message: { role: "user", content: [{ type: "text", text: turn.text }] } });

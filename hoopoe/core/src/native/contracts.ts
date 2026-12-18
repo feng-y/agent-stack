@@ -5,6 +5,8 @@ export type NativeOpen = {
   cwd: string;
   model?: string;
   nativeSessionId?: string;
+  claudeReceiptDir?: string;
+  newClaudeSessionId?: string;
   env?: NodeJS.ProcessEnv;
 };
 export type NativeTurn = { id: string; text: string; model?: string | null };
@@ -14,7 +16,7 @@ export type NativeEvent =
   | { kind: 'input'; turnId: string; nativeTurnId?: string }
   | { kind: 'text'; turnId: string; text: string }
   | { kind: 'request'; turnId: string; requestId: string; requestKind: 'approval' | 'input'; detail?: string }
-  | { kind: 'settled'; turnId: string; outcome: 'succeeded' | 'failed' | 'interrupted' | 'unknown'; detail?: string };
+  | { kind: 'settled'; turnId: string; outcome: 'succeeded' | 'failed' | 'interrupted' | 'unknown'; detail?: string; recovered?: {nativeTurnId:string;text:string} };
 export type NativeEmit = (event: NativeEvent) => void;
 export interface NativeConnection {
   submit(request: NativeTurn): Promise<void>;

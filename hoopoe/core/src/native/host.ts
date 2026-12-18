@@ -1,3 +1,4 @@
+import { claudeInputId, dropClaudeReceipt, readClaudeReceipt, receiptDir } from './claude-receipt.js';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { basename, dirname, join } from 'node:path';
@@ -13,6 +14,8 @@ const schema = `
 CREATE TABLE IF NOT EXISTS runtime_meta(id INTEGER PRIMARY KEY CHECK(id=1),instance TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS runtime_task(id TEXT PRIMARY KEY, cwd TEXT NOT NULL,
   runtime TEXT NOT NULL, model TEXT, epoch INTEGER NOT NULL, session TEXT, handoff INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS runtime_claude_session_intent(task TEXT NOT NULL REFERENCES runtime_task(id),
+  epoch INTEGER NOT NULL, session TEXT NOT NULL, PRIMARY KEY(task,epoch));
 CREATE TABLE IF NOT EXISTS runtime_selection(task TEXT PRIMARY KEY REFERENCES runtime_task(id),
   runtime TEXT NOT NULL, model TEXT, epoch INTEGER NOT NULL, revision TEXT NOT NULL, error TEXT);
 CREATE TABLE IF NOT EXISTS runtime_turn(id TEXT PRIMARY KEY, task TEXT NOT NULL REFERENCES runtime_task(id),
@@ -35,6 +38,9 @@ export class NativeRuntimeHost {
   private scheduled = new Set<string>();
   private closed = false;
   private lock: string | null = null;
+  private claudeReceipts?: string;
+  private recoveryTimers = new Map<string, NodeJS.Timeout>();
+  private claudeRecoveryAttempts = new Map<string, number>();
   constructor(path: string, private programs: Record<NativeKind, Program>,
               private openers: Record<NativeKind, NativeOpener>) {
     if (path !== ':memory:') {
@@ -46,10 +52,13 @@ export class NativeRuntimeHost {
       this.takeLease(path+'.owner');
     }
     try {
+      if (path !== ':memory:') this.claudeReceipts=receiptDir(path+'.claude-receipts');
       this.db = new DatabaseSync(path);
       this.db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000;' + schema);
       this.db.prepare('INSERT OR IGNORE INTO runtime_meta(id,instance) VALUES(1,?)').run(randomUUID());
       for (const row of this.db.prepare('SELECT task FROM runtime_selection').all()) this.scheduleSelection(String(row.task));
+      for (const row of this.db.prepare("SELECT id FROM runtime_task WHERE runtime='claude'").all())
+        if(this.inFlight(String(row.id)))this.scheduleClaudeRecovery(String(row.id));
     } catch (e) {
       if (this.lock) unlinkSync(this.lock);
       throw e;
@@ -237,6 +246,12 @@ export class NativeRuntimeHost {
       const turn=this.db.prepare('SELECT * FROM runtime_turn WHERE id=? AND task=? AND epoch=?')
         .get(raw.turnId,taskId,epoch) as Turn | undefined;
       if (!turn || turn.state === 'settled') return;
+      if (raw.kind==='settled' && raw.recovered) {
+        if(this.event(taskId,epoch,turn.id,turn.id+':input',{kind:'input',turnId:turn.id,nativeTurnId:raw.recovered.nativeTurnId}))
+          this.db.prepare('UPDATE runtime_task SET handoff=0 WHERE id=?').run(taskId);
+        if(raw.recovered.text)
+          this.event(taskId,epoch,turn.id,turn.id+':recovered-text',{kind:'text',turnId:turn.id,text:raw.recovered.text});
+      }
       if (raw.kind==='input') {
         if (!this.event(taskId,epoch,turn.id,turn.id+':input',raw)) return;
         this.db.prepare("UPDATE runtime_turn SET state='received' WHERE id=?").run(turn.id);
@@ -252,13 +267,41 @@ export class NativeRuntimeHost {
       } else {
         const state=raw.outcome==='unknown' || (raw.outcome==='succeeded' && !this.db.prepare("SELECT 1 FROM runtime_event WHERE task=? AND turn=? AND json_extract(data,'$.kind')='input'").get(taskId,turn.id))?'unknown':'settled';
         const outcome=state==='unknown'?'unknown':raw.outcome;
-        const settled=outcome===raw.outcome?raw:{...raw,outcome,detail:'Completion did not include an exact native input receipt'};
+        const {recovered,...receipt}=raw;
+        const settled=outcome===raw.outcome?receipt:{...receipt,outcome,detail:'Completion did not include an exact native input receipt'};
         if (!this.event(taskId,epoch,turn.id,turn.id+':settled:'+outcome,settled)) return;
         this.db.prepare('UPDATE runtime_turn SET state=?,outcome=? WHERE id=?').run(state,outcome,turn.id);
         if (state==='settled') this.db.prepare("UPDATE runtime_request SET state='closed' WHERE turn=? AND state='open'").run(turn.id);
       }
     });
-    if (raw.kind==='settled') this.scheduleSelection(taskId);
+    if (raw.kind==='settled') {
+      const t=this.task(taskId);
+      if(t.runtime==='claude' && t.epoch===epoch && this.claudeReceipts){
+        if(raw.outcome==='unknown') this.scheduleClaudeRecovery(taskId);
+        else if(t.session) try{dropClaudeReceipt(this.claudeReceipts,t.session,claudeInputId(raw.turnId));}catch{/* committed SQLite remains authoritative */}
+      }
+      this.scheduleSelection(taskId);
+    }
+  }
+  private scheduleClaudeRecovery(id:string) {
+    if(this.closed||!this.claudeReceipts||this.recoveryTimers.has(id))return;
+    const turn=this.inFlight(id);if(!turn)return;
+    const turnId=String(turn.id);
+    if(this.live.get(id)?.connection.isConnected?.()===true)return;
+    const attempt=this.claudeRecoveryAttempts.get(id)??0;
+    const delays=[25,250,1000,3000,7000,10000,15000];
+    if(attempt>=delays.length)return;
+    const timer=setTimeout(()=>{
+      this.recoveryTimers.delete(id);
+      if(this.closed||this.inFlight(id)?.id!==turnId)return;
+      if(this.busy.has(id)){this.scheduleClaudeRecovery(id);return;}
+      this.claudeRecoveryAttempts.set(id,attempt+1);
+      void this.reconcile(id,turnId).then(result=>{
+        if(result==='unknown')this.scheduleClaudeRecovery(id);
+        else this.claudeRecoveryAttempts.delete(id);
+      }).catch(()=>this.scheduleClaudeRecovery(id));
+    },delays[attempt]).unref();
+    this.recoveryTimers.set(id,timer);
   }
   private async connectionFor(task: Task): Promise<NativeConnection> {
     let handle=this.live.get(task.id);
@@ -271,7 +314,14 @@ export class NativeRuntimeHost {
     }
     if (!handle) {
       const program=this.programs[task.runtime];
+      let newClaudeSessionId:string|undefined;
+      if (task.runtime==='claude' && this.claudeReceipts && !task.session) {
+        const session=randomUUID();
+        this.db.prepare('INSERT OR IGNORE INTO runtime_claude_session_intent(task,epoch,session) VALUES(?,?,?)').run(task.id,task.epoch,session);
+        newClaudeSessionId=String(this.db.prepare('SELECT session FROM runtime_claude_session_intent WHERE task=? AND epoch=?').get(task.id,task.epoch)?.session);
+      }
       const connection=await this.openers[task.runtime]({...program,cwd:task.cwd,
+        ...(task.runtime==='claude'&&this.claudeReceipts ? {claudeReceiptDir:this.claudeReceipts,newClaudeSessionId} : {}),
         ...(task.model ? {model:task.model} : {}), ...(task.session ? {nativeSessionId:task.session} : {})},
         event=>this.accept(task.id,task.epoch,event));
       this.live.set(task.id,handle={epoch:task.epoch,connection});
@@ -285,12 +335,30 @@ export class NativeRuntimeHost {
       const task=this.task(id);
       const turn=this.db.prepare('SELECT * FROM runtime_turn WHERE id=? AND task=? AND epoch=?')
         .get(turnId,id,task.epoch) as Turn | undefined;
-      if (!turn || !task.session) throw new Error('native_turn_identity_unknown');
+      if (!turn) throw new Error('native_turn_identity_unknown');
       if (turn.state==='settled') return turn.outcome;
       const input=this.db.prepare("SELECT data FROM runtime_event WHERE task=? AND turn=? AND json_extract(data,'$.kind')='input'")
         .get(id,turnId);
       const exact=input && (JSON.parse(String(input.data)) as {nativeTurnId?:string}).nativeTurnId;
-      if (!exact) throw new Error('native_turn_identity_unknown');
+      if(task.runtime==='claude' && this.claudeReceipts){
+        // The relay writes only the matching session's exact terminal result.
+        // A partial assistant transcript is not completion proof.
+        const uuid=exact??claudeInputId(turnId);
+        const session=task.session??this.db.prepare('SELECT session FROM runtime_claude_session_intent WHERE task=? AND epoch=?')
+          .get(task.id,task.epoch)?.session;
+        if(typeof session!=='string') return 'unknown';
+        const receipt=readClaudeReceipt(this.claudeReceipts,session,uuid);
+        if(!receipt)return 'unknown';
+        const old=this.live.get(id);
+        if(old?.connection.isConnected?.()===false) {
+          await old.connection.close();
+          this.live.delete(id);
+        }
+        if(!task.session)this.accept(id,task.epoch,{kind:'session',sessionId:session});
+        this.accept(id,task.epoch,{kind:'settled',turnId,outcome:receipt.outcome,recovered:{nativeTurnId:uuid,text:receipt.text}});
+        return receipt.outcome;
+      }
+      if (!exact || !task.session) throw new Error('native_turn_identity_unknown');
       const h=await this.connectionFor(task);
       if (!h.lookup) return 'unknown';
       const outcome=await h.lookup({id:turnId,nativeTurnId:exact});
@@ -307,6 +375,7 @@ export class NativeRuntimeHost {
         return {replayed:true};
       }
       await this.applySelection(id);
+      if(!this.inFlight(id))this.claudeRecoveryAttempts.delete(id);
       const task=this.tx(() => {
         const t=this.task(id);
         if (t.epoch!==expectedEpoch) throw new Error('native_stale_selection');
@@ -364,6 +433,8 @@ export class NativeRuntimeHost {
     if (this.busy.size) throw new Error('native_task_busy');
     for (const [id,h] of this.live) { await h.connection.close(); this.live.delete(id); }
     this.closed=true;
+    for(const timer of this.recoveryTimers.values())clearTimeout(timer);
+    this.recoveryTimers.clear();
     this.db.close();
     if (this.lock) unlinkSync(this.lock);
   }
