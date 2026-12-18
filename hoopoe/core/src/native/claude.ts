@@ -37,6 +37,7 @@ export async function openClaude(options: NativeOpen, emit: NativeEmit): Promise
   let interruptPending = false;
   let dead = false;
   let model = options.model;
+  let override = options.model;
   let sessionConfirmed = false;
 
   function settle(outcome: "succeeded" | "failed" | "interrupted" | "unknown", detail?: string) {
@@ -172,10 +173,12 @@ export async function openClaude(options: NativeOpen, emit: NativeEmit): Promise
       if (active || busy) throw new Error("Claude Code has an unfinished turn");
       busy = true;
       try {
-        if (turn.model && turn.model !== model) {
-          await control({ subtype: "set_model", model: turn.model });
-          model = turn.model;
-          if (sessionConfirmed) emit({ kind: "session", sessionId, model });
+        if (turn.model !== undefined && (turn.model ?? undefined) !== override) {
+          // The stream control request expects a string; "default" clears the override.
+          await control({ subtype: "set_model", model: turn.model ?? "default" });
+          override = turn.model ?? undefined;
+          model = override;
+          if (sessionConfirmed) emit({ kind: "session", sessionId, ...(model ? { model } : {}) });
         }
         const uuid = randomUUID();
         active = { turn, uuid, acknowledged: false, interrupted: false };
@@ -215,6 +218,7 @@ export async function openClaude(options: NativeOpen, emit: NativeEmit): Promise
         turn.interrupted = true;
       } finally { interruptPending = false; }
     },
+    isConnected: () => !dead,
     async close() { stop("Claude Code connection closed before a native result"); await waitForWriterExit(child); },
   };
 }

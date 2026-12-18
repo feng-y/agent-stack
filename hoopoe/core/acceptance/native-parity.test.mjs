@@ -46,7 +46,7 @@ const emit=packet=>console.log(JSON.stringify({session_id:session,...packet}));
 for await(const line of readline.createInterface({input:process.stdin})){
   const msg=JSON.parse(line);
   if(msg.type==='control_request'){
-    if(msg.request.subtype==='set_model')model=msg.request.model||'native-default';
+    if(msg.request.subtype==='set_model')model=msg.request.model==='default'?'native-default':msg.request.model;
     emit({type:'control_response',response:{subtype:'success',request_id:msg.request_id}});
   } else if(msg.type==='user'){
     if(!initialized){initialized=true;emit({type:'system',subtype:'init',model});}

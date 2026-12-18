@@ -7,7 +7,7 @@ export type NativeOpen = {
   nativeSessionId?: string;
   env?: NodeJS.ProcessEnv;
 };
-export type NativeTurn = { id: string; text: string; model?: string };
+export type NativeTurn = { id: string; text: string; model?: string | null };
 export type NativeAnswer = { kind: 'allow' | 'deny' | 'input'; text?: string };
 export type NativeEvent =
   | { kind: 'session'; sessionId: string; model?: string }
@@ -21,6 +21,7 @@ export interface NativeConnection {
   answer(requestId: string, answer: NativeAnswer): Promise<void>;
   interrupt(): Promise<void>;
   close(): Promise<void>;
+  isConnected?(): boolean;
   lookup?(turn: { id: string; nativeTurnId: string }): Promise<"succeeded" | "failed" | "interrupted" | "unknown">;
 }
 export type NativeOpener = (options: NativeOpen, emit: NativeEmit) => Promise<NativeConnection>;

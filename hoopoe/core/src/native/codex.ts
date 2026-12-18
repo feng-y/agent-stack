@@ -214,6 +214,7 @@ export async function openCodex(options: NativeOpen, emit: NativeEmit): Promise<
       if (!nativeId) throw new Error("No confirmed active Codex turn to interrupt");
       await rpc("turn/interrupt", { threadId, turnId: nativeId });
     },
+    isConnected: () => !closed,
     async lookup({ nativeTurnId }: { id: string; nativeTurnId: string }): Promise<Outcome> {
       try {
         const result = await rpc("thread/read", { threadId, includeTurns: true });

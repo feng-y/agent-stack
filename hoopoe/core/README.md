@@ -59,19 +59,17 @@ Run from the Core directory:
 
 - npm test: the ordinary build and regression suite (including adapter tests).
 - npm run test:native-parity: opt-in acceptance gate, with real subprocess exits
-  and deterministic native protocol responses. It is expected to fail on the
-  current implementation until the two identified defects are fixed. Do not
-  turn these assertions into skips. No credentials or live provider access are
-  required.
+  and deterministic native protocol responses. A failed assertion blocks native
+  runtime acceptance. No credentials or live provider access are required.
 
-| Scenario | Acceptance evidence | Baseline |
+| Scenario | Acceptance evidence | Expected result |
 | --- | --- | --- |
 | Codex exits before native turn ID | Outcome remains unknown across restart; only one native send; switch stays queued | Pass |
 | Codex exits after native turn ID; Core restarted | Resume exact session; use the original turn rather than the latest one; switch once without resending | Pass |
-| Codex exits after native turn ID; Core stays running | Same recovery without restarting Core | Fails: keeps disconnected connection |
+| Codex exits after native turn ID; Core stays running | Same recovery without restarting Core | Pass |
 | Claude exits after native input | Do not infer success, send a replacement, or switch away on unknown outcome | Pass (safety only) |
 | Claude changes between explicit model IDs | Second provider turn uses the selected model in the same session | Pass in fixture |
-| Claude clears a model override | Effective model returns to native default rather than just clearing the displayed field | Fails: keeps old override |
+| Claude clears a model override | Effective model returns to native default rather than just clearing the displayed field | Pass in fixture |
 | Native approval blocks queued switch | Current one-shot deny crosses the wire once; stale or mismatched approval never takes effect | Pass in fixture |
 
 Separate acceptance once implemented: Claude exact-turn transcript recovery

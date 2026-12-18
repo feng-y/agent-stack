@@ -257,6 +257,13 @@ export class NativeRuntimeHost {
   }
   private async connectionFor(task: Task): Promise<NativeConnection> {
     let handle=this.live.get(task.id);
+    if (handle?.connection.isConnected?.()===false) {
+      // A dead transport is not a new turn. Close the old writer before
+      // re-opening the exact session so reconcile can read, never re-submit.
+      await handle.connection.close();
+      this.live.delete(task.id);
+      handle=undefined;
+    }
     if (!handle) {
       const program=this.programs[task.runtime];
       const connection=await this.openers[task.runtime]({...program,cwd:task.cwd,
@@ -306,7 +313,7 @@ export class NativeRuntimeHost {
       });
       try {
         const connection=await this.connectionFor(task);
-        await connection.submit({id:turnId,text:this.context(task,input),...(task.model ? {model:task.model} : {})});
+        await connection.submit({id:turnId,text:this.context(task,input),model:task.model});
         return { replayed:false };
       } catch (error) {
         this.accept(id,task.epoch,{kind:'settled',turnId,outcome:'unknown'});
