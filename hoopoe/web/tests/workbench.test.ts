@@ -117,6 +117,18 @@ test('only actual user decisions need attention; an unstarted task is not in pro
   assert.deepEqual(r.history.map(t=>t.thread),['done']);
 });
 
+test('a new Channel Thread remains in the total but counts as active only once started', () => {
+  type Listed = Exclude<ThreadSummary,{unavailable:true}>;
+  const newTask = { thread:'new', channel:'alpha', counts:{asks:0}, workStatus:'waiting', ended:false } as Listed;
+  const other = { ...newTask, thread:'other', channel:'beta', workStatus:'active' } as Listed;
+  const alpha = () => taskBuckets(channelTasks([newTask, other], 'alpha'));
+  assert.deepEqual([alpha().all.length, alpha().active.length], [1, 0]);
+  newTask.workStatus = 'active';
+  assert.deepEqual([alpha().all.length, alpha().active.length], [1, 1]);
+  newTask.counts.asks = 1;
+  assert.deepEqual([alpha().all.length, alpha().active.length, alpha().attention.length], [1, 0, 1]);
+});
+
 test('distinguish next unstarted stage from a real current stage',()=>{
   const pipe={currentId:null, stages:[{id:'dev',status:'completed'},{id:'review',status:'pending'}]} as unknown as PipelineDto;
   assert.equal(pipelineFocus(pipe).next?.id,'review');

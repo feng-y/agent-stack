@@ -505,7 +505,6 @@ export function PeerView({ machine, channel, goal, onOpen, onChannel, onMachine,
   const selected = goal ? tasks.find(t => t.thread === goal) : undefined;
   const current = selected ? selected.channel ?? UNOWNED : channel;
   const unowned = channelTasks(tasks, UNOWNED);
-  const open = (list: typeof tasks) => list.filter(t => !t.ended && t.workStatus !== 'completed').length;
   const pick = (id: string | null) => { onChannel(id); showMobile(null); };
   return <div data-chief-time="" className="ct-root peer-root peer-v3" data-fold-catalog={folded.catalog || undefined}
     data-fold-progress={folded.progress || undefined} data-channel-page={!goal || undefined}>
@@ -530,9 +529,12 @@ export function PeerView({ machine, channel, goal, onOpen, onChannel, onMachine,
         <button type="button" className="peer-task" aria-current={!goal && current === null ? 'true' : undefined} onClick={() => pick(null)}>
           <b>全部任务</b><small>{tasks.length} 项</small></button>
         {channels.down && <p role="status">Channel 列表暂不可用{channels.data ? '，显示上次读取的结果' : ''}。</p>}
-        {channels.data?.map(c => <button type="button" className="peer-task" key={c.name} title={`${c.repo}\nworktree 根目录：${c.worktreeRoot}`}
-          aria-current={current === c.name ? 'true' : undefined} onClick={() => pick(c.name)}>
-          <b>#{c.name}</b><small>{open(channelTasks(tasks, c.name))} 进行中 · {channelTasks(tasks, c.name).length} 项</small></button>)}
+        {channels.data?.map(c => {
+          const { active, all } = taskBuckets(channelTasks(tasks, c.name));
+          return <button type="button" className="peer-task" key={c.name} title={`${c.repo}\nworktree 根目录：${c.worktreeRoot}`}
+            aria-current={current === c.name ? 'true' : undefined} onClick={() => pick(c.name)}>
+            <b>#{c.name}</b><small>{active.length} 进行中 · {all.length} 项</small></button>;
+        })}
         {unowned.length > 0 && <button type="button" className="peer-task" aria-current={current === UNOWNED ? 'true' : undefined} onClick={() => pick(UNOWNED)}>
           <b>未归属</b><small>{unowned.length} 项 · 交办时未记录 Channel</small></button>}
         {channels.data && !channels.data.length && <p className="peer-muted">还没有 Channel。点 ＋ 关联这台 Core 上已有的 repo 目录。</p>}
