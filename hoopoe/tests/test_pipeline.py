@@ -176,6 +176,10 @@ class DeliveryPipelineTests(unittest.TestCase):
                 gate("development",{"candidate":sha,"artifact":code,"check_id":"ci:100","environment":"worktree","worktree":path})
                 gl.mr_state["diff_refs"]["base_sha"]=s.row("SELECT base FROM worktrees WHERE path=?", (path,))["base"]
                 pipeline.record(s,bind,"work","review","active",[],g,s.todo("work")["revision"])
+                recorded=s.row("SELECT created,updated FROM phases WHERE phase_key=?",(pipeline.key(bind,"review"),))
+                stages=pipeline.project(s,bind)["stages"]
+                self.assertEqual((stages[1]["created"],stages[1]["updated"]),(recorded["created"],recorded["updated"]))
+                self.assertEqual((stages[2]["created"],stages[2]["updated"]),(None,None))
                 review=delivery.open_review(s,gl,"work",reviewer["member_id"])
                 s.capture_group(reviewer,[{"id":uuid.uuid4().hex,"kind":"native_reply","created":now(),"source":"fixture",
                                 "body":f"checked the same candidate\n[chief-review:{review['id']} sha={sha} verdict=pass]"}])

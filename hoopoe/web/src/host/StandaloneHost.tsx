@@ -9,6 +9,7 @@ import { ChiefModule, type ChiefTheme, type DraftStore, type ThreadRoute, type T
 import { draftKey, newMessageId, startKey } from '../module/send.ts';
 import { HerdrViewer } from '../features/agents/HerdrViewer.tsx';
 import { MachineSettings, PeerView } from './PeerView.tsx';
+import { forWorkspace } from './workbench.ts';
 import { PushControl } from './PushControl.tsx';
 
 // localStorage can throw (private mode, blocked storage); drafts then live only for this page.
@@ -28,24 +29,19 @@ export const localDraftStore = (storage = safeStorage()): DraftStore => ({
 
 const catalog = goalCatalog();
 type Live = Extract<ThreadSummary, { unavailable?: false }>;
-type Page = { view: 'peer'; machine: string; goal: string | null } | { view: 'thread'; thread: string; route: ThreadRoute } | { view: 'overview' } | { view: 'herdr' } | { view: 'new'; project: string };
+type Page = { view: 'peer'; machine: string; channel: string | null; goal: string | null } | { view: 'thread'; thread: string; route: ThreadRoute } | { view: 'overview' } | { view: 'herdr' } | { view: 'new'; project: string };
 
 const wide = () => !window.matchMedia('(max-width: 900px)').matches;
 const TABS = new Set<ThreadTab>(['chat', 'progress', 'artifacts', 'management']);
 
-// Display-only project grouping: a worktree path is a fact of the Thread, not a project name.
-function projectLabel(project: string): string {
-  if (!project || project === '其他') return '其他';
-  if (/rook/i.test(project)) return 'Rook';
-  if (/skill-chief|chief[-_ ]?time|chief-local-web/i.test(project)) return 'Hoopoe';
-  return project;
-}
+// Group only by the Channel the Core recorded at admission; never by project or path text.
+const channelLabel = (t: Live) => t.channel ? '#' + t.channel : '未归属';
 
 function readPage(): Page {
   const q = new URLSearchParams(location.search);
   const thread = q.get('thread');
   const machine = q.get('machine');
-  if (machine) return { view: 'peer', machine, goal: thread };
+  if (machine) return { view: 'peer', machine, channel: q.get('channel'), goal: thread };
   if (q.get('view') === 'herdr') return { view: 'herdr' };
   if (q.get('view') === 'new') return { view: 'new', project: q.get('project') ?? '' };
   if (!thread) return { view: 'overview' };
@@ -55,7 +51,7 @@ function readPage(): Page {
 
 function writePage(page: Page, push: boolean) {
   const q = new URLSearchParams();
-  if (page.view === 'peer') { q.set('machine', page.machine); if (page.goal) q.set('thread', page.goal); }
+  if (page.view === 'peer') { q.set('machine', page.machine); if (page.channel) q.set('channel', page.channel); if (page.goal) q.set('thread', page.goal); }
   if (page.view === 'herdr') q.set('view', 'herdr');
   if (page.view === 'new') { q.set('view', 'new'); if (page.project) q.set('project', page.project); }
   if (page.view === 'thread') {
@@ -116,7 +112,7 @@ export function StandaloneHost() {
   }, []);
 
   function go(next: Page, push = true) {
-    writePage(next, push && (next.view !== page.view || (next.view === 'thread' && page.view === 'thread' && next.thread !== page.thread) || (next.view === 'peer' && page.view === 'peer' && (next.goal !== page.goal || next.machine !== page.machine))));
+    writePage(next, push && (next.view !== page.view || (next.view === 'thread' && page.view === 'thread' && next.thread !== page.thread) || (next.view === 'peer' && page.view === 'peer' && (next.goal !== page.goal || next.channel !== page.channel || next.machine !== page.machine))));
     setPage(next);
     setRailOpen(false);
   }
@@ -138,8 +134,12 @@ export function StandaloneHost() {
   if (error === 'unauthenticated' && !threads) {
     content = <Notice onRail={() => setRailOpen(true)}>浏览器会话已失效。在运行 Hoopoe Core 的本机执行 <code>hoopoe-core open</code>，然后重新打开这个任务。</Notice>;
   } else if (page.view === 'peer') {
-    content = <PeerView key={page.machine} machine={page.machine} goal={page.goal} onMachine={machine => go({ view: 'peer', machine, goal: null })}
-      onOpen={goal => go({ ...page, goal })} draftStore={draftStore} />;
+    const shown = () => pageRef.current.view === 'peer' ? pageRef.current.machine : null;
+    const peer = page;
+    content = <PeerView key={page.machine} machine={page.machine} channel={page.channel} goal={page.goal}
+      onMachine={machine => go({ view: 'peer', machine, channel: null, goal: null })}
+      onOpen={forWorkspace(page.machine, shown, (goal: string | null) => go({ ...peer, goal }))}
+      onChannel={forWorkspace(page.machine, shown, (channel: string | null) => go({ ...peer, channel, goal: null }))} draftStore={draftStore} />;
   } else if (page.view === 'herdr') {
     content = <HerdrViewer onRail={() => setRailOpen(true)} />;
   } else if (page.view === 'overview') {
@@ -160,7 +160,7 @@ export function StandaloneHost() {
   return (
     <div className="host" data-theme={theme} data-rail={railOpen || undefined} data-peer={page.view === 'peer' || undefined}>
       {page.view !== 'peer' && <Rail threads={merged} error={error} page={page} onOverview={() => go({ view: 'overview' })}
-        onMachine={machine => go(machine === 'local' ? { view: 'overview' } : { view: 'peer', machine, goal: null })}
+        onMachine={machine => go(machine === 'local' ? { view: 'overview' } : { view: 'peer', machine, channel: null, goal: null })}
         onHerdr={() => go({ view: 'herdr' })} onNew={project => go({ view: 'new', project })} onOpen={openThread} onClose={() => setRailOpen(false)} />}
       {railOpen ? <div className="host-scrim" onClick={() => setRailOpen(false)} aria-hidden /> : null}
       <div className="host-module">{content}</div>
@@ -172,7 +172,7 @@ function groups(threads: ThreadSummary[]) {
   // Most recently active project and Thread first.
   const live = threads.filter((t): t is Live => !t.unavailable).sort((a, b) => b.updated - a.updated);
   const projects = new Map<string, Live[]>();
-  for (const t of live) { const label = projectLabel(t.project); projects.set(label, [...(projects.get(label) ?? []), t]); }
+  for (const t of live) { const label = channelLabel(t); projects.set(label, [...(projects.get(label) ?? []), t]); }
   return { projects, unavailable: threads.filter(t => t.unavailable) };
 }
 
@@ -197,7 +197,7 @@ function Rail({ threads, error, page, onOverview, onHerdr, onMachine, onNew, onO
       </button>
       <MachineSettings machine={page.view === 'peer' ? page.machine : 'local'} onSelect={onMachine} />
       <PushControl />
-      <p className="host-section">项目</p>
+      <p className="host-section">Channel</p>
       {error && error !== 'unauthenticated' ? <p className="host-small" role="status">列表读取失败，正在重试。</p> : null}
       {[...projects].map(([project, list]) => {
         const ended = list.filter(t => t.ended);
@@ -209,7 +209,7 @@ function Rail({ threads, error, page, onOverview, onHerdr, onMachine, onNew, onO
               <span className="host-folder-name">{project}</span>
               <span className="host-folder-count">{list.filter(t => !t.ended).length}</span>
             </summary>
-            <button type="button" className="host-plus" aria-label={`在 ${project} 新建 Thread`} title="新建 Thread" onClick={() => onNew(project)}><Plus size={15} aria-hidden /></button>
+            <button type="button" className="host-plus" aria-label={`在 ${project} 新建 Thread`} title="新建 Thread" onClick={() => onNew(list[0]?.channel ?? '')}><Plus size={15} aria-hidden /></button>
             {list.filter(t => !t.ended).map(t => <ThreadRow key={t.thread} t={t} page={page} onOpen={onOpen} />)}
             {ended.length ? (
               <details className="host-ended"><summary>已结束 {ended.length}</summary>
@@ -292,7 +292,7 @@ function Overview({ threads, loading, error, onRetry, onOpen, onRail }: {
         title={`${t.thread}\n${t.conclusion || state}`}>
         <span className="ct-grow">
           <b>{threadName(t.thread, t.title)}</b>
-          <span className="ct-meta ct-line">{projectLabel(t.project)} · {summary}</span>
+          <span className="ct-meta ct-line">{channelLabel(t)} · {summary}</span>
           <span className="ct-work-metrics">
             <span className="ct-work-metric" title={t.progress.currentGoal || '尚未记录计划'}>
               <small>进度</small>

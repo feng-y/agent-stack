@@ -12,7 +12,7 @@ NATIVE_MUTATIONS = {
     "native-runtime-answer": ("native-runtime-answer", ("profile","request","kind","answers")),
     "native-runtime-interrupt": ("native-runtime-interrupt", ("profile","epoch","turn")),
 }
-MUTATIONS = {"message","task-start","task-create","magpie-connect","runtime-default",
+MUTATIONS = {"message","task-start","task-create","channel-link","magpie-connect","runtime-default",
              *(op for op, _ in NATIVE_MUTATIONS.values())}
 
 
@@ -42,8 +42,10 @@ def route(handler, method, parts, query):
     key = parts[1]
     tail = parts[2:]
     op, args = "", {}
-    if method == "GET" and tail in (["status"], ["goals"], ["runtimes"], ["runtime-choices"]):
+    if method == "GET" and tail in (["status"], ["goals"], ["channels"], ["runtimes"], ["runtime-choices"]):
         op = tail[0]
+    elif method == "POST" and tail == ["channels"]:
+        op,args="channel-link",handler.body({"name":str,"repo":str,"worktreeRoot":str})
     elif method == "POST" and tail == ["magpie"]:
         op,args="magpie-connect",handler.body({})
     elif method=="POST" and tail==["magpie-config"]:
@@ -53,7 +55,9 @@ def route(handler, method, parts, query):
     elif method=="POST" and tail==["runtime-default"]:
         op,args="runtime-default",handler.body({"role":str,"choice":str,"model":str,"expect":str})
     elif method=="POST" and tail==["tasks"]:
-        op,args="task-create",handler.body({k:str for k in ("requestId","title","project","goal","acceptance","pipeline","scope")})
+        op,args="task-create",handler.body({k:str for k in ("requestId","title","project","goal","acceptance","pipeline","scope","channel")})
+        if not args["channel"]:
+            del args["channel"]  # a Core without Channels still admits an unassigned Task
     elif len(tail) >= 3 and tail[0] == "goals" and tail[1]:
         args = {"goal": tail[1]}
         if method == "GET" and tail[2:] == ["state"]:

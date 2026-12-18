@@ -448,13 +448,17 @@ def thread_summary(root):
         statuses = [r["status"] for r in s.rows("SELECT id,status FROM todos") if not s.transferred_out(r["id"])]
         todos = [s.todo(r["id"]) for r in s.rows("SELECT id FROM todos")]
         work = work_state(s, todos, v["asks"])
-        delivery = (pipeline.project(s, m.get("pipeline")) or {}).get("delivery")
+        projected = pipeline.project(s, m.get("pipeline")) or {}
+        delivery = projected.get("delivery")
+        stage = next(({k: p[k] for k in ("id", "title", "status")} for p in projected.get("stages", [])
+                      if p["id"] == projected.get("currentId")), None)
     # A blank Thread whose Chief has not started yet is new, not ended.
     ended = p["mode"] == "stopped" and bool(statuses) and all(x in TERMINAL for x in statuses) and not v["counts"]["asks"]
     asks = v["asks"]
     binding = m.get("pipeline")
     return {"pipeline": {k: binding[k] for k in ("id", "name")} if isinstance(binding, dict) and binding.get("id") in pipeline.TEMPLATES else None,
-            "thread": root.name, "project": project or "其他", "title": m.get("title") or root.name,
+            "thread": root.name, "project": project or "其他", "channel": (m.get("channel") or {}).get("name"),
+            "title": m.get("title") or root.name,
             "source": m.get("source"), "goal": thread_goal(m),
             "chief": {"mode": p["mode"], "health": p["health"], "bound": bool(p["binding"])},
             "chiefStart": m.get("chiefStart"), "counts": v["counts"], "progress": prog,
@@ -462,7 +466,7 @@ def thread_summary(root):
                          "firstQuestion": asks[0]["question"] if asks else "",
                          "threadAsks": v["counts"]["threadAsks"]},
             "conclusion": v["conclusion"], "chiefConclusion": v["chiefConclusion"], "updated": v["updated"], "ended": ended,
-            "workStatus": work["status"], "stalled": work["stalled"], **({"delivery": delivery} if delivery else {})}
+            "workStatus": work["status"], "stalled": work["stalled"], "stage": stage, **({"delivery": delivery} if delivery else {})}
 
 
 def push_snapshot(catalog):
@@ -512,7 +516,14 @@ def register_workbench_task(catalog, b):
     values={k:b[k].strip() for k in limits}
     if any(not values[k] or len(values[k])>limits[k] for k in limits):
         raise ApiError(400,"invalid","title, project, goal and acceptance are required")
-    fingerprint=hashlib.sha256(encode({**values,"scope":b["scope"],"pipeline":b["pipeline"]}).encode()).hexdigest()
+    channel=None
+    if b.get("channel"):
+        from . import channels
+        channel=channels.find(catalog,b["channel"])
+        if not channel:
+            raise ApiError(400,"invalid","Channel is not linked on this Core")
+    fingerprint=hashlib.sha256(encode({**values,"scope":b["scope"],"pipeline":b["pipeline"],
+                                       **({"channel":channel["name"]} if channel else {})}).encode()).hexdigest()
     name="task-"+b["requestId"]
     with handoff.catalog_lock(catalog):
         root=catalog/name
@@ -523,7 +534,7 @@ def register_workbench_task(catalog, b):
             root=handoff.create(catalog,name,values["project"],values["title"],pipeline_id=b["pipeline"],owner_todo_id="work",
                 initial_todo={"goal":values["goal"],"acceptance":values["acceptance"],
                               "authority":["worktree","launch","send"] if b["scope"]=="develop" else []},
-                metadata={"summary":values["goal"],"creationFingerprint":fingerprint})
+                metadata={"summary":values["goal"],"creationFingerprint":fingerprint,**({"channel":channel} if channel else {})})
     return {"thread":root.name,"title":values["title"],"started":False}
 
 

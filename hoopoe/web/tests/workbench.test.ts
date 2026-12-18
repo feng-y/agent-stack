@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assignmentSections, agentRuntimeName, agentUpdate, decisionText, goalName, pipelineFocus, taskBrief, taskBuckets, taskName, workbenchChat } from '../src/host/workbench.ts';
+import { assignmentSections, agentRuntimeName, agentUpdate, channelTasks, decisionText, duration, forWorkspace, goalName, pipelineFocus, stageTimes, taskBrief, taskBuckets, taskName, UNOWNED, workbenchChat } from '../src/host/workbench.ts';
 import type { AgentDto, MessageDto, PipelineDto, StateDto, ThreadSummary, TodoDto } from '../src/api/types.ts';
 const m = (id: string, kind: MessageDto['kind'], other: Partial<MessageDto> = {}) =>
   ({id, kind, speaker:'Chief', body:id, deliveryTodoIds:[], relation:null, ...other} as MessageDto);
@@ -144,4 +144,39 @@ test('controller approval is the actual blocker even when development worker has
   s.todos=[{id:'work',goal:'Rook Provider',status:'active',nextAction:'Worker actively implementing'}] as TodoDto[];
   s.thread.agents=[{id:'a',todoId:'work',group:'active',routeState:'bound',nativeStatus:'done'}] as AgentDto[];
   assert.equal(taskBrief(s).action,'Hoopoe 主控被 Runtime 审批阻塞，任务和消息仍保留。');
+});
+
+test('a late response from the previous Workspace does not navigate the new one', async () => {
+  let shown = 'mac';
+  const opened: string[] = [];
+  let resolve!: (thread: string) => void;
+  const late = new Promise<string>(r => { resolve = r; });
+  const open = forWorkspace('mac', () => shown, (thread: string) => opened.push('mac:' + thread));
+  void late.then(open);
+  shown = 'linux';
+  forWorkspace('linux', () => shown, (thread: string) => opened.push('linux:' + thread))('task-b');
+  resolve('task-a');
+  await late;
+  assert.deepEqual(opened, ['linux:task-b']);
+});
+
+test('Channel lists use the recorded Channel only', () => {
+  const task = (thread: string, channel: string | null | undefined, project: string) => ({ thread, channel, project }) as unknown as Parameters<typeof channelTasks>[0][number];
+  const tasks = [task('a', 'rook', 'x'), task('b', null, 'rook'), task('c', undefined, '/code/rook'), task('d', 'davinci', 'rook')];
+  assert.deepEqual(channelTasks(tasks, 'rook').map(t => t.thread), ['a']);
+  assert.deepEqual(channelTasks(tasks, UNOWNED).map(t => t.thread), ['b', 'c']);
+  assert.deepEqual(channelTasks(tasks, null).map(t => t.thread), ['a', 'b', 'c', 'd']);
+});
+
+test('stage times come from Core stage records and never invent a start', () => {
+  const stage = (status: string, created: number | null, updated: number | null) =>
+    ({ id: 's', title: 'S', status, ordinal: 0, acceptance: '', evidence: [], todoId: 'work', created, updated }) as PipelineDto['stages'][number];
+  assert.deepEqual(stageTimes(stage('completed', 1000, 4600), false), { start: 1000, end: 4600, seconds: 3600 });
+  assert.deepEqual(stageTimes(stage('completed', 4600, 4600), false), { start: null, end: 4600, seconds: null });
+  assert.deepEqual(stageTimes(stage('active', 1000, 2000), true), { start: 1000, end: null, seconds: null });
+  assert.deepEqual(stageTimes(stage('active', null, null), true), { start: null, end: null, seconds: null });
+  assert.deepEqual(stageTimes(stage('pending', null, null), false), { start: null, end: null, seconds: null });
+  assert.equal(duration(3600), '1 小时 0 分钟');
+  assert.equal(duration(600), '10 分钟');
+  assert.equal(duration(null), '');
 });

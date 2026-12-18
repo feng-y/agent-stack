@@ -94,7 +94,7 @@ def project(s, binding):
     direct_input=any(r["epoch"]==epoch and r["event"].get("kind")=="input" for r in direct)
     stages, prev_done, current = [], True, None
     for index, d in enumerate(binding["stages"]):
-        records = s.rows("SELECT todo_id,status,evidence,updated FROM phases WHERE phase_key=? "
+        records = s.rows("SELECT todo_id,status,evidence,created,updated FROM phases WHERE phase_key=? "
                          "AND (? IS NULL OR todo_id=?)", (key(binding, d["id"]), owner, owner))
         records = [r for r in records if not s.transferred_out(r["todo_id"])]
         row = records[0] if len(records) == 1 else None
@@ -131,7 +131,7 @@ def project(s, binding):
         if current is None and status in ("active", "reviewing", "blocked", "unverified"):
             current = d["id"]
         stages.append({**d, "ordinal": index, "status": status, "evidence": exact,
-                       "todoId": row["todo_id"] if row else owner, "updated": row["updated"] if row else None,
+                       "todoId": row["todo_id"] if row else owner, "created": row["created"] if row else None, "updated": row["updated"] if row else None,
                        **({"startupBlocker": startup_blocker} if startup_blocker else {}),
                        **({"receipt":proof} if proof else {}),
                        **({"observed":observed_facts[d["id"]]} if d["id"] in observed_facts else {})})

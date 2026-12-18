@@ -149,9 +149,11 @@ export interface PipelineDto {
   dispatches?: Array<{ id: string; state: string; address: string | null;
     report: { candidate: string; message: string } | null }>;
   delivery?: { status: "live"; version: string; run: string; verifiedAt: Epoch; unrecordedGates: string[] };
+  observed?: { blockedReason: string | null };
   stages: Array<Omit<PhaseDto,'status'> & {
     status: PhaseDto['status'] | 'unverified';
     todoId: string | null;
+    created?: Epoch | null; // first Core write of this stage; no transition ledger exists
     updated: Epoch | null;
     observed?: { status:string; candidate:string; source:string; updated:Epoch; run?:string; mergeCommit?:string };
     startupBlocker?: { reason: 'directory_trust' | 'hooks_review'; address: string; worktree: string; actor: 'workspace_operator' };
@@ -493,6 +495,8 @@ export type ThreadSummary = { thread: string; unavailable: true } | {
   thread: string;
   unavailable?: false;
   project: string;
+  channel?: string | null; // recorded at admission; absent means 未归属
+  stage?: { id: string; title: string; status: PipelineDto['stages'][number]['status'] } | null;
   title: string;
   source: string | null;
   goal: string;
@@ -508,5 +512,7 @@ export type ThreadSummary = { thread: string; unavailable: true } | {
   updated: Epoch;
   ended: boolean;
 };
+
+export interface ChannelDto { name: string; repo: string; worktreeRoot: string }
 
 export type CreatedThread = Extract<ThreadSummary, { unavailable?: false }> & { start: ChiefStart };

@@ -93,8 +93,22 @@ def local_call(catalog, op, args):
                 return fail(400,"invalid Runtime default role or model")
             ref=ensure_choice(catalog,args["choice"],args["model"]) if args["choice"] else ""
             data=set_default(catalog,args["role"],ref,args["expect"])
+        elif op == "channels":
+            if args:
+                return fail(400, "invalid arguments")
+            from .channels import list_channels
+            data=list_channels(catalog)
+        elif op == "channel-link":
+            from .channels import link
+            if set(args)!={"name","repo","worktreeRoot"} or not all(isinstance(v,str) for v in args.values()):
+                return fail(400,"invalid Channel request")
+            try:
+                data=link(catalog,args["name"],args["repo"],args["worktreeRoot"])
+            except ValueError as e:
+                return fail(400,str(e))
         elif op == "task-create":
-            if not isinstance(args,dict) or set(args)!={"requestId","title","project","goal","acceptance","pipeline","scope"} or not all(isinstance(v,str) for v in args.values()):
+            fields={"requestId","title","project","goal","acceptance","pipeline","scope"}
+            if not isinstance(args,dict) or set(args)-{"channel"}!=fields or not all(isinstance(v,str) for v in args.values()):
                 return fail(400,"invalid Task request")
             data=web.register_workbench_task(catalog,args)
         elif op in ("native-runtime-state","native-runtime-select","native-runtime-submit","native-runtime-answer","native-runtime-interrupt","native-runtime-queue"):

@@ -163,3 +163,36 @@ export function assignmentSections(state: StateDto, agents: AgentDto[]) {
   }
   return [...table.values()];
 }
+
+/** A late callback from one Workspace's view acts only while that Workspace is still shown. */
+export function forWorkspace<A extends unknown[]>(machine: string, shown: () => string | null, act: (...args: A) => void) {
+  return (...args: A) => { if (shown() === machine) act(...args); };
+}
+
+export const UNOWNED = '_unowned';
+
+/** Channel membership is the Core's recorded Channel only; never a guess from project or title text. */
+export function channelTasks(tasks: ListedTask[], channel: string | null) {
+  return channel === null ? tasks : tasks.filter(t => (t.channel ?? UNOWNED) === channel);
+}
+
+type Stage = PipelineDto['stages'][number];
+
+/** Times are Core stage records. A stage written once as completed has no separate start. */
+export function stageTimes(stage: Stage, current: boolean) {
+  const { created, updated } = stage;
+  if (stage.status === 'completed' && updated) {
+    const start = created && created < updated ? created : null;
+    return { start, end: updated, seconds: start ? updated - start : null };
+  }
+  if (current || stage.status !== 'pending') return { start: created ?? null, end: null, seconds: null };
+  return { start: null, end: null, seconds: null };
+}
+
+export function duration(seconds: number | null) {
+  if (seconds === null) return '';
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} 分钟`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 48 ? `${hours} 小时 ${minutes % 60} 分钟` : `${Math.floor(hours / 24)} 天 ${hours % 24} 小时`;
+}
