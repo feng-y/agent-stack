@@ -156,6 +156,41 @@ Pipeline governs its worktree and concurrency limit even when a Bot is present.
 Check the native prompt through the existing operator path if it actually
 appears; do not add a management-layer approval switch.
 
+### Direct Codex startup from Dot
+
+For a direct `hc run`, Dot can run `hoopoe-cli codex-admission launch` inside
+the terminal on the executing host. Use the Workspace's `CHIEF_TIME_CATALOG`,
+the existing `CODEX_HOME`, and the canonical path to an independent Git
+checkout. The owner registers the native binary and approves the exact launch
+scope from a local shell outside hc.
+
+```sh
+hoopoe-cli runtime-register dot-codex codex /path/to/codex --args-json '["--no-daemon"]'
+hoopoe-cli codex-admission approve --checkout "$checkout" --runtime "$runtime_ref"
+hoopoe-cli codex-admission check --checkout "$checkout" --runtime "$runtime_ref"
+hc run --keep --label "herdr.space=$space" --label "herdr.tab=$tab" --cwd "$checkout" \
+  env CHIEF_TIME_CATALOG="$CHIEF_TIME_CATALOG" CODEX_HOME="$CODEX_HOME" \
+  /path/to/hoopoe-cli codex-admission launch --checkout "$checkout" --runtime "$runtime_ref"
+```
+
+Use the `ref` returned by `runtime-register`. Reuse the same approved checkout
+and Runtime on each launch. `revoke` takes the same arguments as `approve` and
+removes the launch approval. The admission record is tied to this Workspace,
+host, checkout, Runtime version and default Codex Profile in this `CODEX_HOME`.
+
+`directory_trust_required` means Codex has no exact saved trust for the approved
+checkout. The owner can review the folder scope in the native Codex TUI once,
+then retry the admitted launch. `git_scope_expanded` blocks a linked worktree
+whose Git common directory is outside the checkout. Reuse the approved
+independent checkout in that case. Directory approval leaves Hook trust and
+command approval with Codex. `hooks_review_required` starts the same TUI so the
+owner can review the Hooks there. Unknown Runtime evidence blocks startup.
+
+This entry supports the native default Profile with `--no-daemon`. The Codex
+App Server does not accept the TUI's named `--profile`, so named Profiles and
+launch overrides return `runtime_unsupported`. Raw `hc run codex` and native
+resume commands that invoke Codex directly run outside this admission entry.
+
 ### Direct native Pipeline (opt-in)
 
 The owner can run eligible Development and Review from the local Core without

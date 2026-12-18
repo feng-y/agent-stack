@@ -423,6 +423,8 @@ def parser():
     cmd("profiles")
     p=cmd("runtime-register","name","kind","executable");p.add_argument("--args-json",default="[]")
     cmd("runtimes")
+    p=cmd("codex-admission");p.add_argument("operation",choices=("approve","revoke","check","launch"))
+    p.add_argument("--checkout",type=Path,required=True);p.add_argument("--runtime",required=True)
     cmd("runtime-pin","role","ref")
     cmd("runtime-bindings")
     cmd("runtime-choices")
@@ -562,6 +564,22 @@ def main():
             print('Bot conversations use the shared local registry, not a Goal profile',file=sys.stderr);return 2
         from .bot_cli import run_bot
         return run_bot(a.bot_args,STATE/"bots")
+    if c=="codex-admission":
+        from . import codex_admission
+        try:
+            if a.root is not None or a.goal_profile is not None:
+                raise Conflict("Codex admission uses the local Workspace's named Goal catalog")
+            result, launch=codex_admission.command(CATALOG,a.operation,a.checkout,a.runtime)
+            if launch:
+                argv, env=launch
+                if result["state"]=="hooks_review_required":
+                    out(result)
+                os.execve(argv[0],argv,env)
+            out(result)
+            return 0 if a.operation=="check" or result["state"] in ("approved","revoked") else 2
+        except (Conflict,OSError,ValueError,subprocess.TimeoutExpired) as exc:
+            out({"state":"admission_unverified","error":str(exc)})
+            return 2
     if c in ("runtime-register", "runtimes", "runtime-pin", "runtime-bindings", "runtime-choices", "magpie-connect", "runtime-select"):
         from . import runtime_catalog, execution_choices
         try:
