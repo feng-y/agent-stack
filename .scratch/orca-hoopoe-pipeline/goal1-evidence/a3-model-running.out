@@ -1,0 +1,40 @@
+[
+  {
+    "todo": "fix-page",
+    "action": "ce971eb862ccc33e71945640064c8ccc6ece91c8",
+    "dispatch": "confirmed",
+    "attempt": 3,
+    "worker": "hoopoe-ce971eb862ccc33e71945640064c8ccc6ece91c8",
+    "event": "todo:ce971eb862ccc33e71945640064c8ccc6ece91c8",
+    "bot": "63caa1ec-7e29-4f85-b3ac-8d3c7909f355",
+    "botVersion": "6f85c02b2bb3f435f83dd3c2db9bafaa84b4fce9def80b0b0998f98a969b92c3",
+    "runtime": "claude",
+    "model": "claude-sonnet-5-5",
+    "effort": "high",
+    "worktree": "/tmp/goal1-run-Uax2Ab/profile/worktrees/a3-model",
+    "nativeSession": "7f3337e9-9804-41a8-998a-0973e6b3e696",
+    "run": "claimed",
+    "lastActivity": 1797596314.159,
+    "pending": [
+      {
+        "blocked": "native_outcome_unknown",
+        "next": "dispatch-resume hoopoe-ce971eb862ccc33e71945640064c8ccc6ece91c8"
+      }
+    ],
+    "scene": {
+      "source": "/root/.claude/projects/-tmp-goal1-run-Uax2Ab-profile-worktrees-a3-model/7f3337e9-9804-41a8-998a-0973e6b3e696.jsonl",
+      "model": "claude-sonnet-5-5",
+      "effort": null,
+      "step": {
+        "tool": "Bash",
+        "call": "toolu_01YbFyEsJTACCg9JZodrM24Q",
+        "state": "running"
+      },
+      "lastActivity": 1797596314.159,
+      "gap": null
+    },
+    "reply": null,
+    "head": "0615c56391dfbf594eaf2f127edd6df17f896391",
+    "changes": "M src/page.js"
+  }
+]

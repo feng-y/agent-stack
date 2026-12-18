@@ -1,0 +1,11 @@
+{
+  "path": "/tmp/goal1-run-Uax2Ab/profile/worktrees/a2-codex",
+  "todo_id": "fix-page",
+  "repo": "/tmp/goal1-run-Uax2Ab/fixture",
+  "branch": "chief/a2-codex",
+  "base": "0615c56391dfbf594eaf2f127edd6df17f896391",
+  "state": "owned",
+  "action_id": "2b0f13fceb0345b68a3dbfbf311df50b824ecb9b",
+  "evidence": "{\"branch\": \"chief/a2-codex\", \"head\": \"0615c56391dfbf594eaf2f127edd6df17f896391\", \"path\": \"/tmp/goal1-run-Uax2Ab/profile/worktrees/a2-codex\"}",
+  "updated": 1797596241.4823437
+}

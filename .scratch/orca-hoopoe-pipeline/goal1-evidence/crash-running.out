@@ -1,0 +1,40 @@
+[
+  {
+    "todo": "crash-page",
+    "action": "38d8bc44f2e73fe7c90945a61a72591f47034709",
+    "dispatch": "confirmed",
+    "attempt": 1,
+    "worker": "hoopoe-38d8bc44f2e73fe7c90945a61a72591f47034709",
+    "event": "todo:38d8bc44f2e73fe7c90945a61a72591f47034709",
+    "bot": "63caa1ec-7e29-4f85-b3ac-8d3c7909f355",
+    "botVersion": "6f85c02b2bb3f435f83dd3c2db9bafaa84b4fce9def80b0b0998f98a969b92c3",
+    "runtime": "claude",
+    "model": "claude-sonnet-5-5",
+    "effort": "high",
+    "worktree": "/tmp/goal1-run-Uax2Ab/profile/worktrees/crash",
+    "nativeSession": "a22ecabf-1841-4f49-b237-579404f78758",
+    "run": "claimed",
+    "lastActivity": 1797596328.875,
+    "pending": [
+      {
+        "blocked": "native_outcome_unknown",
+        "next": "dispatch-resume hoopoe-38d8bc44f2e73fe7c90945a61a72591f47034709"
+      }
+    ],
+    "scene": {
+      "source": "/root/.claude/projects/-tmp-goal1-run-Uax2Ab-profile-worktrees-crash/a22ecabf-1841-4f49-b237-579404f78758.jsonl",
+      "model": "claude-sonnet-5-5",
+      "effort": null,
+      "step": {
+        "tool": "Bash",
+        "call": "toolu_011BFm6xN5Pumd5ECkC19GTP",
+        "state": "running"
+      },
+      "lastActivity": 1797596328.875,
+      "gap": null
+    },
+    "reply": null,
+    "head": "c206055e3e17f323a98837870bac873417893bfa",
+    "changes": ""
+  }
+]

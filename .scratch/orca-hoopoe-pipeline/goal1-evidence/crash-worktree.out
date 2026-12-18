@@ -1,0 +1,11 @@
+{
+  "path": "/tmp/goal1-run-Uax2Ab/profile/worktrees/crash",
+  "todo_id": "crash-page",
+  "repo": "/tmp/goal1-run-Uax2Ab/fixture",
+  "branch": "chief/crash",
+  "base": "0615c56391dfbf594eaf2f127edd6df17f896391",
+  "state": "owned",
+  "action_id": "bccd3ac0127b1760391662b8fbb26987be1d85da",
+  "evidence": "{\"branch\": \"chief/crash\", \"head\": \"0615c56391dfbf594eaf2f127edd6df17f896391\", \"path\": \"/tmp/goal1-run-Uax2Ab/profile/worktrees/crash\"}",
+  "updated": 1797596323.9343555
+}

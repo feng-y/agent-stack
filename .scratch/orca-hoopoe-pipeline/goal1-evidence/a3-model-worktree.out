@@ -1,0 +1,11 @@
+{
+  "path": "/tmp/goal1-run-Uax2Ab/profile/worktrees/a3-model",
+  "todo_id": "fix-page",
+  "repo": "/tmp/goal1-run-Uax2Ab/fixture",
+  "branch": "chief/a3-model",
+  "base": "0615c56391dfbf594eaf2f127edd6df17f896391",
+  "state": "owned",
+  "action_id": "c2cb192926ff26837cb29603ddd05b82947980a3",
+  "evidence": "{\"branch\": \"chief/a3-model\", \"head\": \"0615c56391dfbf594eaf2f127edd6df17f896391\", \"path\": \"/tmp/goal1-run-Uax2Ab/profile/worktrees/a3-model\"}",
+  "updated": 1797596308.8027625
+}

@@ -1,0 +1,1 @@
+claude --model=claude-sonnet-5-5 --effort=high --permission-mode=acceptEdits --session-id=7f3337e9-9804-41a8-998a-0973e6b3e696

@@ -1,0 +1,26 @@
+{
+  "id": "fix-page",
+  "goal": "Fix the pagination defect in src/page.js so that page 1 starts at the first item.",
+  "acceptance": "node --test test/page.test.js passes in the worktree, and the fix is one candidate commit.",
+  "priority": 0,
+  "status": "pending",
+  "mode": "manual",
+  "revision": 1,
+  "authority": [
+    "worktree",
+    "launch"
+  ],
+  "next_action": "inspect current facts",
+  "evidence": [],
+  "decision": null,
+  "updated": 1797596226.3315291,
+  "project": "",
+  "spec_ref": "",
+  "depends_on": [],
+  "decision_id": null,
+  "decision_basis": null,
+  "decision_answer": null,
+  "topic_id": null,
+  "unmet_dependencies": [],
+  "rook": null
+}

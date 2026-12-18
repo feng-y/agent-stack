@@ -1,0 +1,11 @@
+{
+  "path": "/tmp/goal1-run-Uax2Ab/profile/worktrees/a1-claude",
+  "todo_id": "fix-page",
+  "repo": "/tmp/goal1-run-Uax2Ab/fixture",
+  "branch": "chief/a1-claude",
+  "base": "0615c56391dfbf594eaf2f127edd6df17f896391",
+  "state": "owned",
+  "action_id": "440cfbd82fdc51b8e7ec904d780fdf8a13f4fd5c",
+  "evidence": "{\"branch\": \"chief/a1-claude\", \"head\": \"0615c56391dfbf594eaf2f127edd6df17f896391\", \"path\": \"/tmp/goal1-run-Uax2Ab/profile/worktrees/a1-claude\"}",
+  "updated": 1797596226.5218916
+}
