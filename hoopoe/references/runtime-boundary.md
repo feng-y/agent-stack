@@ -83,3 +83,14 @@ The task keeps one conversation while its selected model or Runtime changes;
 a settled receipt and input from the retired epoch cannot affect a new turn.
 If a control response is lost, reopen state and read back the operation before
 sending again. Direct Runtime is opt-in, not yet the default pipeline driver.
+
+### Durable follow-ups
+
+The Workbench queues additional instructions while the owning native turn is working. Each message has a stable ID and a revision for edit/remove. The queue belongs to the owning Task and follows that Task's selected Runtime after a successful turn. A failed or interrupted turn holds subsequent messages until the operator explicitly resumes; an unconfirmed turn must be reconciled first. Restarting the host cannot replay an admitted message. When authorization or worktree ownership has changed, automatic dispatch stays blocked.
+
+The existing `native-execution <todo> <operation> <json-file>` CLI also accepts:
+- `enqueue`: `{"turn":"stable-id","epoch":1,"text":"next instruction"}`
+- `queue_edit`: `{"turn":"stable-id","revision":1,"text":"edited instruction"}`
+- `queue_cancel` or `queue_resume`: `{"turn":"stable-id","revision":1}`
+
+Use `state` to read the current pending queue, revision and blocking reason after an uncertain result.

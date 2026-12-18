@@ -910,7 +910,7 @@ function PeerAgent({ machine, goal, agent, state }: { machine: string; goal: str
 }
 
 
-function DirectFollowups({machine,goal,profile,runtime,reload}:{machine:string;goal:string;profile:string;runtime:DirectRuntimeState;reload:()=>Promise<void>}) {
+function DirectFollowups({machine,goal,profile,runtime,fresh,reload}:{machine:string;goal:string;profile:string;runtime:DirectRuntimeState;fresh:boolean;reload:()=>Promise<void>}) {
   const [editing,setEditing]=useState<{id:string;revision:number;body:string}|null>(null);
   const [saving,setSaving]=useState(false);
   const [error,setError]=useState('');
@@ -938,11 +938,11 @@ function DirectFollowups({machine,goal,profile,runtime,reload}:{machine:string;g
     <ol>{rows.map((row,index)=><li key={row.id}>
       {editing?.id===row.id
         ? <><textarea aria-label="编辑待发消息" rows={2} value={editing.body} onChange={e=>setEditing({...editing,body:e.target.value})}/>
-          <button type="button" disabled={saving||!editing.body.trim()||editing.revision!==row.revision} onClick={()=>void update('edit',editing)}>保存</button>
+          <button type="button" disabled={!fresh||saving||!editing.body.trim()||editing.revision!==row.revision} onClick={()=>void update('edit',editing)}>保存</button>
           <button type="button" onClick={()=>setEditing(null)}>放弃编辑</button></>
-        : <><p style={{whiteSpace:'pre-wrap'}}>{row.body}</p><button type="button" disabled={saving} onClick={()=>setEditing(row)}>编辑</button></>}
-      <button type="button" disabled={saving} onClick={()=>void update('cancel',row)}>移除</button>
-      {index===0&&(runtime.queueBlock==='previous_turn_unsuccessful'||runtime.queueBlock===null)&&<button type="button" disabled={saving} onClick={()=>void update('resume',row)}>继续发送</button>}
+        : <><p style={{whiteSpace:'pre-wrap'}}>{row.body}</p><button type="button" disabled={!fresh||saving} onClick={()=>setEditing(row)}>编辑</button></>}
+      <button type="button" disabled={!fresh||saving} onClick={()=>void update('cancel',row)}>移除</button>
+      {index===0&&(runtime.queueBlock==='previous_turn_unsuccessful'||runtime.queueBlock===null)&&<button type="button" disabled={!fresh||saving} onClick={()=>void update('resume',row)}>继续发送</button>}
     </li>)}</ol>
     {error&&<p role="alert">{error}</p>}
   </section>;
@@ -1002,7 +1002,7 @@ function DirectRuntimeChat({machine,goal,profile,changed}:{
     </article>)}
     {runtime&&<NativeInteraction machine={machine} goal={goal} profile={profile} runtime={runtime} fresh={fresh}
       refresh={()=>{refreshNative(v=>v+1);changed();}}/>}
-    {runtime&&!runtime.pipelineStage&&<DirectFollowups machine={machine} goal={goal} profile={profile} runtime={runtime}
+    {runtime&&!runtime.pipelineStage&&<DirectFollowups machine={machine} goal={goal} profile={profile} runtime={runtime} fresh={fresh}
       reload={async()=>{setRuntime(await peers.directRuntime(machine,goal));changed();}}/>}
     {runtime?.pipelineStage ? <p>此轮由 Pipeline 派发。可在这里回答、审批或中断。</p> : <form onSubmit={send}>
       <label>发给直连 Runtime<textarea rows={2} value={text} onChange={e=>setText(e.target.value)}/></label>

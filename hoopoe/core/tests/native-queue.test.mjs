@@ -109,7 +109,9 @@ test('failed predecessor pauses FIFO; explicit resume never resends failed or ad
     const result=await api.call('enqueue',{turn:'second',text:'Run tests',epoch:1});
     assert.equal(result.state,'dispatched');
     assert.deepEqual(f.sends.map(x=>x.id),['first','second']);
-    assert.equal((await api.call('state')).queue[0].id,'third');
+    const restored=await api.call('state');
+    assert.equal(restored.queue[0].id,'third');
+    assert.equal(restored.queueBlock,'previous_turn_unconfirmed');
   } finally {await api.close();f.clear();}
 });
 

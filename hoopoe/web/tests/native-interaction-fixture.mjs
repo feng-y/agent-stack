@@ -12,6 +12,12 @@ const opener=async (_options,emit)=>{
       active=turn;
       emit({kind:'input',turnId:turn.id,nativeTurnId:'fixture-'+turn.id});
       if(turn.text==='Stop me')return;
+      if(turn.text.startsWith('Queue ')){
+        appendFileSync(root+'/wire.jsonl',JSON.stringify({kind:'queued',text:turn.text})+'\n');
+        emit({kind:'text',turnId:turn.id,text:'Edited follow-up ran'});
+        settle('succeeded');
+        return;
+      }
       request='approval';
       emit({kind:'request',turnId:turn.id,requestId:request,requestKind:'approval',detail:'Create the fixture receipt'});
     },
@@ -35,6 +41,6 @@ const opener=async (_options,emit)=>{
   };
 };
 const programs={claude:{executable:'fixture'},codex:{executable:'fixture'}};
-const host=new NativeRuntimeHost(root+'/native.db',programs,{claude:opener,codex:opener});
+const host=new NativeRuntimeHost(root+'/native.db',programs,{claude:opener,codex:opener},true);
 await serveNativeSocket(host,root+'/runtime.sock');
 console.log('ready');

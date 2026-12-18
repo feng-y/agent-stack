@@ -38,12 +38,29 @@ try {
     await native.getByRole('button',{name:'发送',exact:true}).click();
   };
   await send('Approve and answer');
+  await native.getByRole('button',{name:'仅批准这次'}).waitFor();
+  const enqueue=async(text:string)=>{
+    await native.getByLabel('发给直连 Runtime').fill(text);
+    await native.getByRole('button',{name:'加入待发',exact:true}).click();
+    const row=native.getByRole('listitem').filter({hasText:text});
+    await row.waitFor();
+    return row;
+  };
+  const edit=await enqueue('Queue draft plan');
+  await edit.getByRole('button',{name:'编辑',exact:true}).click();
+  await native.getByLabel('编辑待发消息').fill('Queue recheck VAT total');
+  await native.getByRole('button',{name:'保存',exact:true}).click();
+  await native.getByRole('listitem').filter({hasText:'Queue recheck VAT total'}).waitFor();
+  const remove=await enqueue('Queue cancelled plan');
+  await remove.getByRole('button',{name:'移除',exact:true}).click();
+  await remove.waitFor({state:'hidden'});
   await native.getByRole('button',{name:'仅批准这次'}).click();
   await native.getByLabel('答复 1').fill('Pricing');
   await native.getByRole('checkbox',{name:'Latency'}).check();
   await native.getByRole('checkbox',{name:'Errors'}).check();
   await native.getByRole('button',{name:'回答此轮'}).click();
   await native.getByText('Grouped input received').waitFor();
+  await native.getByText('Edited follow-up ran').waitFor();
   await send('Decline next request');
   await native.getByRole('button',{name:'拒绝',exact:true}).click();
   await native.getByText('Declined once').waitFor();
@@ -56,8 +73,8 @@ try {
   });
   assert.equal(observed.turns.at(-1).outcome,'interrupted');
   assert.deepEqual((await readFile(root+'/wire.jsonl','utf8')).trim().split('\n').map(line=>JSON.parse(line)),
-    [{kind:'allow'},{kind:'input',answers:[['Pricing'],['Latency','Errors']]},{kind:'deny'},{kind:'interrupt'}]);
-  console.log('PASS browser -> authenticated Workbench HTTP -> owning Python Core -> native socket: grouped input, allow, deny, interrupt, exactly once');
+    [{kind:'allow'},{kind:'input',answers:[['Pricing'],['Latency','Errors']]},{kind:'queued',text:'Queue recheck VAT total'},{kind:'deny'},{kind:'interrupt'}]);
+  console.log('PASS browser -> authenticated Workbench HTTP -> owning Python Core -> native socket: grouped input, allow, deny, interrupt; queued edit/cancel sent exactly once after settlement');
 } finally {
   await browser?.close();
   for(const child of [server,daemon])if(child){const exited=new Promise(ok=>child.once('exit',ok)); if(child.kill())await exited;}

@@ -167,7 +167,9 @@ export class NativeRuntimeHost {
     if (!row) return 'empty';
     const turn=this.inFlight(id);
     if (turn) {
-      return turn.state==='unknown'?'previous_turn_unconfirmed':'waiting_for_turn';
+      const active=this.live.get(id);
+      return turn.state==='unknown' || !active || active.connection.isConnected?.()===false
+        ? 'previous_turn_unconfirmed' : 'waiting_for_turn';
     }
     if (!this.followupScopeMatches(this.task(id),row.scope)) return 'task_scope_changed';
     if (this.queued(id)?.error) return 'runtime_selection_blocked';
@@ -241,7 +243,7 @@ export class NativeRuntimeHost {
         this.followupInput(input??'');
         body=input!;
       } else if (action==='cancel') {
-        state='cancelled';
+        state='cancelled';body='';
       } else {
         const block=this.followupBlock(id);
         if (this.followupHead(id)?.id!==key || (block!==null && block!=='previous_turn_unsuccessful'))
@@ -500,7 +502,7 @@ export class NativeRuntimeHost {
       if (this.inFlight(id)) throw new Error('native_turn_unsettled');
       if (followup) {
         if (!this.followupScopeMatches(t,followup.scope)) throw new Error('native_followup_task_scope_changed');
-        const changed=this.db.prepare("UPDATE runtime_followup SET state='dispatched',revision=revision+1 WHERE id=? AND state='queued' AND revision=?")
+        const changed=this.db.prepare("UPDATE runtime_followup SET state='dispatched',body='',revision=revision+1 WHERE id=? AND state='queued' AND revision=?")
           .run(turnId,followup.revision).changes;
         if (!changed) throw new Error('native_followup_changed');
       }
