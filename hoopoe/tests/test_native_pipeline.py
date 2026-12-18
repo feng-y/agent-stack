@@ -67,10 +67,31 @@ class NativePipelineTest(unittest.TestCase):
             with closing(s):
                 native_pipeline.step(s,"work",plan,wire)
                 for _ in range(2):
-                    self.assertEqual(native_pipeline.step(s,"work",plan,wire)["state"],"blocked")
+                    self.assertEqual(native_pipeline.step(s,"work",plan,wire)["state"],"waiting_native_receipt")
                 self.assertEqual(len(wire.sends),1)
                 with self.assertRaisesRegex(Conflict,"pinned"):
                     native_pipeline.step(s,"work",{**plan,"checks":[["false"]]},wire)
+
+    def test_background_waits_for_exact_native_receipt_then_advances(self):
+        with TemporaryDirectory() as d:
+            s, sha, plan = self.fixture(d,pipeline.DEFAULT)
+            wire=Wire(sha)
+            wire.settle="unknown"
+            socket_path=str(Path(d)/"native.sock")
+            root=s.root
+            with closing(s):
+                native_pipeline.step(s,"work",plan,wire,socket_path=socket_path)
+            native_pipeline.resume_workspace(root.parent,socket_path,wire)
+            self.assertEqual(len(wire.sends),1)
+            first=wire.sessions[wire.sends[0]]["turns"][0]
+            first.update(state="settled",outcome="succeeded")
+            wire.settle="succeeded"
+            for _ in range(5):
+                native_pipeline.resume_workspace(root.parent,socket_path,wire)
+            self.assertEqual(len(wire.sends),2)
+            with closing(Store(root)) as s:
+                self.assertNotEqual(s.todo("work")["status"],"completed")
+                self.assertEqual(pipeline.project(s,handoff.meta(root)["pipeline"])["stages"][1]["status"],"completed")
 
     def test_rook_requires_existing_independent_forge_review(self):
         with TemporaryDirectory() as d:

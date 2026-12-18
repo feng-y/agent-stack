@@ -119,7 +119,7 @@ def _step(s, todo, config, request, transport, socket_path):
         request({"op": "submit", "task": runtime_task, "turn": turn_id, "epoch": actual["epoch"], "text": prompt})
         return {"state": "dispatched", "stage": stage["id"], "turn": turn_id}
     if turn["state"] == "unknown":
-        return {"state": "blocked", "stage": stage["id"], "reason": "native turn outcome unknown", "turn": turn_id}
+        return {"state": "waiting_native_receipt", "stage": stage["id"], "reason": "native turn outcome unknown; the original turn will not be replayed", "turn": turn_id}
     if turn["state"] != "settled":
         return {"state": "running", "stage": stage["id"], "turn": turn_id}
     if turn["outcome"] != "succeeded" or not snap["task"].get("session"):
