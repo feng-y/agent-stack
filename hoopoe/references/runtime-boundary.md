@@ -16,3 +16,22 @@
 CI exercises this contract with the startup trust, launch, native approval and
 Pipeline tests in `hoopoe/tests`. Test the ordinary owner-configured runtime,
 not a policy fixture alone, before claiming the delivery loop is usable.
+
+### Native Chief takeover
+
+When a Chief is stuck, the local operator can fence that exact generation with
+`hoopoe-cli --goal <goal> takeover --generation <observed> --reason "<evidence>"`.
+This does not kill the old terminal, launch a replacement, change any Todo's
+authority, or confer permission to merge or publish. The existing Task,
+worktree, Worker identities and pending input stay in the owning Core.
+
+The old wake is abandoned, its unhandled messages become available to a new
+Chief, and late admissions from the old generation fail. An in-flight action
+keeps its original receipt and must be reconciled before replacement starts.
+A confirmed older launch that is still waiting for a Worker identity must be
+associated before a new Worker is dispatched for that Todo.
+
+Use normal `start` with a distinct terminal or the configured runtime after
+reconciliation. The retired terminal will not be selected by its old labels.
+The destination must demonstrate that it received its own task input; a shared
+worktree, recent transcript, or successful process start is not that evidence.

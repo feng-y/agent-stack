@@ -346,6 +346,17 @@ def start_driver(s,h):
                   "--name","chief-loop-"+p["id"][:16],"--cwd",str(s.root),
                   "--",sys.executable,"-m","chief_time","--root",str(s.root),"driver",timeout=20)
 
+def takeover(s, generation, reason):
+    native_only(s)
+    from .handoff import clear_start
+    with (s.root/"lifecycle.lock").open("a") as f:
+        try:fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:raise Conflict("Chief start or takeover already running")
+        result=s.takeover(generation,reason)
+        clear_start(s.root)
+        return result
+
+
 def start(s,h,terminal,profile,cwd,automatic,replace,pi_ref=None):
     """Explicit user start; discover a previously launched controller before launching another."""
     native_only(s)
@@ -356,6 +367,8 @@ def start(s,h,terminal,profile,cwd,automatic,replace,pi_ref=None):
         except BlockingIOError:raise Conflict("Chief start already running")
         p=s.profile()
         if p["transfer_id"]:raise Conflict("exported source cannot start")
+        if not p["binding"] and s.row("SELECT 1 FROM binding_history WHERE member_id=? AND reason='operator takeover' LIMIT 1", (p["id"],)) and s.takeover_pending():
+            raise Conflict("reconcile unknown external actions before starting a replacement")
         if profile and terminal:raise Conflict("choose --terminal or --profile")
         if not terminal:
             if p["binding"]:
@@ -368,7 +381,9 @@ def start(s,h,terminal,profile,cwd,automatic,replace,pi_ref=None):
                     if "/" in addr or row.get("state")!="live":continue
                     t=h.read(addr);labels=t.get("labels") or {}
                     if labels.get("chief.profile")==p["id"] and labels.get("chief.member")==p["id"] and labels.get("chief.role")=="controller":
-                        matches.append(addr)
+                        try: candidate=h.identify(addr,t)
+                        except (HCError,Conflict):candidate=None
+                        if candidate is None or not s.takeover_retired(candidate):matches.append(addr)
                 if len(matches)>1:raise Conflict("multiple controller terminals; select explicitly")
                 if matches:terminal=matches[0]
         if not terminal:

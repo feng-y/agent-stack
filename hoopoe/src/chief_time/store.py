@@ -980,12 +980,56 @@ class Store:
             raise Conflict("chief is not in automatic mode")
         return p
 
+    def takeover_retired(self, binding):
+        """A terminal is not a replacement just because it still has Chief labels."""
+        key = ("core", "address", "created_ms", "pid")
+        return any(all(old.get(k) == binding.get(k) for k in key)
+                   for old in (decode(r["binding"]) for r in self.rows(
+            "SELECT binding FROM binding_history WHERE member_id=(SELECT id FROM chief WHERE slot=1) "
+            "AND todo_id IS NULL AND reason='operator takeover'")))
+
+    def takeover_pending(self):
+        return self.rows("SELECT id,kind,todo_id FROM actions WHERE state='unknown' ORDER BY id")
+
+    def takeover(self, generation, reason):
+        """Fence an admitted Chief while preserving original input and effects."""
+        reason = reason.strip()
+        if not reason or len(reason) > 500:
+            raise Conflict("provide a takeover reason (1 to 500 characters)")
+        with self.tx():
+            p = self.profile()
+            event_id = "chief-takeover:" + str(generation)
+            prior = self.row("SELECT payload FROM inbox WHERE id=?", (event_id,))
+            if prior:
+                if (decode(prior["payload"])["reason"] != reason or p["generation"] != generation + 1
+                        or p["mode"] != "stopped" or p["binding"]):
+                    raise Conflict("takeover no longer matches the current Chief")
+                return {"chief":p,"receipt":event_id,"unresolved":self.takeover_pending()}
+            self.check_generation(generation, auto=False)
+            if not p["binding"]:
+                raise Conflict("takeover requires a bound native Chief")
+            self.db.execute("UPDATE actions SET state='cancelled',updated=? WHERE state='prepared' AND sender='chief'",
+                            (now(),))
+            w = self.open_wake()
+            if w:
+                self._release_wake(w["id"])
+                self.db.execute("UPDATE wakes SET state='abandoned',summary='operator takeover',updated=? WHERE id=?",
+                                (now(),w["id"]))
+            self._archive_binding(p["id"],None,p["binding"],p["native_session"],p["activated_at"],"operator takeover")
+            self.db.execute("UPDATE chief SET generation=generation+1,binding=NULL,native_session=NULL,"
+                            "mode='stopped',health='operator takeover',observed_at=? WHERE slot=1", (now(),))
+            self._event(event_id,None,"chief.takeover",{"reason":reason,"generation":generation,
+                        "previous_address":p["binding"]["address"],"previous_wake":w and w["id"]})
+            return {"chief":self.profile(),"receipt":event_id,"unresolved":self.takeover_pending()}
+
     def activate(self, binding, auto=False, replace=False, worktree=""):
         with self.tx():
             p = self.profile()
             if p["transfer_id"]:raise Conflict("profile exported; source is fenced")
             if self.row("SELECT address FROM workers WHERE address=?",(binding["address"],)):
                 raise Conflict("detach the Worker before using it as Chief")
+            if self.takeover_retired(binding):
+                raise Conflict("the retired Chief terminal cannot be selected for takeover")
             same = p["binding"] == binding
             if same:
                 if not auto:
@@ -997,7 +1041,7 @@ class Store:
                 raise Conflict("pause old chief and explicitly replace its binding")
             # Old in-flight effects retain their identity. A replacement must
             # reconcile them, never silently put them back in the dispatch queue.
-            if p["binding"] and self.row("SELECT id FROM actions WHERE state='unknown' LIMIT 1"):
+            if (p["binding"] or self.row("SELECT 1 FROM binding_history WHERE member_id=? AND reason='operator takeover' LIMIT 1", (p["id"],))) and self.takeover_pending():
                 raise Conflict("reconcile unknown external actions before replacing chief")
             self.db.execute("UPDATE actions SET state='cancelled',updated=? WHERE state='prepared' AND sender='chief'", (now(),))
             w = self.open_wake()
@@ -1574,6 +1618,10 @@ class Store:
             from .rook import gate,gated
             spec=gate(self,t,kind) if gated(kind,intent) else None
             if kind=="launch":
+                if self.row("SELECT a.id FROM actions a JOIN inbox i ON i.id='chief-takeover:' || a.generation "
+                            "WHERE a.todo_id=? AND a.kind='launch' AND a.state='confirmed' AND a.association IS NULL LIMIT 1",
+                            (todo_id,)):
+                    raise Conflict("associate the retired Chief's confirmed launch before dispatching another Worker")
                 from .pipeline import guard_development_launch
                 guard_development_launch(self,todo_id,target,intent,action_id)
             if kind=="merge":

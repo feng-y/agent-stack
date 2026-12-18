@@ -530,6 +530,7 @@ def parser():
     cmd("attach","member","address")
     p=cmd("start");p.add_argument("--engine",choices=("native","superagent"),default="native");p.add_argument("--terminal");p.add_argument("--pi-ref");p.add_argument("--profile");p.add_argument("--cwd");p.add_argument("--manual",action="store_true");p.add_argument("--replace",action="store_true")
     cmd("stop")
+    p=cmd("takeover");p.add_argument("--generation",type=int,required=True);p.add_argument("--reason",required=True)
     p=cmd("service-spec");p.add_argument("--platform",choices=["linux","macos"],required=True);p.add_argument("--out",required=True)
     cmd("skill-path")
     p=cmd("bot");p.add_argument("bot_args",nargs=argparse.REMAINDER)
@@ -715,6 +716,11 @@ def main():
                     selected="runtime:chief"
                 out(deployment.start(s,h,a.terminal,selected,a.cwd,not a.manual,a.replace,a.pi_ref))
             page(s);return 0
+        if c=="takeover":
+            if os.environ.get("HC_TERMINAL_ID"):
+                raise Conflict("takeover requires a local operator shell outside hc")
+            group_chat.human_only(s)
+            out(deployment.takeover(s,a.generation,a.reason));page(s);return 0
         if c=="stop":
             from . import handoff
             group_chat.human_only(s);out(s.set_mode("stopped"));handoff.clear_start(s.root);page(s);return 0
