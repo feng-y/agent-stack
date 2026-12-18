@@ -52,3 +52,31 @@ Parity reference: Orca [queued structured chat switches](https://orca.dev/change
 and [provider handoff](https://github.com/stablyai/orca/blob/main/src/main/native-chat/agent-session-wire/operations/structured-agent-session-provider-handoff.ts).
 This concerns structured execution and session switching, not migration of
 an existing terminal session or autonomous Pipeline stage ownership.
+
+### Native runtime acceptance gate
+
+Run from the Core directory:
+
+- npm test: the ordinary build and regression suite (including adapter tests).
+- npm run test:native-parity: opt-in acceptance gate, with real subprocess exits
+  and deterministic native protocol responses. It is expected to fail on the
+  current implementation until the two identified defects are fixed. Do not
+  turn these assertions into skips. No credentials or live provider access are
+  required.
+
+| Scenario | Acceptance evidence | Baseline |
+| --- | --- | --- |
+| Codex exits before native turn ID | Outcome remains unknown across restart; only one native send; switch stays queued | Pass |
+| Codex exits after native turn ID; Core restarted | Resume exact session; use the original turn rather than the latest one; switch once without resending | Pass |
+| Codex exits after native turn ID; Core stays running | Same recovery without restarting Core | Fails: keeps disconnected connection |
+| Claude exits after native input | Do not infer success, send a replacement, or switch away on unknown outcome | Pass (safety only) |
+| Claude changes between explicit model IDs | Second provider turn uses the selected model in the same session | Pass in fixture |
+| Claude clears a model override | Effective model returns to native default rather than just clearing the displayed field | Fails: keeps old override |
+| Native approval blocks queued switch | Current one-shot deny crosses the wire once; stale or mismatched approval never takes effect | Pass in fixture |
+
+Separate acceptance once implemented: Claude exact-turn transcript recovery
+after both child exit and Core restart; Workbench approvals, question options and
+interruption with stale-ID and duplicate-action checks; queued follow-ups
+persisting across restart and pausing on failure; real Claude model changes and
+a workbench session renewed on Mac and a remote workspace. The fixture tests
+above do not substitute for these browser and real-provider checks.
