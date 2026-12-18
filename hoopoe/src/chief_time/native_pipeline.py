@@ -105,7 +105,7 @@ def _step(s, todo, config, request, transport, socket_path):
         _review_checkout(root, review_dir, candidate)
         runtime_task, cwd, pick = key + ":review:" + ident[:16], str(review_dir), picks[1]
         prompt = (f"Independently review exact candidate {candidate} against the goal. "
-                  f"This is a disposable reviewer checkout. Do not edit code, create additional agents, push, merge or deploy. "
+                  f"This is a disposable reviewer checkout. Start with the exact base-to-candidate diff and only the surrounding code necessary to judge it. Do not redo Development, install packages, edit code, create additional agents, push, merge or deploy. Core checks are rerun by Core after your review. "
                   f"Write concrete findings and end with exactly REVIEW-PASS {candidate} or REVIEW-FAIL {candidate}.\n"
                   f"Goal: {t['goal']}\nAcceptance: {t['acceptance']}\n"
                   f"Git base: {proof['base']}. Core checks: {json.dumps(checks)}")
