@@ -185,7 +185,7 @@ def local_call(catalog, op, args):
                 else:
                     snapshot=native_execution.command(store,todo,"state",{"after":2147483647},request)
                     task=snapshot["task"]
-                    data={"runtime":task["runtime"],"model":task["model"],"epoch":task["epoch"],"pending":bool(snapshot["pending"]),"selection":snapshot.get("selection"),"turns":snapshot.get("turns",[]),"requests":snapshot.get("requests",[]),"stop":snapshot.get("stop"),"queue":snapshot.get("queue",[]),"queueBlock":snapshot.get("queueBlock")}
+                    data={"runtime":task["runtime"],"model":task["model"],"epoch":task["epoch"],"pending":bool(snapshot["pending"]),"selection":snapshot.get("selection"),"turns":snapshot.get("turns",[]),"requests":snapshot.get("requests",[]),"stop":snapshot.get("stop"),"queue":snapshot.get("queue",[]),"queueBlock":snapshot.get("queueBlock"),"pipelineStage":snapshot.get("pipelineStage")}
         else:
             fields = {"state": {"goal"}, "agent": {"goal", "agent"}, "message": {"goal", "profile", "messageId", "body"},
                       "runtime-select":{"goal","profile","role","choice","model","expect"},"task-start":{"goal","profile"}}

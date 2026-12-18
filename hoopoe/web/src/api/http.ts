@@ -88,7 +88,7 @@ export type DirectQueueRequest={profile:string;action:'enqueue'|'edit'|'cancel'|
 export type DirectRuntimeState = { runtime:'claude'|'codex'; model:string|null; epoch:number; pending:boolean;
   requests?:DirectRuntimeRequest[]; stop?:{turn:string;requested:boolean}|null;
   selection?:{runtime:'claude'|'codex'; model:string|null; error:string|null}|null;
-  turns?:Array<{id:string;body:string;response:string;state:string;outcome:string|null}>; queue?:DirectQueueItem[];queueBlock?:string|null };
+  turns?:Array<{id:string;body:string;response:string;state:string;outcome:string|null}>; queue?:DirectQueueItem[];queueBlock?:string|null; pipelineStage?:string|null };
 export const peers = {
   list: (signal?: AbortSignal) => machineCall<MachineDto[]>('machines', undefined, signal),
   status: (key: string, signal?: AbortSignal) => machineCall<{ version: string }>(`${machinePath(key)}/status`, undefined, signal),

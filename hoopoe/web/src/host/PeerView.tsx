@@ -438,7 +438,7 @@ function DirectRuntimeControls({machine,goal,profile,revision,onChanged}:{
     return ()=>{abort.abort();if(next!==undefined)clearTimeout(next);};
   },[machine,goal,revision,editing]);
   const save=async()=>{
-    if(!current || busy)return;
+    if(!current || current.pipelineStage || busy)return;
     setBusy(true);setError('');
     try {
       const result=await peers.selectDirectRuntime(machine,goal,{profile,runtime,model:model.trim(),
@@ -449,7 +449,8 @@ function DirectRuntimeControls({machine,goal,profile,revision,onChanged}:{
   };
   return <details className="peer-task-id">
     <summary>直连 Runtime 与模型</summary>
-    {current && <div>
+    {current?.pipelineStage && <p>当前由 Pipeline 按阶段配置 Runtime。可直接处理原生请求。</p>}
+    {current && !current.pipelineStage && <div>
       <label>Runtime <select value={runtime} disabled={busy}
         onChange={e=>{setEditing(true);setRuntime(e.target.value as 'claude'|'codex');setModel('');}}>
         <option value="claude">Claude Code</option><option value="codex">Codex</option>
@@ -980,7 +981,7 @@ function DirectRuntimeChat({machine,goal,profile,changed}:{
   },[machine,goal,refresh]);
   const send=async(e:React.FormEvent)=>{
     e.preventDefault();
-    if(!runtime || !fresh || busy || !text.trim())return;
+    if(!runtime || runtime.pipelineStage || !fresh || busy || !text.trim())return;
     if(unresolved.current && unresolved.current.body!==text.trim()){
       setIssue('上一条消息的结果未确认，请先核对，不要另外发一条。');return;
     }
@@ -995,18 +996,18 @@ function DirectRuntimeChat({machine,goal,profile,changed}:{
   };
   return <section aria-label="直连 Runtime 对话">
     {(runtime?.turns??[]).map(t=><article key={t.id}>
-      <b>你</b><p style={{whiteSpace:'pre-wrap'}}>{t.body}</p>
+      <b>{runtime?.pipelineStage?'Pipeline':'你'}</b><p style={{whiteSpace:'pre-wrap'}}>{t.body}</p>
       {t.response && <><b>Runtime</b><p style={{whiteSpace:'pre-wrap'}}>{t.response}</p></>}
       {t.state==='unknown' && <small>结果未确认</small>}
     </article>)}
     {runtime&&<NativeInteraction machine={machine} goal={goal} profile={profile} runtime={runtime} fresh={fresh}
       refresh={()=>{refreshNative(v=>v+1);changed();}}/>}
-    {runtime&&<DirectFollowups machine={machine} goal={goal} profile={profile} runtime={runtime}
+    {runtime&&!runtime.pipelineStage&&<DirectFollowups machine={machine} goal={goal} profile={profile} runtime={runtime}
       reload={async()=>{setRuntime(await peers.directRuntime(machine,goal));changed();}}/>}
-    <form onSubmit={send}>
+    {runtime?.pipelineStage ? <p>此轮由 Pipeline 派发。可在这里回答、审批或中断。</p> : <form onSubmit={send}>
       <label>发给直连 Runtime<textarea rows={2} value={text} onChange={e=>setText(e.target.value)}/></label>
       <button type="submit" disabled={!runtime||!fresh||busy||!text.trim()}>{runtime&&(runtime.pending||runtime.selection||runtime.queue?.length) ? '加入待发' : '发送'}</button>
-    </form>
+    </form>}
     {runtime?.pending&&<small>等待当前原生轮次或核对回执</small>}
     {issue&&<p role="alert">{issue}</p>}
   </section>;

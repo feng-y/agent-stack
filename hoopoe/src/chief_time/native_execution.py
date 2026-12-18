@@ -124,6 +124,32 @@ def refresh_configured(s):
         except Conflict:pass
 
 
+def active_pipeline_lane(s,todo):
+    from . import handoff, pipeline
+    marker=s.row("SELECT payload FROM inbox WHERE id=? AND todo_id=?",("native-pipeline:"+todo,todo))
+    if not marker:
+        return None
+    binding=handoff.meta(s.root).get("pipeline")
+    if not binding or binding.get("ownerTodoId")!=todo:
+        raise Conflict("native Pipeline owner changed")
+    p=pipeline.project(s,binding)
+    stage=p["stages"][1]
+    if stage["status"] not in ("active","reviewing","blocked","completed"):
+        return {"stage":p["stages"][0]["id"]}
+    ident=decode(marker["payload"])["identity"]
+    turn="pipeline-"+ident+"-"+stage["id"]
+    dispatch=s.row("SELECT payload FROM inbox WHERE id=? AND todo_id=?",
+                   ("native-pipeline-dispatch:"+turn,todo))
+    if not dispatch:
+        return {"stage":p["stages"][0]["id"]}
+    receipt=decode(dispatch["payload"])
+    expected=s.profile()["id"]+":"+todo+":review:"+ident[:16]
+    if receipt.get("task")!=expected:
+        raise Conflict("native Pipeline Review binding changed")
+    return {"stage":stage["id"],"task":expected,"receipt":receipt,
+            "cwd":str(s.root/("native-review-"+ident[:16]))}
+
+
 def command(s,todo,op,body,request):
     t=s.todo(todo)
     key=s.profile()["id"]+":"+todo
@@ -132,13 +158,21 @@ def command(s,todo,op,body,request):
         req["scope"]={"db":str((s.root/"chief.db").resolve()),"profile":s.profile()["id"],"todo":todo}
     if s.profile()["transfer_id"] or s.transferred_out(todo):
         raise Conflict("native execution is disabled on the transferred source")
+    lane=active_pipeline_lane(s,todo)
+    if lane and lane.get("task") and op in ("state","answer","interrupt","reconcile"):
+        state=request({"op":"state","task":lane["task"],"after":req.get("after",0)})
+        snap=state["task"]
+        if (snap["id"]!=lane["task"] or snap["cwd"]!=lane["cwd"] or snap["epoch"]!=lane["receipt"]["epoch"]
+                or state["instance"]!=lane["receipt"]["instance"]):
+            raise Conflict("native host does not match the original Review dispatch")
+        if op=="state":return {**state,"pipelineStage":lane["stage"]}
+        req["task"]=lane["task"]
     if op=="state":
-        refresh(s,todo,request)
-        return request(req)
+        snapshot=refresh(s,todo,request) or request(req)
+        return {**snapshot,"pipelineStage":lane["stage"]} if lane else snapshot
     if t["status"] in ("completed","cancelled") or t["mode"]=="paused":
         raise Conflict("native execution requires a live task")
-    if op in ("register","submit","select") and s.row(
-            "SELECT 1 FROM inbox WHERE id=?", ("native-pipeline:"+todo,)):
+    if lane and op in ("register","submit","select","enqueue","queue_edit","queue_cancel","queue_resume"):
         raise Conflict("native Pipeline owns this lane; use the Pipeline entry point")
     if op=="register":
         if not {"launch","worktree"}.issubset(t["authority"]):

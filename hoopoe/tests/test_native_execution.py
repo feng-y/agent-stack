@@ -67,3 +67,45 @@ class NativeExecutionRoutingTests(unittest.TestCase):
                 self.assertEqual(wrong["status"],409)
             self.assertEqual([r["op"] for r in called],["state","select","state","submit"])
             self.assertEqual(called[-1]["task"],profile+":work")
+
+    def test_governed_review_exposes_matching_interactions_not_arbitrary_turns(self):
+        with TemporaryDirectory() as d:
+            root=handoff.create(Path(d)/"goals","task","Rook","Runtime",
+                pipeline_id=pipeline.DEFAULT,owner_todo_id="work",
+                initial_todo={"goal":"repair","acceptance":"test","authority":["launch","send","worktree"]})
+            with closing(Store(root)) as s:
+                path,_=fixtures.DeliveryPipelineTests()._worktree(s,d,"work")
+                native_execution.reserve_lane(s,"work",path)
+                binding=handoff.meta(root)["pipeline"]
+                ident="a"*64
+                stage=binding["stages"][1]
+                key=s.profile()["id"]+":work:review:"+ident[:16]
+                review_path=str(root/("native-review-"+ident[:16]))
+                evidence=root/"dev-proof.txt"; evidence.write_text("verified")
+                artifact=s.pin_artifact("work",path=str(evidence),category="code",title="Development",
+                                        created_by="user",pinned_by="user",source_kind="user_attach")
+                first=binding["stages"][0]
+                with s.tx():
+                    s._upsert_phase_row("work",pipeline.key(binding,first["id"]),first["title"],0,
+                                        "completed",first["acceptance"],["artifact:"+artifact["versionId"]],s.todo("work")["revision"])
+                    s._event("native-pipeline:work","work","pipeline.native_plan",{"identity":ident})
+                    s._event("native-pipeline-dispatch:pipeline-"+ident+"-verification","work","pipeline.native_dispatch",
+                             {"instance":"host","task":key,"epoch":1})
+                    s._upsert_phase_row("work",pipeline.key(binding,"verification"),stage["title"],2,"active",stage["acceptance"],[],s.todo("work")["revision"])
+                calls=[]
+                def wire(req):
+                    calls.append(req)
+                    if req["op"]=="state":
+                        return {"instance":"host","task":{"id":key,"cwd":review_path,"epoch":1}}
+                    return True
+                snap=native_execution.command(s,"work","state",{},wire)
+                self.assertEqual(snap["pipelineStage"],"verification")
+                for op,args in (("answer",{"request":"id"}),("interrupt",{"turn":"exact","epoch":1})):
+                    native_execution.command(s,"work",op,args,wire)
+                    self.assertEqual(calls[-1]["task"],key)
+                for op in ("submit","enqueue","queue_resume","select"):
+                    with self.assertRaisesRegex(Conflict,"Pipeline owns"):
+                        native_execution.command(s,"work",op,{},wire)
+                with self.assertRaisesRegex(Conflict,"original Review dispatch"):
+                    native_execution.command(s,"work","answer",{},lambda req:{
+                        "instance":"wrong","task":{"id":key,"cwd":review_path,"epoch":1}})

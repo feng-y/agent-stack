@@ -361,7 +361,7 @@ export class NativeRuntimeHost {
       if (raw.kind==='settled' && raw.recovered) {
         if(this.event(taskId,epoch,turn.id,turn.id+':input',{kind:'input',turnId:turn.id,nativeTurnId:raw.recovered.nativeTurnId}))
           this.db.prepare('UPDATE runtime_task SET handoff=0 WHERE id=?').run(taskId);
-        if(raw.recovered.text)
+        if(raw.recovered.text && !this.responseTail(taskId,turn.id,1))
           this.event(taskId,epoch,turn.id,turn.id+':recovered-text',{kind:'text',turnId:turn.id,text:raw.recovered.text});
       }
       if (raw.kind==='input') {
