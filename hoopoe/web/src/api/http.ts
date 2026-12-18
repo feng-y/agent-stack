@@ -81,7 +81,10 @@ export interface MachineDto { key: string; label: string; local?: boolean }
 const machineCall = client(API_BASE);
 const machinePath = (key: string) => `machines/${encodeURIComponent(key)}`;
 const peerGoal = (key: string, goal: string) => `${machinePath(key)}/goals/${encodeURIComponent(goal)}`;
+export type DirectRuntimeRequest = {id:string; turn:string; kind:'approval'|'input'; actionable:boolean; state:string;
+  detail?:string;questions?:Array<{prompt:string;secret?:boolean;options?:string[];multi?:boolean}>};
 export type DirectRuntimeState = { runtime:'claude'|'codex'; model:string|null; epoch:number; pending:boolean;
+  requests?:DirectRuntimeRequest[]; stop?:{turn:string;requested:boolean}|null;
   selection?:{runtime:'claude'|'codex'; model:string|null; error:string|null}|null;
   turns?:Array<{id:string;body:string;response:string;state:string;outcome:string|null}> };
 export const peers = {
@@ -103,6 +106,10 @@ export const peers = {
     machineCall<DirectRuntimeState>(`${peerGoal(key,goal)}/native-runtime`,data),
   directMessage: (key:string, goal:string, data:{profile:string;epoch:string;turn:string;text:string}) =>
     machineCall<{admitted:boolean}>(`${peerGoal(key,goal)}/native-runtime-message`,data),
+  answerDirectRuntime: (key:string,goal:string,data:{profile:string;request:string;kind:'allow'|'deny'|'input';answers:string}) =>
+    machineCall<{admitted:boolean}>(`${peerGoal(key,goal)}/native-runtime-answer`,data),
+  interruptDirectRuntime: (key:string,goal:string,data:{profile:string;epoch:string;turn:string}) =>
+    machineCall<{admitted:boolean}>(`${peerGoal(key,goal)}/native-runtime-interrupt`,data),
   createTask: (key: string, data: {requestId:string;title:string;project:string;goal:string;acceptance:string;pipeline:string;scope:string}) =>
     machineCall<{thread:string; title:string; started:false}>(`${machinePath(key)}/tasks`,data),
   startTask: (key: string, goal: string, profile: string) =>

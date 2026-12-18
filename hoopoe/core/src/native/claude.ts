@@ -132,11 +132,17 @@ export async function openClaude(options: NativeOpen, emit: NativeEmit): Promise
       const input = object(request.input);
       const tool = string(request.tool_name);
       const kind = tool === "AskUserQuestion" ? "input" : "approval";
-      const questions = kind === "input" && Array.isArray(input.questions)
-        ? input.questions.map((value) => string(object(value).question) ?? "").filter(Boolean) : [];
+      const definitions = kind === "input" && Array.isArray(input.questions) ? input.questions.map(object) : [];
+      const questions = definitions.map(value => string(value.question) ?? "");
+      const display = definitions.map((value,index) => ({
+        prompt:questions[index]!.slice(0,1000),
+        ...(value.multiSelect===true ? {multi:true}:{}),
+        ...(Array.isArray(value.options) ? {options:value.options.map(option=>string(object(option).label)??"").filter(Boolean).slice(0,12)} : {})
+      }));
       approvals.set(id, { input, kind, questions });
       emit({ kind: "request", turnId: active.turn.id, requestId: id, requestKind: kind,
-        detail: kind === "input" && questions.length ? questions.join("\n") : tool ?? "Claude Code tool approval" });
+        detail: kind === "input" && questions.length ? questions.join("\n").slice(0,3000) : tool ?? "Claude Code tool approval",
+        ...(display.length ? {questions:display} : {}) });
       return;
     }
     const observedId = string(packet.session_id);
@@ -202,10 +208,12 @@ export async function openClaude(options: NativeOpen, emit: NativeEmit): Promise
       if (answer.kind === "deny") {
         response = { behavior: "deny", message: "Denied by the user" };
       } else if (request.kind === "input") {
-        if (answer.kind !== "input" || !answer.text || request.questions.length !== 1)
-          throw new Error("Claude Code requires one answer for one native question");
+        const values=answer.answers ?? (answer.text ? [[answer.text]] : []);
+        if (answer.kind !== "input" || !values.length || values.length!==request.questions.length ||
+            new Set(request.questions).size!==request.questions.length || request.questions.some(q=>!q))
+          throw new Error("Claude Code requires answers to each distinct native question");
         response = { behavior: "allow", updatedInput: {
-          ...request.input, answers: { [request.questions[0]!]: answer.text },
+          ...request.input, answers: Object.fromEntries(request.questions.map((question,i)=>[question,values[i]!.join(", ")])),
         } };
       } else {
         if (answer.kind !== "allow") throw new Error("Claude Code requires an approval decision");

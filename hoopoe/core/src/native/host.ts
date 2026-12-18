@@ -108,7 +108,7 @@ export class NativeRuntimeHost {
     return task;
   }
   private inFlight(id: string) {
-    return this.db.prepare("SELECT id FROM runtime_turn WHERE task=? AND state IN ('submitted','received','unknown') LIMIT 1").get(id);
+    return this.db.prepare("SELECT id,state FROM runtime_turn WHERE task=? AND state IN ('submitted','received','unknown') LIMIT 1").get(id);
   }
   private async exclusive<T>(id: string, run: () => Promise<T>): Promise<T> {
     if (this.closed || this.busy.has(id)) throw new Error('native_task_busy');
@@ -399,8 +399,16 @@ export class NativeRuntimeHost {
     return this.exclusive(id,async ()=>{
       const t=this.task(id), handle=this.live.get(id);
       const r=this.db.prepare("SELECT * FROM runtime_request WHERE id=? AND task=? AND epoch=? AND state='open'").get(requestId,id,t.epoch);
-      if (!r || !handle || handle.epoch!==t.epoch) throw new Error('native_request_not_current');
+      if (!r || !handle || handle.epoch!==t.epoch || handle.connection.isConnected?.()===false ||
+          !this.db.prepare("SELECT 1 FROM runtime_turn WHERE id=? AND state='received'").get(String(r.turn)))
+        throw new Error('native_request_not_current');
       if ((r.kind==='input')!==(reply.kind==='input')) throw new Error('native_request_kind_mismatch');
+      if (reply.answers) {
+        const questions=this.requestDetails(requestId).questions ?? [{prompt:''}];
+        if (!Array.isArray(questions) || questions.length!==reply.answers.length ||
+            reply.answers.some((a,i)=>!a.length || (a.length>1 && !questions[i]?.multi)))
+          throw new Error('native_request_answer_shape_mismatch');
+      }
       // Persist admission before writing to the native process. An uncertain answer isn't retried.
       const admitted=this.db.prepare("UPDATE runtime_request SET state='answering' WHERE id=? AND state='open'").run(requestId);
       if (!admitted.changes) throw new Error('native_request_already_answered');
@@ -413,12 +421,21 @@ export class NativeRuntimeHost {
       }
     });
   }
-  async interrupt(id: string) {
+  async interrupt(id: string, expected?: {epoch:number;turn:string}) {
     return this.exclusive(id, async ()=>{
       const t=this.task(id), handle=this.live.get(id);
-      if (!handle || handle.epoch!==t.epoch) throw new Error('native_process_not_owned');
+      if (!handle || handle.epoch!==t.epoch || handle.connection.isConnected?.()===false) throw new Error('native_process_not_owned');
+      const turn=this.inFlight(id);
+      if (!turn || turn.state!=='received' ||
+          (expected && (expected.epoch!==t.epoch || expected.turn!==turn.id))) throw new Error('native_turn_not_current');
+      if (!this.event(id,t.epoch,String(turn.id),turn.id+':interrupt-requested',{kind:'interrupt_requested',turnId:turn.id}))
+        throw new Error('native_interrupt_already_requested');
       await handle.connection.interrupt();
     });
+  }
+  private requestDetails(id:string): {detail?:string;questions?:Array<{prompt:string;secret?:boolean;options?:string[];multi?:boolean}>} {
+    const row=this.db.prepare("SELECT e.data FROM runtime_request r JOIN runtime_event e ON e.task=r.task AND e.turn=r.turn AND e.dedup=r.task||':'||r.epoch||':'||r.turn||':request:'||r.id WHERE r.id=?").get(id);
+    return row ? JSON.parse(String(row.data)) : {};
   }
   inspect(id: string, after=0) {
     const task=this.task(id);
@@ -427,7 +444,17 @@ export class NativeRuntimeHost {
       .all(id,after).map(e=>({sequence:Number(e.sequence),epoch:Number(e.epoch),event:JSON.parse(String(e.data)) as unknown}));
     const turns=this.db.prepare('SELECT id,epoch,body,model,state,outcome FROM runtime_turn WHERE task=? ORDER BY rowid DESC LIMIT 10')
       .all(id).reverse().map(t=>({...t,body:String(t.body).slice(0,1800),response:this.responseTail(id,String(t.id),2800)}));
-    return {task,pending,selection:this.queued(id)??null,events,turns,instance:String(this.db.prepare("SELECT instance FROM runtime_meta WHERE id=1").get()?.instance)};
+    const handle=this.live.get(id);
+    const online=handle?.epoch===task.epoch && handle.connection.isConnected?.()!==false;
+    const requests=this.db.prepare("SELECT r.id,r.kind,r.state,r.turn FROM runtime_request r JOIN runtime_turn t ON t.id=r.turn WHERE r.task=? AND r.epoch=? AND t.state IN ('received','unknown') AND r.state IN ('open','answering','unknown') ORDER BY r.rowid")
+      .all(id,task.epoch).map(r=>{
+        const {detail,questions}=this.requestDetails(String(r.id));
+        return {id:r.id,kind:r.kind,state:r.state,turn:r.turn,detail,questions,
+          actionable:online && r.state==='open' && pending.some(t=>t.id===r.turn && t.state==='received')};
+      });
+    const active=pending.find(t=>t.state==='received' && t.epoch===task.epoch);
+    const stop=active && online ? {turn:active.id,requested:Boolean(this.db.prepare("SELECT 1 FROM runtime_event WHERE task=? AND turn=? AND json_extract(data,'$.kind')='interrupt_requested'").get(id,String(active.id)))} : null;
+    return {task,pending,selection:this.queued(id)??null,events,turns,requests,stop,instance:String(this.db.prepare("SELECT instance FROM runtime_meta WHERE id=1").get()?.instance)};
   }
   async close() {
     if (this.busy.size) throw new Error('native_task_busy');

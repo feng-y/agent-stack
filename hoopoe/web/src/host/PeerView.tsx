@@ -1,3 +1,4 @@
+import { NativeInteraction } from './NativeInteraction.tsx';
 import type { DirectRuntimeState } from '../api/http.js';
 
 import { useEffect, useRef, useState } from 'react';
@@ -915,6 +916,8 @@ function DirectRuntimeChat({machine,goal,profile,changed}:{
   const [text,setText]=useState('');
   const [issue,setIssue]=useState('');
   const [busy,setBusy]=useState(false);
+  const [fresh,setFresh]=useState(false);
+  const [refresh,refreshNative]=useState(0);
   const unresolved=useRef<{id:string;body:string;epoch:string}|null>(null);
   useEffect(()=>{
     const abort = new AbortController();
@@ -923,7 +926,7 @@ function DirectRuntimeChat({machine,goal,profile,changed}:{
       try {
         const current=await peers.directRuntime(machine,goal,abort.signal);
         if (!abort.signal.aborted) {
-          setRuntime(current);
+          setRuntime(current);setFresh(true);
           const prior=unresolved.current;
           if (prior && current.turns?.some(t=>t.id===prior.id)) {
             unresolved.current=null;
@@ -931,15 +934,15 @@ function DirectRuntimeChat({machine,goal,profile,changed}:{
             setIssue('');
           }
         }
-      } catch(e) { if(!abort.signal.aborted)setIssue(e instanceof Error?e.message:String(e)); }
+      } catch(e) { if(!abort.signal.aborted){setFresh(false);setIssue(e instanceof Error?e.message:String(e));} }
       if(!abort.signal.aborted)next=setTimeout(()=>void poll(),2300);
     };
     void poll();
     return ()=>{abort.abort();if(next!==undefined)clearTimeout(next);};
-  },[machine,goal]);
+  },[machine,goal,refresh]);
   const send=async(e:React.FormEvent)=>{
     e.preventDefault();
-    if(!runtime || runtime.pending || runtime.selection || busy || !text.trim())return;
+    if(!runtime || !fresh || runtime.pending || runtime.selection || busy || !text.trim())return;
     if(unresolved.current && unresolved.current.body!==text.trim()){
       setIssue('上一条消息的结果未确认，请先核对，不要另外发一条。');return;
     }
@@ -957,9 +960,11 @@ function DirectRuntimeChat({machine,goal,profile,changed}:{
       {t.response && <><b>Runtime</b><p style={{whiteSpace:'pre-wrap'}}>{t.response}</p></>}
       {t.state==='unknown' && <small>结果未确认</small>}
     </article>)}
+    {runtime&&<NativeInteraction machine={machine} goal={goal} profile={profile} runtime={runtime} fresh={fresh}
+      refresh={()=>{refreshNative(v=>v+1);changed();}}/>}
     <form onSubmit={send}>
       <label>发给直连 Runtime<textarea rows={2} value={text} onChange={e=>setText(e.target.value)}/></label>
-      <button type="submit" disabled={!runtime||runtime.pending||Boolean(runtime.selection)||busy||!text.trim()}>发送</button>
+      <button type="submit" disabled={!runtime||!fresh||runtime.pending||Boolean(runtime.selection)||busy||!text.trim()}>发送</button>
     </form>
     {runtime?.pending&&<small>等待当前原生轮次或核对回执</small>}
     {issue&&<p role="alert">{issue}</p>}

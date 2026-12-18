@@ -10,12 +10,13 @@ export type NativeOpen = {
   env?: NodeJS.ProcessEnv;
 };
 export type NativeTurn = { id: string; text: string; model?: string | null };
-export type NativeAnswer = { kind: 'allow' | 'deny' | 'input'; text?: string };
+export type NativeQuestion = { prompt: string; secret?: boolean; options?: string[]; multi?: boolean };
+export type NativeAnswer = { kind: 'allow' | 'deny' | 'input'; text?: string; answers?: string[][] };
 export type NativeEvent =
   | { kind: 'session'; sessionId: string; model?: string }
   | { kind: 'input'; turnId: string; nativeTurnId?: string }
   | { kind: 'text'; turnId: string; text: string }
-  | { kind: 'request'; turnId: string; requestId: string; requestKind: 'approval' | 'input'; detail?: string }
+  | { kind: 'request'; turnId: string; requestId: string; requestKind: 'approval' | 'input'; detail?: string; questions?: NativeQuestion[] }
   | { kind: 'settled'; turnId: string; outcome: 'succeeded' | 'failed' | 'interrupted' | 'unknown'; detail?: string; recovered?: {nativeTurnId:string;text:string} };
 export type NativeEmit = (event: NativeEvent) => void;
 export interface NativeConnection {

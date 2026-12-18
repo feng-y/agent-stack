@@ -77,7 +77,7 @@ async function main() {
     return;
   }
   const op = rest[0] as PeerOperation;
-  if (cmd === 'call' && key && rest.length === 1 && ['status', 'goals', 'state', 'agent', 'message', 'runtimes', 'runtime-choices', 'runtime-select', 'runtime-default', 'magpie-connect', 'task-create', 'task-start', 'native-runtime-state', 'native-runtime-select', 'native-runtime-submit'].includes(op)) {
+  if (cmd === 'call' && key && rest.length === 1 && ['status', 'goals', 'state', 'agent', 'message', 'runtimes', 'runtime-choices', 'runtime-select', 'runtime-default', 'magpie-connect', 'task-create', 'task-start', 'native-runtime-state', 'native-runtime-select', 'native-runtime-submit','native-runtime-answer','native-runtime-interrupt'].includes(op)) {
     const p = (await catalog.list()).find(p => p.key === key);
     write(p ? await callPeer(p, op, await input()) : { status: 404, error: 'unknown peer' });
     return;

@@ -36,13 +36,17 @@ async function call(host:NativeRuntimeHost,m:Record<string,unknown>) {
     }
     case 'submit': return host.submit(task,str(m,'turn'),str(m,'text'),num(m,'epoch'));
     case 'state': return host.inspect(task,num(m,'after',0));
-    case 'interrupt': return host.interrupt(task);
+    case 'interrupt': return host.interrupt(task,m.turn!==undefined || m.epoch!==undefined ? {turn:str(m,'turn'),epoch:num(m,'epoch')} : undefined);
     case 'reconcile': return host.reconcile(task,str(m,'turn'));
     case 'answer': {
       const a=object(m.answer);
       if (a.kind!=='allow' && a.kind!=='deny' && a.kind!=='input') throw new Error('native_invalid_answer');
-      if (a.kind==='input' && typeof a.text!=='string') throw new Error('native_invalid_answer');
-      return host.answer(task,str(m,'request'),{kind:a.kind,...(typeof a.text==='string'?{text:a.text}:{})} as NativeAnswer);
+      const values=a.answers;
+      if (values!==undefined && (a.kind!=='input' || !Array.isArray(values) || !values.length || values.length>12 ||
+          values.some(x=>!Array.isArray(x)||!x.length||x.length>12||x.some(y=>typeof y!=='string'||!y.trim()||y.length>4000))))
+        throw new Error('native_invalid_answer');
+      if (a.kind==='input' && values===undefined && typeof a.text!=='string') throw new Error('native_invalid_answer');
+      return host.answer(task,str(m,'request'),{kind:a.kind,...(typeof a.text==='string'?{text:a.text}:{}),...(values!==undefined?{answers:values}: {})} as NativeAnswer);
     }
     default: throw new Error('native_unknown_operation');
   }

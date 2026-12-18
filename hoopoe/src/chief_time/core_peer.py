@@ -97,12 +97,14 @@ def local_call(catalog, op, args):
             if not isinstance(args,dict) or set(args)!={"requestId","title","project","goal","acceptance","pipeline","scope"} or not all(isinstance(v,str) for v in args.values()):
                 return fail(400,"invalid Task request")
             data=web.register_workbench_task(catalog,args)
-        elif op in ("native-runtime-state","native-runtime-select","native-runtime-submit"):
+        elif op in ("native-runtime-state","native-runtime-select","native-runtime-submit","native-runtime-answer","native-runtime-interrupt"):
             from . import native_execution
             fields={
                 "native-runtime-state":{"goal"},
                 "native-runtime-select":{"goal","profile","runtime","model","epoch","expectModel"},
                 "native-runtime-submit":{"goal","profile","epoch","turn","text"},
+                "native-runtime-answer":{"goal","profile","request","kind","answers"},
+                "native-runtime-interrupt":{"goal","profile","epoch","turn"},
             }[op]
             if set(args)!=fields or not all(isinstance(v,str) for v in args.values()):
                 return fail(400,"invalid direct Runtime request")
@@ -137,10 +139,37 @@ def local_call(catalog, op, args):
                     native_execution.command(store,todo,"submit",
                         {"turn":args["turn"],"text":args["text"],"epoch":int(args["epoch"])},request)
                     data={"admitted":True}
+                elif op=="native-runtime-answer":
+                    group.human_only(store)
+                    kind=args["kind"]
+                    if not re.fullmatch(r"[a-f0-9]{64}",args["request"]) or kind not in ("allow","deny","input"):
+                        return fail(400,"invalid native answer")
+                    reply={"kind":kind}
+                    if kind=="input":
+                        try:
+                            answers=json.loads(args["answers"])
+                        except (ValueError,RecursionError):
+                            return fail(400,"invalid native answer")
+                        if (not isinstance(answers,list) or not 1<=len(answers)<=12 or any(
+                                not isinstance(row,list) or not 1<=len(row)<=12 or any(
+                                    not isinstance(value,str) or not value.strip() or len(value)>4000 for value in row)
+                                for row in answers)):
+                            return fail(400,"invalid native answer")
+                        reply["answers"]=answers
+                    elif args["answers"]:
+                        return fail(400,"approval does not take text")
+                    native_execution.command(store,todo,"answer",{"request":args["request"],"answer":reply},request)
+                    data={"admitted":True}
+                elif op=="native-runtime-interrupt":
+                    group.human_only(store)
+                    if not re.fullmatch(r"[0-9]{1,9}",args["epoch"]) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,159}",args["turn"]):
+                        return fail(400,"invalid native interrupt")
+                    native_execution.command(store,todo,"interrupt",{"epoch":int(args["epoch"]),"turn":args["turn"]},request)
+                    data={"admitted":True}
                 else:
                     snapshot=native_execution.command(store,todo,"state",{"after":2147483647},request)
                     task=snapshot["task"]
-                    data={"runtime":task["runtime"],"model":task["model"],"epoch":task["epoch"],"pending":bool(snapshot["pending"]),"selection":snapshot.get("selection"),"turns":snapshot.get("turns",[])}
+                    data={"runtime":task["runtime"],"model":task["model"],"epoch":task["epoch"],"pending":bool(snapshot["pending"]),"selection":snapshot.get("selection"),"turns":snapshot.get("turns",[]),"requests":snapshot.get("requests",[]),"stop":snapshot.get("stop")}
         else:
             fields = {"state": {"goal"}, "agent": {"goal", "agent"}, "message": {"goal", "profile", "messageId", "body"},
                       "runtime-select":{"goal","profile","role","choice","model","expect"},"task-start":{"goal","profile"}}

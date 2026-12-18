@@ -115,7 +115,15 @@ export async function openCodex(options: NativeOpen, emit: NativeEmit): Promise<
         : method === commandApproval ? "Codex requested approval to execute a command"
         : "Codex requested approval to change files"
         : one && !one.isSecret ? string(one.question)?.slice(0, 1000) : "Codex requested user input";
-      emit({ kind: "request", turnId: active.request.id, requestId, requestKind: approval ? "approval" : "input", detail });
+      const display=!approval && Array.isArray(questions) ? questions.map(q=>{
+        const item=object(q);
+        return {prompt:item.isSecret ? "Codex 请求保密输入" : (string(item.question)??"").slice(0,1000),
+          ...(item.isSecret===true ? {secret:true}:{}),
+          ...(!item.isSecret && Array.isArray(item.options) ? {options:item.options.map(option=>string(object(option).label)??"").filter(Boolean).slice(0,12)}:{})
+        };
+      }) : [];
+      emit({ kind: "request", turnId: active.request.id, requestId, requestKind: approval ? "approval" : "input", detail,
+        ...(display.length>1 || display.some(q=>q.secret||q.options?.length) ? {questions:display} : {}) });
     } else if (method === "item/agentMessage/delta" && typeof params.delta === "string") {
       emit({ kind: "text", turnId: active.request.id, text: params.delta });
     } else if (method === "turn/completed") {
@@ -193,12 +201,13 @@ export async function openCodex(options: NativeOpen, emit: NativeEmit): Promise<
       if (!ask) throw new Error("Codex request is no longer pending");
       let result: Obj;
       if (ask.method === userInput) {
-        const questions = ask.params.questions;
-        const question = Array.isArray(questions) && questions.length === 1 ? string(object(questions[0]).id) : undefined;
-        if (answer.kind !== "input" || typeof answer.text !== "string" || !question) {
-          throw new Error("Codex input requires a text answer to a single native question");
+        const questions = Array.isArray(ask.params.questions) ? ask.params.questions.map(q=>string(object(q).id)) : [];
+        const values=answer.answers ?? (typeof answer.text==='string' ? [[answer.text]] : []);
+        if (answer.kind !== "input" || !values.length || values.length!==questions.length ||
+            new Set(questions).size!==questions.length || questions.some(q=>!q)) {
+          throw new Error("Codex input requires answers to each distinct native question");
         }
-        result = { answers: { [question]: { answers: [answer.text] } } };
+        result = { answers: Object.fromEntries(questions.map((id,i)=>[id,{answers:values[i]}])) };
       } else {
         if (answer.kind === "input") throw new Error("Codex approval requires allow or deny");
         result = ask.method === permissionApproval
