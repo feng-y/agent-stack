@@ -113,11 +113,11 @@ export class NativeRuntimeHost {
       return found;
     });
   }
-  async select(id: string, next: RuntimePick, expectedEpoch: number) {
+  async select(id: string, next: RuntimePick, expectedEpoch: number, expectedModel?: string | null) {
     return this.exclusive(id, async () => {
       if (!this.programs[next.runtime]?.executable) throw new Error('native_runtime_unavailable');
       const before = this.task(id);
-      if (before.epoch !== expectedEpoch) throw new Error('native_stale_selection');
+      if (before.epoch !== expectedEpoch || (expectedModel!==undefined && before.model!==expectedModel)) throw new Error('native_stale_selection');
       if (before.runtime === next.runtime && before.model === (next.model ?? null)) return before;
       if (this.inFlight(id)) throw new Error('native_turn_unsettled');
       if (before.runtime !== next.runtime) {
@@ -281,7 +281,13 @@ export class NativeRuntimeHost {
     const pending=this.db.prepare("SELECT id,epoch,model,state,outcome FROM runtime_turn WHERE task=? AND state<>'settled' ORDER BY rowid").all(id);
     const events=this.db.prepare('SELECT sequence,epoch,data FROM runtime_event WHERE task=? AND sequence>? ORDER BY sequence LIMIT 250')
       .all(id,after).map(e=>({sequence:Number(e.sequence),epoch:Number(e.epoch),event:JSON.parse(String(e.data)) as unknown}));
-    return {task,pending,events,instance:String(this.db.prepare("SELECT instance FROM runtime_meta WHERE id=1").get()?.instance)};
+    const turns=this.db.prepare('SELECT id,epoch,body,model,state,outcome FROM runtime_turn WHERE task=? ORDER BY rowid DESC LIMIT 10')
+      .all(id).reverse().map(t=>{
+        const outputs=this.db.prepare("SELECT json_extract(data,'$.text') AS text FROM runtime_event WHERE task=? AND turn=? AND json_extract(data,'$.kind')='text' ORDER BY sequence DESC LIMIT 24")
+          .all(id,String(t.id)).reverse();
+        return {...t,body:String(t.body).slice(0,1800),response:outputs.map(o=>String(o.text??'')).join('').slice(-2800)};
+      });
+    return {task,pending,events,turns,instance:String(this.db.prepare("SELECT instance FROM runtime_meta WHERE id=1").get()?.instance)};
   }
   async close() {
     if (this.busy.size) throw new Error('native_task_busy');

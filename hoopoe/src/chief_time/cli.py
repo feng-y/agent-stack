@@ -723,7 +723,7 @@ def main():
             if os.environ.get("HC_TERMINAL_ID"):
                 raise Conflict("native execution currently accepts local operator input only")
             from . import native_execution
-            path=a.socket or os.environ.get("HOOPOE_NATIVE_RUNTIME_SOCKET")
+            path=a.socket or native_execution.configured_socket()
             if not path:
                 raise Conflict("configure this Workspace's native Runtime host socket first")
             file=sys.stdin if a.file=="-" else open(a.file,encoding="utf-8")

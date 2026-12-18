@@ -29,7 +29,11 @@ async function call(host:NativeRuntimeHost,m:Record<string,unknown>) {
   const task=str(m,'task');
   switch (m.op) {
     case 'register': return host.register(task,str(m,'worktree'),pick(m));
-    case 'select': return host.select(task,pick(m),num(m,'epoch'));
+    case 'select': {
+      const model=m.expectedModel;
+      if (model!==undefined && model!==null && typeof model!=='string') throw new Error('native_invalid_model');
+      return host.select(task,pick(m),num(m,'epoch'),model);
+    }
     case 'submit': return host.submit(task,str(m,'turn'),str(m,'text'),num(m,'epoch'));
     case 'state': return host.inspect(task,num(m,'after',0));
     case 'interrupt': return host.interrupt(task);

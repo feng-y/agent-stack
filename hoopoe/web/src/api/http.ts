@@ -81,6 +81,8 @@ export interface MachineDto { key: string; label: string; local?: boolean }
 const machineCall = client(API_BASE);
 const machinePath = (key: string) => `machines/${encodeURIComponent(key)}`;
 const peerGoal = (key: string, goal: string) => `${machinePath(key)}/goals/${encodeURIComponent(goal)}`;
+export type DirectRuntimeState = { runtime:'claude'|'codex'; model:string|null; epoch:number; pending:boolean;
+  turns?:Array<{id:string;body:string;response:string;state:string;outcome:string|null}> };
 export const peers = {
   list: (signal?: AbortSignal) => machineCall<MachineDto[]>('machines', undefined, signal),
   status: (key: string, signal?: AbortSignal) => machineCall<{ version: string }>(`${machinePath(key)}/status`, undefined, signal),
@@ -94,6 +96,12 @@ export const peers = {
   selectRuntime: (key: string, goal: string, data: { profile: string; role: string; choice: string; model: string; expect: string }) =>
     machineCall<RuntimeBindingDto>(`${peerGoal(key,goal)}/runtime-selection`,data),
 
+  directRuntime: (key:string, goal:string, signal?:AbortSignal) =>
+    machineCall<DirectRuntimeState>(`${peerGoal(key,goal)}/native-runtime`,undefined,signal),
+  selectDirectRuntime: (key:string, goal:string, data:{profile:string;runtime:'claude'|'codex';model:string;epoch:string;expectModel:string}) =>
+    machineCall<DirectRuntimeState>(`${peerGoal(key,goal)}/native-runtime`,data),
+  directMessage: (key:string, goal:string, data:{profile:string;epoch:string;turn:string;text:string}) =>
+    machineCall<{admitted:boolean}>(`${peerGoal(key,goal)}/native-runtime-message`,data),
   createTask: (key: string, data: {requestId:string;title:string;project:string;goal:string;acceptance:string;pipeline:string;scope:string}) =>
     machineCall<{thread:string; title:string; started:false}>(`${machinePath(key)}/tasks`,data),
   startTask: (key: string, goal: string, profile: string) =>

@@ -77,3 +77,9 @@ observations can be imported by `state` or the Core tick. A received native
 turn can mark Development active; it never substitutes for a candidate receipt,
 independent Review, merge or release. This operator lane does not, by itself,
 start an unattended controller or install a production service.
+
+The Workbench uses the same owner-side socket after CLI registration.
+The task keeps one conversation while its selected model or Runtime changes;
+a settled receipt and input from the retired epoch cannot affect a new turn.
+If a control response is lost, reopen state and read back the operation before
+sending again. Direct Runtime is opt-in, not yet the default pipeline driver.

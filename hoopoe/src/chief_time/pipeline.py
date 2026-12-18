@@ -119,6 +119,8 @@ def project(s, binding):
         result["dispatches"] = attempts
     if direct:
         result["directRuntime"] = direct[0]
+    elif owner and s.row("SELECT 1 FROM inbox WHERE id=?",("direct-runtime:"+owner,)):
+        result["directRuntime"]={"epoch":0,"event":{"kind":"configured"}}
     # The verified external rollout and the native gate ledger serve different purposes.
     live = observed_facts.get("production")
     if live and live["status"] == "live":

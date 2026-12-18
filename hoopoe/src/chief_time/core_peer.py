@@ -97,6 +97,50 @@ def local_call(catalog, op, args):
             if not isinstance(args,dict) or set(args)!={"requestId","title","project","goal","acceptance","pipeline","scope"} or not all(isinstance(v,str) for v in args.values()):
                 return fail(400,"invalid Task request")
             data=web.register_workbench_task(catalog,args)
+        elif op in ("native-runtime-state","native-runtime-select","native-runtime-submit"):
+            from . import native_execution
+            fields={
+                "native-runtime-state":{"goal"},
+                "native-runtime-select":{"goal","profile","runtime","model","epoch","expectModel"},
+                "native-runtime-submit":{"goal","profile","epoch","turn","text"},
+            }[op]
+            if set(args)!=fields or not all(isinstance(v,str) for v in args.values()):
+                return fail(400,"invalid direct Runtime request")
+            root=web.goal_root(catalog,args["goal"])
+            if not (root/"chief.db").is_file():
+                return fail(404,"unknown Goal")
+            path=native_execution.configured_socket()
+            if not path:
+                return fail(503,"this Workspace has no direct Runtime host")
+            with closing(web.open_store(root,write=True)) as store:
+                if "profile" in args and store.profile()["id"]!=args["profile"]:
+                    return fail(409,"Goal identity changed")
+                if store.profile()["transfer_id"]:
+                    return fail(409,"the Task moved to another Workspace")
+                from .handoff import meta
+                todo=(meta(root).get("pipeline") or {}).get("ownerTodoId")
+                if not todo or not store.row("SELECT 1 FROM inbox WHERE id=?",("direct-runtime:"+todo,)):
+                    return fail(409,"bind this Todo to direct Runtime on its owning Workspace first")
+                def request(req):return native_execution.local_request(path,req)
+                if op=="native-runtime-select":
+                    group.human_only(store)
+                    if not re.fullmatch(r"[0-9]{1,9}",args["epoch"]) or args["runtime"] not in ("claude","codex"):
+                        return fail(400,"invalid Runtime selection")
+                    task=native_execution.command(store,todo,"select",{"runtime":args["runtime"],"model":args["model"] or None,
+                        "epoch":int(args["epoch"]),"expectedModel":args["expectModel"] or None},request)
+                    data={"runtime":task["runtime"],"model":task["model"],"epoch":task["epoch"],"pending":False}
+                elif op=="native-runtime-submit":
+                    group.human_only(store)
+                    if (not re.fullmatch(r"[0-9]{1,9}",args["epoch"]) or not re.fullmatch(r"[a-f0-9]{32}",args["turn"])
+                            or not args["text"].strip() or len(args["text"])>web.MAX_TEXT):
+                        return fail(400,"invalid direct Runtime turn")
+                    native_execution.command(store,todo,"submit",
+                        {"turn":args["turn"],"text":args["text"],"epoch":int(args["epoch"])},request)
+                    data={"admitted":True}
+                else:
+                    snapshot=native_execution.command(store,todo,"state",{"after":2147483647},request)
+                    task=snapshot["task"]
+                    data={"runtime":task["runtime"],"model":task["model"],"epoch":task["epoch"],"pending":bool(snapshot["pending"]),"turns":snapshot.get("turns",[])}
         else:
             fields = {"state": {"goal"}, "agent": {"goal", "agent"}, "message": {"goal", "profile", "messageId", "body"},
                       "runtime-select":{"goal","profile","role","choice","model","expect"},"task-start":{"goal","profile"}}
@@ -113,6 +157,8 @@ def local_call(catalog, op, args):
                     if store.profile()["id"]!=args["profile"] or store.profile()["transfer_id"]:
                         return fail(409,"task identity changed or was transferred")
                     group.human_only(store)
+                    if store.row("SELECT 1 FROM inbox WHERE kind='worker.direct_runtime_selected' LIMIT 1"):
+                        return fail(409,"this Task uses a direct Runtime; do not start a terminal Chief")
                     if not store.profile()["binding"] and "chief" not in bindings(root):
                         return fail(409,"select the Task's Chief Runtime before starting")
                     data=handoff.ensure_chief(store,HC(),attempts=1)

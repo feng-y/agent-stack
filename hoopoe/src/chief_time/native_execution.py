@@ -9,6 +9,13 @@ import uuid
 from .store import Conflict, decode
 
 
+def configured_socket():
+    value=os.environ.get("HOOPOE_NATIVE_RUNTIME_SOCKET")
+    if value:return value
+    default=Path.home()/".local/state/hoopoe/native/runtime.sock"
+    return str(default) if default.exists() else None
+
+
 def local_request(path, request):
     path=Path(path).expanduser()
     try:
@@ -109,7 +116,7 @@ def refresh(s,todo,request):
 
 
 def refresh_configured(s):
-    path=os.environ.get("HOOPOE_NATIVE_RUNTIME_SOCKET")
+    path=configured_socket()
     if not path:return
     for lane in s.rows("SELECT todo_id FROM inbox WHERE kind='worker.direct_runtime_selected'"):
         try:refresh(s,lane["todo_id"],lambda req:local_request(path,req))

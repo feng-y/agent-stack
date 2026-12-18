@@ -1,3 +1,4 @@
+import type { DirectRuntimeState } from '../api/http.js';
 
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, ChevronLeft, ChevronRight, Menu, Paperclip, Settings, Sparkles, X } from 'lucide-react';
@@ -411,6 +412,51 @@ function TaskCreator({machine,store,created}:{machine:string;store:DraftStore;cr
   }
 }
 
+function DirectRuntimeControls({machine,goal,profile,revision,onChanged}:{
+  machine:string; goal:string; profile:string; revision:number; onChanged:()=>void
+}) {
+  const [current,setCurrent]=useState<DirectRuntimeState|null>(null);
+  const [runtime,setRuntime]=useState<'claude'|'codex'>('claude');
+  const [model,setModel]=useState('');
+  const [error,setError]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [editing,setEditing]=useState(false);
+  useEffect(()=>{
+    const abort=new AbortController();
+    void peers.directRuntime(machine,goal,abort.signal).then(value=>{
+      if(abort.signal.aborted)return;
+      setCurrent(value);setError('');
+      if(!editing){setRuntime(value.runtime);setModel(value.model??'');}
+    }).catch(e=>{if(!abort.signal.aborted)setError(String(e instanceof Error?e.message:e));});
+    return ()=>abort.abort();
+  },[machine,goal,revision,editing]);
+  const save=async()=>{
+    if(!current || current.pending || busy)return;
+    setBusy(true);setError('');
+    try {
+      const result=await peers.selectDirectRuntime(machine,goal,{profile,runtime,model:model.trim(),
+        epoch:String(current.epoch),expectModel:current.model??''});
+      setCurrent(result);setEditing(false);onChanged();
+    } catch(e){setError(String(e instanceof Error?e.message:e));}
+    finally{setBusy(false);}
+  };
+  return <details className="peer-task-id">
+    <summary>直连 Runtime 与模型</summary>
+    {current && <div>
+      <label>Runtime <select value={runtime} disabled={busy||current.pending}
+        onChange={e=>{setEditing(true);setRuntime(e.target.value as 'claude'|'codex');setModel('');}}>
+        <option value="claude">Claude Code</option><option value="codex">Codex</option>
+      </select></label>
+      <label>模型 ID <input value={model} disabled={busy||current.pending} placeholder="留空不额外覆盖模型"
+        onChange={e=>{setEditing(true);setModel(e.target.value);}} /></label>
+      <button type="button" disabled={busy||current.pending||(runtime===current.runtime&&model.trim()===(current.model??''))}
+        onClick={()=>void save()}>应用到下一轮</button>
+      {current.pending && <p>原生轮次尚未结算，完成或核对回执后可切换。</p>}
+    </div>}
+    {error&&<p role="alert">{error}</p>}
+  </details>;
+}
+
 function StartTask({machine,goal,state,refresh}:{machine:string;goal:string;state:StateDto;refresh:()=>void}) {
   const [feedback,setFeedback]=useState('');
   const [sending,setSending]=useState(false);
@@ -711,8 +757,11 @@ function FixedTaskProgress({ state, goal, deepLink, machine, opened, close, fold
     </div>
     {!live && <section className="peer-execution-controls" aria-label="执行设置">
       <h3>执行设置</h3>
-    <RuntimePicker key={state.served.profileId} machine={machine} goal={goal} state={state} changed={refresh} initialRole={needsChiefRuntime ? 'chief' : 'development'}/>
-    <StartTask key={state.served.profileId+'-start'} machine={machine} goal={goal} state={state} refresh={refresh}/>
+    {thread.pipeline?.directRuntime
+      ? <DirectRuntimeControls key={state.served.profileId} machine={machine} goal={goal} profile={state.served.profileId}
+          revision={thread.pipeline.directRuntime.sequence??thread.pipeline.directRuntime.epoch} onChanged={refresh}/>
+      : <RuntimePicker key={state.served.profileId} machine={machine} goal={goal} state={state} changed={refresh} initialRole={needsChiefRuntime ? 'chief' : 'development'}/>}
+    {!thread.pipeline?.directRuntime && <StartTask key={state.served.profileId+'-start'} machine={machine} goal={goal} state={state} refresh={refresh}/>}
     {Boolean(Object.keys(thread.runtimeBindings ?? {}).length) && <details className="peer-task-runtime">
       <summary>Task Runtime 绑定</summary>
       <ul>{Object.entries(thread.runtimeBindings ?? {}).map(([role,b])=><li key={role}><small>{role}</small><code>{b.ref}{b.model ? ` · ${b.model}` : ''}</code></li>)}</ul>
@@ -794,7 +843,9 @@ function PeerThread({ machine, goal, title, deepLink, draftStore, mobile, closeM
                 tags={kind === 'ask' ? <span className="ct-chip">决策记录</span> : kind === 'user' && m.state ? <span className="ct-chip">{label(m.state)}</span> : undefined} />)}
             </section>
           </div>
-          <PeerComposer key={state.served.profileId} state={state} machine={machine} goal={goal} store={draftStore} down={down} onSent={id => { rememberSent(previous => new Set([...previous, `input:${id}`])); atBottom.current = true; follow.current = true; reload(x => x + 1); }} />
+          {state.thread.pipeline?.directRuntime
+            ? <DirectRuntimeChat key={state.served.profileId+'-native'} profile={state.served.profileId} machine={machine} goal={goal} changed={()=>reload(x=>x+1)}/>
+            : <PeerComposer key={state.served.profileId} state={state} machine={machine} goal={goal} store={draftStore} down={down} onSent={id => { rememberSent(previous => new Set([...previous, `input:${id}`])); atBottom.current = true; follow.current = true; reload(x => x + 1); }} />}
         </div>
       </> : <div className="peer-empty"><h2>{title || goal}</h2><p>{down ? '目前无法读取该任务。' : '正在读取任务…'}</p></div>}
     </main>
@@ -848,6 +899,64 @@ function PeerAgent({ machine, goal, agent, state }: { machine: string; goal: str
   </div>;
 }
 
+
+function DirectRuntimeChat({machine,goal,profile,changed}:{
+  machine:string;goal:string;profile:string;changed:()=>void
+}) {
+  const [runtime,setRuntime]=useState<DirectRuntimeState|null>(null);
+  const [text,setText]=useState('');
+  const [issue,setIssue]=useState('');
+  const [busy,setBusy]=useState(false);
+  const unresolved=useRef<{id:string;body:string;epoch:string}|null>(null);
+  useEffect(()=>{
+    const abort = new AbortController();
+    let next:ReturnType<typeof setTimeout>|undefined;
+    const poll=async()=>{
+      try {
+        const current=await peers.directRuntime(machine,goal,abort.signal);
+        if (!abort.signal.aborted) {
+          setRuntime(current);
+          const prior=unresolved.current;
+          if (prior && current.turns?.some(t=>t.id===prior.id)) {
+            unresolved.current=null;
+            setText(v=>v.trim()===prior.body?'':v);
+            setIssue('');
+          }
+        }
+      } catch(e) { if(!abort.signal.aborted)setIssue(e instanceof Error?e.message:String(e)); }
+      if(!abort.signal.aborted)next=setTimeout(()=>void poll(),2300);
+    };
+    void poll();
+    return ()=>{abort.abort();if(next!==undefined)clearTimeout(next);};
+  },[machine,goal]);
+  const send=async(e:React.FormEvent)=>{
+    e.preventDefault();
+    if(!runtime || runtime.pending || busy || !text.trim())return;
+    if(unresolved.current && unresolved.current.body!==text.trim()){
+      setIssue('上一条消息的结果未确认，请先核对，不要另外发一条。');return;
+    }
+    const req=unresolved.current??{id:crypto.randomUUID().replaceAll('-',''),body:text.trim(),epoch:String(runtime.epoch)};
+    unresolved.current=req;setIssue('');setBusy(true);
+    try {
+      await peers.directMessage(machine,goal,{profile,epoch:req.epoch,turn:req.id,text:req.body});
+      unresolved.current=null;setText('');changed();
+    } catch(err) {setIssue(err instanceof Error?err.message:String(err));}
+    finally{setBusy(false);}
+  };
+  return <section aria-label="直连 Runtime 对话">
+    {(runtime?.turns??[]).map(t=><article key={t.id}>
+      <b>你</b><p style={{whiteSpace:'pre-wrap'}}>{t.body}</p>
+      {t.response && <><b>Runtime</b><p style={{whiteSpace:'pre-wrap'}}>{t.response}</p></>}
+      {t.state==='unknown' && <small>结果未确认</small>}
+    </article>)}
+    <form onSubmit={send}>
+      <label>发给直连 Runtime<textarea rows={2} value={text} onChange={e=>setText(e.target.value)}/></label>
+      <button type="submit" disabled={!runtime||runtime.pending||busy||!text.trim()}>发送</button>
+    </form>
+    {runtime?.pending&&<small>等待当前原生轮次或核对回执</small>}
+    {issue&&<p role="alert">{issue}</p>}
+  </section>;
+}
 
 function PeerComposer({ state, machine, goal, store, down, onSent }: {
   state: StateDto; machine: string; goal: string; store: DraftStore; down: boolean; onSent: (id: string) => void;

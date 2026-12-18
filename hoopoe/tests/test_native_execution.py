@@ -32,3 +32,38 @@ class NativeExecutionRoutingTests(unittest.TestCase):
                 with self.assertRaisesRegex(Conflict,"direct Runtime"):
                     s.prepare_action(gen,"work",s.todo("work")["revision"],"legacy","launch",
                         {"cwd":path,"machine":None},{"argv":["claude"]})
+
+    def test_workbench_switch_and_message_use_only_native_socket(self):
+        from chief_time import core_peer
+        from unittest.mock import patch
+        with TemporaryDirectory() as d:
+            catalog=Path(d)/"goals"
+            root=handoff.create(catalog,"task","Rook","Fixture",pipeline_id=pipeline.ROOK,owner_todo_id="work",
+                initial_todo={"goal":"repair","acceptance":"test","authority":["launch","send","worktree"]})
+            with closing(Store(root)) as s:
+                path,_=fixtures.DeliveryPipelineTests()._worktree(s,d,"work")
+                native_execution.reserve_lane(s,"work",path)
+                profile=s.profile()["id"]
+            called=[]
+            def wire(_,req):
+                called.append(req)
+                task={"id":profile+":work","cwd":path,"runtime":req.get("runtime","codex"),
+                      "model":req.get("model"),"epoch":2}
+                if req["op"]=="state":
+                    return {"instance":"fixture","task":task,"events":[],"pending":[],"turns":[]}
+                if req["op"]=="select":return task
+                if req["op"]=="submit":return {"replayed":False}
+                raise AssertionError(req)
+            with patch.object(native_execution,"configured_socket",return_value="/fixture.sock"),patch.object(native_execution,"local_request",side_effect=wire):
+                selected=core_peer.local_call(catalog,"native-runtime-select",
+                    {"goal":"task","profile":profile,"runtime":"claude","model":"selected-model","epoch":"1","expectModel":""})
+                self.assertEqual(selected["status"],200,selected)
+                self.assertEqual(selected["data"]["runtime"],"claude")
+                submitted=core_peer.local_call(catalog,"native-runtime-submit",
+                    {"goal":"task","profile":profile,"epoch":"2","turn":"a"*32,"text":"Run the tests"})
+                self.assertEqual(submitted["status"],200,submitted)
+                wrong=core_peer.local_call(catalog,"native-runtime-submit",
+                    {"goal":"task","profile":"stale","epoch":"2","turn":"b"*32,"text":"Do not send"})
+                self.assertEqual(wrong["status"],409)
+            self.assertEqual([r["op"] for r in called],["state","select","state","submit"])
+            self.assertEqual(called[-1]["task"],profile+":work")
