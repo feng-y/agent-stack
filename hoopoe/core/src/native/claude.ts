@@ -20,8 +20,13 @@ export async function openClaude(options: NativeOpen, emit: NativeEmit): Promise
   const provided = (flag: string) => args.some((arg) => arg === flag || arg.startsWith(flag + "="));
   if (["--resume", "-r", "--continue", "-c", "--session-id", "--fork-session", "--no-session-persistence"].some(provided))
     throw new Error("Claude Code profile cannot override the task session binding");
+  if (options.readOnly && ["--tools", "--allowedTools", "--allowed-tools", "--mcp-config", "--setting-sources",
+    "--settings", "--plugin-dir", "--permission-prompt-tool", "--dangerously-skip-permissions"].some(provided))
+    throw new Error("Claude Code profile cannot override read-only Review permissions");
   const launch = [
     ...args,
+    ...(options.readOnly ? ["--tools", "Read,Grep,Glob", "--strict-mcp-config", "--disallowedTools", "mcp__*",
+      "--setting-sources", ""] : []),
     "-p", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json",
     "--replay-user-messages",
     ...(provided("--permission-prompt-tool") ? [] : ["--permission-prompt-tool", "stdio"]),
@@ -124,6 +129,10 @@ export async function openClaude(options: NativeOpen, emit: NativeEmit): Promise
       const id = string(packet.request_id);
       if (!active || !sessionConfirmed || !id || request.subtype !== "can_use_tool") {
         stop("Claude Code sent an unexpected native control request");
+        return;
+      }
+      if (options.readOnly) {
+        stop("Claude Code requested a tool approval during read-only Review");
         return;
       }
       if (seenRequests.has(id)) return;

@@ -11,12 +11,13 @@ export type FollowupScope = {db:string;profile:string;todo:string};
 type Followup = { id: string; task: string; body: string; original: string; revision: number;
   state: 'queued' | 'dispatched' | 'cancelled'; bypass: string | null; scope:string|null };
 type Program = { executable: string; args?: readonly string[]; env?: NodeJS.ProcessEnv };
-type Task = { id: string; cwd: string; runtime: NativeKind; model: string | null; epoch: number; session: string | null; handoff: number };
+type Task = { id: string; cwd: string; runtime: NativeKind; model: string | null; epoch: number; session: string | null; handoff: number; readOnly: number };
 type Turn = { id: string; task: string; epoch: number; body: string; model: string | null; state: string; outcome: string | null };
 const schema = `
 CREATE TABLE IF NOT EXISTS runtime_meta(id INTEGER PRIMARY KEY CHECK(id=1),instance TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS runtime_task(id TEXT PRIMARY KEY, cwd TEXT NOT NULL,
-  runtime TEXT NOT NULL, model TEXT, epoch INTEGER NOT NULL, session TEXT, handoff INTEGER NOT NULL DEFAULT 0);
+  runtime TEXT NOT NULL, model TEXT, epoch INTEGER NOT NULL, session TEXT, handoff INTEGER NOT NULL DEFAULT 0,
+  readOnly INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS runtime_claude_session_intent(task TEXT NOT NULL REFERENCES runtime_task(id),
   epoch INTEGER NOT NULL, session TEXT NOT NULL, PRIMARY KEY(task,epoch));
 CREATE TABLE IF NOT EXISTS runtime_selection(task TEXT PRIMARY KEY REFERENCES runtime_task(id),
@@ -61,6 +62,9 @@ export class NativeRuntimeHost {
       if (path !== ':memory:') this.claudeReceipts=receiptDir(path+'.claude-receipts');
       this.db = new DatabaseSync(path);
       this.db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000;' + schema);
+      if (!this.db.prepare('PRAGMA table_info(runtime_task)').all().some(column => column.name === 'readOnly')) {
+        this.db.exec('ALTER TABLE runtime_task ADD COLUMN readOnly INTEGER NOT NULL DEFAULT 0');
+      }
       this.db.prepare('INSERT OR IGNORE INTO runtime_meta(id,instance) VALUES(1,?)').run(randomUUID());
       for (const row of this.db.prepare("SELECT task FROM runtime_selection UNION SELECT task FROM runtime_followup WHERE state='queued'").all()) this.scheduleSelection(String(row.task));
       for (const row of this.db.prepare("SELECT id FROM runtime_task").all())
@@ -121,15 +125,16 @@ export class NativeRuntimeHost {
     this.busy.add(id);
     try { return await run(); } finally { this.busy.delete(id); this.scheduleSelection(id); }
   }
-  register(id: string, cwd: string, pick: RuntimePick) {
+  register(id: string, cwd: string, pick: RuntimePick, readOnly = false) {
     if (!idOk(id) || !this.programs[pick.runtime]?.executable) throw new Error('invalid_native_task');
     const canonical = realpathSync(cwd);
     if (!statSync(canonical).isDirectory()) throw new Error('invalid_native_worktree');
     return this.tx(() => {
-      this.db.prepare('INSERT OR IGNORE INTO runtime_task(id,cwd,runtime,model,epoch) VALUES(?,?,?,?,1)')
-        .run(id,canonical,pick.runtime,pick.model ?? null);
+      this.db.prepare('INSERT OR IGNORE INTO runtime_task(id,cwd,runtime,model,epoch,readOnly) VALUES(?,?,?,?,1,?)')
+        .run(id,canonical,pick.runtime,pick.model ?? null,Number(readOnly));
       const found = this.task(id);
       if (found.cwd !== canonical) throw new Error('native_worktree_changed');
+      if (Boolean(found.readOnly) !== readOnly) throw new Error('native_task_permissions_changed');
       return found;
     });
   }
@@ -299,6 +304,7 @@ export class NativeRuntimeHost {
     return this.exclusive(id, async () => {
       if (!this.programs[next.runtime]?.executable) throw new Error('native_runtime_unavailable');
       const before = this.task(id);
+      if (before.readOnly) throw new Error('native_read_only_task');
       if (before.epoch !== expectedEpoch || (expectedModel!==undefined && before.model!==expectedModel)) throw new Error('native_stale_selection');
       const model=next.model ?? null;
       this.tx(() => {
@@ -441,6 +447,7 @@ export class NativeRuntimeHost {
         newClaudeSessionId=String(this.db.prepare('SELECT session FROM runtime_claude_session_intent WHERE task=? AND epoch=?').get(task.id,task.epoch)?.session);
       }
       const connection=await this.openers[task.runtime]({...program,cwd:task.cwd,
+        ...(task.readOnly ? {readOnly:true} : {}),
         ...(task.runtime==='claude'&&this.claudeReceipts ? {claudeReceiptDir:this.claudeReceipts,newClaudeSessionId} : {}),
         ...(task.model ? {model:task.model} : {}), ...(task.session ? {nativeSessionId:task.session} : {})},
         event=>this.accept(task.id,task.epoch,event));

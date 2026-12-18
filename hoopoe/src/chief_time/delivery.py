@@ -249,7 +249,8 @@ def _remote_mr(transport, tgt):
     if mr.get("iid") != tgt["mr"] or url.hostname != tgt["host"] or url.path != path:
         raise Conflict("blocked: remote MR is not the registered host/project/MR")
     refs = mr.get("diff_refs") or {}
-    if not SHA.fullmatch(str(mr.get("sha"))) or not SHA.fullmatch(str(refs.get("base_sha"))) or not mr.get("target_branch"):
+    if (not isinstance(refs,dict) or not SHA.fullmatch(str(mr.get("sha"))) or
+            not SHA.fullmatch(str(refs.get("base_sha"))) or not isinstance(mr.get("target_branch"),str) or not mr["target_branch"]):
         raise Conflict("blocked: remote MR lacks an exact head/base SHA or target branch")
     return mr
 
@@ -278,22 +279,66 @@ def _invalidate(s, todo_id, binding, reason):
         s.supersede_decisions(todo_id, reason, kind="merge", bump=True)
 
 
+def _apply_refresh(s, todo_id, tgt, mr):
+    if _target_ref(s,todo_id) != encode(tgt):
+        raise Conflict("delivery target changed during observation")
+    state = mr.get("state")
+    if state == "opened":
+        binding = _binding(s.todo(todo_id), encode(tgt), mr)
+        _invalidate(s, todo_id, binding, "candidate head, target or contract changed")
+    elif state in ("merged", "closed"):
+        _invalidate(s, todo_id, None, "remote MR is " + state)
+    from .pipeline_observed import observe_forge
+    observe_forge(s,todo_id,tgt,mr)
+
+
 def refresh(s, transport, todo_id):
     """Read the actual remote MR and void any live review it no longer matches."""
     tgt = target(s, todo_id)
     mr = _remote_mr(transport, tgt)
     with s.tx():
-        if _target_ref(s,todo_id)!=encode(tgt):raise Conflict("delivery target changed during observation")
-        if mr.get("state") != "opened":
-            # A merged or closed MR cannot be merged again; its review and any
-            # authorization Ask are history, not an actionable gate.
-            _invalidate(s, todo_id, None, "remote MR is " + str(mr.get("state")))
-        else:
-            b = _binding(s.todo(todo_id), encode(tgt), mr)
-            _invalidate(s, todo_id, b, "candidate head, target or contract changed")
-        from .pipeline_observed import observe_forge
-        observe_forge(s,todo_id,tgt,mr)
+        _apply_refresh(s, todo_id, tgt, mr)
     return mr
+
+
+def reconcile(s, transport, todo_id):
+    from . import handoff, pipeline, pipeline_observed
+    tgt = target(s, todo_id)
+    prior = pipeline_observed.current(s,todo_id)
+    prior_contract = contract(s.todo(todo_id))
+    mr, reason, ci = None, None, None
+    try:
+        mr = _remote_mr(transport, tgt)
+    except Conflict as exc:
+        reason = str(exc)
+    if mr and mr.get("state") in ("opened", "merged"):
+        ci = {**_read_checks(transport,tgt,mr),"candidate":mr["sha"],"base":mr["diff_refs"]["base_sha"]}
+    with s.tx():
+        if _target_ref(s,todo_id) != encode(tgt):
+            raise Conflict("delivery target changed during reconciliation")
+        if s.profile()["mode"] != "auto" or s.transferred_out(todo_id) or s.todo(todo_id)["status"] in ("completed","cancelled"):
+            return {"status":"deferred"}
+        facts = pipeline_observed.current(s,todo_id)
+        fresh = (contract(s.todo(todo_id)) == prior_contract
+                 and all(facts.get(key) == prior.get(key) for key in ("merge","ci")))
+        review, advanced = [], []
+        bound = handoff.meta(s.root).get("pipeline")
+        if fresh:
+            if reason:
+                pipeline_observed.unconfirmed_forge(s,todo_id,tgt,reason)
+            else:
+                _apply_refresh(s,todo_id,tgt,mr)
+            forge = pipeline_observed.current(s,todo_id).get("merge",{})
+            if ci and forge.get("confirmed"):
+                pipeline_observed.save_ci(s,todo_id,tgt,ci)
+            if mr and forge.get("status") == "opened" and forge.get("confirmed"):
+                binding = _binding(s.todo(todo_id),encode(tgt),mr)
+                review = _collect_verdicts(s,todo_id,binding)
+            facts = pipeline_observed.current(s,todo_id)
+            advanced = pipeline.advance_readback(s,bound,todo_id,facts.get("merge",{}),facts.get("ci"))
+        projected = pipeline.project(s,bound) if bound and bound.get("ownerTodoId")==todo_id else None
+    return {"todo":todo_id,"forge":facts.get("merge"),"review":review,"ci":facts.get("ci"),
+            "advanced":advanced,"pipeline":projected}
 
 
 def _check_independent(s, todo_id, reviewer):
@@ -363,55 +408,78 @@ def open_review(s, transport, todo_id, reviewer):
 
 def collect_verdicts(s):
     """Record pass/fail only from a persisted reviewer message naming the review and candidate SHA."""
-    recorded = []
     with s.tx():
-        for r in s.rows("SELECT * FROM delivery_reviews WHERE state='open' ORDER BY created,id"):
-            t = s.todo(r["todo_id"])
-            tgt = s.row("SELECT 1 FROM delivery_targets WHERE todo_id=?", (r["todo_id"],))
-            if not tgt or contract(t) != r["contract"] or _target_ref(s, r["todo_id"]) != r["target"]:
-                _invalidate(s, r["todo_id"], None, "contract or delivery target changed")
+        return _collect_verdicts(s)
+
+
+def _collect_verdicts(s,todo=None,binding=None):
+    recorded = []
+    for r in s.rows("SELECT * FROM delivery_reviews WHERE state='open' AND (? IS NULL OR todo_id=?) ORDER BY created,id", (todo,todo)):
+        if binding is not None and not _same(r,binding):
+            continue
+        t = s.todo(r["todo_id"])
+        tgt = s.row("SELECT 1 FROM delivery_targets WHERE todo_id=?", (r["todo_id"],))
+        if not tgt or contract(t) != r["contract"] or _target_ref(s, r["todo_id"]) != r["target"]:
+            _invalidate(s, r["todo_id"], None, "contract or delivery target changed")
+            continue
+        for m in s.rows("SELECT id,body FROM group_native WHERE worker_id=? AND role='worker'"
+                        " AND kind IN ('native_reply','worker_post') AND created>=? AND instr(body,?)>0 ORDER BY created,id",
+                        (r["reviewer"], r["created"], "[chief-review:" + r["id"])):
+            marks = {(sha, v) for i, sha, v in VERDICT.findall(m["body"]) if i == r["id"]}
+            lines=m["body"].strip().splitlines()
+            if len(marks) != 1 or len(lines)<2 or not VERDICT.fullmatch(lines[-1].strip()):
                 continue
-            for m in s.rows("SELECT id,body FROM group_native WHERE worker_id=? AND role='worker'"
-                            " AND kind IN ('native_reply','worker_post') AND created>=? AND instr(body,?)>0 ORDER BY created,id",
-                            (r["reviewer"], r["created"], "[chief-review:" + r["id"])):
-                marks = {(sha, v) for i, sha, v in VERDICT.findall(m["body"]) if i == r["id"]}
-                lines=m["body"].strip().splitlines()
-                if len(marks) != 1 or len(lines)<2 or not VERDICT.fullmatch(lines[-1].strip()):
-                    continue
-                sha, verdict = marks.pop()
-                if sha != r["head_sha"]:
-                    continue
-                state = "passed" if verdict == "pass" else "failed"
-                s.db.execute("UPDATE delivery_reviews SET state=?,message_id=?,updated=? WHERE id=? AND state='open'",
-                             (state, m["id"], now(), r["id"]))
-                s._event("review:" + r["id"], r["todo_id"], "review.verdict",
-                         {"review": r["id"], "state": state, "sha": sha, "message_id": m["id"]})
-                recorded.append({"review": r["id"], "state": state, "message_id": m["id"]})
-                break
+            sha, verdict = marks.pop()
+            if sha != r["head_sha"]:
+                continue
+            state = "passed" if verdict == "pass" else "failed"
+            s.db.execute("UPDATE delivery_reviews SET state=?,message_id=?,updated=? WHERE id=? AND state='open'",
+                         (state, m["id"], now(), r["id"]))
+            s._event("review:" + r["id"], r["todo_id"], "review.verdict",
+                     {"review": r["id"], "state": state, "sha": sha, "message_id": m["id"]})
+            recorded.append({"review": r["id"], "state": state, "message_id": m["id"]})
+            break
     return recorded
+
+
+def _read_checks(transport, tgt, mr):
+    p = mr.get("head_pipeline")
+    p = p if isinstance(p,dict) else {}
+    result = {"pipeline":p.get("id"),"confirmed":False,"status":"unconfirmed","checks":{}}
+    if not p.get("id") or p.get("sha") != mr["sha"]:
+        return {**result,"reason":"blocked: no head pipeline for the candidate SHA; required checks cannot be verified"}
+    try:
+        jobs = transport.jobs(tgt["host"], tgt["project"], p["id"])
+    except Exception as e:
+        return {**result,"reason":"blocked: cannot read required checks: " + str(e),"readFailed":True}
+    if not isinstance(jobs,list) or any(not isinstance(job,dict) for job in jobs):
+        return {**result,"reason":"blocked: invalid required checks response","readFailed":True}
+    missing, blocked = None, None
+    for name in tgt["required_checks"]:
+        js = [j for j in jobs or [] if j.get("name") == name]
+        if len(js) != 1:
+            missing = missing or f"blocked: required check {name!r} is missing or ambiguous"
+            continue
+        j = js[0]
+        job_pipeline, commit = j.get("pipeline"), j.get("commit")
+        if (not isinstance(job_pipeline,dict) or job_pipeline.get("id") != p["id"] or
+                not isinstance(commit,dict) or commit.get("id") != mr["sha"] or not j.get("id") or not j.get("status")):
+            missing = missing or f"blocked: required check {name!r} is {j.get('status')} for the candidate"
+            continue
+        result["checks"][name] = {"id":j.get("id"),"status":j.get("status")}
+        if j.get("status") != "success":
+            blocked = blocked or f"blocked: required check {name!r} is {j.get('status')} for the candidate"
+    status = "unconfirmed" if missing else "blocked" if blocked else "passed"
+    return {**result,"confirmed":not missing,"status":status,"reason":missing or blocked}
 
 
 def _verify_checks(transport, tgt, mr):
     if mr.get("detailed_merge_status") != "mergeable":
         raise GateBlocked("blocked: remote merge status is " + str(mr.get("detailed_merge_status")))
-    p = mr.get("head_pipeline") or {}
-    if not p.get("id") or p.get("sha") != mr["sha"]:
-        raise GateBlocked("blocked: no head pipeline for the candidate SHA; required checks cannot be verified")
-    try:
-        jobs = transport.jobs(tgt["host"], tgt["project"], p["id"])
-    except Exception as e:
-        raise GateBlocked("blocked: cannot read required checks: " + str(e), stale=False) from e
-    verified = {}
-    for name in tgt["required_checks"]:
-        js = [j for j in jobs or [] if j.get("name") == name]
-        if len(js) != 1:
-            raise GateBlocked(f"blocked: required check {name!r} is missing or ambiguous")
-        j = js[0]
-        if (j.get("status") != "success" or (j.get("pipeline") or {}).get("id") != p["id"] or
-                (j.get("commit") or {}).get("id") != mr["sha"]):
-            raise GateBlocked(f"blocked: required check {name!r} is {j.get('status')} for the candidate")
-        verified[name] = j.get("id")
-    return {"pipeline": p["id"], "jobs": verified}
+    ci = _read_checks(transport,tgt,mr)
+    if ci["status"] != "passed":
+        raise GateBlocked(ci["reason"],stale=not ci.get("readFailed"))
+    return {"pipeline":ci["pipeline"],"jobs":{name:j["id"] for name,j in ci["checks"].items()}}
 
 
 def merge(s, transport, generation, todo_id, wake_id=None, expected=None):

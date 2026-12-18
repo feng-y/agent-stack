@@ -20,7 +20,12 @@ const permissionApproval = "item/permissions/requestApproval";
 const userInput = "item/tool/requestUserInput";
 
 export async function openCodex(options: NativeOpen, emit: NativeEmit): Promise<NativeConnection> {
-  const child = spawn(options.executable, [...(options.args ?? ["app-server", "--listen", "stdio://"])], {
+  const args = options.args ?? ["app-server", "--listen", "stdio://"];
+  const restrictions = options.readOnly ? ["-c", "mcp_servers={}",
+    ...["shell_tool", "unified_exec", "code_mode_host", "plugins", "remote_plugin", "apps", "browser_use",
+      "hooks", "multi_agent", "image_generation", "goals"]
+      .flatMap(feature => ["--disable", feature])] : [];
+  const child = spawn(options.executable, [...args, ...restrictions], {
     cwd: options.cwd, env: options.env ?? process.env, stdio: ["pipe", "pipe", "pipe"]
   });
   child.stderr.resume();
@@ -106,7 +111,7 @@ export async function openCodex(options: NativeOpen, emit: NativeEmit): Promise<
     }
     if (isId(id)) {
       const approval = method === commandApproval || method === fileApproval || method === permissionApproval;
-      if (!approval && method !== userInput) { rejectRequest(id); return; }
+      if (options.readOnly || (!approval && method !== userInput)) { rejectRequest(id); return; }
       const requestId = "codex:" + (++askSeq);
       asks.set(requestId, { id, method: method!, params });
       const questions = params.questions;
@@ -153,8 +158,15 @@ export async function openCodex(options: NativeOpen, emit: NativeEmit): Promise<
     await write({ method: "initialized" });
     const session = await rpc(options.nativeSessionId ? "thread/resume" : "thread/start", {
       cwd: options.cwd,
+      ...(options.readOnly ? { sandbox: "read-only", approvalPolicy: "never" } : {}),
       ...(options.nativeSessionId ? { threadId: options.nativeSessionId } : options.model ? { model: options.model } : {})
     });
+    if (options.readOnly) {
+      const sandbox = object(session.sandbox);
+      if (sandbox.type !== "readOnly" || sandbox.networkAccess !== false || session.approvalPolicy !== "never") {
+        throw new Error("Codex did not confirm read-only Review permissions");
+      }
+    }
     const thread = object(session.thread);
     const resolved = string(thread.id);
     if (!resolved || (options.nativeSessionId && resolved !== options.nativeSessionId)) {

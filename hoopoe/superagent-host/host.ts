@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { isSuperAgentError, SuperAgent, SuperAgentError, type EffectIntent, type Scope } from '@superagent/core';
+import { isSuperAgentError, SuperAgent, SuperAgentError, type AgentDefinition, type EffectIntent, type Scope } from '@superagent/core';
 import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
 import { claudeChief, codexChief, decideNative, hoopoeDefinition, hoopoeExecutors, type Bridge, type PersonDecision } from './chief.ts';
 
@@ -25,8 +25,8 @@ export function bridgeFor(root: string) {
 
 type InboxRow = { id: string; todo: string | null; topic: string | null; kind: string; payload: unknown; created: number };
 export type HumanSend = { id: string; todo: string; address: string; message: string; revision: number };
-export type Poll = { profile: string; mode: string; todos: string[]; events: InboxRow[]; human?: HumanSend[]; settling?: string[];
-  receiptChecks?: Array<{ id: string; todo: string }> };
+export type Poll = { profile: string; mode: string; todos: string[]; deliveryTodos?: string[]; events: InboxRow[];
+  human?: HumanSend[]; settling?: string[]; receiptChecks?: Array<{ id: string; todo: string }> };
 
 export const scopeOf = (profile: string, todo: string | null): Scope => ({ module: 'hoopoe', owner: profile, workRef: todo ?? 'profile' });
 
@@ -73,6 +73,32 @@ export async function settleFromInbox(agent: SuperAgent, bridge: Bridge, scope: 
   const { code, reply } = await bridge({ op: 'human_settle', actionId: (effect.input as { actionId?: string }).actionId, outcome, evidence });
   if (code !== 0) throw new Error('human_settle: ' + reply.message);
   return { state: effect.state, humanAction: reply.state as string };
+}
+
+/** Derive one recurring reconcile timer per live delivery Todo from the durable target list. */
+export async function ensureDeliveryTimers(agent: SuperAgent, poll: Poll): Promise<void> {
+  for (const todo of poll.deliveryTodos ?? []) {
+    const scope = scopeOf(poll.profile, todo);
+    const scheduleId = 'hoopoe.delivery';
+    const existing = await agent.timers.list(scope);
+    if (existing[scheduleId]) continue;
+    await agent.schedule(scope, {
+      scheduleId, dueAt: Date.now(), intervalMs: 60_000, workRef: todo,
+      control: 'delivery.reconcile', payload: { todo },
+    });
+  }
+}
+
+export function deliveryControl(bridge: Bridge): NonNullable<AgentDefinition['control']> {
+  return async (scope, event) => {
+    if ((event.payload as { control?: string }).control !== 'delivery.reconcile' ||
+        !scope.workRef || event.workRef !== scope.workRef) {
+      return { state: 'failed', detail: 'unknown_delivery_control' };
+    }
+    const { code, reply } = await bridge({ op: 'delivery_reconcile', todo: scope.workRef });
+    const detail = reply.message ?? reply.pipeline?.observed?.blockedReason ?? reply.forge?.reason;
+    return { state: code === 0 ? 'handled' : 'failed', ...(typeof detail === 'string' ? { detail } : {}) };
+  };
 }
 
 export async function ingestInbox(agent: SuperAgent, bridge: Bridge, poll: Poll, log: (entry: object) => void) {
@@ -134,6 +160,7 @@ async function main() {
   const agent: SuperAgent = new SuperAgent({ store, instanceId: 'hoopoe-' + process.pid, scopes: async () => scopes,
     effectScopes: async () => effectScopes,
     definition: { ...hoopoeDefinition(bridge, chief, () => agent, soul),
+      control: deliveryControl(bridge),
       onOutcome: (scope, event, outcome) => log({ todo: scope.workRef, event: event.eventId, outcome: outcome.state,
         summary: outcome.state === 'completed' ? outcome.summary : undefined,
         effects: outcome.state === 'completed' ? outcome.effects?.map(effect => effect.operationId) : undefined,
@@ -150,6 +177,8 @@ async function main() {
       scopes = scopesFor(poll);
       effectScopes = effectScopesFor(poll);
       if (!started) { agent.start(); started = true; }
+      try { await ensureDeliveryTimers(agent, poll); }
+      catch (error) { log({ deliveryTimers: 'registration_retry_pending', error: String(error) }); }
       // Intake and its ack are separate durable steps. A failed ack leaves the
       // source row pending; the next poll retries the same ID, not the work.
       // Keep the host and independent timers/effects running in the meantime.

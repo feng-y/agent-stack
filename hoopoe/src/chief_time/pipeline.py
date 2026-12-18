@@ -60,6 +60,18 @@ def _development_dispatched(s, owner):
     """, (owner,)))
 
 
+def _forge_receipts(s,todo,facts):
+    from . import delivery
+    forge, ci = facts.get("merge",{}), facts.get("ci",{})
+    if not forge.get("confirmed") or forge["status"] not in ("opened","merged"):
+        return {}
+    candidate = [delivery.target(s,todo),delivery.contract(s.todo(todo)),forge["candidate"],forge["base"],forge["branch"]]
+    refs = {"implementation":"forge:" + sha256(encode(candidate).encode()).hexdigest()}
+    if ci.get("status")=="passed" and ci.get("confirmed"):
+        refs["verification"] = "ci:" + sha256(encode([candidate,ci["pipeline"],ci["checks"]]).encode()).hexdigest()
+    return refs
+
+
 def project(s, binding):
     if not isinstance(binding, dict) or binding.get("id") not in TEMPLATES:
         return None
@@ -67,7 +79,9 @@ def project(s, binding):
     owner = binding.get("ownerTodoId")
     typed=binding["id"]==ROOK
     from . import pipeline_observed
-    observed_facts = pipeline_observed.current(s,owner) if typed else {}
+    observed_facts = pipeline_observed.current(s,owner)
+    forge, ci = observed_facts.get("merge",{}), observed_facts.get("ci",{})
+    forge_refs = {} if typed else _forge_receipts(s,owner,observed_facts)
     from . import launch_readiness
     startup = next((v for v in launch_readiness.pending(s)
                     if v["todoId"] == owner), None) if owner else None
@@ -85,7 +99,8 @@ def project(s, binding):
         records = [r for r in records if not s.transferred_out(r["todo_id"])]
         row = records[0] if len(records) == 1 else None
         evidence = decode(row["evidence"]) if row else []
-        exact = [e for e in evidence if row and _artifact(s, row["todo_id"], e)]
+        exact = [e for e in evidence if row and (_artifact(s,row["todo_id"],e)
+                                                or (owner==row["todo_id"] and e==forge_refs.get(d["id"])))]
         proof=pipeline_proofs.read(s,row["todo_id"],binding,d["id"],evidence) if row and typed else None
         if proof and proof.get("artifact"):
             exact=["artifact:"+proof["artifact"]]
@@ -102,6 +117,13 @@ def project(s, binding):
             head=stages[0].get("receipt") or {}
             if head.get("candidate")!=proof.get("candidate"):
                 status="unverified"
+        if typed and d["id"]=="review" and status=="completed" and forge.get("status")=="opened":
+            current_review = s.row("SELECT * FROM delivery_reviews WHERE id=? AND todo_id=? "
+                                   "AND (state='passed' OR reason='profile transfer')", (proof["review_id"],owner))
+            if (not forge.get("confirmed") or not current_review or
+                    (current_review["head_sha"],current_review["base_sha"],current_review["target_branch"])
+                    != (forge.get("candidate"),forge.get("base"),forge.get("branch"))):
+                status = "unverified"
         if typed and d["id"]=="production" and status=="completed":
             merge=next((p.get("receipt") for p in stages if p["id"]=="merge"),None) or {}
             if proof.get("merge_commit")!=merge.get("merge_commit") or proof.get("traffic")!="main":
@@ -115,6 +137,27 @@ def project(s, binding):
                        **({"observed":observed_facts[d["id"]]} if d["id"] in observed_facts else {})})
         prev_done = prev_done and status == "completed"
     result = {"id": binding["id"], "name": binding["name"], "stages": stages, "currentId": current}
+    if forge:
+        blocker = forge.get("reason")
+        if typed and current is None:
+            current = next((stage["id"] for stage in stages if stage["status"]=="pending"),None)
+            result["currentId"] = current
+        if not blocker and typed and current in ("development","review"):
+            development = stages[0].get("receipt") or {}
+            if (development.get("candidate"),development.get("base")) != (forge.get("candidate"),forge.get("base")):
+                blocker = "awaiting typed Development receipt for the current MR head and base"
+        if not blocker and typed and current=="review":
+            plan = s.row("SELECT json_extract(payload,'$.checkpoint.reason') AS reason FROM inbox WHERE id=?",
+                         ("native-pipeline:"+owner,))
+            blocker = ((plan or {}).get("reason") or "awaiting independent Review of the sealed candidate")
+            if not plan:
+                existing = s.row("SELECT 1 FROM delivery_reviews WHERE todo_id=? AND state='open' AND head_sha=?",
+                                 (owner,forge.get("candidate")))
+                if not existing:
+                    blocker = "awaiting authorized independent Review of the sealed candidate"
+        result["observed"] = {"candidate":forge.get("candidate"),"base":forge.get("base"),
+                              "confirmed":forge.get("confirmed",True),"blockedReason":blocker or ci.get("reason"),
+                              "ci":ci or None}
     if attempts:
         result["dispatches"] = attempts
     if direct:
@@ -128,6 +171,67 @@ def project(s, binding):
                               "verifiedAt": live["updated"],
                               "unrecordedGates": [p["id"] for p in stages if p["status"] != "completed"]}
     return result
+
+
+def advance_readback(s,binding,todo,forge,ci):
+    from . import delivery
+    if (not binding or binding.get("ownerTodoId")!=todo or not forge.get("confirmed")
+            or forge["status"] not in ("opened","merged") or s.profile()["mode"]!="auto" or not s.ready(s.todo(todo))):
+        return []
+    if s.row("SELECT 1 FROM inbox WHERE id=?",("native-pipeline:"+todo,)):
+        return []
+    stages = project(s,binding)["stages"]
+    advanced = []
+
+    def write(stage,status,evidence=()):
+        revision = s.todo(todo)["revision"]
+        s._upsert_phase_row(todo,key(binding,stage["id"]),stage["title"],stage["ordinal"],
+                            status,stage["acceptance"],evidence,revision)
+        if s.todo(todo)["revision"] != revision:
+            advanced.append(stage["id"])
+
+    if binding["id"]==ROOK:
+        dev, review, *later = stages
+        proof = dev.get("receipt") or {}
+        if (forge["status"]!="opened" or dev["status"]!="completed" or not pipeline_proofs.still_current(s,todo,proof)
+                or (proof.get("candidate"),proof.get("base"))!=(forge["candidate"],forge["base"]) or forge["branch"]!="main"
+                or any(stage["status"]!="pending" for stage in later)):
+            return advanced
+        if review["status"] not in ("pending","active","reviewing"):
+            return advanced
+        review_row = s.row("SELECT * FROM delivery_reviews WHERE todo_id=? AND state='passed'", (todo,))
+        binding_now = {"target":encode(delivery.target(s,todo)),"contract":delivery.contract(s.todo(todo)),
+                       "head_sha":forge["candidate"],"base_sha":forge["base"],"target_branch":forge["branch"]}
+        if review_row and delivery._same(review_row,binding_now):
+            receipt = pipeline_proofs.attest(s,binding,todo,"review",{"review_id":review_row["id"]})
+            write(review,"completed",[receipt["ref"]])
+        elif review["status"]=="pending":
+            write(review,"active")
+        return advanced
+
+    implementation, verification, delivery_stage = stages
+    refs = _forge_receipts(s,todo,{"merge":forge,"ci":ci or {}})
+    for stage,prefix in ((implementation,"forge:"),(verification,"ci:")):
+        row = s.row("SELECT status,evidence FROM phases WHERE todo_id=? AND phase_key=?",(todo,key(binding,stage["id"])))
+        evidence = decode(row["evidence"]) if row else []
+        managed = not row or row["status"]=="pending" or (len(evidence)==1 and evidence[0].startswith((prefix,"forge:")))
+        if not managed:
+            if stage["status"]!="completed":
+                return advanced
+        elif stage["id"] in refs:
+            write(stage,"completed",[refs[stage["id"]]])
+        else:
+            if not ci or not ci.get("confirmed"):
+                if not row or row["status"]=="pending":
+                    write(stage,"blocked",[refs["implementation"]])
+                return advanced
+            pending = any(check["status"] in ("created","pending","running","waiting_for_resource")
+                          for check in ci["checks"].values())
+            write(stage,"active" if pending else "blocked",[refs["implementation"]])
+            return advanced
+    if delivery_stage["status"]=="pending":
+        write(delivery_stage,"active")
+    return advanced
 
 
 def record(s, binding, todo, stage_id, status, evidence, generation, revision):

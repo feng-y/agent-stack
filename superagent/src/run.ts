@@ -53,6 +53,8 @@ export interface RuntimeAdapter {
   cancel?(runId: string): Promise<void>;
 }
 
+export type ControlOutcome = { state: 'handled'; detail?: string } | { state: 'failed'; detail?: string };
+
 export type AgentDefinition = {
   instructions(scope: Scope, event: AgentEvent, memory: MemoryContext): Promise<string> | string;
   /** Groups a claimed batch into Runs. Absent groups each event alone; a deferred answer always runs alone. */
@@ -64,6 +66,8 @@ export type AgentDefinition = {
   runtime(scope: Scope): RuntimeAdapter;
   /** The application writes its own business state here; the component never interprets it. */
   onOutcome?(scope: Scope, event: AgentEvent, outcome: RuntimeOutcome): Promise<void> | void;
+  /** Host-scheduled control timers bypass Runs. The handler must tolerate replay after a lost ack. */
+  control?(scope: Scope, event: AgentEvent): Promise<ControlOutcome> | ControlOutcome;
 };
 
 export type RunLease = { runId: string; sessionId: string; resumed: boolean; claimId: string; until: number };
@@ -337,7 +341,11 @@ export type RunPipelineOptions = {
   claimLeaseMs?: number;
 };
 
-/** Claims ready events, executes one Run per event, and records the terminal outcome. */
+function isControlTimer(event: AgentEvent): boolean {
+  return event.source === 'timer' && event.kind === 'timer.due' &&
+    typeof (event.payload as { control?: unknown } | null)?.control === 'string';
+}
+
 export class RunPipeline {
   constructor(private readonly options: RunPipelineOptions) {}
 
@@ -347,15 +355,18 @@ export class RunPipeline {
       instance: this.options.instance, limit, leaseMs: this.options.claimLeaseMs ?? 60_000,
     });
     if (!claimed.length) return 0;
+    const normal = claimed.filter(record => !isControlTimer(record));
+    const batches = normal.length ? (this.options.definition.batch?.(scope, normal) ?? normal.map(record => [record])) : [];
+    const groups = batches
+      .flatMap(group => group.some(event => event.kind === 'deferred.answer') ? group.map(event => [event]) : [group]);
     const byId = new Map(claimed.map(record => [record.eventId, record]));
-    const groups = (this.options.definition.batch?.(scope, claimed)
-      ?? claimed.map(record => [record])).flatMap(group =>
-      group.some(event => event.kind === 'deferred.answer') ? group.map(event => [event]) : [group]);
+    groups.unshift(...claimed.filter(isControlTimer).map(record => [record]));
     const used = new Set<string>();
     let ran = 0;
     for (const group of groups) {
       if (signal.aborted) break;
-      const records = group.map(event => byId.get(event.eventId)).filter(Boolean) as EventRecord[];
+      const records = group.filter(event => !used.has(event.eventId))
+        .map(event => byId.get(event.eventId)).filter(record => record !== undefined);
       for (const record of records) used.add(record.eventId);
       if (!records.length) continue;
       await this.execute(scope, records, signal).catch(async error => {
@@ -384,6 +395,10 @@ export class RunPipeline {
     }
     if (!held.length) return;
     const event = held[0]!;
+    if (isControlTimer(event)) {
+      await this.runControl(scope, event);
+      return;
+    }
     const waitId = event.kind === 'deferred.answer'
       ? (event.payload as { waitId?: unknown })?.waitId : undefined;
     if (event.kind === 'deferred.answer' && typeof waitId !== 'string') {
@@ -470,6 +485,19 @@ export class RunPipeline {
     if (!(await this.options.runs.assertLease(scope, lease))) {
       throw new SuperAgentError(409, 'run_lease_lost');
     }
+  }
+
+  private async runControl(scope: Scope, event: EventRecord): Promise<void> {
+    let outcome: ControlOutcome;
+    try {
+      outcome = await this.options.definition.control?.(scope, event)
+        ?? { state: 'failed', detail: 'control_handler_missing' };
+    } catch (error) {
+      outcome = { state: 'failed', detail: error instanceof Error ? error.message : 'control_failed' };
+    }
+    await this.options.events.ack(scope, event.eventId, event.claim!.id,
+      outcome.state === 'handled' ? 'done' : 'failed',
+      { ...(outcome.detail ? { detail: outcome.detail } : {}), maxAttempts: 0 });
   }
 
   private async apply(scope: Scope, records: EventRecord[], lease: RunLease, outcome: RuntimeOutcome): Promise<void> {

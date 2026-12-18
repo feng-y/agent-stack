@@ -28,7 +28,10 @@ function pick(m: Record<string, unknown>) {
 async function call(host:NativeRuntimeHost,m:Record<string,unknown>) {
   const task=str(m,'task');
   switch (m.op) {
-    case 'register': return host.register(task,str(m,'worktree'),pick(m));
+    case 'register': {
+      if (m.readOnly !== undefined && typeof m.readOnly !== 'boolean') throw new Error('native_invalid_permissions');
+      return host.register(task,str(m,'worktree'),pick(m),m.readOnly === true);
+    }
     case 'select': {
       const model=m.expectedModel;
       if (model!==undefined && model!==null && typeof model!=='string') throw new Error('native_invalid_model');

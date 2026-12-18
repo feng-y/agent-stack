@@ -19,7 +19,7 @@ class Wire:
         if op == "register":
             found = self.sessions.setdefault(k, {"task": {
                 "id": k, "cwd": req["worktree"], "runtime": req["runtime"],
-                "model": req.get("model"), "epoch": 1,
+                "model": req.get("model"), "epoch": 1, "readOnly": int(req.get("readOnly", False)),
                 "session": None}, "turns": [], "pending": []})
             return found["task"]
         s = self.sessions[k]

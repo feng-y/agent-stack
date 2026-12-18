@@ -163,6 +163,58 @@ class SuperAgentBridgeTests(unittest.TestCase):
             reply=call({**request,"argv":["git","status","--short"]})[1]
         self.assertEqual((reply["status"],reply["receipt"]["argv"]),("confirmed",["git","status","--short"]))
 
+    def delivery_todo(self, sha="a"*40):
+        from chief_time import delivery as d, pipeline_observed
+        from test_delivery import FakeGitLab, HOST, PROJECT, IID
+        self.store.db.executescript(d.DDL)
+        self.store.db.executescript(pipeline_observed.DDL)
+        d.register_target(self.store,"todo-a",HOST,PROJECT,IID,["test"])
+        gl=FakeGitLab()
+        gl.set(sha)
+        return gl
+
+    def poll_bridge(self):
+        with mock.patch("chief_time.identity.reconcile",return_value=[]),\
+             mock.patch("chief_time.group.sync",return_value=0),\
+             mock.patch("chief_time.cli.observe_workers"),\
+             mock.patch("chief_time.retirement.advance"):
+            return call({"op":"poll","root":self.root})[1]
+
+    def test_poll_exposes_delivery_todos_only_in_auto_mode(self):
+        self.delivery_todo()
+        self.assertEqual(self.poll_bridge()["deliveryTodos"],["todo-a"])
+        self.store.set_mode("manual")
+        self.assertEqual(self.poll_bridge()["deliveryTodos"],[])
+
+    def test_delivery_reconcile_is_deterministic_and_defers_outside_auto(self):
+        from chief_time import delivery as d
+        gl=self.delivery_todo()
+        req={"op":"delivery_reconcile","root":self.root,"todo":"todo-a"}
+        with mock.patch.object(d,"Transport",return_value=gl):
+            first=call(req)
+        self.assertEqual(first[0],0)
+        self.assertEqual(first[1]["ci"]["status"],"passed")
+        self.assertEqual(first[1]["forge"]["candidate"],"a"*40)
+        with mock.patch.object(d,"Transport",return_value=gl):
+            second=call(req)
+        self.assertEqual(second[1]["ci"]["status"],"passed")
+        n=self.store.row("SELECT count(*) n FROM inbox WHERE kind='pipeline.observed'")["n"]
+        self.assertEqual(n,2,"identical readback writes one MR fact and one CI fact")
+        self.store.set_mode("manual")
+        self.assertEqual(call(req)[1],{"status":"deferred"})
+
+    def test_delivery_reconcile_unknown_candidate_stays_unconfirmed(self):
+        from chief_time import delivery as d
+        gl=self.delivery_todo()
+        gl.mr=mock.Mock(side_effect=d.TransportError("HTTP 502"))
+        req={"op":"delivery_reconcile","root":self.root,"todo":"todo-a"}
+        with mock.patch.object(d,"Transport",return_value=gl):
+            reply=call(req)
+        self.assertEqual(reply[0],0)
+        self.assertFalse(reply[1]["forge"]["confirmed"])
+        self.assertIn("HTTP 502",reply[1]["forge"]["reason"])
+        self.assertEqual(self.store.row("SELECT count(*) n FROM delivery_observations")["n"],1)
+
 
 class HumanSendTests(unittest.TestCase):
     def setUp(self):

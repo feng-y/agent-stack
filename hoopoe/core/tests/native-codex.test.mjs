@@ -23,10 +23,16 @@ for await (const input of readline.createInterface({input: process.stdin})) {
   } else if (method === 'initialized') {
     assert.equal(id, undefined);
   } else if (method === 'thread/start' || method === 'thread/resume') {
-    assert.ok(!('approvalPolicy' in params) && !('sandbox' in params));
+    if (mode.startsWith('read-only')) {
+      assert.equal(params.approvalPolicy, 'never');
+      assert.equal(params.sandbox, 'read-only');
+      const args = process.argv.slice(3);
+      for (const flag of ['mcp_servers={}', 'shell_tool', 'unified_exec', 'code_mode_host', 'plugins', 'apps', 'hooks', 'multi_agent']) assert.ok(args.includes(flag));
+    } else assert.ok(!('approvalPolicy' in params) && !('sandbox' in params));
     assert.equal(params.model, method === 'thread/start' ? 'initial' : undefined);
     threadId = params.threadId ?? 'fresh';
-    result({ thread: { id: threadId, status: { type: 'idle' } }, model: 'initial' });
+    result({ thread: { id: threadId, status: { type: 'idle' } }, model: 'initial',
+      ...(mode.startsWith('read-only') ? {approvalPolicy:'never',sandbox:{type:'readOnly',networkAccess:mode==='read-only-unconfirmed'}} : {}) });
   } else if (method === 'turn/start') {
     assert.equal(params.threadId, threadId);
     assert.ok(!('approvalPolicy' in params) && !('sandboxPolicy' in params));
@@ -65,7 +71,8 @@ async function prepare(t, mode, resume = false) {
   const cwd = await mkdtemp(join(tmpdir(), 'hoopoe-native-codex-'));
   const path = join(cwd, 'server.mjs');
   await writeFile(path, server);
-  const options = { executable: process.execPath, args: [path, mode], cwd, model: 'initial',
+  t.after(() => rm(cwd, {recursive:true,force:true}));
+  const options = { executable: process.execPath, args: [path, mode], cwd, model: 'initial', readOnly:mode.startsWith('read-only'),
     ...(resume ? { nativeSessionId: 'exact-thread' } : {}) };
   const events = [];
   const wait = (predicate) => new Promise((resolve, reject) => {
@@ -76,9 +83,15 @@ async function prepare(t, mode, resume = false) {
     const timeout = setTimeout(() => { clearInterval(timer); reject(new Error(JSON.stringify(events))); }, 2000);
   });
   const runtime = await openCodex(options, (event) => events.push(event));
-  t.after(async () => { await runtime.close(); await rm(cwd, {recursive: true, force: true}); });
+  t.after(() => runtime.close());
   return {runtime, events, wait};
 }
+
+test('Codex must confirm the read-only network-disabled Review sandbox', async t => {
+  const {events} = await prepare(t,'read-only');
+  assert.equal(events[0].kind,'session');
+  await assert.rejects(prepare(t,'read-only-unconfirmed'),/did not confirm read-only/);
+});
 
 test('Codex resumes the exact thread, changes next turn model, correlates events and handles native questions', async (t) => {
   const {runtime, events, wait} = await prepare(t, 'normal', true);

@@ -415,9 +415,16 @@ def review_dto(s, t, r):
     message = s.row("SELECT body FROM group_native WHERE id=?", (r["message_id"],)) if r["message_id"] else None
     body = (message["body"] if message else "")[:4000]
     fields = review_fields(body)
+    from . import pipeline_observed
+    forge = pipeline_observed.current(s,t["id"]).get("merge")
     current = False
     try:
         current = r["target"] == encode(delivery.target(s, t["id"])) and r["contract"] == delivery.contract(t)
+        if forge:
+            current = (current and forge.get("confirmed", True) and forge["status"]=="opened" and
+                       (r["head_sha"],r["base_sha"],r["target_branch"]) ==
+                       (forge.get("candidate"),forge.get("base"),forge.get("branch",r["target_branch"])))
+        current = current and r["state"]!="invalidated"
     except Conflict:
         pass
     return {"id": r["id"], "state": r["state"], "headSha": r["head_sha"], "baseSha": r["base_sha"],

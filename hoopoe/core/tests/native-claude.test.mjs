@@ -11,6 +11,10 @@ const fixture = `
 import { createInterface } from "node:readline";
 const args = process.argv.slice(2);
 const arg = (name) => args[args.indexOf(name) + 1];
+if (args.includes("--tools")) {
+  if (arg("--tools") !== "Read,Grep,Glob" || arg("--disallowedTools") !== "mcp__*" ||
+      arg("--setting-sources") !== "" || !args.includes("--strict-mcp-config")) process.exit(1);
+}
 const session = args.includes("--resume") ? arg("--resume") : arg("--session-id");
 const stream = createInterface({input: process.stdin});
 let model = arg("--model"), initialized = false;
@@ -67,6 +71,17 @@ async function setup(t, options={}) {
   t.after(() => conn.close());
   return {conn,bus,events};
 }
+
+test("read-only Review exposes a read-only toolset and refuses an approval request", {timeout:5000}, async t => {
+  const {conn,bus,events} = await setup(t,{readOnly:true});
+  let done = once(bus,"settled");
+  await conn.submit({id:"read",text:"read"});
+  assert.equal((await done)[0].outcome,"succeeded");
+  done = once(bus,"settled");
+  await conn.submit({id:"write",text:"approval"});
+  assert.equal((await done)[0].outcome,"unknown");
+  assert.equal(events.some(event => event.kind === "request"),false);
+});
 
 test("resumes the exact native session and switches model in the same process at the next turn", {timeout:5000}, async (t) => {
   const {conn,bus,events} = await setup(t,{nativeSessionId:UUID});

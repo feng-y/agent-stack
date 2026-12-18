@@ -79,7 +79,13 @@ def poll(req):
                           " WHERE i.kind='native.decision' AND t.status IN ('completed','cancelled')"
                           " UNION SELECT a.todo_id FROM actions a JOIN todos t ON t.id=a.todo_id WHERE a.sender='human'"
                           " AND a.kind='send' AND a.state='unknown' AND t.status IN ('completed','cancelled') ORDER BY id")
+    delivery_todos = []
+    if active and not p["transfer_id"]:
+        delivery_todos = [r["id"] for r in store.rows(
+            "SELECT DISTINCT d.todo_id AS id FROM delivery_targets d JOIN todos t ON t.id=d.todo_id"
+            " WHERE t.status NOT IN ('completed','cancelled') ORDER BY d.todo_id")]
     return {"profile": p["id"], "mode": p["mode"], "todos": [r["id"] for r in todos],
+            "deliveryTodos": delivery_todos,
             "settling": [r["id"] for r in settling],
             "human": human_sends(store) if p["mode"] != "stopped" else [],
             "receiptChecks": worker_inbox.pending_receipts(store),
@@ -115,6 +121,31 @@ def worker_inbox_reconcile(req):
     from contextlib import closing
     with closing(managed_store(req["root"])) as store:
         return reconcile(store,req["receipts"])
+
+
+def delivery_reconcile(req):
+    """Read back forge, CI and Review facts without a Chief turn."""
+    from contextlib import closing
+    from . import delivery, handoff, native_pipeline, pipeline, web_api
+    with closing(managed_store(req["root"])) as store:
+        todo = req["todo"]
+        p = store.profile()
+        if p["transfer_id"] or p["mode"] != "auto" or store.transferred_out(todo):
+            return DEFERRED
+        if store.todo(todo)["status"] in ("completed", "cancelled"):
+            return DEFERRED
+        transport = delivery.Transport()
+        result = delivery.reconcile(store, transport, todo)
+        resumed = native_pipeline.resume_review(store,todo,result,transport)
+        if resumed and resumed.get("state") == "stage_completed":
+            result["advanced"].append(resumed["stage"])
+        if result.get("pipeline"):
+            with closing(web_api.open_store(store.root)) as reader:
+                reader.db.execute("BEGIN")
+                result["pipeline"] = pipeline.project(reader,handoff.meta(store.root).get("pipeline"))
+                current = reader.todo(todo)
+                result["latestReview"] = web_api.review_dto(reader,current,web_api.latest_review(reader,current))
+        return result
 
 
 def bound(store, todo_id, address):
@@ -553,7 +584,8 @@ OPS = {"poll": poll, "ack": ack, "brief": brief, "authorize": authorize, "send":
        "human_send": human_send, "human_status": human_status, "human_settle": human_settle,
        "repair": repair, "repair_status": repair_status,
        "native_request": native_request, "native_decide": native_decide,
-       "native_receipt": native_receipt, "worker_inbox_reconcile": worker_inbox_reconcile, "update": update, "ask": ask, "check": check}
+       "native_receipt": native_receipt, "worker_inbox_reconcile": worker_inbox_reconcile,
+       "delivery_reconcile": delivery_reconcile, "update": update, "ask": ask, "check": check}
 
 
 def main():

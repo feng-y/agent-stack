@@ -42,7 +42,7 @@ jobs:
           node-version: '22.23.2'
       - run: npm ci && npm run build
         working-directory: superagent
-      - run: npm ci && npm run typecheck && node --test native.test.ts human.test.ts
+      - run: npm ci && npm run typecheck && node --test *.test.ts
         working-directory: hoopoe/superagent-host
 
   formal-artifact:

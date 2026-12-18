@@ -1,4 +1,4 @@
-"""Readbacks shown with, but never consumed as, Pipeline gates."""
+"""Exact delivery readbacks. Rook gates retain their typed receipts."""
 from hashlib import sha256
 
 from .store import Conflict, decode, encode, now
@@ -51,18 +51,29 @@ def _save(s, todo, stage, target, fact):
 def observe_forge(s,todo,target,mr):
     from . import handoff, pipeline
     bound=handoff.meta(s.root).get("pipeline") or {}
-    if bound.get("id") != pipeline.ROOK or bound.get("ownerTodoId")!=todo:
-        return
-    merged=mr.get("merge_commit_sha")
-    if mr["target_branch"]!="main":
-        status="wrong-target"
-    elif mr.get("state")=="merged":
-        status="merged" if _sha(merged) else "missing-merge-sha"
-    else:
-        status=mr["state"] if mr.get("state") in ("opened","closed") else "unknown"
-    _save(s,todo,"merge",target,{"status":status,"candidate":mr["sha"],
-          "base":mr["diff_refs"]["base_sha"],"mergeCommit":merged if _sha(merged) else None,
-          "source":mr["web_url"]})
+    rook = bound.get("id") == pipeline.ROOK and bound.get("ownerTodoId") == todo
+    merged=mr.get("merge_commit_sha") or mr.get("squash_commit_sha")
+    state=mr.get("state")
+    status, reason = state, None
+    if rook and mr["target_branch"]!="main":
+        status, reason = "wrong-target", "Rook requires an MR targeting main"
+    elif state=="merged" and not _sha(merged):
+        status, reason = "missing-merge-sha", "forge did not confirm the merge commit"
+    elif state=="closed":
+        reason = "MR closed without merging"
+    elif state not in ("opened", "merged"):
+        status, reason = "unknown", "forge did not confirm the MR state"
+    head_pipeline = mr.get("head_pipeline")
+    _save(s,todo,"merge",target,{"status":status,"confirmed":status not in ("unknown", "missing-merge-sha"),
+          "candidate":mr["sha"],"base":mr["diff_refs"]["base_sha"],"branch":mr["target_branch"],
+          "pipeline":head_pipeline.get("id") if isinstance(head_pipeline,dict) else None,"mergeCommit":merged if _sha(merged) else None,
+          "source":mr["web_url"],"reason":reason})
+
+
+def unconfirmed_forge(s,todo,target,reason):
+    prior = current(s,todo).get("merge",{})
+    return _save(s,todo,"merge",target,{**{k:v for k,v in prior.items() if k!="updated"},
+                 "status":prior.get("status","unknown"),"confirmed":False,"reason":reason})
 
 
 def current(s,todo):
@@ -76,6 +87,11 @@ def current(s,todo):
     facts={r["stage"]:{**decode(r["fact"]),"updated":r["updated"]}
            for r in s.rows("SELECT * FROM delivery_observations WHERE todo_id=? AND target=?",(todo,encode(target)))}
     merge=facts.get("merge",{})
+    if "ci" in facts:
+        if not same_check(facts["ci"],merge) or merge.get("status") not in ("opened","merged"):
+            facts.pop("ci")
+        elif not merge.get("confirmed") and facts["ci"]["confirmed"]:
+            facts["ci"].update(confirmed=False,status="unconfirmed",reason=merge.get("reason"),lastConfirmed=True)
     for stage in ("multica","production"):
         d=facts.get(stage)
         if d and (d["candidate"]!=merge.get("candidate") or d["base"]!=merge.get("base")
@@ -83,6 +99,22 @@ def current(s,todo):
                   (stage=="production" and (merge.get("status")!="merged" or d["mergeCommit"]!=merge.get("mergeCommit")))):
             facts.pop(stage)
     return facts
+
+
+def same_check(left,right):
+    return all(left.get(k)==right.get(k) for k in ("candidate","base","pipeline"))
+
+
+def save_ci(s,todo,target,fact):
+    facts = current(s,todo)
+    if not same_check(fact,facts.get("merge",{})):
+        raise Conflict("candidate changed during the CI readback")
+    prior = facts.get("ci",{})
+    if (not fact["confirmed"] and not fact["checks"] and prior.get("checks")
+            and (prior.get("confirmed") or prior.get("lastConfirmed"))):
+        fact = {**fact,"checks":prior["checks"],"lastConfirmed":True}
+    _save(s,todo,"ci",target,fact)
+    return fact
 
 
 def record_release(s,todo,stage,payload):

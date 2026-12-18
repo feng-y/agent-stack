@@ -1,6 +1,7 @@
 """Rook stage receipts. Artifacts alone are never transition tokens."""
 import hashlib
 import re
+from contextlib import nullcontext
 
 from .store import Conflict, decode, encode, now
 
@@ -36,7 +37,7 @@ def attest(s,binding,todo,stage,attestation,*,coordinator=None):
         raise Conflict("typed Rook receipt must belong to the Task's delivery Todo")
     if not isinstance(attestation,dict):
         raise Conflict("stage receipt must be a structured JSON object")
-    with s.tx():
+    with (nullcontext() if s.db.in_transaction else s.tx()):
         if coordinator is not None:
             if stage!="development":
                 raise Conflict("automatic Rook receipt is limited to Development")

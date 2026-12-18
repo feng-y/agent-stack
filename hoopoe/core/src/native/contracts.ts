@@ -4,6 +4,7 @@ export type NativeOpen = {
   args?: readonly string[];
   cwd: string;
   model?: string;
+  readOnly?: boolean;
   nativeSessionId?: string;
   claudeReceiptDir?: string;
   newClaudeSessionId?: string;

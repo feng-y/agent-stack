@@ -21,6 +21,25 @@ const fake = () => {
   return {calls,openers};
 };
 
+test('Review permissions survive an owner restart and cannot be widened', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'hoopoe-read-only-'));
+  const path = join(dir, 'native.db');
+  const programs = {codex:{executable:'codex'},claude:{executable:'claude'}};
+  const {calls,openers} = fake();
+  const first = new NativeRuntimeHost(path,programs,openers);
+  assert.equal(first.register('review',dir,{runtime:'codex'},true).readOnly,1);
+  await first.close();
+  const resumed = new NativeRuntimeHost(path,programs,openers);
+  t.after(async () => {
+    await resumed.close();
+    rmSync(dir, {recursive:true,force:true});
+  });
+  assert.throws(() => resumed.register('review',dir,{runtime:'codex'}),/permissions_changed/);
+  await assert.rejects(resumed.select('review',{runtime:'claude'},1),/read_only_task/);
+  await resumed.submit('review','turn','Review exact candidate',1);
+  assert.equal(calls[0].options.readOnly,true);
+});
+
 test('stable task, next-turn model, explicit runtime switch and fenced late receipts',async()=>{
   const {calls,openers}=fake();
   const root=mkdtempSync(join(tmpdir(),'hoopoe-native-'));
