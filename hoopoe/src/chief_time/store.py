@@ -163,7 +163,7 @@ CREATE TABLE IF NOT EXISTS binding_history (
 );
 CREATE INDEX IF NOT EXISTS binding_history_member ON binding_history(member_id);
 CREATE TABLE IF NOT EXISTS launch_profiles (
-  name TEXT PRIMARY KEY, argv TEXT NOT NULL
+  name TEXT PRIMARY KEY, argv TEXT NOT NULL, runtime TEXT
 );
 CREATE TABLE IF NOT EXISTS decisions (
   id TEXT PRIMARY KEY, todo_id TEXT NOT NULL REFERENCES todos(id), question TEXT NOT NULL,
@@ -329,6 +329,8 @@ class Store:
                     result=schema11.migrate(self, artifact_todo)
                     if result:
                         self.migration={**(self.migration or {}),**result}
+                if "runtime" not in {r[1] for r in self.db.execute("PRAGMA table_info(launch_profiles)")}:
+                    self.db.execute("ALTER TABLE launch_profiles ADD COLUMN runtime TEXT")
                 self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS workers_logical_id ON workers(worker_id)")
                 self.db.execute("INSERT OR IGNORE INTO chief(slot,id,mode) VALUES(1,?,'stopped')",
                                 (uuid.uuid4().hex,))
@@ -949,11 +951,18 @@ class Store:
     def rebuild_artifact_cache(self):
         return self.sync_artifact_cache()
 
-    def save_launch_profile(self,name,argv):
+    def save_launch_profile(self,name,argv,runtime=None):
+        """runtime names the native Runtime the entry starts, so a wrapper is never guessed from its file name."""
         if not name or not isinstance(argv,list) or not argv or any(not isinstance(a,str) or not a for a in argv):
             raise Conflict("profile requires a name and explicit argv array")
         with self.tx():
-            self.db.execute("INSERT INTO launch_profiles(name,argv) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET argv=excluded.argv",(name,encode(argv)))
+            self.db.execute("INSERT INTO launch_profiles(name,argv,runtime) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET argv=excluded.argv,runtime=excluded.runtime",(name,encode(argv),runtime))
+
+    def launch_runtime(self,name):
+        self.launch_profile(name)
+        r=self.row("SELECT runtime FROM launch_profiles WHERE name=?",(name,))["runtime"]
+        if not r:raise Conflict("launch profile "+name+" names no Runtime; a person sets it with profile-add "+name+" ARGV_JSON --runtime claude|codex")
+        return r
 
     def launch_profile(self,name):
         r=self.row("SELECT argv FROM launch_profiles WHERE name=?",(name,))
@@ -1714,6 +1723,30 @@ class Store:
             # flight. A later takeover cannot recall an already started call.
             self.db.execute("UPDATE actions SET state='unknown',updated=? WHERE id=?",(now(),action_id))
         return {**a,"target":decode(a["target"]),"intent":decode(a["intent"])}
+
+    def admit_person_launch(self, action_id, todo_id, target, intent):
+        """A person launches a Worker only for a ready Todo that grants launch, in a worktree Hoopoe created for it here.
+
+        Commits the action in flight before the hc call. Returns None when the same launch is already confirmed."""
+        with self.tx():
+            if self.profile()["transfer_id"]:raise Conflict("profile exported; source is fenced")
+            t=self.todo(todo_id)
+            if "launch" not in t["authority"]:raise Conflict("Todo does not grant launch")
+            if not self.ready(t):raise Conflict("Todo is not ready: it must be automatic, open, undecided and unblocked")
+            w=self.row("SELECT state,todo_id FROM worktrees WHERE path=?",(target["cwd"],))
+            if target.get("machine") or not w or w["state"]!="owned" or w["todo_id"]!=todo_id:
+                raise Conflict("a person's launch runs only in a worktree Hoopoe created for this Todo on this machine (worktree-create)")
+            previous=self.row("SELECT state FROM actions WHERE id=?",(action_id,))
+            if previous and previous["state"]=="confirmed":return None
+            if previous and previous["state"] not in ("absent","cancelled"):
+                raise Conflict("launch "+action_id+" is "+previous["state"]+"; reconcile it before retrying")
+            if self.row("SELECT id FROM actions WHERE todo_id=? AND state IN ('prepared','unknown') AND id<>? LIMIT 1",(todo_id,action_id)):
+                raise Conflict("another action on this todo remains unresolved")
+            self.db.execute("INSERT INTO actions(id,todo_id,generation,revision,kind,target,intent,state,updated,sender,created)"
+                            " VALUES(?,?,?,?,'launch',?,?,'unknown',?,'human',?) ON CONFLICT(id) DO UPDATE SET"
+                            " state='unknown',receipt=NULL,revision=excluded.revision,updated=excluded.updated",
+                            (action_id,todo_id,self.profile()["generation"],t["revision"],encode(target),encode(intent),now(),now()))
+        return {"target":target,"intent":intent}
 
     def group_input(self,body,message_id=None,require_binding=True):
         if not body.strip():raise Conflict("message is empty")

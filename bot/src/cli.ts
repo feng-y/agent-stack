@@ -5,9 +5,9 @@ import { join, resolve } from 'node:path';
 import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
 import { tuiGuide, tuiProtocol } from './tui-guide.js';
 import { SlackGitHubEvidence } from './triage-evidence.js';
-import { BotHost, BotRuntimeRegistry, ClaudeBotRuntime, CodexBotRuntime, PiBotRuntime, codexCallerNeedsHost, loadOrcaBundle, loadOrcaShare, versionOf } from './index.js';
+import { BotHost, BotRuntimeRegistry, ClaudeBotRuntime, CodexBotRuntime, PiBotRuntime, codexCallerNeedsHost, loadOrcaBundle, loadOrcaShare, nativeLaunch, versionOf } from './index.js';
 
-const usage = 'usage: agent-stack-bot STATE_DIR guide | doctor | list | ask BOT WORK REQUEST TEXT | reply BOT WORK WAIT TEXT | inspect RECORD HOME | inspect-share ORCA_LINK | install-share ORCA_LINK ARCHIVE_SHA256 [PREVIOUS_VERSION] | install RECORD HOME [PREVIOUS_VERSION] | send BOT WORK EVENT TEXT | answer BOT WORK WAIT TEXT | drain BOT WORK | status BOT WORK EVENT | bind-skills BOT CHECKOUT COMMIT [REFERENCE_PATH ...] | bind-toolkit BOT NAME CHECKOUT COMMIT SKILL [SKILL ...] [--references PATH ...] | bind-mcp BOT ALIAS TOOL [TOOL ...] | derive-readonly SOURCE NEW_BOT SKILL [SKILL ...] | dispatch BOT WORK EVENT WORKER TASK_KEY TASK_TEXT | worker-status BOT DISPATCH_ID | bind-route BOT SOURCE ACCOUNT CHANNEL KIND SKILL [GITHUB_OWNER/REPO] | ingest BOT EVENT_FILE|- | readiness BOT | pause BOT | enable BOT | export BOT';
+const usage = 'usage: agent-stack-bot STATE_DIR guide | doctor | list | ask BOT WORK REQUEST TEXT | reply BOT WORK WAIT TEXT | inspect RECORD HOME | inspect-share ORCA_LINK | install-share ORCA_LINK ARCHIVE_SHA256 [PREVIOUS_VERSION] | install RECORD HOME [PREVIOUS_VERSION] | send BOT WORK EVENT TEXT | answer BOT WORK WAIT TEXT | drain BOT WORK | status BOT WORK EVENT | bind-skills BOT CHECKOUT COMMIT [REFERENCE_PATH ...] | bind-toolkit BOT NAME CHECKOUT COMMIT SKILL [SKILL ...] [--references PATH ...] | bind-mcp BOT ALIAS TOOL [TOOL ...] | derive-readonly SOURCE NEW_BOT SKILL [SKILL ...] | dispatch BOT WORK EVENT WORKER TASK_KEY TASK_TEXT | worker-status BOT DISPATCH_ID | bind-route BOT SOURCE ACCOUNT CHANNEL KIND SKILL [GITHUB_OWNER/REPO] | ingest BOT EVENT_FILE|- | readiness BOT | pause BOT | enable BOT | export BOT | set BOT [--agent AGENT] [--model MODEL] [--effort EFFORT] | launch BOT RUNTIME INSTRUCTIONS_DIR';
 
 async function readSourceFile(path: string) {
   const fh = await open(path === '-' ? '/dev/stdin' : path,
@@ -24,6 +24,15 @@ async function readSourceFile(path: string) {
     if (offset === buf.length) throw new Error('invalid_bot_source_event');
     return JSON.parse(new TextDecoder('utf-8', { fatal:true }).decode(buf.subarray(0,offset))) as unknown;
   } finally { await fh.close(); }
+}
+
+function flagsOf(rest: string[], names: string[]) {
+  const flags = new Map<string, string>();
+  for (let i = 0; i < rest.length; i += 2) {
+    if (!names.includes(rest[i]) || !rest[i + 1] || flags.has(rest[i])) throw new Error(usage);
+    flags.set(rest[i].slice(2), rest[i + 1]);
+  }
+  return Object.fromEntries(flags);
 }
 
 async function main([directory, command, ...args]: string[]) {
@@ -128,6 +137,8 @@ async function main([directory, command, ...args]: string[]) {
         return await bot.setPaused(a, command === 'pause');
       } break;
       case 'export': if (args.length === 1) return await bot.installed(a); break;
+      case 'set': if (args.length >= 3) return await bot.setLaunch(a, flagsOf(args.slice(1), ['--agent', '--model', '--effort'])); break;
+      case 'launch': if (args.length === 3) return await nativeLaunch(await bot.installed(a), b, c); break;
     }
     throw new Error(usage);
   } finally { store.close(); }

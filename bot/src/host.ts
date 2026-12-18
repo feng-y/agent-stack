@@ -34,6 +34,20 @@ const dispatches = 'bot-worker-dispatch';
 type DispatchReceipt = { dispatchId: string; parentWork: string; parentEvent: string; workerBot: string;
   workerWork: string; workerEvent: string; parentVersion: string; fingerprint: string };
 type SourceReceipt = { fingerprint: string; workRef: string; eventId: string; skill: string };
+/** Orca's `bot set` flags plus its Home Chat agent switch. */
+export type BotLaunchEdit = { agent?: string; model?: string; effort?: string };
+
+/** Orca's applyBotAgentSetupEdit: a launch belongs to its Runtime, so switching Runtime drops it. */
+export function editLaunch(bot: OrcaBot, edit: BotLaunchEdit): OrcaBot {
+  const { launch, ...rest } = bot;
+  const agent = edit.agent ?? bot.agent;
+  const kept = agent === bot.agent ? launch : undefined;
+  const model = edit.model ?? kept?.model;
+  const options = { ...kept?.options, ...(edit.effort ? { effort: edit.effort } : {}) };
+  const next = { ...(model ? { model } : {}), ...(Object.keys(options).length ? { options } : {}) };
+  return { ...rest, agent, ...(Object.keys(next).length ? { launch: next } : {}) };
+}
+
 function inputText(text: unknown): string {
   if (typeof text !== 'string' || !text.trim() || Buffer.byteLength(text) > 32_768) throw new Error('invalid_bot_text');
   return text;
@@ -88,6 +102,15 @@ export class BotHost {
     const installed = (await this.store.read<Installed | null>(registry, digest(botId), localOwner, () => null)).value;
     if (!installed) throw new Error('bot_not_installed');
     return installed;
+  }
+
+  /** Applies to new work only: existing work keeps the Bot version, Runtime and native session it pinned. */
+  async setLaunch(botId: string, edit: BotLaunchEdit) {
+    const current = await this.installed(botId);
+    const bot = editLaunch(current.bundle.bot, edit);
+    // Refused here, before any work admits it, rather than at a turn: unknown Runtime or unsupported options.
+    await this.runtimeFor(bot).check(bot);
+    return { ...(await this.install({ ...current.bundle, bot }, current.version)), agent: bot.agent, launch: bot.launch ?? null };
   }
 
   async setPaused(botId: string, paused: boolean) {

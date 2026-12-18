@@ -374,7 +374,7 @@ def parser():
     p=cmd("mention","mention","message");p.add_argument("--generation",type=int,required=True)
     p.add_argument("--revision",type=int,required=True);p.add_argument("--wake");p.add_argument("--intent-ref")
     p=cmd("ack");p.add_argument("ids",nargs="+")
-    cmd("profile-add","name","argv_json")
+    p=cmd("profile-add","name","argv_json");p.add_argument("--runtime",choices=["claude","codex"])
     cmd("profiles")
     p=cmd("topic-add","id","goal");p.add_argument("--brief",default="");p.add_argument("--generation",type=int)
     p=cmd("topic-update","id");p.add_argument("--brief");p.add_argument("--goal");p.add_argument("--generation",type=int)
@@ -446,8 +446,10 @@ def parser():
     p=cmd("recover-wake","wake","evidence");p.add_argument("--generation",type=int,required=True)
     p=cmd("reconcile-wake","wake","evidence");p.add_argument("--not-delivered",action="store_true",required=True)
     p=cmd("send","id","address","message");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake");p.add_argument("--intent-ref")
-    p=cmd("launch","id");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake");p.add_argument("--cwd",required=True);p.add_argument("--on");p.add_argument("--intent-ref")
-    group=p.add_mutually_exclusive_group(required=True);group.add_argument("--argv-json");group.add_argument("--profile")
+    p=cmd("launch","id");p.add_argument("--generation",type=int,help="the Chief's launch; omit for a person's launch into this Todo's own worktree");p.add_argument("--revision",type=int);p.add_argument("--wake");p.add_argument("--cwd",required=True);p.add_argument("--on");p.add_argument("--intent-ref")
+    group=p.add_mutually_exclusive_group();group.add_argument("--argv-json");group.add_argument("--profile")
+    p.add_argument("--bot",help="installed Bot to load into the Worker that --profile starts")
+    p=cmd("bot-workers");p.add_argument("--todo");p.add_argument("--worker");p.add_argument("--session")
     p=cmd("reconcile-action","action","state","evidence")
     p=cmd("resolve-effect");p.add_argument("--todo",required=True);p.add_argument("--operation",required=True)
     p.add_argument("--outcome",choices=["confirmed","absent"],required=True);p.add_argument("--evidence",required=True)
@@ -668,7 +670,7 @@ def main():
             out(ui_state(s,max(1,min(a.limit,200)),a.todo,a.thread,a.include_patrol))
         elif c=="chat":group_chat.chat(s,h,group_chat.sync,page)
         elif c=="ack":s.ack(a.ids);out({"seen":a.ids})
-        elif c=="profile-add":s.save_launch_profile(a.name,json.loads(a.argv_json));out({"profile":a.name})
+        elif c=="profile-add":s.save_launch_profile(a.name,json.loads(a.argv_json),a.runtime);out({"profile":a.name,"runtime":a.runtime})
         elif c=="profiles":out([r["name"] for r in s.rows("SELECT name FROM launch_profiles ORDER BY name")])
         elif c=="page":out({"page":page(s)})
         elif c=="topic-add":
@@ -878,10 +880,18 @@ def main():
             if not w or w["id"]!=a.wake or w["state"]!="uncertain" or w["claimed"]:
                 raise Conflict("only an unclaimed uncertain wake may be requeued")
             s.delivery(a.wake,"not_sent",{"evidence":a.evidence});out({"requeued":a.wake})
+        elif c=="bot-workers":
+            from .bot_launch import workers
+            out(workers(s,a.todo,a.worker,a.session));return 0
         elif c in ("send","launch","recover-worker"):
             identity.reconcile(s,h)
-            actor(s,h,a.generation)
-            recovering=None
+            # A person's launch is not a Chief command, so the SuperAgent fence on actor() does not apply; admit_person_launch is its fence.
+            person=c=="launch" and a.generation is None
+            if person:group_chat.human_only(s)
+            else:
+                actor(s,h,a.generation)
+                if a.revision is None:raise Conflict("--revision is required with --generation")
+            recovering=None;native=[];bot=getattr(a,"bot",None)
             if c=="recover-worker":
                 from . import lifecycle
                 plan=lifecycle.recovery_plan(s,h,a.member,a.profile)
@@ -899,7 +909,11 @@ def main():
                     raise Conflict("Worker ownership is not verified")
                 intent={"message":a.message}
             else:
-                argv=s.launch_profile(a.profile) if a.profile else json.loads(a.argv_json)
+                argv=s.launch_profile(a.profile) if a.profile else json.loads(a.argv_json) if a.argv_json else None
+                if bot:
+                    from . import bot_launch
+                    if not a.profile:raise Conflict("a Bot Worker starts from a person-configured --profile; the Bot does not choose its command")
+                    spec=bot_launch.load(STATE/"bots",bot,s.launch_runtime(a.profile),s.root/"bot-instructions");native=spec["instructionFlags"]
                 if not isinstance(argv,list) or not argv or any(not isinstance(v,str) for v in argv):
                     raise Conflict("argv must be a nonempty string array")
                 if not a.profile and Path(argv[0]).name not in ("claude","codex","pi"):
@@ -910,26 +924,32 @@ def main():
                 target={"cwd":a.cwd,"machine":a.on}
                 intent={"argv":argv}
                 if a.profile:intent["profile"]=a.profile
+                if bot:intent["bot"]=bot_launch.pin(spec,a.profile)
                 if recovering:intent.update(recovering)
             if a.intent_ref:intent["intent_ref"]=a.intent_ref
             live_rook(s,h,a.id)
             key=action_key(a.id,a.revision,c,{"member_id":m["member_id"]} if c=="send" else target,intent)
-            s.prepare_action(a.generation,a.id,a.revision,key,c,target,intent,a.wake)
-            try:
-                if recovering:
-                    previous=recovering["previous_binding"]
-                    if h.core(previous["address"])!=previous["core"] or h.observe(previous).get("status") not in ("finished","missing"):
-                        raise Conflict("recovery evidence changed before launch admission")
-                admitted=s.begin_action(key,a.generation)
-                target=admitted["target"]
-            except (Conflict,HCError):
-                s.cancel_action(key,"admission failed before external invocation")
-                raise
+            if person:
+                if not s.admit_person_launch(key,a.id,target,intent):
+                    r=s.row("SELECT receipt FROM actions WHERE id=?",(key,))
+                    out({"action":key,"state":"confirmed","duplicate":True,"receipt":decode(r["receipt"])});return 0
+            else:
+                s.prepare_action(a.generation,a.id,a.revision,key,c,target,intent,a.wake)
+                try:
+                    if recovering:
+                        previous=recovering["previous_binding"]
+                        if h.core(previous["address"])!=previous["core"] or h.observe(previous).get("status") not in ("finished","missing"):
+                            raise Conflict("recovery evidence changed before launch admission")
+                    target=s.begin_action(key,a.generation)["target"]
+                except (Conflict,HCError):
+                    s.cancel_action(key,"admission failed before external invocation")
+                    raise
             try:
                 if c=="send":
                     r=h.send(target,group_chat.marked(a.message,"chief-msg",key))
                 else:
-                    r=h.launch(a.id,key,a.cwd,argv,a.on,s.profile()["id"])
+                    from .handoff import meta
+                    r=h.launch(a.id,key,a.cwd,argv+native,a.on,s.profile()["id"],meta(s.root).get("herdr"))
                 # A successful hc receipt establishes the dispatch operation,
                 # never the completion of the Todo. Launch binding is explicit
                 # after the new runtime reports its identity.
