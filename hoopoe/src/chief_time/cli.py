@@ -738,7 +738,7 @@ def main():
                     result=native_pipeline.step(s,a.id,plan,lambda req:native_execution.local_request(path,req),socket_path=path)
                 except native_pipeline.Busy:
                     result={"state":"running"}
-                if result["state"] not in ("running","dispatched","stage_completed") or time.monotonic()>=deadline:
+                if result["state"] not in ("running","dispatched","stage_completed","repair_queued") or time.monotonic()>=deadline:
                     out(result);return 0
                 time.sleep(1)
         if c=="native-execution":

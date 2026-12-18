@@ -106,6 +106,6 @@ class NativeExecutionRoutingTests(unittest.TestCase):
                 for op in ("submit","enqueue","queue_resume","select"):
                     with self.assertRaisesRegex(Conflict,"Pipeline owns"):
                         native_execution.command(s,"work",op,{},wire)
-                with self.assertRaisesRegex(Conflict,"original Review dispatch"):
+                with self.assertRaisesRegex(Conflict,"original Pipeline dispatch"):
                     native_execution.command(s,"work","answer",{},lambda req:{
                         "instance":"wrong","task":{"id":key,"cwd":review_path,"epoch":1}})

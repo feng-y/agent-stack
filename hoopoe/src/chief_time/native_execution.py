@@ -132,22 +132,35 @@ def active_pipeline_lane(s,todo):
     binding=handoff.meta(s.root).get("pipeline")
     if not binding or binding.get("ownerTodoId")!=todo:
         raise Conflict("native Pipeline owner changed")
+    from .native_pipeline import _latest_repair
     p=pipeline.project(s,binding)
-    stage=p["stages"][1]
-    if stage["status"] not in ("active","reviewing","blocked","completed"):
-        return {"stage":p["stages"][0]["id"]}
-    ident=decode(marker["payload"])["identity"]
-    turn="pipeline-"+ident+"-"+stage["id"]
+    dev, review, *_=p["stages"]
+    plan=decode(marker["payload"])
+    ident=plan["identity"]
+    repair=_latest_repair(s,todo,ident)
+    suffix=ident[:16] + ("-r"+str(repair["round"]) if repair else "")
+    active_ident=ident + ("-r"+str(repair["round"]) if repair else "")
+    is_review=review["status"] in ("active","reviewing","blocked","completed")
+    stage=review if is_review else dev
+    if not is_review and not repair:
+        return {"stage":dev["id"]}
+    if is_review:
+        role="review"
+        cwd=str(s.root/("native-review-"+suffix))
+    else:
+        role="repair"
+        cwd=plan["config"]["worktree"]
+    turn="pipeline-"+active_ident+"-"+stage["id"]
     dispatch=s.row("SELECT payload FROM inbox WHERE id=? AND todo_id=?",
                    ("native-pipeline-dispatch:"+turn,todo))
     if not dispatch:
-        return {"stage":p["stages"][0]["id"]}
+        return {"stage":stage["id"]}
     receipt=decode(dispatch["payload"])
-    expected=s.profile()["id"]+":"+todo+":review:"+ident[:16]
-    if receipt.get("task")!=expected:
-        raise Conflict("native Pipeline Review binding changed")
-    return {"stage":stage["id"],"task":expected,"receipt":receipt,
-            "cwd":str(s.root/("native-review-"+ident[:16]))}
+    expected=s.profile()["id"]+":"+todo+":"+role+":"+suffix
+    if receipt.get("task")!=expected or receipt.get("cwd",cwd)!=cwd:
+        raise Conflict("native Pipeline "+role+" binding changed")
+    return {"stage":stage["id"],"task":expected,"receipt":receipt,"cwd":cwd}
+
 
 
 def command(s,todo,op,body,request):
@@ -164,7 +177,7 @@ def command(s,todo,op,body,request):
         snap=state["task"]
         if (snap["id"]!=lane["task"] or snap["cwd"]!=lane["cwd"] or snap["epoch"]!=lane["receipt"]["epoch"]
                 or state["instance"]!=lane["receipt"]["instance"]):
-            raise Conflict("native host does not match the original Review dispatch")
+            raise Conflict("native host does not match the original Pipeline dispatch")
         if op=="state":return {**state,"pipelineStage":lane["stage"]}
         req["task"]=lane["task"]
     if op=="state":

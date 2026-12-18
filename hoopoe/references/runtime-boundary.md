@@ -108,3 +108,20 @@ a separate checkout/session. It reruns the configured checks, retains the origin
 Development receipt, and will not start Multica evaluation, merge or publish.
 Without `adopt_development`, a native Review still requires the preceding native
 Development receipt in the same plan.
+
+### Development → Review → Repair → Review
+
+To authorize automatic repair iterations in a new native plan, include
+`"repair_rounds": 1` (or the number authorized for that plan). Exact negative
+Review outcomes stay in the journal. The Core launches one repair attempt from
+the rejected SHA, under the same Todo and owned worktree, and verifies a clean
+new descendant commit. A fresh Review uses its own checkout and native session.
+Earlier native results cannot approve the new candidate. Unknown, malformed and
+mismatched results are not treated as a negative approval to start repair.
+Legacy plans without `repair_rounds` keep their existing behavior.
+
+A typed Rook plan with a repaired commit stays waiting if the registered MR
+still points at the rejected candidate. This is not permission to update the
+MR. Only the correct open MR head and diff base allow a new Review. Successful
+Review ends this inner loop; the runner does not itself start Multica, merge or
+publish. Each round retains its distinct dispatch, receipts and evidence.

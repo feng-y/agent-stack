@@ -247,3 +247,55 @@ class NativePipelineTest(unittest.TestCase):
                 self.assertEqual(len(wire.sends),2)
                 self.assertEqual(len(s.rows("SELECT id FROM inbox WHERE kind='pipeline.native_review_verdict'")),1)
                 self.assertIsNone(s.row("SELECT id FROM delivery_reviews WHERE todo_id='work' AND state='passed'"))
+
+    def test_rook_repair_and_fresh_review_exact_candidate_after_restart(self):
+        from chief_time import delivery, native_execution
+        from test_delivery import FakeGitLab, HOST, PROJECT, IID
+        import subprocess
+        with TemporaryDirectory() as d:
+            s,a,plan=self.fixture(d,pipeline.ROOK)
+            plan["repair_rounds"]=1
+            wire=Wire(a); forge=FakeGitLab()
+            with closing(s):
+                native_pipeline.step(s,"work",plan,wire)
+                dev=native_pipeline.step(s,"work",plan,wire)
+                original=dev["pipeline"]["stages"][0]["receipt"]
+                delivery.register_target(s,"work",HOST,PROJECT,IID,["test"])
+                forge.set(a); forge.mr_state["diff_refs"]["base_sha"]=original["base"]
+                native_pipeline.step(s,"work",plan,wire,transport=forge)
+                old=wire.sends[-1]
+                old_turn=wire.sessions[old]["turns"][-1]
+                old_turn["response"]="Exact reproduced problem\nREVIEW-FAIL "+a
+                queued=native_pipeline.step(s,"work",plan,wire,transport=forge)
+                self.assertEqual((queued["state"],queued["candidate"]),("repair_queued",a))
+                root=s.root
+            with closing(Store(root)) as s:
+                native_pipeline.step(s,"work",plan,wire,transport=forge)
+                repair=wire.sends[-1]
+                self.assertIn(":repair:",repair)
+                self.assertEqual(native_execution.active_pipeline_lane(s,"work")["task"],repair)
+                scope=Path(plan["worktree"])
+                (scope/"repair.txt").write_text("actual repaired candidate\n")
+                subprocess.run(["git","add","repair.txt"],cwd=scope,check=True)
+                subprocess.run(["git","commit","-m","fix first review finding"],cwd=scope,check=True,capture_output=True)
+                b=subprocess.check_output(["git","rev-parse","HEAD"],cwd=scope,text=True).strip()
+                self.assertNotEqual(a,b)
+                sealed=native_pipeline.step(s,"work",plan,wire,transport=forge)
+                self.assertEqual(sealed["pipeline"]["stages"][0]["receipt"]["candidate"],b)
+                old_turn["response"]="Late positive for prior attempt\nREVIEW-PASS "+a
+                self.assertEqual(native_pipeline.step(s,"work",plan,wire,transport=forge)["state"],"awaiting_forge_review")
+                self.assertEqual(len(wire.sends),3)
+                forge.set(b); forge.mr_state["diff_refs"]["base_sha"]=original["base"]
+                wire.sha=b
+                native_pipeline.step(s,"work",plan,wire,transport=forge)
+                independent=wire.sends[-1]
+                self.assertNotEqual(old,independent)
+                self.assertEqual(native_execution.active_pipeline_lane(s,"work")["task"],independent)
+                result=native_pipeline.step(s,"work",plan,wire,transport=forge)
+                p=result["pipeline"]["stages"]
+                self.assertEqual([x["status"] for x in p],["completed","completed","pending","pending","pending"])
+                self.assertEqual(p[1]["receipt"]["candidate"],b)
+                self.assertEqual(len(wire.sends),4)
+                self.assertEqual(len(set(wire.sends)),4)
+                self.assertEqual(len(s.rows("SELECT id FROM inbox WHERE kind='pipeline.native_review_verdict'")),1)
+                self.assertEqual(len(s.rows("SELECT id FROM pipeline_stage_receipts WHERE stage='development'")),2)
