@@ -909,6 +909,44 @@ function PeerAgent({ machine, goal, agent, state }: { machine: string; goal: str
 }
 
 
+function DirectFollowups({machine,goal,profile,runtime,reload}:{machine:string;goal:string;profile:string;runtime:DirectRuntimeState;reload:()=>Promise<void>}) {
+  const [editing,setEditing]=useState<{id:string;revision:number;body:string}|null>(null);
+  const [saving,setSaving]=useState(false);
+  const [error,setError]=useState('');
+  const rows=runtime.queue??[];
+  if(!rows.length)return null;
+  const update=async(action:'edit'|'cancel'|'resume',row:{id:string;revision:number;body:string})=>{
+    setSaving(true);setError('');
+    try {
+      await peers.directQueue(machine,goal,{profile,epoch:'',turn:row.id,action,revision:String(row.revision),text:action==='edit'?row.body:''});
+      setEditing(null);await reload();
+    } catch(error) {
+      setError(error instanceof Error?error.message:String(error));
+    } finally{setSaving(false);}
+  };
+  const explanations:Record<string,string>={
+    waiting_for_turn:'当前轮次完成后按顺序发送。',
+    previous_turn_unconfirmed:'上一轮结果未确认，不会自动发出。',
+    previous_turn_unsuccessful:'上一轮未成功，确认要继续后再发送第一条。',
+    runtime_selection_blocked:'切换 Runtime 失败，待发消息未发送。',
+    task_scope_changed:'任务已暂停或执行权限已变更，待发消息未发送。',
+  };
+  return <section aria-label="待发消息">
+    <b>待发消息（{rows.length}）</b>
+    {runtime.queueBlock&&<p role="status">{explanations[runtime.queueBlock]??'队列暂停'}</p>}
+    <ol>{rows.map((row,index)=><li key={row.id}>
+      {editing?.id===row.id
+        ? <><textarea aria-label="编辑待发消息" rows={2} value={editing.body} onChange={e=>setEditing({...editing,body:e.target.value})}/>
+          <button type="button" disabled={saving||!editing.body.trim()||editing.revision!==row.revision} onClick={()=>void update('edit',editing)}>保存</button>
+          <button type="button" onClick={()=>setEditing(null)}>放弃编辑</button></>
+        : <><p style={{whiteSpace:'pre-wrap'}}>{row.body}</p><button type="button" disabled={saving} onClick={()=>setEditing(row)}>编辑</button></>}
+      <button type="button" disabled={saving} onClick={()=>void update('cancel',row)}>移除</button>
+      {index===0&&(runtime.queueBlock==='previous_turn_unsuccessful'||runtime.queueBlock===null)&&<button type="button" disabled={saving} onClick={()=>void update('resume',row)}>继续发送</button>}
+    </li>)}</ol>
+    {error&&<p role="alert">{error}</p>}
+  </section>;
+}
+
 function DirectRuntimeChat({machine,goal,profile,changed}:{
   machine:string;goal:string;profile:string;changed:()=>void
 }) {
@@ -918,7 +956,7 @@ function DirectRuntimeChat({machine,goal,profile,changed}:{
   const [busy,setBusy]=useState(false);
   const [fresh,setFresh]=useState(false);
   const [refresh,refreshNative]=useState(0);
-  const unresolved=useRef<{id:string;body:string;epoch:string}|null>(null);
+  const unresolved=useRef<{id:string;body:string;epoch:string;queue:boolean}|null>(null);
   useEffect(()=>{
     const abort = new AbortController();
     let next:ReturnType<typeof setTimeout>|undefined;
@@ -928,7 +966,7 @@ function DirectRuntimeChat({machine,goal,profile,changed}:{
         if (!abort.signal.aborted) {
           setRuntime(current);setFresh(true);
           const prior=unresolved.current;
-          if (prior && current.turns?.some(t=>t.id===prior.id)) {
+          if (prior && (current.turns?.some(t=>t.id===prior.id)||current.queue?.some(t=>t.id===prior.id))) {
             unresolved.current=null;
             setText(v=>v.trim()===prior.body?'':v);
             setIssue('');
@@ -942,14 +980,15 @@ function DirectRuntimeChat({machine,goal,profile,changed}:{
   },[machine,goal,refresh]);
   const send=async(e:React.FormEvent)=>{
     e.preventDefault();
-    if(!runtime || !fresh || runtime.pending || runtime.selection || busy || !text.trim())return;
+    if(!runtime || !fresh || busy || !text.trim())return;
     if(unresolved.current && unresolved.current.body!==text.trim()){
       setIssue('上一条消息的结果未确认，请先核对，不要另外发一条。');return;
     }
-    const req=unresolved.current??{id:crypto.randomUUID().replaceAll('-',''),body:text.trim(),epoch:String(runtime.epoch)};
+    const req=unresolved.current??{id:crypto.randomUUID().replaceAll('-',''),body:text.trim(),epoch:String(runtime.epoch),queue:Boolean(runtime.pending||runtime.selection||runtime.queue?.length)};
     unresolved.current=req;setIssue('');setBusy(true);
     try {
-      await peers.directMessage(machine,goal,{profile,epoch:req.epoch,turn:req.id,text:req.body});
+      if(req.queue) await peers.directQueue(machine,goal,{profile,epoch:req.epoch,turn:req.id,text:req.body,action:'enqueue',revision:''});
+      else await peers.directMessage(machine,goal,{profile,epoch:req.epoch,turn:req.id,text:req.body});
       unresolved.current=null;setText('');changed();
     } catch(err) {setIssue(err instanceof Error?err.message:String(err));}
     finally{setBusy(false);}
@@ -962,9 +1001,11 @@ function DirectRuntimeChat({machine,goal,profile,changed}:{
     </article>)}
     {runtime&&<NativeInteraction machine={machine} goal={goal} profile={profile} runtime={runtime} fresh={fresh}
       refresh={()=>{refreshNative(v=>v+1);changed();}}/>}
+    {runtime&&<DirectFollowups machine={machine} goal={goal} profile={profile} runtime={runtime}
+      reload={async()=>{setRuntime(await peers.directRuntime(machine,goal));changed();}}/>}
     <form onSubmit={send}>
       <label>发给直连 Runtime<textarea rows={2} value={text} onChange={e=>setText(e.target.value)}/></label>
-      <button type="submit" disabled={!runtime||!fresh||runtime.pending||Boolean(runtime.selection)||busy||!text.trim()}>发送</button>
+      <button type="submit" disabled={!runtime||!fresh||busy||!text.trim()}>{runtime&&(runtime.pending||runtime.selection||runtime.queue?.length) ? '加入待发' : '发送'}</button>
     </form>
     {runtime?.pending&&<small>等待当前原生轮次或核对回执</small>}
     {issue&&<p role="alert">{issue}</p>}

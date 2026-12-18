@@ -6,6 +6,7 @@ import subprocess
 MAX_RESPONSE = 4 * 1024 * 1024 + 8192
 
 NATIVE_MUTATIONS = {
+    "native-runtime-queue": ("native-runtime-queue", ("profile","action","epoch","turn","revision","text")),
     "native-runtime": ("native-runtime-select", ("profile","runtime","model","epoch","expectModel")),
     "native-runtime-message": ("native-runtime-submit", ("profile","epoch","turn","text")),
     "native-runtime-answer": ("native-runtime-answer", ("profile","request","kind","answers")),

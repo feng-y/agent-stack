@@ -97,7 +97,7 @@ def local_call(catalog, op, args):
             if not isinstance(args,dict) or set(args)!={"requestId","title","project","goal","acceptance","pipeline","scope"} or not all(isinstance(v,str) for v in args.values()):
                 return fail(400,"invalid Task request")
             data=web.register_workbench_task(catalog,args)
-        elif op in ("native-runtime-state","native-runtime-select","native-runtime-submit","native-runtime-answer","native-runtime-interrupt"):
+        elif op in ("native-runtime-state","native-runtime-select","native-runtime-submit","native-runtime-answer","native-runtime-interrupt","native-runtime-queue"):
             from . import native_execution
             fields={
                 "native-runtime-state":{"goal"},
@@ -105,6 +105,7 @@ def local_call(catalog, op, args):
                 "native-runtime-submit":{"goal","profile","epoch","turn","text"},
                 "native-runtime-answer":{"goal","profile","request","kind","answers"},
                 "native-runtime-interrupt":{"goal","profile","epoch","turn"},
+                "native-runtime-queue":{"goal","profile","action","epoch","turn","revision","text"},
             }[op]
             if set(args)!=fields or not all(isinstance(v,str) for v in args.values()):
                 return fail(400,"invalid direct Runtime request")
@@ -166,10 +167,25 @@ def local_call(catalog, op, args):
                         return fail(400,"invalid native interrupt")
                     native_execution.command(store,todo,"interrupt",{"epoch":int(args["epoch"]),"turn":args["turn"]},request)
                     data={"admitted":True}
+                elif op=="native-runtime-queue":
+                    group.human_only(store)
+                    action=args["action"]
+                    actions={"enqueue":"enqueue","edit":"queue_edit","cancel":"queue_cancel","resume":"queue_resume"}
+                    if action not in actions or not re.fullmatch(r"[a-f0-9]{32}",args["turn"]):
+                        return fail(400,"invalid queued follow-up request")
+                    numeric="epoch" if action=="enqueue" else "revision"
+                    if not re.fullmatch(r"[0-9]{1,9}",args[numeric]):
+                        return fail(400,"invalid queued follow-up version")
+                    body={"turn":args["turn"],numeric:int(args[numeric])}
+                    if action in ("enqueue","edit"):
+                        if not args["text"].strip() or len(args["text"].encode())>16384:
+                            return fail(400,"invalid queued follow-up text")
+                        body["text"]=args["text"]
+                    data=native_execution.command(store,todo,actions[action],body,request)
                 else:
                     snapshot=native_execution.command(store,todo,"state",{"after":2147483647},request)
                     task=snapshot["task"]
-                    data={"runtime":task["runtime"],"model":task["model"],"epoch":task["epoch"],"pending":bool(snapshot["pending"]),"selection":snapshot.get("selection"),"turns":snapshot.get("turns",[]),"requests":snapshot.get("requests",[]),"stop":snapshot.get("stop")}
+                    data={"runtime":task["runtime"],"model":task["model"],"epoch":task["epoch"],"pending":bool(snapshot["pending"]),"selection":snapshot.get("selection"),"turns":snapshot.get("turns",[]),"requests":snapshot.get("requests",[]),"stop":snapshot.get("stop"),"queue":snapshot.get("queue",[]),"queueBlock":snapshot.get("queueBlock")}
         else:
             fields = {"state": {"goal"}, "agent": {"goal", "agent"}, "message": {"goal", "profile", "messageId", "body"},
                       "runtime-select":{"goal","profile","role","choice","model","expect"},"task-start":{"goal","profile"}}

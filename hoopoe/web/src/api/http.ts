@@ -83,10 +83,12 @@ const machinePath = (key: string) => `machines/${encodeURIComponent(key)}`;
 const peerGoal = (key: string, goal: string) => `${machinePath(key)}/goals/${encodeURIComponent(goal)}`;
 export type DirectRuntimeRequest = {id:string; turn:string; kind:'approval'|'input'; actionable:boolean; state:string;
   detail?:string;questions?:Array<{prompt:string;secret?:boolean;options?:string[];multi?:boolean}>};
+export type DirectQueueItem={id:string;body:string;revision:number};
+export type DirectQueueRequest={profile:string;action:'enqueue'|'edit'|'cancel'|'resume';epoch:string;turn:string;revision:string;text:string};
 export type DirectRuntimeState = { runtime:'claude'|'codex'; model:string|null; epoch:number; pending:boolean;
   requests?:DirectRuntimeRequest[]; stop?:{turn:string;requested:boolean}|null;
   selection?:{runtime:'claude'|'codex'; model:string|null; error:string|null}|null;
-  turns?:Array<{id:string;body:string;response:string;state:string;outcome:string|null}> };
+  turns?:Array<{id:string;body:string;response:string;state:string;outcome:string|null}>; queue?:DirectQueueItem[];queueBlock?:string|null };
 export const peers = {
   list: (signal?: AbortSignal) => machineCall<MachineDto[]>('machines', undefined, signal),
   status: (key: string, signal?: AbortSignal) => machineCall<{ version: string }>(`${machinePath(key)}/status`, undefined, signal),
@@ -110,6 +112,8 @@ export const peers = {
     machineCall<{admitted:boolean}>(`${peerGoal(key,goal)}/native-runtime-answer`,data),
   interruptDirectRuntime: (key:string,goal:string,data:{profile:string;epoch:string;turn:string}) =>
     machineCall<{admitted:boolean}>(`${peerGoal(key,goal)}/native-runtime-interrupt`,data),
+  directQueue: (key:string, goal:string, data:DirectQueueRequest) =>
+    machineCall<{id:string;revision:number;state:string}>(`${peerGoal(key,goal)}/native-runtime-queue`,data),
   createTask: (key: string, data: {requestId:string;title:string;project:string;goal:string;acceptance:string;pipeline:string;scope:string}) =>
     machineCall<{thread:string; title:string; started:false}>(`${machinePath(key)}/tasks`,data),
   startTask: (key: string, goal: string, profile: string) =>

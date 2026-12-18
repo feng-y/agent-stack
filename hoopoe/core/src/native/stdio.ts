@@ -35,6 +35,14 @@ async function call(host:NativeRuntimeHost,m:Record<string,unknown>) {
       return host.select(task,pick(m),num(m,'epoch'),model);
     }
     case 'submit': return host.submit(task,str(m,'turn'),str(m,'text'),num(m,'epoch'));
+    case 'enqueue': {
+      const x=m.scope===undefined?null:object(m.scope);
+      return host.enqueue(task,str(m,'turn'),str(m,'text'),num(m,'epoch'),
+        x?{db:str(x,'db'),profile:str(x,'profile'),todo:str(x,'todo')}:undefined);
+    }
+    case 'queue_edit': return host.changeFollowup(task,str(m,'turn'),num(m,'revision'),'edit',str(m,'text'));
+    case 'queue_cancel': return host.changeFollowup(task,str(m,'turn'),num(m,'revision'),'cancel');
+    case 'queue_resume': return host.changeFollowup(task,str(m,'turn'),num(m,'revision'),'resume');
     case 'state': return host.inspect(task,num(m,'after',0));
     case 'interrupt': return host.interrupt(task,m.turn!==undefined || m.epoch!==undefined ? {turn:str(m,'turn'),epoch:num(m,'epoch')} : undefined);
     case 'reconcile': return host.reconcile(task,str(m,'turn'));

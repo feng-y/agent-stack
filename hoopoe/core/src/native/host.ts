@@ -7,6 +7,9 @@ import type { NativeAnswer, NativeConnection, NativeEvent, NativeKind, NativeOpe
 
 type RuntimePick = { runtime: NativeKind; model?: string };
 type QueuedPick = { task: string; runtime: NativeKind; model: string | null; epoch: number; revision: string; error: string | null };
+export type FollowupScope = {db:string;profile:string;todo:string};
+type Followup = { id: string; task: string; body: string; original: string; revision: number;
+  state: 'queued' | 'dispatched' | 'cancelled'; bypass: string | null; scope:string|null };
 type Program = { executable: string; args?: readonly string[]; env?: NodeJS.ProcessEnv };
 type Task = { id: string; cwd: string; runtime: NativeKind; model: string | null; epoch: number; session: string | null; handoff: number };
 type Turn = { id: string; task: string; epoch: number; body: string; model: string | null; state: string; outcome: string | null };
@@ -20,6 +23,9 @@ CREATE TABLE IF NOT EXISTS runtime_selection(task TEXT PRIMARY KEY REFERENCES ru
   runtime TEXT NOT NULL, model TEXT, epoch INTEGER NOT NULL, revision TEXT NOT NULL, error TEXT);
 CREATE TABLE IF NOT EXISTS runtime_turn(id TEXT PRIMARY KEY, task TEXT NOT NULL REFERENCES runtime_task(id),
   epoch INTEGER NOT NULL, body TEXT NOT NULL, model TEXT, state TEXT NOT NULL, outcome TEXT);
+CREATE TABLE IF NOT EXISTS runtime_followup(id TEXT PRIMARY KEY, task TEXT NOT NULL REFERENCES runtime_task(id),
+  body TEXT NOT NULL, original TEXT NOT NULL, revision INTEGER NOT NULL, state TEXT NOT NULL, bypass TEXT, scope TEXT);
+CREATE INDEX IF NOT EXISTS runtime_followup_task ON runtime_followup(task,state);
 CREATE TABLE IF NOT EXISTS runtime_event(sequence INTEGER PRIMARY KEY, task TEXT NOT NULL,
   epoch INTEGER NOT NULL, turn TEXT, dedup TEXT NOT NULL UNIQUE, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS runtime_request(id TEXT PRIMARY KEY, task TEXT NOT NULL, epoch INTEGER NOT NULL,
@@ -42,7 +48,7 @@ export class NativeRuntimeHost {
   private recoveryTimers = new Map<string, NodeJS.Timeout>();
   private claudeRecoveryAttempts = new Map<string, number>();
   constructor(path: string, private programs: Record<NativeKind, Program>,
-              private openers: Record<NativeKind, NativeOpener>) {
+              private openers: Record<NativeKind, NativeOpener>, private requireQueueScope=false) {
     if (path !== ':memory:') {
       try { path=realpathSync(path); }
       catch (e) {
@@ -56,7 +62,7 @@ export class NativeRuntimeHost {
       this.db = new DatabaseSync(path);
       this.db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000;' + schema);
       this.db.prepare('INSERT OR IGNORE INTO runtime_meta(id,instance) VALUES(1,?)').run(randomUUID());
-      for (const row of this.db.prepare('SELECT task FROM runtime_selection').all()) this.scheduleSelection(String(row.task));
+      for (const row of this.db.prepare("SELECT task FROM runtime_selection UNION SELECT task FROM runtime_followup WHERE state='queued'").all()) this.scheduleSelection(String(row.task));
       for (const row of this.db.prepare("SELECT id FROM runtime_task WHERE runtime='claude'").all())
         if(this.inFlight(String(row.id)))this.scheduleClaudeRecovery(String(row.id));
     } catch (e) {
@@ -113,7 +119,7 @@ export class NativeRuntimeHost {
   private async exclusive<T>(id: string, run: () => Promise<T>): Promise<T> {
     if (this.closed || this.busy.has(id)) throw new Error('native_task_busy');
     this.busy.add(id);
-    try { return await run(); } finally { this.busy.delete(id); if (!this.queued(id)?.error) this.scheduleSelection(id); }
+    try { return await run(); } finally { this.busy.delete(id); this.scheduleSelection(id); }
   }
   register(id: string, cwd: string, pick: RuntimePick) {
     if (!idOk(id) || !this.programs[pick.runtime]?.executable) throw new Error('invalid_native_task');
@@ -131,15 +137,121 @@ export class NativeRuntimeHost {
     return this.db.prepare('SELECT * FROM runtime_selection WHERE task=?').get(id) as QueuedPick | undefined;
   }
   private scheduleSelection(id: string) {
-    if (this.closed || this.scheduled.has(id) || !this.queued(id) || this.inFlight(id)) return;
+    if (this.closed) return;
+    const pick=this.queued(id);
+    if (this.scheduled.has(id) || this.inFlight(id) ||
+        (pick ? Boolean(pick.error) : this.followupBlock(id)!==null)) return;
     this.scheduled.add(id);
     setImmediate(() => {
       this.scheduled.delete(id);
       if (this.closed || this.busy.has(id)) return; // exclusive() rechecks after releasing.
-      void this.exclusive(id, () => this.applySelection(id)).catch(() => {
-        // applySelection persists a blocked handoff; an explicit reselect can retry.
+      void this.exclusive(id, async () => {
+        await this.applySelection(id);
+        const head=this.followupHead(id);
+        if (head && this.followupBlock(id)===null) await this.deliver(id,head.id,head.body,undefined,head);
+      }).catch(() => {
+        // applySelection persists a blocked handoff. deliver persists admission
+        // before launch and an uncertain outcome on any transport failure.
       });
     }).unref();
+  }
+  private followupHead(id:string):Followup|undefined {
+    return this.db.prepare("SELECT * FROM runtime_followup WHERE task=? AND state='queued' ORDER BY rowid LIMIT 1")
+      .get(id) as Followup|undefined;
+  }
+  private recentTurn(id:string):Turn|undefined {
+    return this.db.prepare("SELECT * FROM runtime_turn WHERE task=? ORDER BY rowid DESC LIMIT 1").get(id) as Turn|undefined;
+  }
+  private followupBlock(id:string) {
+    const row=this.followupHead(id);
+    if (!row) return 'empty';
+    const turn=this.inFlight(id);
+    if (turn) {
+      return turn.state==='unknown'?'previous_turn_unconfirmed':'waiting_for_turn';
+    }
+    if (!this.followupScopeMatches(this.task(id),row.scope)) return 'task_scope_changed';
+    if (this.queued(id)?.error) return 'runtime_selection_blocked';
+    const prior=this.recentTurn(id);
+    if (prior && prior.outcome!=='succeeded' && prior.id!==row.bypass) return 'previous_turn_unsuccessful';
+    return null;
+  }
+  // The bridge records the owning Todo, not a reusable capability supplied
+  // through the Web. A queued message is checked again at dispatch.
+  private followupScopeMatches(task:Task,raw:string|null):boolean {
+    if (!raw) return !this.requireQueueScope;
+    let db:DatabaseSync|undefined;
+    try {
+      const scope=JSON.parse(raw) as FollowupScope & {dev:number;ino:number};
+      if (task.id!==scope.profile+':'+scope.todo || !scope.db.startsWith('/') ||
+          basename(scope.db)!=='chief.db' || realpathSync(scope.db)!==scope.db) return false;
+      const c=statSync(task.cwd), info=statSync(scope.db);
+      if (c.dev!==scope.dev || c.ino!==scope.ino || !info.isFile() || info.uid!==process.getuid?.()) return false;
+      db=new DatabaseSync(scope.db,{readOnly:true});
+      const row=db.prepare(`SELECT t.authority,t.depends_on,t.mode,t.status,l.payload
+        FROM todos t JOIN chief p ON p.slot=1 AND p.id=? AND p.transfer_id IS NULL
+        JOIN worktrees w ON w.todo_id=t.id AND w.path=? AND w.state='owned'
+        JOIN inbox l ON l.id='direct-runtime:'||t.id AND l.todo_id=t.id
+        WHERE t.id=? AND NOT EXISTS (
+          SELECT 1 FROM transfers a WHERE a.todo_id=t.id AND a.direction='out' AND a.state IN ('fenced','delivered')
+        )`).get(scope.profile,task.cwd,scope.todo);
+      if (!row || row.mode==='paused' || row.status==='completed' || row.status==='cancelled' ||
+          JSON.parse(String(row.payload)).worktree!==task.cwd) return false;
+      const allow=JSON.parse(String(row.authority)), dependencies=JSON.parse(String(row.depends_on));
+      return Array.isArray(allow) && allow.includes('launch') && allow.includes('send') &&
+        Array.isArray(dependencies) && dependencies.every(id=>typeof id==='string' &&
+          db!.prepare('SELECT status FROM todos WHERE id=?').get(id)?.status==='completed');
+    } catch {return false;} finally {db?.close();}
+  }
+  private followup(id:string,key:string):Followup {
+    const found=this.db.prepare('SELECT * FROM runtime_followup WHERE task=? AND id=?').get(id,key) as Followup|undefined;
+    if (!found) throw new Error('native_followup_not_found');
+    return found;
+  }
+  private followupInput(input:string) {
+    if (!input.trim() || input.length>16_000) throw new Error('native_invalid_followup_text');
+  }
+  async enqueue(id:string,key:string,input:string,expectedEpoch:number,scope?:FollowupScope) {
+    return this.exclusive(id,async ()=>this.tx(()=>{
+      if (!idOk(key)) throw new Error('native_invalid_followup_id');
+      this.followupInput(input);
+      const prior=this.db.prepare('SELECT * FROM runtime_followup WHERE id=?').get(key) as Followup|undefined;
+      if (prior) {
+        if (prior.task!==id || prior.original!==digest(input)) throw new Error('native_followup_id_conflict');
+        return {id:key,revision:prior.revision,state:prior.state};
+      }
+      const task=this.task(id);
+      if (task.epoch!==expectedEpoch) throw new Error('native_stale_selection');
+      const cwd=statSync(task.cwd);
+      const fence=scope?json({db:scope.db,profile:scope.profile,todo:scope.todo,dev:cwd.dev,ino:cwd.ino}):null;
+      if (!this.followupScopeMatches(task,fence)) throw new Error('native_followup_task_scope_changed');
+      if (this.db.prepare('SELECT id FROM runtime_turn WHERE id=?').get(key)) throw new Error('native_followup_id_conflict');
+      if (Number(this.db.prepare("SELECT count(*) AS n FROM runtime_followup WHERE task=? AND state='queued'").get(id)?.n)>=32)
+        throw new Error('native_followup_limit');
+      this.db.prepare("INSERT INTO runtime_followup(id,task,body,original,revision,state,scope) VALUES(?,?,?,?,1,'queued',?)")
+        .run(key,id,input,digest(input),fence);
+      return {id:key,revision:1,state:'queued'};
+    }));
+  }
+  async changeFollowup(id:string,key:string,revision:number,action:'edit'|'cancel'|'resume',input?:string) {
+    return this.exclusive(id,async ()=>this.tx(()=>{
+      const row=this.followup(id,key);
+      if (row.revision!==revision || row.state!=='queued') throw new Error('native_followup_changed');
+      let body=row.body, state:Followup['state']='queued', bypass=row.bypass;
+      if (action==='edit') {
+        this.followupInput(input??'');
+        body=input!;
+      } else if (action==='cancel') {
+        state='cancelled';
+      } else {
+        const block=this.followupBlock(id);
+        if (this.followupHead(id)?.id!==key || (block!==null && block!=='previous_turn_unsuccessful'))
+          throw new Error('native_followup_not_resumable');
+        bypass=block==='previous_turn_unsuccessful'?this.recentTurn(id)!.id:bypass;
+      }
+      this.db.prepare('UPDATE runtime_followup SET body=?,revision=revision+1,state=?,bypass=? WHERE id=?')
+        .run(body,state,bypass,key);
+      return {id:key,revision:revision+1,state};
+    }));
   }
   private async applySelection(id: string) {
     const next = this.queued(id);
@@ -374,26 +486,37 @@ export class NativeRuntimeHost {
         if (existing.task!==id || existing.body!==input || existing.epoch!==expectedEpoch) throw new Error('native_turn_id_conflict');
         return {replayed:true};
       }
+      if (this.db.prepare('SELECT 1 FROM runtime_followup WHERE id=?').get(turnId)) throw new Error('native_followup_id_conflict');
+      if (this.followupHead(id)) throw new Error('native_followup_queue_pending');
       await this.applySelection(id);
-      if(!this.inFlight(id))this.claudeRecoveryAttempts.delete(id);
-      const task=this.tx(() => {
-        const t=this.task(id);
-        if (t.epoch!==expectedEpoch) throw new Error('native_stale_selection');
-        if (this.inFlight(id)) throw new Error('native_turn_unsettled');
-        this.db.prepare("INSERT INTO runtime_turn(id,task,epoch,body,model,state) VALUES(?,?,?,?,?,'submitted')")
-          .run(turnId,id,t.epoch,input,t.model);
-        this.event(id,t.epoch,turnId,turnId+':submitted',{kind:'submitted',turnId,runtime:t.runtime,model:t.model});
-        return t;
-      });
-      try {
-        const connection=await this.connectionFor(task);
-        await connection.submit({id:turnId,text:this.context(task,input),model:task.model});
-        return { replayed:false };
-      } catch (error) {
-        this.accept(id,task.epoch,{kind:'settled',turnId,outcome:'unknown'});
-        throw error;
-      }
+      return this.deliver(id,turnId,input,expectedEpoch);
     });
+  }
+  private async deliver(id:string,turnId:string,input:string,expectedEpoch?:number,followup?:Followup) {
+    if(!this.inFlight(id))this.claudeRecoveryAttempts.delete(id);
+    const task=this.tx(() => {
+      const t=this.task(id);
+      if (expectedEpoch!==undefined && t.epoch!==expectedEpoch) throw new Error('native_stale_selection');
+      if (this.inFlight(id)) throw new Error('native_turn_unsettled');
+      if (followup) {
+        if (!this.followupScopeMatches(t,followup.scope)) throw new Error('native_followup_task_scope_changed');
+        const changed=this.db.prepare("UPDATE runtime_followup SET state='dispatched',revision=revision+1 WHERE id=? AND state='queued' AND revision=?")
+          .run(turnId,followup.revision).changes;
+        if (!changed) throw new Error('native_followup_changed');
+      }
+      this.db.prepare("INSERT INTO runtime_turn(id,task,epoch,body,model,state) VALUES(?,?,?,?,?,'submitted')")
+        .run(turnId,id,t.epoch,input,t.model);
+      this.event(id,t.epoch,turnId,turnId+':submitted',{kind:'submitted',turnId,runtime:t.runtime,model:t.model});
+      return t;
+    });
+    try {
+      const connection=await this.connectionFor(task);
+      await connection.submit({id:turnId,text:this.context(task,input),model:task.model});
+      return { replayed:false };
+    } catch (error) {
+      this.accept(id,task.epoch,{kind:'settled',turnId,outcome:'unknown'});
+      throw error;
+    }
   }
   async answer(id: string, requestId: string, reply: NativeAnswer) {
     return this.exclusive(id,async ()=>{
@@ -454,7 +577,9 @@ export class NativeRuntimeHost {
       });
     const active=pending.find(t=>t.state==='received' && t.epoch===task.epoch);
     const stop=active && online ? {turn:active.id,requested:Boolean(this.db.prepare("SELECT 1 FROM runtime_event WHERE task=? AND turn=? AND json_extract(data,'$.kind')='interrupt_requested'").get(id,String(active.id)))} : null;
-    return {task,pending,selection:this.queued(id)??null,events,turns,requests,stop,instance:String(this.db.prepare("SELECT instance FROM runtime_meta WHERE id=1").get()?.instance)};
+    const queue=this.db.prepare("SELECT id,body,revision FROM runtime_followup WHERE task=? AND state='queued' ORDER BY rowid").all(id);
+    const queueBlock=this.followupBlock(id);
+    return {task,pending,selection:this.queued(id)??null,events,turns,requests,stop,queue,queueBlock:queueBlock==='empty'?null:queueBlock,instance:String(this.db.prepare("SELECT instance FROM runtime_meta WHERE id=1").get()?.instance)};
   }
   async close() {
     if (this.busy.size) throw new Error('native_task_busy');

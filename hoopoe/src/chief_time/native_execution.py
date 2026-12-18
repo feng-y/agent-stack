@@ -128,6 +128,8 @@ def command(s,todo,op,body,request):
     t=s.todo(todo)
     key=s.profile()["id"]+":"+todo
     req={**body,"op":op,"task":key}
+    if op=="enqueue":
+        req["scope"]={"db":str((s.root/"chief.db").resolve()),"profile":s.profile()["id"],"todo":todo}
     if s.profile()["transfer_id"] or s.transferred_out(todo):
         raise Conflict("native execution is disabled on the transferred source")
     if op=="state":
@@ -139,7 +141,7 @@ def command(s,todo,op,body,request):
         if not {"launch","worktree"}.issubset(t["authority"]):
             raise Conflict("the Task has no development launch scope")
         reserve_lane(s,todo,body.get("worktree"))
-    elif op in ("submit","select"):
+    elif op in ("submit","select","enqueue","queue_edit","queue_cancel","queue_resume"):
         if not s.row("SELECT 1 FROM inbox WHERE id=?",("direct-runtime:"+todo,)):
             raise Conflict("bind this Todo to the direct Runtime first")
         if not {"launch","send"}.issubset(t["authority"]) or t["unmet_dependencies"]:
