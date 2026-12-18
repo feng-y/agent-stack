@@ -30,7 +30,7 @@ for await(const line of readline.createInterface({input:process.stdin})){
     process.exit(18);
   } else if(method==='thread/read'){
     appendFileSync(ledger,'read:'+params.threadId+'\n');
-    result({thread:{id:session,turns:[{id:'exact-native',status:'completed'},{id:'unrelated-later',status:'failed'}]}});
+    result({thread:{id:session,turns:[{id:'exact-native',status:'completed',items:[{type:'agentMessage',text:'Verified exact pricing result'}]},{id:'unrelated-later',status:'failed'}]}});
   } else process.exit(19);
 }
 `;
@@ -130,6 +130,18 @@ test('P0 gate: Codex process exit alone must reconnect and read the exact origin
   assert.equal(outcome,'succeeded','reconcile reused a disconnected process without an exact native read');
   await until(()=>f.inspect().task.runtime==='claude','selection did not drain');
   assert.match(await f.log(),/thread\/resume:native-task\nread:native-task/);
+});
+
+test('P0 gate: Codex auto-recovers the exact result and resumes handoff without replay', {timeout:7000}, async t=>{
+  const f=await setup(t,'after-ack','codex');
+  await f.host().submit('delivery','original','Fix pricing boundary',1);
+  await until(()=>f.inspect().pending[0]?.state==='unknown','child exit not observed');
+  await f.host().select('delivery',{runtime:'claude'},1);
+  await until(()=>f.inspect().task.runtime==='claude','exact recovery did not drain queued handoff');
+  assert.equal(f.inspect().turns[0].response,'Verified exact pricing result');
+  const log=await f.log();
+  assertOnlyOneSend(log);
+  assert.equal(log.split('read:native-task').length-1,1);
 });
 
 test('P0 safety: Claude exit after input does not imply a failure, success or permission to replay', {timeout:7000}, async t=>{

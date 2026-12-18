@@ -19,13 +19,14 @@ export type NativeEvent =
   | { kind: 'request'; turnId: string; requestId: string; requestKind: 'approval' | 'input'; detail?: string; questions?: NativeQuestion[] }
   | { kind: 'settled'; turnId: string; outcome: 'succeeded' | 'failed' | 'interrupted' | 'unknown'; detail?: string; recovered?: {nativeTurnId:string;text:string} };
 export type NativeEmit = (event: NativeEvent) => void;
+export type NativeLookup = "succeeded" | "failed" | "interrupted" | "unknown" | {outcome:"succeeded";text:string};
 export interface NativeConnection {
   submit(request: NativeTurn): Promise<void>;
   answer(requestId: string, answer: NativeAnswer): Promise<void>;
   interrupt(): Promise<void>;
   close(): Promise<void>;
   isConnected?(): boolean;
-  lookup?(turn: { id: string; nativeTurnId: string }): Promise<"succeeded" | "failed" | "interrupted" | "unknown">;
+  lookup?(turn: { id: string; nativeTurnId: string }): Promise<NativeLookup>;
 }
 export type NativeOpener = (options: NativeOpen, emit: NativeEmit) => Promise<NativeConnection>;
 export type NativeKind = 'claude' | 'codex';

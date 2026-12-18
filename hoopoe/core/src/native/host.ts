@@ -46,7 +46,7 @@ export class NativeRuntimeHost {
   private lock: string | null = null;
   private claudeReceipts?: string;
   private recoveryTimers = new Map<string, NodeJS.Timeout>();
-  private claudeRecoveryAttempts = new Map<string, number>();
+  private recoveryAttempts = new Map<string, number>();
   constructor(path: string, private programs: Record<NativeKind, Program>,
               private openers: Record<NativeKind, NativeOpener>, private requireQueueScope=false) {
     if (path !== ':memory:') {
@@ -63,8 +63,8 @@ export class NativeRuntimeHost {
       this.db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000;' + schema);
       this.db.prepare('INSERT OR IGNORE INTO runtime_meta(id,instance) VALUES(1,?)').run(randomUUID());
       for (const row of this.db.prepare("SELECT task FROM runtime_selection UNION SELECT task FROM runtime_followup WHERE state='queued'").all()) this.scheduleSelection(String(row.task));
-      for (const row of this.db.prepare("SELECT id FROM runtime_task WHERE runtime='claude'").all())
-        if(this.inFlight(String(row.id)))this.scheduleClaudeRecovery(String(row.id));
+      for (const row of this.db.prepare("SELECT id FROM runtime_task").all())
+        if(this.inFlight(String(row.id)))this.scheduleRecovery(String(row.id));
     } catch (e) {
       if (this.lock) unlinkSync(this.lock);
       throw e;
@@ -325,6 +325,9 @@ export class NativeRuntimeHost {
   }
   // Native transports split text differently. Bound by characters, not delta count.
   private responseTail(taskId:string,turnId:string,limit:number):string {
+    const recovered=this.db.prepare("SELECT json_extract(data,'$.text') AS text FROM runtime_event WHERE task=? AND turn=? AND json_extract(data,'$.kind')='text_reset'")
+      .get(taskId,turnId);
+    if(recovered)return String(recovered.text??'').slice(-limit);
     const chunks:string[]=[];
     let remaining=limit;
     const rows=this.db.prepare("SELECT json_extract(data,'$.text') AS text FROM runtime_event WHERE task=? AND turn=? AND json_extract(data,'$.kind')='text' ORDER BY sequence DESC")
@@ -363,8 +366,8 @@ export class NativeRuntimeHost {
       if (raw.kind==='settled' && raw.recovered) {
         if(this.event(taskId,epoch,turn.id,turn.id+':input',{kind:'input',turnId:turn.id,nativeTurnId:raw.recovered.nativeTurnId}))
           this.db.prepare('UPDATE runtime_task SET handoff=0 WHERE id=?').run(taskId);
-        if(raw.recovered.text && !this.responseTail(taskId,turn.id,1))
-          this.event(taskId,epoch,turn.id,turn.id+':recovered-text',{kind:'text',turnId:turn.id,text:raw.recovered.text});
+        if(raw.recovered.text)
+          this.event(taskId,epoch,turn.id,turn.id+':recovered-text',{kind:'text_reset',turnId:turn.id,text:raw.recovered.text});
       }
       if (raw.kind==='input') {
         if (!this.event(taskId,epoch,turn.id,turn.id+':input',raw)) return;
@@ -390,30 +393,33 @@ export class NativeRuntimeHost {
     });
     if (raw.kind==='settled') {
       const t=this.task(taskId);
+      if(raw.outcome==='unknown' && t.epoch===epoch)this.scheduleRecovery(taskId);
       if(t.runtime==='claude' && t.epoch===epoch && this.claudeReceipts){
-        if(raw.outcome==='unknown') this.scheduleClaudeRecovery(taskId);
-        else if(t.session) try{dropClaudeReceipt(this.claudeReceipts,t.session,claudeInputId(raw.turnId));}catch{/* committed SQLite remains authoritative */}
+        if(raw.outcome!=='unknown' && t.session) try{dropClaudeReceipt(this.claudeReceipts,t.session,claudeInputId(raw.turnId));}catch{/* committed SQLite remains authoritative */}
       }
       this.scheduleSelection(taskId);
     }
   }
-  private scheduleClaudeRecovery(id:string) {
+  private scheduleRecovery(id:string) {
     if(this.closed||!this.claudeReceipts||this.recoveryTimers.has(id))return;
     const turn=this.inFlight(id);if(!turn)return;
-    const turnId=String(turn.id);
-    if(this.live.get(id)?.connection.isConnected?.()===true)return;
-    const attempt=this.claudeRecoveryAttempts.get(id)??0;
-    const delays=[25,250,1000,3000,7000,10000,15000];
+    const turnId=String(turn.id),task=this.task(id);
+    if(task.runtime==='codex' && (!task.session || !this.db.prepare(
+      "SELECT 1 FROM runtime_event WHERE task=? AND turn=? AND json_extract(data,'$.nativeTurnId') IS NOT NULL"
+    ).get(id,turnId)))return;
+    if(turn.state!=='unknown' && this.live.get(id)?.connection.isConnected?.()===true)return;
+    const attempt=this.recoveryAttempts.get(id)??0;
+    const delays=[task.runtime==='claude'?25:350,700,1000,3000,7000,10000,15000];
     if(attempt>=delays.length)return;
     const timer=setTimeout(()=>{
       this.recoveryTimers.delete(id);
       if(this.closed||this.inFlight(id)?.id!==turnId)return;
-      if(this.busy.has(id)){this.scheduleClaudeRecovery(id);return;}
-      this.claudeRecoveryAttempts.set(id,attempt+1);
+      if(this.busy.has(id)){this.scheduleRecovery(id);return;}
+      this.recoveryAttempts.set(id,attempt+1);
       void this.reconcile(id,turnId).then(result=>{
-        if(result==='unknown')this.scheduleClaudeRecovery(id);
-        else this.claudeRecoveryAttempts.delete(id);
-      }).catch(()=>this.scheduleClaudeRecovery(id));
+        if(result==='unknown')this.scheduleRecovery(id);
+        else this.recoveryAttempts.delete(id);
+      }).catch(()=>this.scheduleRecovery(id));
     },delays[attempt]).unref();
     this.recoveryTimers.set(id,timer);
   }
@@ -475,8 +481,10 @@ export class NativeRuntimeHost {
       if (!exact || !task.session) throw new Error('native_turn_identity_unknown');
       const h=await this.connectionFor(task);
       if (!h.lookup) return 'unknown';
-      const outcome=await h.lookup({id:turnId,nativeTurnId:exact});
-      this.accept(id,task.epoch,{kind:'settled',turnId,outcome});
+      const observed=await h.lookup({id:turnId,nativeTurnId:exact});
+      const outcome=typeof observed==='string'?observed:observed.outcome;
+      this.accept(id,task.epoch,{kind:'settled',turnId,outcome,...(typeof observed==='string'?{}:
+        {recovered:{nativeTurnId:exact,text:observed.text}})});
       return outcome;
     });
   }
@@ -495,7 +503,7 @@ export class NativeRuntimeHost {
     });
   }
   private async deliver(id:string,turnId:string,input:string,expectedEpoch?:number,followup?:Followup) {
-    if(!this.inFlight(id))this.claudeRecoveryAttempts.delete(id);
+    if(!this.inFlight(id))this.recoveryAttempts.delete(id);
     const task=this.tx(() => {
       const t=this.task(id);
       if (expectedEpoch!==undefined && t.epoch!==expectedEpoch) throw new Error('native_stale_selection');

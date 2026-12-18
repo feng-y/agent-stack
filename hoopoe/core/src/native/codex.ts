@@ -1,7 +1,7 @@
 import { waitForWriterExit } from './writer-exit.js';
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import type { NativeAnswer, NativeConnection, NativeEmit, NativeOpen, NativeTurn } from "./contracts.js";
+import type { NativeAnswer, NativeConnection, NativeEmit, NativeOpen, NativeTurn, NativeLookup } from "./contracts.js";
 
 type Obj = Record<string, unknown>;
 const object = (value: unknown): Obj =>
@@ -224,7 +224,7 @@ export async function openCodex(options: NativeOpen, emit: NativeEmit): Promise<
       await rpc("turn/interrupt", { threadId, turnId: nativeId });
     },
     isConnected: () => !closed,
-    async lookup({ nativeTurnId }: { id: string; nativeTurnId: string }): Promise<Outcome> {
+    async lookup({ nativeTurnId }: { id: string; nativeTurnId: string }): Promise<NativeLookup> {
       try {
         const result = await rpc("thread/read", { threadId, includeTurns: true });
         const thread = object(result.thread);
@@ -232,7 +232,12 @@ export async function openCodex(options: NativeOpen, emit: NativeEmit): Promise<
         const exact = thread.turns.map(object).filter((turn) => turn.id === nativeTurnId);
         if (exact.length !== 1) return "unknown";
         switch (exact[0]?.status) {
-          case "completed": return "succeeded";
+          case "completed": {
+            const items=exact[0]?.items;
+            const text=Array.isArray(items)?items.map(object).filter(item=>item.type==='agentMessage'&&typeof item.text==='string')
+              .map(item=>String(item.text)).join("\n").slice(-20000):"";
+            return text ? {outcome:"succeeded",text} : "succeeded";
+          }
           case "failed": return "failed";
           case "interrupted": return "interrupted";
           default: return "unknown";
