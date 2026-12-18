@@ -1,0 +1,17 @@
+.peer-native-interactions {
+  display: grid;
+  gap: 8px;
+  padding: 8px 0;
+}
+.peer-native-request {
+  border: 1px solid var(--ct-border, #dcdde0);
+  border-radius: 10px;
+  padding: 12px;
+  display: grid;
+  gap: 7px;
+  justify-items: start;
+}
+.peer-native-request p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.peer-native-request fieldset { display: grid; gap: 4px; min-width: 0; max-width: 100%; border: 0; margin: 0; padding: 0; }
+.peer-native-request legend { margin-bottom: 5px; overflow-wrap: anywhere; }
+.peer-native-stop { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

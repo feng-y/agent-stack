@@ -1,0 +1,301 @@
+from contextlib import closing
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from chief_time import handoff, native_pipeline, pipeline
+from chief_time.store import Conflict, Store
+from test_pipeline import DeliveryPipelineTests as Fixtures
+
+
+class Wire:
+    def __init__(self, sha):
+        self.sessions, self.sends, self.sha = {}, [], sha
+        self.settle = "succeeded"
+
+    def __call__(self, req):
+        k = req["task"]
+        op = req["op"]
+        if op == "register":
+            found = self.sessions.setdefault(k, {"task": {
+                "id": k, "cwd": req["worktree"], "runtime": req["runtime"],
+                "model": req.get("model"), "epoch": 1, "readOnly": int(req.get("readOnly", False)),
+                "session": None}, "turns": [], "pending": []})
+            return found["task"]
+        s = self.sessions[k]
+        if op == "state":
+            return s
+        assert op == "submit"
+        self.sends.append(k)
+        s["task"]["session"] = "fixture-" + str(len(self.sends))
+        s["turns"].append({"id": req["turn"], "state": "unknown" if self.settle == "unknown" else "settled",
+                           "outcome": self.settle, "response": "Reviewed candidate diff\nREVIEW-PASS " + self.sha})
+        return {"replayed": False}
+
+
+class NativePipelineTest(unittest.TestCase):
+    def fixture(self, d, pipeline_id):
+        root = handoff.create(Path(d)/"goals", "task", "sample", "Runtime",
+                              pipeline_id=pipeline_id, owner_todo_id="work",
+                              initial_todo={"goal":"repair", "acceptance":"test", "authority":["launch","send","worktree"]})
+        s = Store(root)
+        path, sha = Fixtures()._worktree(s,d,"work")
+        return s, sha, {"worktree": path, "development": {"runtime":"codex"},
+                        "review":{"runtime":"claude"}, "checks":[["git","diff","--check"]]}
+
+    def test_two_exact_independent_turns_and_same_candidate_through_restart(self):
+        with TemporaryDirectory() as d:
+            s, sha, plan = self.fixture(d,pipeline.DEFAULT)
+            wire = Wire(sha)
+            with closing(s):
+                self.assertEqual(native_pipeline.step(s,"work",plan,wire)["state"],"dispatched")
+            with closing(Store(s.root)) as s:
+                self.assertEqual(native_pipeline.step(s,"work",plan,wire)["stage"],"implementation")
+                self.assertEqual(native_pipeline.step(s,"work",plan,wire)["state"],"dispatched")
+                self.assertEqual(native_pipeline.step(s,"work",plan,wire)["stage"],"verification")
+                got = native_pipeline.step(s,"work",plan,wire)
+                self.assertEqual(got["state"],"verified")
+                self.assertEqual([x["status"] for x in got["pipeline"]["stages"]],["completed","completed","pending"])
+                self.assertEqual(len(set(wire.sends)),2)
+                self.assertEqual(len(wire.sends),2)
+
+    def test_uncertain_turn_does_not_replay_or_promote(self):
+        with TemporaryDirectory() as d:
+            s, sha, plan = self.fixture(d,pipeline.DEFAULT)
+            wire = Wire(sha)
+            wire.settle="unknown"
+            with closing(s):
+                native_pipeline.step(s,"work",plan,wire)
+                for _ in range(2):
+                    self.assertEqual(native_pipeline.step(s,"work",plan,wire)["state"],"waiting_native_receipt")
+                self.assertEqual(len(wire.sends),1)
+                with self.assertRaisesRegex(Conflict,"pinned"):
+                    native_pipeline.step(s,"work",{**plan,"checks":[["false"]]},wire)
+
+    def test_background_waits_for_exact_native_receipt_then_advances(self):
+        with TemporaryDirectory() as d:
+            s, sha, plan = self.fixture(d,pipeline.DEFAULT)
+            wire=Wire(sha)
+            wire.settle="unknown"
+            socket_path=str(Path(d)/"native.sock")
+            root=s.root
+            with closing(s):
+                native_pipeline.step(s,"work",plan,wire,socket_path=socket_path)
+            native_pipeline.resume_workspace(root.parent,socket_path,wire)
+            self.assertEqual(len(wire.sends),1)
+            first=wire.sessions[wire.sends[0]]["turns"][0]
+            first.update(state="settled",outcome="succeeded")
+            wire.settle="succeeded"
+            for _ in range(5):
+                native_pipeline.resume_workspace(root.parent,socket_path,wire)
+            self.assertEqual(len(wire.sends),2)
+            with closing(Store(root)) as s:
+                self.assertNotEqual(s.todo("work")["status"],"completed")
+                self.assertEqual(pipeline.project(s,handoff.meta(root)["pipeline"])["stages"][1]["status"],"completed")
+
+    def test_rook_requires_existing_independent_forge_review(self):
+        with TemporaryDirectory() as d:
+            s, sha, plan = self.fixture(d,pipeline.ROOK)
+            wire = Wire(sha)
+            with closing(s):
+                native_pipeline.step(s,"work",plan,wire)
+                self.assertEqual(native_pipeline.step(s,"work",plan,wire)["stage"],"development")
+                got=native_pipeline.step(s,"work",plan,wire)
+                self.assertEqual(got["state"],"awaiting_forge_review")
+                self.assertEqual(got["pipeline"]["stages"][0]["receipt"]["candidate"],sha)
+                self.assertEqual(got["pipeline"]["stages"][1]["status"],"pending")
+                self.assertEqual(len(wire.sends),1)
+
+    def test_rook_native_review_seals_only_same_open_main_mr(self):
+        from chief_time import delivery
+        from test_delivery import FakeGitLab, HOST, PROJECT, IID
+        with TemporaryDirectory() as d:
+            s, sha, plan = self.fixture(d,pipeline.ROOK)
+            wire = Wire(sha)
+            gl=FakeGitLab()
+            with closing(s):
+                native_pipeline.step(s,"work",plan,wire)
+                got=native_pipeline.step(s,"work",plan,wire)
+                base=got["pipeline"]["stages"][0]["receipt"]["base"]
+                delivery.register_target(s,"work",HOST,PROJECT,IID,["test"])
+                gl.set(sha)
+                gl.mr_state["diff_refs"]["base_sha"]=base
+                native_pipeline.step(s,"work",plan,wire,transport=gl)
+                gl.set("c"*40)
+                gl.mr_state["diff_refs"]["base_sha"]=base
+                with self.assertRaisesRegex(Conflict,"open main MR"):
+                    native_pipeline.step(s,"work",plan,wire,transport=gl)
+                self.assertEqual(len(wire.sends),2)
+                self.assertIsNone(s.row("SELECT id FROM delivery_reviews WHERE todo_id='work'"))
+                stale=pipeline.project(s,handoff.meta(s.root)["pipeline"])
+                self.assertEqual(stale["stages"][2]["status"],"pending")
+                gl.set(sha)
+                gl.mr_state["diff_refs"]["base_sha"]=base
+                got=native_pipeline.step(s,"work",plan,wire,transport=gl)
+                self.assertEqual([r["status"] for r in got["pipeline"]["stages"]],
+                                 ["completed","completed","pending","pending","pending"])
+                self.assertEqual(got["pipeline"]["stages"][1]["receipt"]["candidate"],sha)
+                self.assertEqual(len(wire.sends),2)
+
+    def test_owner_core_restart_resumes_persisted_plan_without_a_cli_or_duplicate_submission(self):
+        with TemporaryDirectory() as d:
+            s, sha, plan = self.fixture(d,pipeline.DEFAULT)
+            wire = Wire(sha)
+            path = str(Path(d)/"private.sock")
+            with closing(s):
+                native_pipeline.step(s,"work",plan,wire,socket_path=path)
+                catalog = s.root.parent
+            # Each poll opens a fresh Store, just as a restarted Core would.
+            native_pipeline.resume_workspace(catalog, path+".wrong", wire)
+            self.assertEqual(len(wire.sends),1)
+            for _ in range(5):
+                native_pipeline.resume_workspace(catalog,path,wire)
+            self.assertEqual(len(set(wire.sends)),2)
+            self.assertEqual(len(wire.sends),2)
+            with closing(Store(s.root)) as s:
+                from chief_time.store import decode
+                row = s.row("SELECT payload FROM inbox WHERE id='native-pipeline:work'")
+                self.assertEqual(decode(row["payload"])["checkpoint"],{"state":"verified"})
+
+    def test_owner_core_does_not_retry_when_ack_and_dispatch_readback_are_missing(self):
+        with TemporaryDirectory() as d:
+            s, sha, plan = self.fixture(d,pipeline.DEFAULT)
+            wire = Wire(sha)
+            path = str(Path(d)/"private.sock")
+            def uncertain(req):
+                if req["op"] == "submit":
+                    raise Conflict("native command result unconfirmed")
+                return wire(req)
+            with closing(s):
+                with self.assertRaisesRegex(Conflict,"unconfirmed"):
+                    native_pipeline.step(s,"work",plan,uncertain,socket_path=path)
+                catalog=s.root.parent
+            for _ in range(3):
+                native_pipeline.resume_workspace(catalog,path,wire)
+            self.assertEqual(wire.sends,[])
+            with closing(Store(s.root)) as s:
+                from chief_time.store import decode
+                row=s.row("SELECT payload FROM inbox WHERE id='native-pipeline:work'")
+                self.assertEqual(decode(row["payload"])["checkpoint"]["reason"],"original native dispatch unconfirmed")
+
+    def test_adopts_exact_existing_rook_development_without_dispatching_it_again(self):
+        from chief_time import delivery, pipeline_proofs
+        from test_delivery import FakeGitLab, HOST, PROJECT, IID
+        with TemporaryDirectory() as d:
+            s, sha, plan = self.fixture(d,pipeline.ROOK)
+            wire=Wire(sha)
+            gl=FakeGitLab()
+            with closing(s):
+                binding=handoff.meta(s.root)["pipeline"]
+                dev=binding["stages"][0]
+                artifact_path=s.root/"proven-development.txt"
+                artifact_path.write_text("Previously verified on the exact candidate")
+                v=s.pin_artifact("work",path=str(artifact_path),category="code",title="Development evidence",
+                                 created_by="user",pinned_by="user",source_kind="user_attach")["versionId"]
+                receipt=pipeline_proofs.attest(s,binding,"work","development",{
+                    "candidate":sha,"artifact":v,"environment":"worktree","worktree":plan["worktree"],"check_id":"earlier-check"})
+                with s.tx():
+                    s._upsert_phase_row("work",pipeline.key(binding,"development"),dev["title"],0,"completed",
+                                        dev["acceptance"],[receipt["ref"]],s.todo("work")["revision"])
+                delivery.register_target(s,"work",HOST,PROJECT,IID,["test"])
+                gl.set("c"*40)
+                gl.mr_state["diff_refs"]["base_sha"]=receipt["proof"]["base"]
+                adopted={**plan,"adopt_development":receipt["ref"]}
+                with self.assertRaisesRegex(Conflict,"current open main MR"):
+                    native_pipeline.step(s,"work",adopted,wire,transport=gl)
+                self.assertIsNone(s.row("SELECT id FROM inbox WHERE id='native-pipeline:work'"))
+                with self.assertRaisesRegex(Conflict,"current, exact typed Rook"):
+                    native_pipeline.step(s,"work",{**adopted,"adopt_development":"receipt:"+"0"*64},wire,transport=gl)
+                gl.set(sha)
+                gl.mr_state["diff_refs"]["base_sha"]=receipt["proof"]["base"]
+                self.assertEqual(native_pipeline.step(s,"work",adopted,wire,transport=gl)["stage"],"review")
+                result=native_pipeline.step(s,"work",adopted,wire,transport=gl)
+                self.assertEqual([p["status"] for p in result["pipeline"]["stages"]],
+                                 ["completed","completed","pending","pending","pending"])
+                self.assertEqual(result["pipeline"]["stages"][0]["receipt"]["ref"],receipt["ref"])
+                self.assertEqual(len(wire.sends),1)
+                self.assertIn(":review:",wire.sends[0])
+                self.assertEqual(wire.sessions[wire.sends[0]]["task"]["runtime"],"claude")
+
+    def test_late_negative_review_is_not_a_pass_after_observer_restart(self):
+        from chief_time import delivery
+        from test_delivery import FakeGitLab, HOST, PROJECT, IID
+        with TemporaryDirectory() as d:
+            s, sha, plan=self.fixture(d,pipeline.ROOK)
+            wire=Wire(sha)
+            gl=FakeGitLab()
+            with closing(s):
+                native_pipeline.step(s,"work",plan,wire)
+                dev=native_pipeline.step(s,"work",plan,wire)
+                base=dev["pipeline"]["stages"][0]["receipt"]["base"]
+                delivery.register_target(s,"work",HOST,PROJECT,IID,["test"])
+                gl.set(sha)
+                gl.mr_state["diff_refs"]["base_sha"]=base
+                native_pipeline.step(s,"work",plan,wire,transport=gl)
+                reviewer=wire.sessions[wire.sends[-1]]["turns"][-1]
+                reviewer["state"]="received"
+                self.assertEqual(native_pipeline.step(s,"work",plan,wire,transport=gl)["state"],"running")
+                root=s.root
+            # The observer exits while the existing worker still owns its turn.
+            reviewer.update(state="settled",outcome="succeeded",response="Blocking behavioral regression\nREVIEW-FAIL "+sha)
+            with closing(Store(root)) as s:
+                result=native_pipeline.step(s,"work",plan,wire,transport=gl)
+                self.assertEqual((result["state"],result["verdict"],result["candidate"]),("blocked","rejected",sha))
+                self.assertEqual(native_pipeline.step(s,"work",plan,wire,transport=gl),result)
+                p=pipeline.project(s,handoff.meta(s.root)["pipeline"])
+                self.assertEqual([x["status"] for x in p["stages"]],["completed","blocked","pending","pending","pending"])
+                self.assertEqual(len(wire.sends),2)
+                self.assertEqual(len(s.rows("SELECT id FROM inbox WHERE kind='pipeline.native_review_verdict'")),1)
+                self.assertIsNone(s.row("SELECT id FROM delivery_reviews WHERE todo_id='work' AND state='passed'"))
+
+    def test_rook_repair_and_fresh_review_exact_candidate_after_restart(self):
+        from chief_time import delivery, native_execution
+        from test_delivery import FakeGitLab, HOST, PROJECT, IID
+        import subprocess
+        with TemporaryDirectory() as d:
+            s,a,plan=self.fixture(d,pipeline.ROOK)
+            plan["repair_rounds"]=1
+            wire=Wire(a); forge=FakeGitLab()
+            with closing(s):
+                native_pipeline.step(s,"work",plan,wire)
+                dev=native_pipeline.step(s,"work",plan,wire)
+                original=dev["pipeline"]["stages"][0]["receipt"]
+                delivery.register_target(s,"work",HOST,PROJECT,IID,["test"])
+                forge.set(a); forge.mr_state["diff_refs"]["base_sha"]=original["base"]
+                native_pipeline.step(s,"work",plan,wire,transport=forge)
+                old=wire.sends[-1]
+                old_turn=wire.sessions[old]["turns"][-1]
+                old_turn["response"]="Exact reproduced problem\nREVIEW-FAIL "+a
+                queued=native_pipeline.step(s,"work",plan,wire,transport=forge)
+                self.assertEqual((queued["state"],queued["candidate"]),("repair_queued",a))
+                root=s.root
+            with closing(Store(root)) as s:
+                native_pipeline.step(s,"work",plan,wire,transport=forge)
+                repair=wire.sends[-1]
+                self.assertIn(":repair:",repair)
+                self.assertEqual(native_execution.active_pipeline_lane(s,"work")["task"],repair)
+                scope=Path(plan["worktree"])
+                (scope/"repair.txt").write_text("actual repaired candidate\n")
+                subprocess.run(["git","add","repair.txt"],cwd=scope,check=True)
+                subprocess.run(["git","commit","-m","fix first review finding"],cwd=scope,check=True,capture_output=True)
+                b=subprocess.check_output(["git","rev-parse","HEAD"],cwd=scope,text=True).strip()
+                self.assertNotEqual(a,b)
+                sealed=native_pipeline.step(s,"work",plan,wire,transport=forge)
+                self.assertEqual(sealed["pipeline"]["stages"][0]["receipt"]["candidate"],b)
+                old_turn["response"]="Late positive for prior attempt\nREVIEW-PASS "+a
+                self.assertEqual(native_pipeline.step(s,"work",plan,wire,transport=forge)["state"],"awaiting_forge_review")
+                self.assertEqual(len(wire.sends),3)
+                forge.set(b); forge.mr_state["diff_refs"]["base_sha"]=original["base"]
+                wire.sha=b
+                native_pipeline.step(s,"work",plan,wire,transport=forge)
+                independent=wire.sends[-1]
+                self.assertNotEqual(old,independent)
+                self.assertEqual(native_execution.active_pipeline_lane(s,"work")["task"],independent)
+                result=native_pipeline.step(s,"work",plan,wire,transport=forge)
+                p=result["pipeline"]["stages"]
+                self.assertEqual([x["status"] for x in p],["completed","completed","pending","pending","pending"])
+                self.assertEqual(p[1]["receipt"]["candidate"],b)
+                self.assertEqual(len(wire.sends),4)
+                self.assertEqual(len(set(wire.sends)),4)
+                self.assertEqual(len(s.rows("SELECT id FROM inbox WHERE kind='pipeline.native_review_verdict'")),1)
+                self.assertEqual(len(s.rows("SELECT id FROM pipeline_stage_receipts WHERE stage='development'")),2)

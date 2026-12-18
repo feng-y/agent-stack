@@ -4,7 +4,7 @@ import type { ApiErrorCode, StalledDto } from '../api/types.ts';
 
 export const ERROR_TEXT: Record<ApiErrorCode, string> = {
   invalid: '服务拒绝了这项输入。',
-  unauthenticated: '当前会话未授权。请打开 chief-time serve 新打印的链接。',
+  unauthenticated: '浏览器会话已失效。请在本机执行 hoopoe-core open。',
   forbidden: '此 Profile 不允许该操作。',
   not_found: '该记录已不存在。',
   conflict: '记录在你读取后已改变。视图已重新读取，请核对后再操作。',

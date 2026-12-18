@@ -8,6 +8,7 @@ import { summaryText, threadName, workStatusText } from '../components/coreText.
 import { ChiefModule, type ChiefTheme, type DraftStore, type ThreadRoute, type ThreadTab } from '../module/index.ts';
 import { draftKey, newMessageId, startKey } from '../module/send.ts';
 import { HerdrViewer } from '../features/agents/HerdrViewer.tsx';
+import { MachineSettings, PeerView } from './PeerView.tsx';
 import { PushControl } from './PushControl.tsx';
 
 // localStorage can throw (private mode, blocked storage); drafts then live only for this page.
@@ -27,7 +28,7 @@ export const localDraftStore = (storage = safeStorage()): DraftStore => ({
 
 const catalog = goalCatalog();
 type Live = Extract<ThreadSummary, { unavailable?: false }>;
-type Page = { view: 'thread'; thread: string; route: ThreadRoute } | { view: 'overview' } | { view: 'herdr' } | { view: 'new'; project: string };
+type Page = { view: 'peer'; machine: string; goal: string | null } | { view: 'thread'; thread: string; route: ThreadRoute } | { view: 'overview' } | { view: 'herdr' } | { view: 'new'; project: string };
 
 const wide = () => !window.matchMedia('(max-width: 900px)').matches;
 const TABS = new Set<ThreadTab>(['chat', 'progress', 'artifacts', 'management']);
@@ -36,13 +37,15 @@ const TABS = new Set<ThreadTab>(['chat', 'progress', 'artifacts', 'management'])
 function projectLabel(project: string): string {
   if (!project || project === '其他') return '其他';
   if (/rook/i.test(project)) return 'Rook';
-  if (/skill-chief|chief[-_ ]?time|chief-local-web/i.test(project)) return 'Chief Time';
+  if (/skill-chief|chief[-_ ]?time|chief-local-web/i.test(project)) return 'Hoopoe';
   return project;
 }
 
 function readPage(): Page {
   const q = new URLSearchParams(location.search);
   const thread = q.get('thread');
+  const machine = q.get('machine');
+  if (machine) return { view: 'peer', machine, goal: thread };
   if (q.get('view') === 'herdr') return { view: 'herdr' };
   if (q.get('view') === 'new') return { view: 'new', project: q.get('project') ?? '' };
   if (!thread) return { view: 'overview' };
@@ -52,6 +55,7 @@ function readPage(): Page {
 
 function writePage(page: Page, push: boolean) {
   const q = new URLSearchParams();
+  if (page.view === 'peer') { q.set('machine', page.machine); if (page.goal) q.set('thread', page.goal); }
   if (page.view === 'herdr') q.set('view', 'herdr');
   if (page.view === 'new') { q.set('view', 'new'); if (page.project) q.set('project', page.project); }
   if (page.view === 'thread') {
@@ -112,7 +116,7 @@ export function StandaloneHost() {
   }, []);
 
   function go(next: Page, push = true) {
-    writePage(next, push && (next.view !== page.view || (next.view === 'thread' && page.view === 'thread' && next.thread !== page.thread)));
+    writePage(next, push && (next.view !== page.view || (next.view === 'thread' && page.view === 'thread' && next.thread !== page.thread) || (next.view === 'peer' && page.view === 'peer' && (next.goal !== page.goal || next.machine !== page.machine))));
     setPage(next);
     setRailOpen(false);
   }
@@ -132,7 +136,10 @@ export function StandaloneHost() {
 
   let content: ReactNode;
   if (error === 'unauthenticated' && !threads) {
-    content = <Notice onRail={() => setRailOpen(true)}>未登录。请在本机打开 <code>chief-time serve</code> 打印的启动链接，再重新打开此链接。</Notice>;
+    content = <Notice onRail={() => setRailOpen(true)}>浏览器会话已失效。在运行 Hoopoe Core 的本机执行 <code>hoopoe-core open</code>，然后重新打开这个任务。</Notice>;
+  } else if (page.view === 'peer') {
+    content = <PeerView key={page.machine} machine={page.machine} goal={page.goal} onMachine={machine => go({ view: 'peer', machine, goal: null })}
+      onOpen={goal => go({ ...page, goal })} draftStore={draftStore} />;
   } else if (page.view === 'herdr') {
     content = <HerdrViewer onRail={() => setRailOpen(true)} />;
   } else if (page.view === 'overview') {
@@ -151,9 +158,10 @@ export function StandaloneHost() {
   }
 
   return (
-    <div className="host" data-theme={theme} data-rail={railOpen || undefined}>
-      <Rail threads={merged} error={error} page={page} onOverview={() => go({ view: 'overview' })}
-        onHerdr={() => go({ view: 'herdr' })} onNew={project => go({ view: 'new', project })} onOpen={openThread} onClose={() => setRailOpen(false)} />
+    <div className="host" data-theme={theme} data-rail={railOpen || undefined} data-peer={page.view === 'peer' || undefined}>
+      {page.view !== 'peer' && <Rail threads={merged} error={error} page={page} onOverview={() => go({ view: 'overview' })}
+        onMachine={machine => go(machine === 'local' ? { view: 'overview' } : { view: 'peer', machine, goal: null })}
+        onHerdr={() => go({ view: 'herdr' })} onNew={project => go({ view: 'new', project })} onOpen={openThread} onClose={() => setRailOpen(false)} />}
       {railOpen ? <div className="host-scrim" onClick={() => setRailOpen(false)} aria-hidden /> : null}
       <div className="host-module">{content}</div>
     </div>
@@ -168,9 +176,9 @@ function groups(threads: ThreadSummary[]) {
   return { projects, unavailable: threads.filter(t => t.unavailable) };
 }
 
-function Rail({ threads, error, page, onOverview, onHerdr, onNew, onOpen, onClose }: {
+function Rail({ threads, error, page, onOverview, onHerdr, onMachine, onNew, onOpen, onClose }: {
   threads: ThreadSummary[]; error: ApiErrorCode | null; page: Page;
-  onOverview: () => void; onHerdr: () => void; onNew: (project: string) => void; onOpen: (thread: string, patch?: Partial<ThreadRoute>) => void; onClose: () => void;
+  onOverview: () => void; onMachine: (id: string) => void; onHerdr: () => void; onNew: (project: string) => void; onOpen: (thread: string, patch?: Partial<ThreadRoute>) => void; onClose: () => void;
 }) {
   const { projects, unavailable } = groups(threads);
   const pending = [...projects.values()].flat().reduce((n, t) => n + t.counts.pending, 0);
@@ -187,6 +195,7 @@ function Rail({ threads, error, page, onOverview, onHerdr, onNew, onOpen, onClos
       <button type="button" className="host-nav" aria-current={page.view === 'herdr' ? 'page' : undefined} onClick={onHerdr}>
         <span className="host-nav-label"><Monitor size={16} aria-hidden /> Herdr Agents</span>
       </button>
+      <MachineSettings machine={page.view === 'peer' ? page.machine : 'local'} onSelect={onMachine} />
       <PushControl />
       <p className="host-section">项目</p>
       {error && error !== 'unauthenticated' ? <p className="host-small" role="status">列表读取失败，正在重试。</p> : null}
@@ -228,7 +237,7 @@ function ThreadRow({ t, page, onOpen }: { t: Live; page: Page; onOpen: (thread: 
       <button type="button" className="host-thread-open" aria-current={current ? 'page' : undefined}
         title={`${t.thread}\n${t.title}`} onClick={() => onOpen(t.thread)}>
         <span className="host-line"><i className="host-dot" data-tone={tone} aria-hidden /><b>{threadName(t.thread, t.title)}</b></span>
-        <span className="host-small">{status}{state ? ` · ${state}` : t.chief.bound ? '' : ' · Chief ' + label(t.chief.health)}</span>
+        <span className="host-small">{status}{state ? ` · ${state}` : t.chief.bound ? '' : ' · 主控 ' + label(t.chief.health)}</span>
         {t.stalled.length ? (
           <span className="host-small host-warn" title={t.stalled.map(x => `${x.todoId} · ${x.goal}`).join('\n')}>
             长时间未推进：{t.stalled.map(x => `${x.todoId}（${stalledText(x)}）`).join('；')}
@@ -259,7 +268,7 @@ function PageHead({ title, sub, onRail }: { title: string; sub?: string; onRail:
 function Notice({ children, onRail }: { children: ReactNode; onRail: () => void }) {
   return (
     <div data-chief-time="" className="ct-root"><main className="ct-main">
-      <PageHead title="Chief" onRail={onRail} />
+      <PageHead title="Hoopoe" onRail={onRail} />
       <p className="ct-scroll">{children}</p>
     </main></div>
   );
@@ -370,7 +379,7 @@ function NewThread({ project: initial, draftStore, onCreated, onRail }: {
       </header>
       <section className="ct-scroll ct-blank-page">
         <div>
-          <h2 className="ct-h1">开始与 Chief 协作</h2>
+          <h2 className="ct-h1">开始与 Hoopoe 协作</h2>
           <p className="ct-meta">从讨论开始，或关联已有方案、会话、Agent。</p>
           {context === null
             ? <button type="button" className="ct-button" onClick={() => setContext('')}><Plus size={14} aria-hidden /> 关联已有上下文（可选）</button>
@@ -379,12 +388,12 @@ function NewThread({ project: initial, draftStore, onCreated, onRail }: {
       </section>
       <form className="ct-composer" onSubmit={e => { e.preventDefault(); void send(); }}>
         {failure ? <p className="ct-error" role="alert">{failure}</p> : null}
-        <textarea className="ct-textarea" rows={2} value={body} placeholder="与 Chief 沟通、补充要求或回复处理意见…" aria-label="发给 Chief 的消息"
+        <textarea className="ct-textarea" rows={2} value={body} placeholder="给 Hoopoe 发消息…" aria-label="发给 Hoopoe 的消息"
           onChange={e => { setBody(e.target.value); draftStore.set('new:draft', e.target.value); }}
           onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(); } }} />
         <div className="ct-row">
           <button type="button" className="ct-icon-button" aria-label="关联文件或链接" title="关联文件或链接" onClick={() => setContext(context ?? '')}><Paperclip size={16} aria-hidden /></button>
-          <span className="ct-meta ct-grow">{busy ? '正在创建 Thread 并启动 Chief…' : 'Ctrl/⌘ + Enter 发送'}</span>
+          <span className="ct-meta ct-grow">{busy ? '正在创建任务并启动 Hoopoe 主控…' : 'Ctrl/⌘ + Enter 发送'}</span>
           <button type="submit" className="ct-send" aria-label="发送" disabled={!body.trim() || busy}><ArrowUp size={16} aria-hidden /></button>
         </div>
       </form>

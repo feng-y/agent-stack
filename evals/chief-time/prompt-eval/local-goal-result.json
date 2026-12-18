@@ -2,18 +2,18 @@
   "model": "auto/deepseek-v4.1-flash",
   "worker_native_session_preserved": true,
   "chief_native_session_preserved": true,
-  "verified_digest": "8b4a80c0d583597f275c3f7cf2ec362c562c223b8abef23fb12f811d87bdb041",
+  "verified_digest": "6b8a919eaab389a5a4472bc7890776003f2dedfc9bb48e523065352cb9525158",
   "dispatches": 2,
   "cross_goal_adoption": "rejected",
   "worker_retirement": {
-    "address": "t8",
-    "core": "8072e7a70c184a957743cd25092a8729",
-    "created_ms": 1797039366315,
+    "address": "t1",
+    "core": "66fb75e48c71a77b242a1ea781b6d7ad",
+    "created_ms": 1797613615018,
     "exit_code": 0,
-    "finished_ms": 1797039425771,
-    "pid": 3282,
-    "session_file": "/tmp/chief-local-2e9-E1JCKL/work/worker.jsonl",
-    "session_id": "01a267e4-a210-773e-b82c-0f691aed87eb",
+    "finished_ms": 1797613663007,
+    "pid": 37282,
+    "session_file": "work/worker.jsonl",
+    "session_id": "01a28a1e-f901-763b-a05d-eda28ed02478",
     "state": "finished"
   },
   "human_followup_messages": 0,
@@ -21,15 +21,15 @@
     "failed_before_correction": true,
     "passed_after_correction": true
   },
-  "first_reply": "native:1286a62268173042d1dff6222077b3d4df4b97a899fbabbc015fc5443050c159",
-  "accepted_reply": "e2386735c03697e3c93991d8775399b53d62fa6a46dc815cbab63f1c65ad698a",
+  "first_reply": "native:17a8216d887097a187ef6aeda566d5244f2fb038b8107eb192128ce9ef517106",
+  "accepted_reply": "49e9a9468e4be388149fc08819226cf06a4a41273169782726cf933ea660b749",
   "test_injected_restart": true,
   "scoped_native_tools": true,
-  "elapsed_seconds": 64.8,
+  "elapsed_seconds": 54.7,
   "sources": {
-    "skills/chief-time/SKILL.md": "fa5cc18dcd7fa5cdcca9ee6a3a3c8d7df959321c2744e7df866c77ba03fe13a4",
-    "skills/chief-time/references/operations.md": "8b4a80c0d583597f275c3f7cf2ec362c562c223b8abef23fb12f811d87bdb041",
-    "evals/chief-time/prompt-eval/local_goal_real.py": "479a08e303cc846532f52680e0eeeb76592a406617dca6b8e685e59d94e2437e"
+    "hoopoe/SKILL.md": "0deb012dccb39f5e02e1a149f74d6aa5a0d3f0bfa680d092205f974e5eeee27f",
+    "hoopoe/references/operations.md": "6b8a919eaab389a5a4472bc7890776003f2dedfc9bb48e523065352cb9525158",
+    "evals/chief-time/prompt-eval/local_goal_real.py": "9f0849d7118937b30806205a5f7c596ea0356bfb21a1c6a309cf5f0cfecf2b1b"
   },
-  "wheel_sha256": "2aef103a77e2f549d4bad76eb10181413c6ea0b95ece1e705434a0886d975147"
+  "wheel_sha256": "0d6749aac8da37ccfa0a2c0067120c7e606e8ef46cad00583a7fdea9a113c6d0"
 }

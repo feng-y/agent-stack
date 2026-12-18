@@ -16,3 +16,7 @@ if (( ${#missing[@]} )); then
   git fetch --no-tags --depth=1 "$legacy" "${missing[@]}"
 fi
 for sha in "${pins[@]}"; do git cat-file -e "$sha^{commit}"; done
+# The native local Goal round ran on this repository's own commit.
+local_goal=b0cd08a290c9b2c808dee7651c240118a75dc623
+git cat-file -e "$local_goal^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$local_goal"
+git cat-file -e "$local_goal^{commit}"

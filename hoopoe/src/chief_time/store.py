@@ -1,5 +1,5 @@
 """Chief durable state. SQLite owns transitions; hc owns real execution facts."""
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 import fcntl
 import json
@@ -702,33 +702,39 @@ class Store:
             raise Conflict("phase evidence must be a list of texts")
         with self.tx():
             self.check_generation(generation)
-            t=self.todo(todo_id)
-            row=self.row("SELECT * FROM phases WHERE todo_id=? AND phase_key=?",(todo_id,phase_key))
-            unchanged=bool(row) and (row["title"],row["ordinal"],row["status"],row["acceptance"],
-                                     decode(row["evidence"]))==(title,ordinal,status,acceptance,list(evidence))
-            if expected_revision is not None and t["revision"]!=expected_revision:
-                # A retry that would not change the phase is a read, like an
-                # already-answered Ask. Anything else is a stale write.
-                if unchanged:
-                    r=dict(row);r["evidence"]=decode(r["evidence"]);return r
-                raise Conflict("todo revision changed")
+            return self._upsert_phase_row(todo_id,phase_key,title,ordinal,status,acceptance,evidence,expected_revision)
+
+    def _upsert_phase_row(self,todo_id,phase_key,title,ordinal,status,acceptance,evidence,expected_revision):
+        """Internal Core phase write; actor provenance for takeover lives in its Inbox event."""
+        if not self.db.in_transaction:
+            raise Conflict("phase write must be in the enclosing transaction")
+        t=self.todo(todo_id)
+        row=self.row("SELECT * FROM phases WHERE todo_id=? AND phase_key=?",(todo_id,phase_key))
+        unchanged=bool(row) and (row["title"],row["ordinal"],row["status"],row["acceptance"],
+                                 decode(row["evidence"]))==(title,ordinal,status,acceptance,list(evidence))
+        if expected_revision is not None and t["revision"]!=expected_revision:
+            # A retry that would not change the phase is a read, like an
+            # already-answered Ask. Anything else is a stale write.
             if unchanged:
                 r=dict(row);r["evidence"]=decode(r["evidence"]);return r
-            stamp=now()
-            if row:
-                self.db.execute("UPDATE phases SET title=?,ordinal=?,status=?,acceptance=?,evidence=?,updated_by='chief',updated=?"
-                                " WHERE id=?",(title,ordinal,status,acceptance,encode(list(evidence)),stamp,row["id"]))
-            else:
-                row={"id":uuid.uuid4().hex}
-                self.db.execute("INSERT INTO phases(id,todo_id,phase_key,ordinal,title,status,acceptance,evidence,updated_by,created,updated)"
-                                " VALUES(?,?,?,?,?,?,?,?,'chief',?,?)",
-                                (row["id"],todo_id,phase_key,ordinal,title,status,acceptance,encode(list(evidence)),stamp,stamp))
-            # The revision is the phase contract's fence: a write with the old
-            # value must not land after this one. No gate or dispatch is replayed.
-            self.db.execute("UPDATE todos SET revision=revision+1,updated=? WHERE id=?",(stamp,todo_id))
-            r=self.row("SELECT * FROM phases WHERE id=?",(row["id"],))
-            r["evidence"]=decode(r["evidence"])
-            return r
+            raise Conflict("todo revision changed")
+        if unchanged:
+            r=dict(row);r["evidence"]=decode(r["evidence"]);return r
+        stamp=now()
+        if row:
+            self.db.execute("UPDATE phases SET title=?,ordinal=?,status=?,acceptance=?,evidence=?,updated_by='chief',updated=?"
+                            " WHERE id=?",(title,ordinal,status,acceptance,encode(list(evidence)),stamp,row["id"]))
+        else:
+            row={"id":uuid.uuid4().hex}
+            self.db.execute("INSERT INTO phases(id,todo_id,phase_key,ordinal,title,status,acceptance,evidence,updated_by,created,updated)"
+                            " VALUES(?,?,?,?,?,?,?,?,'chief',?,?)",
+                            (row["id"],todo_id,phase_key,ordinal,title,status,acceptance,encode(list(evidence)),stamp,stamp))
+        # The revision is the phase contract's fence: a write with the old
+        # value must not land after this one. No gate or dispatch is replayed.
+        self.db.execute("UPDATE todos SET revision=revision+1,updated=? WHERE id=?",(stamp,todo_id))
+        r=self.row("SELECT * FROM phases WHERE id=?",(row["id"],))
+        r["evidence"]=decode(r["evidence"])
+        return r
 
     def upsert_work_item(self,todo_id,agent_id,item_key,title,ordinal,status,next_step="",evidence=(),
                          generation=None,expected_revision=None):
@@ -843,7 +849,7 @@ class Store:
 
     def pin_artifact(self,todo_id=None,*,path=None,url=None,version=None,title="",category="other",
                      created_by="chief",source_kind="chief_cite",source_id=None,pinned_by="chief",
-                     link_kind="message",generation=None,expected_revision=None):
+                     link_kind="message",generation=None,expected_revision=None, _already_in_tx=False):
         from . import handoff, schema11
         if (path is None)==(url is None):raise Conflict("artifact needs exactly one of path or url")
         raw={"path":path} if path is not None else {"url":url,"version":version or ""}
@@ -857,7 +863,9 @@ class Store:
         if link_kind not in ("review","decision","management","message"):raise Conflict("unknown artifact link kind")
         if created_by=="chief" and generation is None:
             raise Conflict("Chief artifact pin requires a generation")
-        with self.tx():
+        if _already_in_tx and not self.db.in_transaction:
+            raise RuntimeError("artifact pin requires a SQLite transaction")
+        with nullcontext() if _already_in_tx else self.tx():
             if generation is not None:self.check_generation(generation)
             owner=self._artifact_todo(todo_id)
             if link_kind=="review" and source_id:
@@ -913,6 +921,8 @@ class Store:
                 self.db.execute("INSERT INTO artifact_aliases(alias,artifact_id,created) VALUES(?,?,?)"
                                 " ON CONFLICT(alias) DO NOTHING",
                                 ("index:"+str(max(nums,default=-1)+1),artifact_id,stamp))
+        if _already_in_tx:
+            return schema11.artifact_dto(self.db,artifact_id,version_id)
         try:
             cache=self.sync_artifact_cache()
         except (OSError,ValueError) as e:
@@ -970,12 +980,56 @@ class Store:
             raise Conflict("chief is not in automatic mode")
         return p
 
+    def takeover_retired(self, binding):
+        """A terminal is not a replacement just because it still has Chief labels."""
+        key = ("core", "address", "created_ms", "pid")
+        return any(all(old.get(k) == binding.get(k) for k in key)
+                   for old in (decode(r["binding"]) for r in self.rows(
+            "SELECT binding FROM binding_history WHERE member_id=(SELECT id FROM chief WHERE slot=1) "
+            "AND todo_id IS NULL AND reason='operator takeover'")))
+
+    def takeover_pending(self):
+        return self.rows("SELECT id,kind,todo_id FROM actions WHERE state='unknown' ORDER BY id")
+
+    def takeover(self, generation, reason):
+        """Fence an admitted Chief while preserving original input and effects."""
+        reason = reason.strip()
+        if not reason or len(reason) > 500:
+            raise Conflict("provide a takeover reason (1 to 500 characters)")
+        with self.tx():
+            p = self.profile()
+            event_id = "chief-takeover:" + str(generation)
+            prior = self.row("SELECT payload FROM inbox WHERE id=?", (event_id,))
+            if prior:
+                if (decode(prior["payload"])["reason"] != reason or p["generation"] != generation + 1
+                        or p["mode"] != "stopped" or p["binding"]):
+                    raise Conflict("takeover no longer matches the current Chief")
+                return {"chief":p,"receipt":event_id,"unresolved":self.takeover_pending()}
+            self.check_generation(generation, auto=False)
+            if not p["binding"]:
+                raise Conflict("takeover requires a bound native Chief")
+            self.db.execute("UPDATE actions SET state='cancelled',updated=? WHERE state='prepared' AND sender='chief'",
+                            (now(),))
+            w = self.open_wake()
+            if w:
+                self._release_wake(w["id"])
+                self.db.execute("UPDATE wakes SET state='abandoned',summary='operator takeover',updated=? WHERE id=?",
+                                (now(),w["id"]))
+            self._archive_binding(p["id"],None,p["binding"],p["native_session"],p["activated_at"],"operator takeover")
+            self.db.execute("UPDATE chief SET generation=generation+1,binding=NULL,native_session=NULL,"
+                            "mode='stopped',health='operator takeover',observed_at=? WHERE slot=1", (now(),))
+            self._event(event_id,None,"chief.takeover",{"reason":reason,"generation":generation,
+                        "previous_address":p["binding"]["address"],"previous_wake":w and w["id"]})
+            return {"chief":self.profile(),"receipt":event_id,"unresolved":self.takeover_pending()}
+
     def activate(self, binding, auto=False, replace=False, worktree=""):
         with self.tx():
             p = self.profile()
             if p["transfer_id"]:raise Conflict("profile exported; source is fenced")
             if self.row("SELECT address FROM workers WHERE address=?",(binding["address"],)):
                 raise Conflict("detach the Worker before using it as Chief")
+            if self.takeover_retired(binding):
+                raise Conflict("the retired Chief terminal cannot be selected for takeover")
             same = p["binding"] == binding
             if same:
                 if not auto:
@@ -987,7 +1041,7 @@ class Store:
                 raise Conflict("pause old chief and explicitly replace its binding")
             # Old in-flight effects retain their identity. A replacement must
             # reconcile them, never silently put them back in the dispatch queue.
-            if p["binding"] and self.row("SELECT id FROM actions WHERE state='unknown' LIMIT 1"):
+            if (p["binding"] or self.row("SELECT 1 FROM binding_history WHERE member_id=? AND reason='operator takeover' LIMIT 1", (p["id"],))) and self.takeover_pending():
                 raise Conflict("reconcile unknown external actions before replacing chief")
             self.db.execute("UPDATE actions SET state='cancelled',updated=? WHERE state='prepared' AND sender='chief'", (now(),))
             w = self.open_wake()
@@ -1315,6 +1369,8 @@ class Store:
             if binding is not None:
                 intent=decode(a["intent"])
                 recovering=intent.get("recover_worker")
+                if intent.get("expected_native_session") and native_key(binding.get("session"))!=intent["expected_native_session"]:
+                    raise Conflict("resumed process has not proved the same native session; leave launch pending")
                 if recovering:
                     old=self.row("SELECT * FROM workers WHERE worker_id=? AND todo_id=?",(recovering,a["todo_id"]))
                     if not old or decode(old["binding"])!=intent.get("previous_binding"):
@@ -1330,7 +1386,9 @@ class Store:
                 result="failed"
                 kind="worker.launch_failed"
                 payload={"action":action_id,"reason":reason}
-            self.db.execute("UPDATE actions SET association=? WHERE id=?",(result,action_id))
+            owner=self.row("SELECT worker_id FROM workers WHERE todo_id=? AND address=?", (a["todo_id"],binding["address"])) if binding is not None else None
+            self.db.execute("UPDATE actions SET association=?,worker_id=COALESCE(?,worker_id) WHERE id=?",
+                            (result,owner["worker_id"] if owner else None,action_id))
             self._event("launch:"+action_id,a["todo_id"],kind,payload)
             return True
 
@@ -1559,6 +1617,18 @@ class Store:
                 raise Conflict("action not authorized for todo")
             from .rook import gate,gated
             spec=gate(self,t,kind) if gated(kind,intent) else None
+            if kind=="launch":
+                if self.row("SELECT 1 FROM inbox WHERE id IN (?,?)",("direct-runtime:"+todo_id,"native-pipeline:"+todo_id)):
+                    raise Conflict("this Todo is bound to the direct Runtime, not a terminal Worker")
+                if self.row("SELECT a.id FROM actions a JOIN inbox i ON i.id='chief-takeover:' || a.generation "
+                            "WHERE a.todo_id=? AND a.kind='launch' AND a.state='confirmed' AND a.association IS NULL LIMIT 1",
+                            (todo_id,)):
+                    raise Conflict("associate the retired Chief's confirmed launch before dispatching another Worker")
+                from .pipeline import guard_development_launch
+                guard_development_launch(self,todo_id,target,intent,action_id)
+            if kind=="merge":
+                from .pipeline import guard_merge
+                guard_merge(self,todo_id,intent)
             wid=None;sid=None
             if kind=="send":
                 bound=self.row("SELECT binding,worker_id,native_session FROM workers WHERE todo_id=? AND address=? AND route_state='bound'",(todo_id,target["address"]))
@@ -1706,10 +1776,15 @@ class Store:
                     raise Conflict("worker identity no longer bound")
             if a["kind"]=="launch":
                 intent=decode(a["intent"])
+                from .pipeline import guard_development_launch
+                guard_development_launch(self,a["todo_id"],decode(a["target"]),intent,action_id)
                 if intent.get("recover_worker"):
                     bound=self.row("SELECT binding,route_state FROM workers WHERE worker_id=? AND todo_id=?",(intent["recover_worker"],a["todo_id"]))
                     if not bound or bound["route_state"]!="bound" or decode(bound["binding"])!=intent.get("previous_binding"):
                         raise Conflict("recovery binding changed before launch admission")
+            if a["kind"]=="merge":
+                from .pipeline import guard_merge
+                guard_merge(self,a["todo_id"],decode(a["intent"]))
             # This commit is the boundary at which the external call is in
             # flight. A later takeover cannot recall an already started call.
             self.db.execute("UPDATE actions SET state='unknown',updated=? WHERE id=?",(now(),action_id))
@@ -1811,7 +1886,7 @@ class Store:
             self.db.execute("UPDATE actions SET state='prepared',receipt=?,updated=? WHERE id=? AND sender='human' AND state='unknown'",
                             (encode({"reason":reason}),now(),aid))
 
-    def post_worker(self,member,message_id,body,kind,relation):
+    def post_worker(self,member,message_id,body,kind,relation,candidate=None):
         """A verified member submits evidence, never a grant of authority."""
         if kind not in ("progress","help","decision","complete","review") or not body.strip() or len(body)>16000:
             raise Conflict("post requires a supported kind and 1..16000 characters")
@@ -1826,6 +1901,14 @@ class Store:
                         or not (decode(a["target"])==member["binding"] or
                                 (a["native_session"] and a["native_session"]==member["native_session"]))):
                     raise Conflict("post reply-to is not a delivered or in-flight instruction for this Worker")
+            if relation and kind=="progress":
+                from .dispatch_receipts import input_receipt
+                input_receipt(self,member,relation,member.get("native_session"),"worker_ack")
+            if candidate is not None:
+                if kind!="complete" or not relation:
+                    raise Conflict("--candidate requires a completion post linked with --reply-to")
+                from .dispatch_receipts import report_receipt
+                report_receipt(self, member, relation, candidate, message_id)
             source="worker post / "+kind
             linked="chief-msg:"+relation if relation else None
             old=self.row("SELECT * FROM group_native WHERE id=?",(message_id,))
@@ -1923,7 +2006,7 @@ class Store:
             self._publish(ident,target,"coordination","From "+src["todo_id"]+" / "+source_id+": "+note)
             return ident
 
-    def capture_group(self,member,records,stream=None,*,gap=None):
+    def capture_group(self,member,records,stream=None,*,gap=None,inputs=(),input_session=None):
         """Atomically persist actual native records and their worker wake events."""
         with self.tx():
             # Fence a scan against a concurrent membership replacement or release.
@@ -1962,6 +2045,14 @@ class Store:
                 self._event(ident,member["todo_id"],"worker.transcript_gap" if member["role"]=="worker" else "chief.transcript_gap",gap)
                 self._publish(ident,member["todo_id"],"transcript_gap",
                               "Native transcript recovery is incomplete: "+gap["reason"]+" at byte "+str(gap["offset"]))
+            if inputs and not archive and member["role"]=="worker" and t["status"] not in ("completed","cancelled"):
+                from .dispatch_receipts import input_receipt
+                # Native receipts require an exact stream. Pi records are read
+                # through its separately verified native binding.
+                sid = native if stream else input_session or (w["native_session"] if member["binding"].get("pi_ref") else None)
+                if sid and w["native_session"] in (None,sid):
+                    for aid in inputs:
+                        input_receipt(self,member,aid,sid,"native_transcript")
             added=0
             for r in records:
                 n=self.db.execute("INSERT OR IGNORE INTO group_native(id,member,todo_id,role,address,session_id,kind,body,source,relation,created,captured,worker_id)"
@@ -1994,7 +2085,7 @@ class Store:
             raise Conflict("receipt/evidence required")
         with self.tx(allow_frozen=True):
             a=self.row("SELECT * FROM actions WHERE id=?",(action_id,))
-            if a and a["state"]=="confirmed" and (decode(a["receipt"]) or {}).get("native_reply"):
+            if a and a["state"]=="confirmed" and any((decode(a["receipt"]) or {}).get(k) for k in ("native_reply","native_input")):
                 return
             if not a or a["state"]!="unknown":
                 raise Conflict("only in-flight/uncertain actions can be reconciled")

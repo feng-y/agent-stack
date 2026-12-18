@@ -1,4 +1,5 @@
 """Local loopback HTTP surface for the Chief Web: allowlisted DTOs over the existing core."""
+from . import pipeline, runtime_catalog, web_session
 from contextlib import closing
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -10,6 +11,7 @@ import re
 import secrets
 import sqlite3
 import sys
+import tempfile
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import __version__
@@ -181,7 +183,8 @@ def projection(s):
     for w in workers:
         t = todos_by_id[w["todo_id"]]
         mine = [a["id"] for a in asks if a["agentId"] == w["worker_id"]]
-        last = s.row("SELECT id,kind,state,updated FROM actions WHERE todo_id=? ORDER BY updated DESC,id DESC LIMIT 1", (t["id"],))
+        last = s.row("SELECT id,kind,state,updated FROM actions WHERE todo_id=? AND worker_id=? ORDER BY updated DESC,id DESC LIMIT 1",
+                     (t["id"], w["worker_id"]))
         # A native process that finished has left active work. A retire action that is
         # prepared or unknown keeps the Agent retiring until an actual exit receipt,
         # even if the Todo already closed.
@@ -291,8 +294,10 @@ def work_state(s, todos, asks, now_ts=None):
     completed = [t for t in todos if t["status"] == "completed"]
     thread_asks = [a for a in asks if a["agentId"] is None]
     workers = s.workers(active_only=False)
+    from . import launch_readiness
+    startup_blocked = {v["todoId"] for v in launch_readiness.pending(s)}
     progressing = any(
-        t["mode"] != "paused" and not t["unmet_dependencies"] and not t["decision"]
+        t["id"] not in startup_blocked and t["mode"] != "paused" and not t["unmet_dependencies"] and not t["decision"]
         and (t["status"] in ("active", "reviewing")
              or any(w["todo_id"] == t["id"] and w["route_state"] != "detached"
                     and (w["observed"] or {}).get("status") == "working" for w in workers))
@@ -301,8 +306,12 @@ def work_state(s, todos, asks, now_ts=None):
         status = "completed"
     elif unfinished and all(t["mode"] == "paused" for t in unfinished):
         status = "paused"
+    elif unfinished and s.profile()["mode"] == "auto" and s.profile()["health"] in ("chief runtime rate limited", "chief runtime error", "chief native dialog pending", "chief approval pending"):
+        status = "blocked"
     elif progressing:
         status = "active"
+    elif any(t["id"] in startup_blocked for t in unfinished):
+        status = "blocked"
     elif unfinished or thread_asks:
         status = "waiting"
     else:
@@ -406,9 +415,16 @@ def review_dto(s, t, r):
     message = s.row("SELECT body FROM group_native WHERE id=?", (r["message_id"],)) if r["message_id"] else None
     body = (message["body"] if message else "")[:4000]
     fields = review_fields(body)
+    from . import pipeline_observed
+    forge = pipeline_observed.current(s,t["id"]).get("merge")
     current = False
     try:
         current = r["target"] == encode(delivery.target(s, t["id"])) and r["contract"] == delivery.contract(t)
+        if forge:
+            current = (current and forge.get("confirmed", True) and forge["status"]=="opened" and
+                       (r["head_sha"],r["base_sha"],r["target_branch"]) ==
+                       (forge.get("candidate"),forge.get("base"),forge.get("branch",r["target_branch"])))
+        current = current and r["state"]!="invalidated"
     except Conflict:
         pass
     return {"id": r["id"], "state": r["state"], "headSha": r["head_sha"], "baseSha": r["base_sha"],
@@ -432,10 +448,13 @@ def thread_summary(root):
         statuses = [r["status"] for r in s.rows("SELECT id,status FROM todos") if not s.transferred_out(r["id"])]
         todos = [s.todo(r["id"]) for r in s.rows("SELECT id FROM todos")]
         work = work_state(s, todos, v["asks"])
+        delivery = (pipeline.project(s, m.get("pipeline")) or {}).get("delivery")
     # A blank Thread whose Chief has not started yet is new, not ended.
     ended = p["mode"] == "stopped" and bool(statuses) and all(x in TERMINAL for x in statuses) and not v["counts"]["asks"]
     asks = v["asks"]
-    return {"thread": root.name, "project": project or "其他", "title": m.get("title") or root.name,
+    binding = m.get("pipeline")
+    return {"pipeline": {k: binding[k] for k in ("id", "name")} if isinstance(binding, dict) and binding.get("id") in pipeline.TEMPLATES else None,
+            "thread": root.name, "project": project or "其他", "title": m.get("title") or root.name,
             "source": m.get("source"), "goal": thread_goal(m),
             "chief": {"mode": p["mode"], "health": p["health"], "bound": bool(p["binding"])},
             "chiefStart": m.get("chiefStart"), "counts": v["counts"], "progress": prog,
@@ -443,7 +462,7 @@ def thread_summary(root):
                          "firstQuestion": asks[0]["question"] if asks else "",
                          "threadAsks": v["counts"]["threadAsks"]},
             "conclusion": v["conclusion"], "chiefConclusion": v["chiefConclusion"], "updated": v["updated"], "ended": ended,
-            "workStatus": work["status"], "stalled": work["stalled"]}
+            "workStatus": work["status"], "stalled": work["stalled"], **({"delivery": delivery} if delivery else {})}
 
 
 def push_snapshot(catalog):
@@ -478,6 +497,34 @@ def list_threads(catalog):
         except (ApiError, sqlite3.DatabaseError, TypeError, KeyError):
             result.append({"thread": candidate.name, "unavailable": True})
     return result
+
+
+def register_workbench_task(catalog, b):
+    # Intent, initial Todo and its Pipeline become visible atomically. No native
+    # process starts here; retries with the same client ID cannot create two tasks.
+    from .store import encode
+    import hashlib
+    if not re.fullmatch(r"[0-9a-f]{32}",b["requestId"]):
+        raise ApiError(400,"invalid","invalid Task request ID")
+    if b["pipeline"] not in pipeline.TEMPLATES or b["scope"] not in ("observe","develop"):
+        raise ApiError(400,"invalid","select a supported Pipeline and execution scope")
+    limits={"title":200,"project":80,"goal":2000,"acceptance":2000}
+    values={k:b[k].strip() for k in limits}
+    if any(not values[k] or len(values[k])>limits[k] for k in limits):
+        raise ApiError(400,"invalid","title, project, goal and acceptance are required")
+    fingerprint=hashlib.sha256(encode({**values,"scope":b["scope"],"pipeline":b["pipeline"]}).encode()).hexdigest()
+    name="task-"+b["requestId"]
+    with handoff.catalog_lock(catalog):
+        root=catalog/name
+        if root.exists():
+            if handoff.meta(root).get("creationFingerprint")!=fingerprint:
+                raise ApiError(409,"conflict","Task request ID belongs to different content")
+        else:
+            root=handoff.create(catalog,name,values["project"],values["title"],pipeline_id=b["pipeline"],owner_todo_id="work",
+                initial_todo={"goal":values["goal"],"acceptance":values["acceptance"],
+                              "authority":["worktree","launch","send"] if b["scope"]=="develop" else []},
+                metadata={"summary":values["goal"],"creationFingerprint":fingerprint})
+    return {"thread":root.name,"title":values["title"],"started":False}
 
 
 def create_thread(catalog, b):
@@ -587,6 +634,12 @@ def query(q, allowed):
     return {k: v[0] for k, v in params.items()}
 
 
+def explicit_epoch(meta, key):
+    # Handoff facts are optional. A watch timer or a recent update is not a delivery timestamp.
+    value = meta.get(key)
+    return value if type(value) in (int, float) and 0 < value <= 253402300799 else None
+
+
 def get_state(s, q):
     q = query(q, {"todo", "thread", "limit", "includePatrol"})
     try:
@@ -604,7 +657,7 @@ def get_state(s, q):
     projected = projection(s)
     work = work_state(s, [s.todo(r["id"]) for r in s.rows("SELECT id FROM todos")], projected["asks"])
     return {"served": served(s),
-            "profile": {"id": p["id"], "mode": p["mode"], "health": p["health"], "generation": p["generation"],
+            "profile": {"id": p["id"], "mode": p["mode"], "health": p["health"], "generation": p["generation"], "bindingPresent": bool(p["binding"]),
                         "observedAt": p["observed_at"], "frozen": bool(p["transfer_id"])},
             "members": members(s, lambda m: not m["ended"]), "todos": items,
             "messages": [message_dto(s, chat_receipt(s, r)) for r in group.timeline(s, limit, q.get("todo") or None, q.get("thread") or None, patrol == "true")],
@@ -613,8 +666,13 @@ def get_state(s, q):
             "unreadOutbox": s.row("SELECT COUNT(*) AS n FROM outbox WHERE seen=0")["n"],
             "thread": {**{k: m.get(k) for k in ("project", "title", "source")}, "goal": thread_goal(m),
                        "chiefStart": m.get("chiefStart"),
+                       "createdAt": explicit_epoch(m, "created"),
+                       "deliveryDueAt": explicit_epoch(m, "deliveryDueAt"),
+                       "deliveredAt": explicit_epoch(m, "deliveredAt"),
                        "progress": progress(s), "artifacts": state_artifacts(s, m),
                        "phases": phases, "planState": "recorded" if phases else "none",
+                       "pipeline": pipeline.project(s, m.get("pipeline")),
+                       "runtimeBindings": {role: {k: v[k] for k in ("ref", "kind", "source", "model") if k in v} for role,v in runtime_catalog.bindings(s.root).items()},
                        "managementFacts": management_fact_list(s),
                        "workStatus": work["status"], "stalled": work["stalled"],
                        **projected},
@@ -645,10 +703,15 @@ def get_memory_item(s, memory_id):
 
 def get_todo(s, todo_id):
     exists(s, "todos", todo_id)
-    d = inspect_todo(s, todo_id)
+    d = inspect_todo(s, todo_id, include_learning=True)
+    # The effective brief is inspectable without widening where note bodies are returned.
+    learning = d["learning"]
     return {"todo": todos(s, [todo_id])[0], "topic": topic_dto(s, d["topic"]["id"]) if d["topic"] else None,
             "members": members(s, lambda m: m["todo_id"] == todo_id),
             "timers": [{"id": t["id"], "due": t["due"]} for t in d["timers"]], "memory": d["memory"],
+            "decisionMemory": {"authority": learning["authority"], "notes": [
+                {k: n[k] for k in ("id", "kind", "scope", "source", "updated", "truncated")}
+                for n in learning["notes"]]},
             "worktrees": [{k: w[k] for k in ("path", "branch", "state")} for w in d["worktrees"]]}
 
 
@@ -858,7 +921,7 @@ def herdr_read(*args):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ChiefTime"
+    server_version = "HoopoeCore"
     sys_version = ""
 
     def do_GET(self):
@@ -875,7 +938,7 @@ class Handler(BaseHTTPRequestHandler):
         except Conflict as e:
             self.reply(409, {"error": {"code": "conflict", "message": str(e)}})
         except sqlite3.OperationalError as e:
-            self.reply(503, {"error": {"code": "unavailable", "message": "Chief profile unavailable: " + str(e)}})
+            self.reply(503, {"error": {"code": "unavailable", "message": "Hoopoe task unavailable: " + str(e)}})
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception as e:
@@ -899,7 +962,10 @@ class Handler(BaseHTTPRequestHandler):
         if method == "POST" and parts == ["session"] and not url.query:
             return self.session(self.body({"capability": str}))
         if not self.authenticated():
-            raise ApiError(401, "unauthenticated", "open the launch URL printed by chief-time serve")
+            raise ApiError(401, "unauthenticated", "open the local workbench with hoopoe-core open")
+        if parts[:1] == ["machines"]:
+            from . import core_bridge
+            return core_bridge.route(self, method, parts, url.query)
         if parts[:1] == ["push"]:
             if url.query:
                 raise ApiError(404, "not_found", "no such route")
@@ -1048,13 +1114,24 @@ class Handler(BaseHTTPRequestHandler):
         except CookieError:
             return False
         m = c.get(self.cookie_name())
-        return bool(m) and m.value in self.server.sessions
+        if not m:
+            return False
+        key = self.server.session_key
+        return (web_session.valid(key, self.session_audience(), m.value)
+                if key else m.value in self.server.sessions)
+
+    def session_audience(self):
+        host = self.headers.get("Host", "").lower()
+        origin = self.server.public_origin
+        return origin if origin and host == urlsplit(origin).netloc.lower() else "http://" + host
 
     def session(self, b):
         if not secrets.compare_digest(b["capability"].encode(), self.server.capability.encode()):
-            raise ApiError(401, "unauthenticated", "capability rejected; use the URL printed at startup")
-        sid = secrets.token_urlsafe(32)
-        self.server.sessions.add(sid)
+            raise ApiError(401, "unauthenticated", "launch link expired; run hoopoe-core open")
+        key = self.server.session_key
+        sid = web_session.issue(key, self.session_audience()) if key else secrets.token_urlsafe(32)
+        if not key:
+            self.server.sessions.add(sid)
         secure = self.server.public_origin and self.headers.get("Origin") == self.server.public_origin
         self.reply(200, {"authenticated": True},
                    {"Set-Cookie": "%s=%s; HttpOnly; SameSite=Strict; Path=/api/chief/v1/%s" %
@@ -1121,6 +1198,7 @@ def make_server(catalog, host="127.0.0.1", port=8765):
     except OSError as e:
         raise StartupError("cannot listen on %s:%d: %s" % (host, port, e.strerror or e))
     server.catalog, server.capability, server.sessions = catalog, secrets.token_urlsafe(32), set()
+    server.session_key = None
     try:
         server.public_origin = push_bridge.public_origin(os.environ.get("CHIEF_WEB_ORIGIN", ""))
         server.push = push_bridge.PushBridge(catalog, lambda: push_snapshot(catalog))
@@ -1130,22 +1208,58 @@ def make_server(catalog, host="127.0.0.1", port=8765):
     return server
 
 
-def serve(catalog, host, port):
+def publish_start_link(path, link):
+    target = Path(path).expanduser().absolute()
+    parent = target.parent
+    parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    st = parent.stat()
+    if parent.is_symlink() or st.st_uid != os.getuid() or st.st_mode & 0o077:
+        raise ValueError("bootstrap file requires an owner-only directory")
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=parent, delete=False) as out:
+            tmp = Path(out.name)
+            out.write(link + "\n")
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(tmp, target)
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+
+
+def serve(catalog, host, port, *, start_file=None):
+    from .native_pipeline import Runner
+    native_runner = None
     try:
         server = make_server(catalog, host, port)
     except StartupError as e:
-        print("chief-time serve: %s" % e, file=sys.stderr)
+        print("hoopoe-core serve: %s" % e, file=sys.stderr)
         return 2
     # Handoff and thread-status build Thread links from this entry unless CHIEF_TIME_WEB_URL says otherwise.
     origin = server.public_origin or "http://127.0.0.1:%d" % server.server_address[1]
-    handoff.record_web_url(server.catalog, origin)
-    print("%s/#cap=%s" % (origin, server.capability), flush=True)
-    server.push.start()
+    link = "%s/#cap=%s" % (origin, server.capability)
     try:
+        if start_file is None:
+            print(link, flush=True)
+        else:
+            try:
+                server.session_key = web_session.load_key(start_file)
+                publish_start_link(start_file, link)
+            except (OSError, ValueError) as e:
+                print("hoopoe-core: bootstrap file not written: %s" % e, file=sys.stderr)
+                return 2
+            print("Hoopoe Core ready on %s" % origin, flush=True)
+        handoff.record_web_url(server.catalog, origin)
+        server.push.start()
+        native_runner = Runner(server.catalog)
+        native_runner.start()
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        if native_runner:
+            native_runner.stop()
         server.push.stop()
         server.server_close()
     return 0

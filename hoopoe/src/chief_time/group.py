@@ -117,13 +117,14 @@ def current_worker(s,h):
     return m,t
 
 
-def post(s,h,body,kind="progress",message_id=None,reply_to=None):
+def post(s,h,body,kind="progress",message_id=None,reply_to=None,candidate=None):
     m,t=current_worker(s,h)
     if message_id is not None and not re.fullmatch(r"[0-9a-f]{32}",message_id):
         raise Conflict("message id must be 32 lowercase hex characters")
-    ident=key("worker-post",s.profile()["id"],m["member_id"],
-              message_id if message_id else [m["binding"],t.get("turn"),kind,body,reply_to])
-    mid=s.post_worker(m,ident,body,kind,reply_to)
+    identity=[m["binding"],t.get("turn"),kind,body,reply_to]
+    if candidate is not None:identity.append(candidate)
+    ident=key("worker-post",s.profile()["id"],m["member_id"],message_id or identity)
+    mid=s.post_worker(m,ident,body,kind,reply_to,candidate)
     event=s.row("SELECT settled FROM inbox WHERE id=?",("post:"+mid,))
     return {"message_id":mid,"state":"processed" if event and event["settled"] else "queued","target":"Chief","todo":m["todo_id"]}
 
@@ -271,11 +272,41 @@ def native_request(h,address,request):
         source=(Path(__file__).resolve().parent/"native_reader.py").read_text()
         return json.loads(h.exec_text(["python3","-B","-c",source,encode(request)],machine))
     op=request["op"];fmt=request["format"]
-    if op=="exact":return exact(fmt,request["session_id"])
-    if op=="scan":return scan(fmt,request["cwd"],request["joined"],set(request["allowed"]))
-    if op=="read":return read_exact(fmt,request["session_id"],request.get("cursor"),request.get("inode"))
+    options={"agent_home":request["agent_home"]} if request.get("agent_home") else {}
+    if op=="exact":return exact(fmt,request["session_id"],**options)
+    if op=="scan":return scan(fmt,request["cwd"],request["joined"],set(request["allowed"]),**options)
+    if op=="read":return read_exact(fmt,request["session_id"],request.get("cursor"),request.get("inode"),**options)
     if op=="survey":return survey_records(fmt,request["session_id"])
     raise Conflict("unknown native request")
+
+
+def worker_source_request(s,h,m,request):
+    # Magpie launches set an isolated HOME. Resolve from the immutable launch
+    # reference, not a role's new pin or process environment containing secrets.
+    if m["role"]=="worker" and "/" not in m["address"]:
+        from . import runtime_catalog
+        a=s.row("SELECT intent FROM actions WHERE todo_id=? AND worker_id=? AND kind='launch' "
+                "AND state='confirmed' AND association='bound' ORDER BY created DESC,rowid DESC LIMIT 1",
+                (m["todo_id"],m["member_id"]))
+        runtime=(decode(a["intent"]).get("runtime") or {}) if a else {}
+        if runtime.get("source")=="magpie":
+            try:
+                catalog=s.root.parent
+                record=runtime_catalog._load(catalog/runtime_catalog.CATALOG_FILE).get(runtime.get("ref"))
+                ident=record.get("providerId","") if record else ""
+                kind=runtime.get("kind")
+                if (not ident or not re.fullmatch(r"[A-Za-z0-9_-]+",ident) or
+                        kind not in ("claude-code","codex") or
+                        (record.get("machine"),record.get("kind"))!=(runtime.get("machine"),kind)):
+                    return None
+                home=catalog/".magpie-sessions"/ident/kind
+                from .folder_trust import _private_dir
+                if not _private_dir(home):
+                    return None
+                request={**request,"agent_home":str(home)}
+            except (OSError,Conflict,ValueError):
+                return None
+    return native_request(h,m["address"],request)
 
 
 def locate(s,m,t,h=None):
@@ -286,15 +317,15 @@ def locate(s,m,t,h=None):
         value=m["native_session"].split(":")
         if len(value)==3 and value[0]==fmt and UUID.fullmatch(value[2]):sid=value[2]
     if sid:
-        path=native_request(h,m["address"],{"op":"exact","format":fmt,"session_id":sid})
+        path=worker_source_request(s,h,m,{"op":"exact","format":fmt,"session_id":sid})
         if path:return fmt,sid,path
     marker_ids=known_markers(s,m)
     if not marker_ids:return None
     cwd=m["worktree"] or (t.get("foreground") or {}).get("cwd") or t.get("cwd")
     if not cwd:return None
-    hits=native_request(h,m["address"],{"op":"scan","format":fmt,"cwd":cwd,"joined":m["joined"],"allowed":sorted(marker_ids)})
+    hits=worker_source_request(s,h,m,{"op":"scan","format":fmt,"cwd":cwd,"joined":m["joined"],"allowed":sorted(marker_ids)})
     matches=[]
-    for hit in hits:
+    for hit in hits or []:
         pid=hit["session_id"]
         for r in hit["inputs"]:
             if fmt=="claude" and (r.get("session_id")!=pid or r.get("cwd")!=cwd):continue
@@ -333,16 +364,26 @@ def sync_member(s,h,m):
                 role="controller" if m["role"]=="chief" else "worker"
                 if not labels_match(t.get("labels") or {},s.profile()["id"],{**m,"role":role}):return 0
     except (Conflict,HCError):return 0
-    if (t.get("status") or {}).get("state")=="working":return 0
+    if (t.get("status") or {}).get("state")=="working":
+        if m["role"]!="worker" or m.get("archive_id"):
+            return 0
+        # A managed Worker may be processing the first prompt or waiting for
+        # its tool checker. Confirm the input without consuming its unfinished reply.
+        from .dispatch_receipts import project
+        if not any(a["workerId"]==m["member_id"] and a["state"]=="awaiting_input" for a in project(s,m["todo_id"])):
+            return 0
+        return sync_native(s,h,m,t,input_only=True)
     return sync_native(s,h,m,t)
 
 
-def sync_native(s,h,m,t):
+def sync_native(s,h,m,t,*,input_only=False):
     binding=m["binding"]
     if binding.get("pi_ref"):
         if t.get("state")!="live":return 0
         from .pi_session import records
-        return capture_records(s,m,"pi",binding["pi_id"],records(binding,t))
+        rs=records(binding,t)
+        if input_only:rs=[r for r in rs if r["kind"]=="input"]
+        return capture_records(s,m,"pi",binding["pi_id"],rs)
     old=s.row("SELECT * FROM group_streams WHERE member=?",(m["key"],))
     located=None
     if old:
@@ -350,31 +391,34 @@ def sync_native(s,h,m,t):
         if current_label and current_label!=old["session_id"]:return 0
         located=(old["format"],old["session_id"],old["path"])
     else:located=locate(s,m,t,h)
-    if not located:return 0 if m.get("archive_id") else terminal_snapshot(s,h,m,t)
+    if not located:return 0 if m.get("archive_id") or input_only else terminal_snapshot(s,h,m,t)
     fmt,sid,path=located
-    batch=native_request(h,m["address"],{"op":"read","format":fmt,"session_id":sid,
+    batch=worker_source_request(s,h,m,{"op":"read","format":fmt,"session_id":sid,
                                         "cursor":old["cursor"] if old else None,
                                         "inode":old["inode"] if old else None})
     if not batch:
-        if not old or m.get("archive_id"):return 0
+        if not old or m.get("archive_id") or input_only:return 0
         return s.capture_group(m,[],gap={"reason":"source_unavailable","offset":old["cursor"],
                                         "session":sid,"format":fmt})
     path=batch["path"];inode=batch["inode"];cursor=batch["cursor"];rs=batch["records"]
     issue=batch.get("gap")
     if old and batch["reset"]:
         # A replacement or truncation is not proof that the old cursor is complete.
-        if m.get("archive_id"):return 0
+        if m.get("archive_id") or input_only:return 0
         return s.capture_group(m,[],gap={"reason":"source_replaced_or_truncated","offset":old["cursor"],
                                         "session":sid,"format":fmt})
     if old and not rs and cursor==old["cursor"] and not issue:return 0
+    if input_only:
+        return capture_records(s,m,fmt,sid,[r for r in rs if r["kind"]=="input"],
+                               input_session=fmt+":id:"+sid)
     relation=old["relation"] if old else None
     gap={**issue,"session":sid,"format":fmt} if issue and not m.get("archive_id") else None
     return capture_records(s,m,fmt,sid,rs,relation,{"format":fmt,"session_id":sid,"path":str(path),
                                                     "cursor":cursor,"inode":inode},gap)
 
 
-def capture_records(s,m,fmt,sid,rs,relation=None,stream=None,gap=None):
-    allowed=known_markers(s,m);records=[]
+def capture_records(s,m,fmt,sid,rs,relation=None,stream=None,gap=None,*,input_session=None):
+    allowed=known_markers(s,m);records=[];inputs=[]
     for r in rs:
         if r["kind"]=="boundary":
             relation=None
@@ -383,7 +427,9 @@ def capture_records(s,m,fmt,sid,rs,relation=None,stream=None,gap=None):
         if r["created"]<m["joined"] or (m["ended"] and r["created"]>m["ended"]):continue
         if r["kind"]=="input":
             relation=correlated_input(s,m,r["body"],allowed)
-            # The exact outbound action or wake already represents the input.
+            if relation and m["role"]=="worker":
+                inputs.append(relation.removeprefix("chief-msg:"))
+            # Keep one visible outbound message; its native receipt is separate.
             if relation or m["role"]!="chief":continue
             kind="native_input"
         else:kind="native_reply"
@@ -391,7 +437,7 @@ def capture_records(s,m,fmt,sid,rs,relation=None,stream=None,gap=None):
         records.append({"id":rid,"kind":kind,"body":r["body"],"created":r["created"],"session_id":sid,
                         "source":fmt+" native transcript / "+r["native_id"],"relation":relation})
         if fmt in ("codex","pi") and kind=="native_reply":relation=None
-    return s.capture_group(m,records,{**stream,"relation":relation} if stream else None,gap=gap)
+    return s.capture_group(m,records,{**stream,"relation":relation} if stream else None,gap=gap,inputs=inputs,input_session=input_session)
 
 
 def sync(s,h):
@@ -459,7 +505,8 @@ def timeline(s,limit=120,todo=None,thread=None,include_patrol=False):
         input_rows=s.rows("SELECT * FROM group_inputs ORDER BY created DESC LIMIT ?",(limit,))
     for r in input_rows:
         event=s.row("SELECT settled,wake_id FROM inbox WHERE id=?",("group:"+r["id"],))
-        rows.append({"id":"input:"+r["id"],"kind":"human_input","speaker":"Human","target":"Chief","body":r["body"],"created":r["created"],"state":"processed" if event and event["settled"] else "queued"})
+        rows.append({"id":"input:"+r["id"],"kind":"human_input","speaker":"Human","target":"Chief","body":r["body"],"created":r["created"],"state":"processed" if event and event["settled"] else "queued",
+                     "relation":"chief-wake:"+event["wake_id"] if event and event["wake_id"] else None})
     for a in action_rows:
         intent=decode(a["intent"]);target=decode(a["target"])
         reply=s.row("SELECT id FROM group_native WHERE relation=? AND kind IN ('native_reply','worker_post') LIMIT 1",("chief-msg:"+a["id"],))
@@ -469,7 +516,12 @@ def timeline(s,limit=120,todo=None,thread=None,include_patrol=False):
         # recipient observation, not proof that this exact message was read.
         if reply:delivery="replied"
         elif a["state"]=="prepared":delivery="queued" if a["sender"]=="human" or (a["association"] or "").startswith("reply:") else "prepared"
-        elif a["state"]=="confirmed":delivery="delivered"
+        elif a["state"]=="confirmed":
+            managed=s.row("SELECT 1 FROM actions WHERE todo_id=? AND worker_id=? AND kind='launch' "
+                          "AND json_extract(intent,'$.dispatch_receipts')=1 LIMIT 1",(a["todo_id"],a["worker_id"]))
+            receipt=s.row("SELECT 1 FROM inbox WHERE todo_id=? AND kind='worker.input_received' "
+                          "AND json_extract(payload,'$.action')=? LIMIT 1",(a["todo_id"],a["id"])) if managed else None
+            delivery="delivered" if not managed or receipt else "unobserved"
         else:delivery=a["state"]
         rows.append({"id":"action:"+a["id"],"kind":"dispatch","speaker":"Human" if a["sender"]=="human" else "Chief","target":target["address"],"current_target":w["address"] if w else None,"member_id":a["worker_id"],"todo":a["todo_id"],
                      "body":intent.get("message",""),"created":a["created"] or a["updated"],"state":delivery,

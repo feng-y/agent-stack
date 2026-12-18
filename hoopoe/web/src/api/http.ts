@@ -1,5 +1,6 @@
+import type { RuntimeDto, RuntimeBindingDto, RuntimeChoicesDto } from './types.ts';
 import { ChiefApiError } from './error.ts';
-import type { ApiErrorCode, ChiefApi, CreatedThread, StateQuery, ThreadSummary } from './types.ts';
+import type { AgentDetailDto, ApiErrorCode, ChiefApi, PostMessageInput, PostMessageResult, StateDto, CreatedThread, StateQuery, ThreadSummary } from './types.ts';
 
 const STATUS: Record<number, ApiErrorCode> = {
   400: 'invalid', 401: 'unauthenticated', 403: 'forbidden', 404: 'not_found', 409: 'conflict', 503: 'unavailable',
@@ -75,3 +76,54 @@ export function createHttpApi(base: string): ChiefApi {
     startChief: () => call('chief', {}),
   };
 }
+
+export interface MachineDto { key: string; label: string; local?: boolean }
+const machineCall = client(API_BASE);
+const machinePath = (key: string) => `machines/${encodeURIComponent(key)}`;
+const peerGoal = (key: string, goal: string) => `${machinePath(key)}/goals/${encodeURIComponent(goal)}`;
+export type DirectRuntimeRequest = {id:string; turn:string; kind:'approval'|'input'; actionable:boolean; state:string;
+  detail?:string;questions?:Array<{prompt:string;secret?:boolean;options?:string[];multi?:boolean}>};
+export type DirectQueueItem={id:string;body:string;revision:number};
+export type DirectQueueRequest={profile:string;action:'enqueue'|'edit'|'cancel'|'resume';epoch:string;turn:string;revision:string;text:string};
+export type DirectRuntimeState = { runtime:'claude'|'codex'; model:string|null; epoch:number; pending:boolean;
+  requests?:DirectRuntimeRequest[]; stop?:{turn:string;requested:boolean}|null;
+  selection?:{runtime:'claude'|'codex'; model:string|null; error:string|null}|null;
+  turns?:Array<{id:string;body:string;response:string;state:string;outcome:string|null}>; queue?:DirectQueueItem[];queueBlock?:string|null; pipelineStage?:string|null };
+export const peers = {
+  list: (signal?: AbortSignal) => machineCall<MachineDto[]>('machines', undefined, signal),
+  status: (key: string, signal?: AbortSignal) => machineCall<{ version: string }>(`${machinePath(key)}/status`, undefined, signal),
+  runtimes: (key: string, signal?: AbortSignal) => machineCall<RuntimeDto[]>(`${machinePath(key)}/runtimes`, undefined, signal),
+  choices: (key: string, signal?: AbortSignal) => machineCall<RuntimeChoicesDto>(`${machinePath(key)}/runtime-choices`, undefined, signal),
+  connectMagpie: (key: string) => machineCall<{configured: boolean}>(`${machinePath(key)}/magpie`,{}),
+  editMagpie: (key: string, data: {action:'probe'|'save'; port:number; expect:number}) =>
+    machineCall<{saved:boolean; port:number; modelCount:number}>(`${machinePath(key)}/magpie-config`,data),
+  setRuntimeDefault: (key: string, data:{role:'chief'|'development'; choice:string; model:string; expect:string}) =>
+    machineCall<RuntimeChoicesDto['defaults']>(`${machinePath(key)}/runtime-default`,data),
+  selectRuntime: (key: string, goal: string, data: { profile: string; role: string; choice: string; model: string; expect: string }) =>
+    machineCall<RuntimeBindingDto>(`${peerGoal(key,goal)}/runtime-selection`,data),
+
+  directRuntime: (key:string, goal:string, signal?:AbortSignal) =>
+    machineCall<DirectRuntimeState>(`${peerGoal(key,goal)}/native-runtime`,undefined,signal),
+  selectDirectRuntime: (key:string, goal:string, data:{profile:string;runtime:'claude'|'codex';model:string;epoch:string;expectModel:string}) =>
+    machineCall<DirectRuntimeState>(`${peerGoal(key,goal)}/native-runtime`,data),
+  directMessage: (key:string, goal:string, data:{profile:string;epoch:string;turn:string;text:string}) =>
+    machineCall<{admitted:boolean}>(`${peerGoal(key,goal)}/native-runtime-message`,data),
+  answerDirectRuntime: (key:string,goal:string,data:{profile:string;request:string;kind:'allow'|'deny'|'input';answers:string}) =>
+    machineCall<{admitted:boolean}>(`${peerGoal(key,goal)}/native-runtime-answer`,data),
+  interruptDirectRuntime: (key:string,goal:string,data:{profile:string;epoch:string;turn:string}) =>
+    machineCall<{admitted:boolean}>(`${peerGoal(key,goal)}/native-runtime-interrupt`,data),
+  directQueue: (key:string, goal:string, data:DirectQueueRequest) =>
+    machineCall<{id:string;revision:number;state:string}>(`${peerGoal(key,goal)}/native-runtime-queue`,data),
+  createTask: (key: string, data: {requestId:string;title:string;project:string;goal:string;acceptance:string;pipeline:string;scope:string}) =>
+    machineCall<{thread:string; title:string; started:false}>(`${machinePath(key)}/tasks`,data),
+  startTask: (key: string, goal: string, profile: string) =>
+    machineCall<{state:string;reason?:string}>(`${peerGoal(key,goal)}/start-chief`,{profile}),
+  goals: (key: string, signal?: AbortSignal) => machineCall<ThreadSummary[]>(`${machinePath(key)}/goals`, undefined, signal),
+  state: (key: string, goal: string, signal?: AbortSignal) => machineCall<StateDto>(`${peerGoal(key, goal)}/state`, undefined, signal),
+  agent: (key: string, goal: string, id: string, signal?: AbortSignal) => machineCall<AgentDetailDto>(`${peerGoal(key, goal)}/agents/${encodeURIComponent(id)}`, undefined, signal),
+  async message(key: string, goal: string, profile: string, { messageId, body }: PostMessageInput) {
+    const ack = await machineCall<PostMessageResult>(`${peerGoal(key, goal)}/messages`, { profile, messageId, body });
+    if (ack?.messageId !== messageId || typeof ack.state !== 'string') throw new ChiefApiError('unknown', 'no matching remote receipt');
+    return ack;
+  },
+};

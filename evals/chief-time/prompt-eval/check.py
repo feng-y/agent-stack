@@ -13,21 +13,12 @@ HERE=Path(__file__).resolve().parent
 REPO=HERE.parents[2]
 # The native local Goal round ran against these exact inputs; the record's
 # source hashes are checked against those committed bytes, never today's tree.
-LOCAL_GOAL_BASE="a05896814ba324469216148815badc07f08dec1d"
-LOCAL_GOAL_SOURCES=("skills/chief-time/SKILL.md","skills/chief-time/references/operations.md",
+LOCAL_GOAL_BASE="b0cd08a290c9b2c808dee7651c240118a75dc623"
+LOCAL_GOAL_SOURCES=("hoopoe/SKILL.md","hoopoe/references/operations.md",
                     "evals/chief-time/prompt-eval/local_goal_real.py")
-# Exact reviewed documentation deltas. Historical native evidence is still
-# checked against its original bytes. The second revision documents the
-# existing authority/review gates for the GitHub transport and the authorized
-# start-intent recovery path; the third documents transfer-todo. Neither
-# claims a new native behavioral eval.
-LOCAL_GOAL_OPERATIONS_REVIEWED=(
-    "3a51c551b5d7a6d1501dbed5dabfb3e603eb958c5067b027f7f4035324ec09cb",
-    "3dd6b14b1bb0a14d95fa84385d36f9a9a28ea3718a188d3293bacefc4a1dd2a4",
-    "62cd6f0bd627cfcab21c3730b1e5698e7888d6b5f22990f99c2a7393b6487646",
-    # Layout-only: point the unchanged verification command at hoopoe/tests.
-    "6b8a919eaab389a5a4472bc7890776003f2dedfc9bb48e523065352cb9525158",
-)
+# Reviewed documentation-only revisions of operations.md made after the native
+# round. Empty: the round at LOCAL_GOAL_BASE read the current bytes.
+LOCAL_GOAL_OPERATIONS_REVIEWED=()
 def sha(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 def blob(path):
     try:
@@ -81,17 +72,13 @@ def main():
     for path,digest in local["sources"].items():
         assert hashlib.sha256(blob(path)).hexdigest()==digest,\
             "local Goal eval record does not describe the inputs it ran on: "+path
-    # The historical evidence covers only the bytes it read. Only operations.md
-    # may differ, and only as the single reviewed document delta.
+    # The evidence covers only the bytes it read. Only operations.md may
+    # differ, and only as a reviewed document delta.
     for path,digest in local["sources"].items():
-        current_path=REPO/path.replace("skills/chief-time/", "hoopoe/", 1)
-        current=sha(current_path)
-        if path=="skills/chief-time/references/operations.md":
+        current=sha(REPO/path)
+        if path=="hoopoe/references/operations.md":
             assert current in (digest,*LOCAL_GOAL_OPERATIONS_REVIEWED),\
                 "unreviewed operations.md revision: "+current
-        elif path=="evals/chief-time/prompt-eval/local_goal_real.py":
-            expected=blob(path).replace(b'"skills/chief-time"', b'"hoopoe"')
-            assert current_path.read_bytes()==expected,"runner changed beyond the move"
         else:
             assert current==digest,"unevaluated change to a local Goal input: "+path
     # The current runner and operating contract must still cover the commands it

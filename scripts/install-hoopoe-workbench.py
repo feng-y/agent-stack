@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Install a checked Hoopoe bundle and atomically select a known local version."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import venv
+
+COMMIT = re.compile(r"[0-9a-f]{40}")
+DIGEST = re.compile(r"[0-9a-f]{64}")
+MAX = 80 * 1024 * 1024
+
+
+def sha(path):
+    with path.open("rb") as stream:
+        h = hashlib.sha256()
+        for chunk in iter(lambda: stream.read(1 << 18), b""):
+            h.update(chunk)
+        return h.hexdigest()
+
+
+def unpack(archive, temp):
+    files = set()
+    total = 0
+    with tarfile.open(archive, "r:gz") as reader:
+        for m in reader:
+            p = PurePosixPath(m.name)
+            if m.isdir():
+                continue  # files create their directories; archive never controls filesystem modes
+            if not m.isfile() or p.is_absolute() or not p.parts or any(t in ("..", ".") for t in p.parts):
+                raise ValueError("unsafe member in release")
+            key = p.as_posix()
+            total += m.size
+            if key in files or total > MAX:
+                raise ValueError("duplicate or oversized release")
+            if key != "manifest.json" and p.parts[0] not in ("wheel", "core", "herdr-tools"):
+                raise ValueError("unexpected release member")
+            files.add(key)
+            dst = temp / key
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            with dst.open("xb") as out, reader.extractfile(m) as inp:
+                shutil.copyfileobj(inp, out)
+    manifest = json.loads((temp/"manifest.json").read_text())
+    fmt = manifest.get("format")
+    if fmt not in (1, 2) or not COMMIT.fullmatch(manifest.get("commit","")):
+        raise ValueError("unrecognized release manifest")
+    helper = {f for f in files if f.startswith("herdr-tools/")}
+    if (fmt == 1 and helper) or (fmt == 2 and "herdr-tools/dist/cli.js" not in helper):
+        raise ValueError("release requires the matching native receipt helper inventory")
+    expected = manifest["files"]
+    if not isinstance(expected,dict) or set(expected) != files - {"manifest.json"}:
+        raise ValueError("release file inventory mismatch")
+    for file, digest in expected.items():
+        if not isinstance(digest,str) or sha(temp/file) != digest:
+            raise ValueError("release file checksum mismatch")
+    return manifest["commit"]
+
+
+def activate(home, commit):
+    if not COMMIT.fullmatch(commit):
+        raise ValueError("activate requires a full installed commit")
+    dest = home/"releases"/commit
+    if dest.is_symlink() or not dest.is_dir() or (dest/"release-id").read_text().strip() != commit:
+        raise ValueError("not an installed release")
+    if not all((dest/"bin"/x).is_file() for x in ("hoopoe-core","hoopoe-cli")):
+        raise ValueError("installation incomplete")
+    active=home/"current"
+    if active.exists() and not active.is_symlink():
+        raise ValueError("current is not a managed symlink")
+    with tempfile.TemporaryDirectory(prefix=".switch-", dir=home) as d:
+        pending=Path(d)/"current"
+        pending.symlink_to(Path("releases")/commit,target_is_directory=True)
+        os.replace(pending,active)
+    return active
+
+
+def install(home, archive, digest, node):
+    if not DIGEST.fullmatch(digest) or sha(archive) != digest:
+        raise ValueError("archive checksum mismatch")
+    node=Path(shutil.which(node) or node).expanduser().resolve(strict=True)
+    version=subprocess.check_output([node,"-p","process.versions.node"],text=True).strip().split(".")
+    if int(version[0])!=22 or int(version[1])<20:
+        raise ValueError("Node >=22.20.0 <23 required")
+    releases=home/"releases"
+    releases.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".verify-",dir=home) as d:
+        prepared=Path(d)
+        commit=unpack(archive,prepared)
+        dest=releases/commit
+        dest.mkdir(mode=0o700)  # never replace a running installation
+        try:
+            venv.EnvBuilder(with_pip=True).create(dest/"venv")
+            py=dest/"venv/bin/python"
+            wheel,=list((prepared/"wheel").glob("*.whl"))
+            subprocess.run([py,"-I","-m","pip","--isolated","--disable-pip-version-check","install",
+                            "--no-index","--no-deps",wheel],check=True,stdout=subprocess.DEVNULL)
+            shutil.copytree(prepared/"core",dest/"core")
+            bin_dir=dest/"bin";bin_dir.mkdir()
+            cli,core=bin_dir/"hoopoe-cli",bin_dir/"hoopoe-core"
+            version = 'if [ "$#" -eq 1 ] && [ "$1" = --version ]; then printf "%s\\n" ' + shlex.quote(commit) + '; exit 0; fi\n'
+            native = ""
+            if (prepared/"herdr-tools").exists():
+                shutil.copytree(prepared/"herdr-tools",dest/"herdr-tools")
+                helper=bin_dir/"hoopoe-herdr-tools"
+                helper.write_text("#!/bin/sh\nexec "+shlex.join([str(node),str(dest/"herdr-tools/dist/cli.js")])+' "$@"\n')
+                helper.chmod(0o700)
+                capabilities=json.loads(subprocess.check_output([helper,"version"],text=True))
+                if capabilities.get("ok") is not True or "interaction-receipt" not in capabilities.get("result", {}).get("commands", []):
+                    raise ValueError("packaged helper does not support native receipt readback")
+                native='if [ -z "${CHIEF_HERDR_TOOLS:-}" ]; then export CHIEF_HERDR_TOOLS='+shlex.quote(str(helper))+'; fi\n'
+            cli.write_text("#!/bin/sh\n" + version + native + "exec "+shlex.join([str(py),"-I","-m","chief_time"])+' "$@"\n')
+            core.write_text("#!/bin/sh\n" + version + "export HOOPOE_LOCAL_CLI="+shlex.quote(str(cli))+"\n"
+                            'if [ "${1:-}" = serve ]; then shift; export HOOPOE_CORE_HELPER=' + shlex.quote(str(core)) +
+                            '; exec "$HOOPOE_LOCAL_CLI" serve "$@"; fi\n'
+                            'if [ "${1:-}" = open ]; then shift; exec "$HOOPOE_LOCAL_CLI" open-web "$@"; fi\nexec ' +
+                            shlex.join([str(node), str(dest/"core/dist/peer-cli.js")])+' "$@"\n')
+            for p in (cli,core):
+                p.chmod(0o700)
+            subprocess.run([cli,"--help"],check=True,stdout=subprocess.DEVNULL)
+            subprocess.run([core,"list"],check=True,stdout=subprocess.DEVNULL,
+                           env={**os.environ,"HOOPOE_PEERS":str(prepared/"empty-peers.json")})
+            subprocess.run([py,"-I","-c","from chief_time.web_api import DIST; assert (DIST/'index.html').is_file()"],
+                           check=True)
+            (dest/"release-id").write_text(commit+"\n")
+        except BaseException:
+            shutil.rmtree(dest)
+            raise
+    return dest,commit
+
+
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument("--home",type=Path,default=Path.home()/".local/share/hoopoe-workbench")
+    sub=p.add_subparsers(dest="command",required=True)
+    i=sub.add_parser("install");i.add_argument("archive",type=Path);i.add_argument("--sha256",required=True);i.add_argument("--node",default="node")
+    a=sub.add_parser("activate");a.add_argument("commit")
+    b=p.parse_args()
+    os.umask(0o077)
+    home=b.home.expanduser().resolve()
+    home.mkdir(mode=0o700,parents=True,exist_ok=True)
+    if b.command=="install":
+        dest,commit=install(home,b.archive,b.sha256,b.node)
+        print(json.dumps({"commit":commit,"prefix":str(dest),"activated":False}))
+    else:
+        current=activate(home,b.commit)
+        print(json.dumps({"commit":b.commit,"current":str(current)}))
+
+if __name__=="__main__":
+    try:
+        main()
+    except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+        print(str(exc),file=sys.stderr)
+        sys.exit(1)

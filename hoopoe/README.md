@@ -381,3 +381,37 @@ permission or completion. Current blocked/error reports can wake the
 Todo to check what actually happened. An exact native Ask/Approve still
 needs its Card and the normal authorized decision flow. No network
 listener or published deployment is installed by this example.
+
+### Runtime 与 Pipeline 的边界
+
+工作区登记的原生入口原样执行，Hoopoe 不叠加沙箱、权限模式或审批政策。
+Pipeline 的授权涵盖已批准阶段内的工作区操作；工作树、并发和交付阶段属于
+Pipeline，不属于 Bot。原生 Runtime 确实弹出询问时，主控可核对具体派发并
+显示待处理事项；用户在原生会话或既有人工入口确认后，Core 依据回执恢复
+同一次派发，不盲重发。合入和发布仍需要对应阶段的授权。
+
+### 接管 Rook Review
+
+原主控因 Runtime 阻塞时，操作员可以接管原 Todo，不需要重开任务。将 Todo 保留在人工模式并登记原候选的开发回执与 MR，随后运行：
+
+```sh
+hoopoe-cli --goal <task> pipeline-enter-review <todo> --receipt <development-receipt> --revision <current-revision>
+```
+
+Core 重新核对同一 Todo 的开发回执、干净 worktree、已绑定且仍打开的 MR（head/base 都一致），一次写入「开发完成、Review 进行中」。重复提交不会重复推进。这个动作不批准 Review，不触发 Multica、合入或发布，也不给原主控扩大权限。
+
+Review 退回时，先保存带候选标识的 Review 证据，再用 `hoopoe-cli --goal <task> pipeline-return-development <todo> --candidate <rejected-sha> --review-artifact <version-id> --revision <current-revision>`。Core 保留旧开发回执和退回记录，当前阶段回到开发。该命令只适用于尚未开始 Multica 的原任务，不撤销、更改已执行的外部操作。
+
+### Rook Pipeline：审批后接续 Review
+
+- 原生 Worker 审批只有拿到同一绑定、同一请求的原生 `ran` 或 `rejected` 回执才进入任务收件箱，重启后可以只读补记。一次对应一个事件，不重发按键；只有 HC 传输返回、弹窗消失或 Worker idle 不算确认。审批回执也不等于命令成功或任务验收。
+- 已领取当前任务 wake 的主控，可以固定同一 Todo 的本地开发检查产物，再用 `pipeline-receipt work development <json> --generation <g> --wake <w>` 和 `pipeline-enter-review work --receipt <ref> --revision <rev> --generation <g> --wake <w>`。Core 核对主控身份、wake、干净的自有 worktree、证据版本以及 MR 的 HEAD / base。再用 `review-open` 绑定独立 reviewer 并通过现有派发账本发出审核请求。
+- 独立 reviewer 和 MR 需要已绑定；这不新增主控自身的审批授权，也不授权 Multica 部署、合入或主流量发布。人工接管和驳回仍用既有操作员入口。
+
+### 显示外部执行进度
+
+对已绑定 Rook Pipeline 的任务，用 `review-status <id> --refresh` 读取 MR；只有目标 main、候选/base SHA、合入 SHA 齐全的合入读回才显示实际「已合入」。对于手动推进的 Multica 或主流量，先固定实际评估或发布报告，再由本地操作员执行 `pipeline-observe-release <id> <multica|production> <json>`。输入包含 `status`、`candidate`、`run`（实际构建、发布或评估编号）、`artifact`（同任务已固定证据版本）；主流量还须提供与 MR 合入读回一致的 `mergeCommit`。Web 单独显示实际进度和正式门禁。观察记录不能批准 Review，也不能作为合入/发布权限或阶段回执。
+
+### Rook 发布执行回执
+
+每个 Workspace 的 Core 保存自己的任务状态。发布执行器在创建发布单后、状态变化时以及上线验收时，调用本机 `hoopoe-cli --goal <goal> pipeline-caster-readback <todo> production <deployment-id>`（Multica 用 `multica`）。该命令只读 GitLab、Caster 和实例状态，不创建或重新审批发布。它校验任务绑定的 MR、目标应用和精确 SHA；只有发布单完成、所有目标实例都是该版本且健康，才记录已上线。事件和页面读模型在一个 SQLite 事务提交；重复回执不重复写历史，不补造独立评审回执。回传失败，保留原发布单 ID，使用原 ID 继续，不重发发布。

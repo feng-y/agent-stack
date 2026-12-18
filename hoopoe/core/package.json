@@ -24,7 +24,8 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "npm run build && node --test tests/*.test.mjs"
+    "test": "npm run build && node --test tests/*.test.mjs",
+    "test:native-parity": "npm run build && node --test acceptance/native-parity.test.mjs"
   },
   "devDependencies": {
     "@types/node": "22.20.5",
@@ -34,6 +35,7 @@
     "web-push"
   ],
   "bin": {
-    "hoopoe-push": "./dist/push-cli.js"
+    "hoopoe-push": "./dist/push-cli.js",
+    "hoopoe-core": "./dist/peer-cli.js"
   }
 }

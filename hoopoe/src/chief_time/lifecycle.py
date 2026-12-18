@@ -216,6 +216,12 @@ def create_worktree(s,todo_id,repo,commit,name,*,authorization=None,generation=N
     top=_read(repo,"rev-parse","--show-toplevel")
     if not top or top!=str(Path(repo).resolve()):raise Conflict("repo must be the top level of a Git checkout")
     if _read(top,"rev-parse","--verify","--quiet",commit+"^{commit}")!=commit:raise Conflict("commit does not exist in repo")
+    from .handoff import meta
+    from .pipeline import ROOK
+    pipeline=meta(s.root).get("pipeline")
+    if pipeline and pipeline.get("id")==ROOK and pipeline.get("ownerTodoId") in (None,todo_id):
+        if _read(top,"rev-parse","--verify","--quiet","refs/remotes/origin/main^{commit}")!=commit:
+            raise Conflict("Rook development worktree must start at the locally fetched origin/main; refresh main before creating it")
     path=s.root/"worktrees"/name;branch="chief/"+name
     if path.parent.is_symlink() or path.parent.resolve()!=path.parent:
         raise Conflict("managed worktree parent is not the private profile directory")
@@ -312,12 +318,12 @@ def cleanup_worktree(s,h,path,ref,*,authorization=None,generation=None,revision=
 
 # ---------------------------------------------------------------- recovery
 
-def recovery_plan(s,h,worker_id,profile):
+def recovery_plan(s,h,worker_id,profile=None):
     """Read-only: classify a Worker from hc facts and return grounded next steps. Never kills or relaunches."""
     w=s.row("SELECT * FROM workers WHERE worker_id=?",(worker_id,))
     if not w:raise Conflict("unknown Worker")
     b=decode(w["binding"])
-    t=s.todo(w["todo_id"]);argv=s.launch_profile(profile)
+    t=s.todo(w["todo_id"])
     machine=identity.machine_of(w["address"]);cwd=w["worktree"]
     plan={"worker_id":worker_id,"todo_id":t["id"],"address":w["address"],"native_session":w["native_session"],
           "worktree":cwd,"diagnosis":None,"observed":None,"steps":[],"launch":None}
@@ -377,8 +383,39 @@ def recovery_plan(s,h,worker_id,profile):
     if managed and managed["state"]!="owned":blockers.append("Managed worktree is "+managed["state"]+"; it cannot host a relaunch.")
     if blockers:
         plan["steps"]+=blockers;return plan
+    # A confirmed managed launch identifies the logical Worker, not just a terminal address.
+    # Never use a newer Task pin or fall back to a requested legacy profile.
+    launches=s.rows("SELECT intent,worker_id FROM actions WHERE todo_id=? AND kind='launch' "
+                    "AND state='confirmed' AND association='bound' ORDER BY updated DESC,id DESC", (t["id"],))
+    exact=next((decode(a["intent"]) for a in launches if a["worker_id"]==worker_id),None)
+    if exact and exact.get("runtime"):
+        configured=exact["runtime"]
+        if profile:
+            plan["steps"].append("Managed Worker must recover from its original Runtime receipt, not --profile.")
+            return plan
+        if machine or not w["native_session"]:
+            plan["steps"].append("Managed Worker needs its owning Core and exact native session; do not launch a fresh one.")
+            return plan
+        try:
+            from .runtime_catalog import select_exact
+            argv=select_exact(s.root,configured,w["native_session"])["argv"]
+        except Conflict as exc:
+            plan["steps"].append(str(exc))
+            return plan
+    elif not exact and any(decode(a["intent"]).get("runtime") for a in launches):
+        plan["steps"].append("Managed launch has no exact Worker association; reconcile before recovering.")
+        return plan
+    else:
+        configured=None
+        if not profile:
+            plan["steps"].append("Legacy Worker requires an explicit launch profile.")
+            return plan
+        argv=s.launch_profile(profile)
     ref="recover:"+worker_id+":"+action_key(t["id"],t["revision"],"route",b,{})[:12]
     plan["launch"]={"profile":profile,"argv":argv,"cwd":cwd,"machine":machine,"intent_ref":ref,"git":facts}
+    if configured:
+        plan["launch"].update(runtime=configured,expected_native_session=w["native_session"])
+        if exact.get("bot"):plan["launch"]["bot"]=exact["bot"]
     plan["previous_binding"]=b
     plan["steps"]+=["Use recover-worker with the current Todo revision and claimed wake; keep the logical Worker binding."]
     return plan

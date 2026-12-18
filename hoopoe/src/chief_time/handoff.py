@@ -10,7 +10,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
-from . import group
+from . import group, pipeline
 from .bridge import HCError
 from .deployment import atomic_json, sha, start, start_driver
 from .store import AUTHORITY, Conflict, Store, decode, now
@@ -132,7 +132,7 @@ def validate(b):
     if not isinstance(b, dict):
         raise Conflict("handoff must be a JSON object")
     unknown = set(b) - {"requestId", "source", "project", "thread", "title", "summary", "authorization",
-                        "openQuestions", "progress", "remaining", "artifacts", "workers", "delegate"}
+                        "openQuestions", "progress", "remaining", "artifacts", "workers", "delegate", "pipeline"}
     if unknown:
         raise Conflict("unknown handoff fields: " + ", ".join(sorted(unknown)))
     rid = b.get("requestId")
@@ -165,7 +165,9 @@ def validate(b):
     thread = b.get("thread")
     if thread is not None and (not isinstance(thread, str) or not valid_goal_name(thread)):
         raise Conflict("thread must use lowercase letters, digits, - or _")
-    return {"requestId": rid, "source": source, "thread": thread, "project": text(b, "project", True, 80),
+    if "pipeline" in b:
+        pipeline.bind(b["pipeline"])
+    return {"requestId": rid, "pipeline": b.get("pipeline"), "source": source, "thread": thread, "project": text(b, "project", True, 80),
             "title": text(b, "title", limit=200), "summary": text(b, "summary", True),
             "authorization": text(b, "authorization"), "openQuestions": [q.strip() for q in qs if q.strip()],
             "progress": text(b, "progress"), "remaining": text(b, "remaining"),
@@ -208,20 +210,45 @@ def find(catalog, key):
     return hits[0] if hits else None
 
 
-def create(catalog, name, project, title, source=None, chief_argv=None):
-    """Publish a Profile with no Todo; a blank Thread is not an executable task."""
+def create(catalog, name, project, title, source=None, chief_argv=None, pipeline_id=None, owner_todo_id=None, *, initial_todo=None, initial_todos=None, metadata=None):
+    """Publish a Profile and its initial bindings; a blank Thread still has no executable Todo."""
+    from .runtime_catalog import TASK_FILE, defaults
+    if initial_todo and initial_todos:
+        raise Conflict("provide one initial Todo or an ordered batch")
+    runtime_bindings=defaults(catalog)
+    if chief_argv:
+        runtime_bindings.pop("chief",None)  # an explicit operator launch profile still wins
+    binding = pipeline.bind(pipeline_id, owner_todo_id, os.environ.get("HOOPOE_DEFAULT_PIPELINE"))
     root = catalog / name
     if root.exists():
         raise Conflict("Thread name already exists")
     staged = catalog / (".thread-" + name)
     if staged.exists():
         raise Conflict("Thread %s is being created" % name)
-    with closing(Store(staged)) as s:
-        group.human_only(s)
-        s.save_launch_profile(CHIEF_PROFILE, chief_argv or json.loads(os.environ.get("CHIEF_TIME_CHIEF_ARGV") or "null")
-                              or DEFAULT_CHIEF_ARGV)
-    atomic_json(staged / META, {"project": project, "title": title, "source": source, "created": now(), "artifacts": []})
-    staged.rename(root)
+    try:
+        with closing(Store(staged)) as s:
+            group.human_only(s)
+            s.save_launch_profile(CHIEF_PROFILE, chief_argv or json.loads(os.environ.get("CHIEF_TIME_CHIEF_ARGV") or "null")
+                                  or DEFAULT_CHIEF_ARGV)
+            if initial_todo:
+                s.create_todo(owner_todo_id, initial_todo["goal"], initial_todo["acceptance"], initial_todo["authority"],
+                              auto=bool(initial_todo["authority"]),project=project)
+            if initial_todos:
+                with s.tx():
+                    for item in initial_todos:
+                        s._create_todo(item["id"], item["goal"], item["acceptance"], item["authority"],
+                                       auto=bool(item["authority"]), project=project, depends_on=item["depends_on"])
+        atomic_json(staged / META, {"project": project, "title": title, "source": source, "created": now(), "artifacts": [],
+                                    "pipeline": binding, **(metadata or {})})
+        if runtime_bindings:
+            atomic_json(staged / TASK_FILE,runtime_bindings)
+        staged.rename(root)
+    except Exception:
+        # This is a never-published staging directory, not an active task.
+        import shutil
+        if staged.is_dir():
+            shutil.rmtree(staged)
+        raise
     return root
 
 
@@ -332,7 +359,9 @@ def start_chief(s, h, attempts):
     for _ in range(attempts):
         try:
             # start reuses the bound or chief-labelled controller and launches from the profile only when none exists.
-            r = start(s, h, None, CHIEF_PROFILE, None, True, False)
+            from .runtime_catalog import bindings
+            selected = "runtime:chief" if "chief" in bindings(s.root) else CHIEF_PROFILE
+            r = start(s, h, None, selected, None, True, False)
         except (Conflict, HCError) as e:
             return {"state": "blocked", "reason": str(e)[:300]}
         if r.get("state") == "started":
@@ -439,11 +468,15 @@ def handoff(catalog, h, body, chief_argv=None, herdr=None):
             name = r["thread"] or "t-" + hashlib.sha256(key.encode()).hexdigest()[:10]
             if (catalog / name).exists():
                 raise Conflict("Thread %s exists for another source" % name)
-            root = create(catalog, name, r["project"], r["title"], key, chief_argv)
+            root = create(catalog, name, r["project"], r["title"], key, chief_argv, r["pipeline"],
+                          r["delegate"]["id"] if r["delegate"] else None)
             created = True
             if r["summary"]:
                 atomic_json(root / META, {**meta(root), "summary": r["summary"]})
         else:
+            existing = meta(root).get("pipeline") or {}
+            if r["pipeline"] and r["pipeline"] != existing.get("id"):
+                raise Conflict("existing Task keeps its original Pipeline; do not switch on handoff retry")
             created = False
     mid = message_id(root.name, r["requestId"])
     body_text = message(r)

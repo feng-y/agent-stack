@@ -123,16 +123,14 @@ workload, multiple simultaneous Chief Runtime processes, provider comparisons,
 or Herdr UI behavior.
 
 `local-goal-result.json` is pinned to the inputs it actually ran on at commit
-`a058968`: `check.py` verifies each recorded source hash against that commit's
-blob. The current `SKILL.md` and `local_goal_real.py` must still match those
-bytes. `operations.md` must be either the historical version or one of the
-reviewed revisions pinned in `LOCAL_GOAL_OPERATIONS_REVIEWED`: the
-`3a51c551…` Schema 11 command documentation, the GitHub-transport and
-start-recovery delta, and the `transfer-todo` delta. None of these document
-deltas reran the historical native eval. Any other revision of any input
-fails the gate. The
-current runner must also expose the same scoped commands, and the current
-contract must document all of them; that check is additive, not a replacement
-for the byte pin. A change to the local Goal procedure itself needs the native
-rerun registered as the V8 non-core evaluation, which the current release
-defers.
+`b0cd08a`: `check.py` verifies each recorded source hash against that commit's
+blob. This round is the native rerun for the Chief rules added to `SKILL.md`
+after the first round at `a058968`. The current `SKILL.md` and
+`local_goal_real.py` must still match the recorded bytes. `operations.md` must
+match them or be a reviewed documentation-only revision pinned in
+`LOCAL_GOAL_OPERATIONS_REVIEWED`, which is empty after this round. Any other
+revision of any input fails the gate. The current runner must also expose the
+same scoped commands, and the current contract must document all of them; that
+check is additive, not a replacement for the byte pin. A change to the local
+Goal procedure itself needs another native rerun. The round runs one package
+proof Goal. It does not exercise the Rook Pipeline rules in `SKILL.md`.
