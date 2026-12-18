@@ -125,6 +125,10 @@ class NativePipelineTest(unittest.TestCase):
                 gl.mr_state["diff_refs"]["base_sha"]=base
                 with self.assertRaisesRegex(Conflict,"open main MR"):
                     native_pipeline.step(s,"work",plan,wire,transport=gl)
+                self.assertEqual(len(wire.sends),2)
+                self.assertIsNone(s.row("SELECT id FROM delivery_reviews WHERE todo_id='work'"))
+                stale=pipeline.project(s,handoff.meta(s.root)["pipeline"])
+                self.assertEqual(stale["stages"][2]["status"],"pending")
                 gl.set(sha)
                 gl.mr_state["diff_refs"]["base_sha"]=base
                 got=native_pipeline.step(s,"work",plan,wire,transport=gl)
@@ -212,3 +216,34 @@ class NativePipelineTest(unittest.TestCase):
                 self.assertEqual(len(wire.sends),1)
                 self.assertIn(":review:",wire.sends[0])
                 self.assertEqual(wire.sessions[wire.sends[0]]["task"]["runtime"],"claude")
+
+    def test_late_negative_review_is_not_a_pass_after_observer_restart(self):
+        from chief_time import delivery
+        from test_delivery import FakeGitLab, HOST, PROJECT, IID
+        with TemporaryDirectory() as d:
+            s, sha, plan=self.fixture(d,pipeline.ROOK)
+            wire=Wire(sha)
+            gl=FakeGitLab()
+            with closing(s):
+                native_pipeline.step(s,"work",plan,wire)
+                dev=native_pipeline.step(s,"work",plan,wire)
+                base=dev["pipeline"]["stages"][0]["receipt"]["base"]
+                delivery.register_target(s,"work",HOST,PROJECT,IID,["test"])
+                gl.set(sha)
+                gl.mr_state["diff_refs"]["base_sha"]=base
+                native_pipeline.step(s,"work",plan,wire,transport=gl)
+                reviewer=wire.sessions[wire.sends[-1]]["turns"][-1]
+                reviewer["state"]="received"
+                self.assertEqual(native_pipeline.step(s,"work",plan,wire,transport=gl)["state"],"running")
+                root=s.root
+            # The observer exits while the existing worker still owns its turn.
+            reviewer.update(state="settled",outcome="succeeded",response="Blocking behavioral regression\nREVIEW-FAIL "+sha)
+            with closing(Store(root)) as s:
+                result=native_pipeline.step(s,"work",plan,wire,transport=gl)
+                self.assertEqual((result["state"],result["verdict"],result["candidate"]),("blocked","rejected",sha))
+                self.assertEqual(native_pipeline.step(s,"work",plan,wire,transport=gl),result)
+                p=pipeline.project(s,handoff.meta(s.root)["pipeline"])
+                self.assertEqual([x["status"] for x in p["stages"]],["completed","blocked","pending","pending","pending"])
+                self.assertEqual(len(wire.sends),2)
+                self.assertEqual(len(s.rows("SELECT id FROM inbox WHERE kind='pipeline.native_review_verdict'")),1)
+                self.assertIsNone(s.row("SELECT id FROM delivery_reviews WHERE todo_id='work' AND state='passed'"))

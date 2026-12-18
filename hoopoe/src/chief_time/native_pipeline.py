@@ -110,6 +110,12 @@ def _step(s, todo, config, request, transport, socket_path):
                   f"Goal: {t['goal']}\nAcceptance: {t['acceptance']}\n"
                   f"Git base: {proof['base']}. Core checks: {json.dumps(checks)}")
     if stage["status"] not in ("pending", "active", "reviewing"):
+        rejection=s.row("SELECT payload FROM inbox WHERE id=? AND todo_id=? AND kind='pipeline.native_review_verdict'",
+                        (ident+":"+stage["id"]+":rejected",todo)) if stage is review else None
+        if rejection:
+            prior_verdict=decode(rejection["payload"])
+            return {"state":"blocked","stage":stage["id"],"reason":"independent Review found a blocker",
+                    **{k:prior_verdict[k] for k in ("candidate","turn","verdict")}}
         return {"state": "blocked", "stage": stage["id"], "pipeline": p}
     with s.tx():
         if stage["status"] == "pending":
@@ -158,7 +164,28 @@ def _step(s, todo, config, request, transport, socket_path):
         if snap["task"]["session"] == proof.get("session") or lifecycle._read(cwd, "rev-parse", "HEAD") != candidate:
             raise Conflict("Review is not an independent exact-candidate session")
         if len(response) < 2 or response[-1] != "REVIEW-PASS " + candidate:
-            return {"state": "blocked", "stage": stage["id"], "reason": "independent Review did not pass", "turn": turn_id}
+            negative = len(response) >= 2 and response[-1] == "REVIEW-FAIL " + candidate
+            if negative:
+                if typed and _rook_candidate(s,todo,proof,transport)!=forge_binding:
+                    raise Conflict("Rook MR changed before the negative Review verdict was recorded")
+                if adoption and (pipeline.project(s,binding)["stages"][0].get("receipt") or {}).get("ref")!=adoption:
+                    raise Conflict("adopted Development receipt changed during Review")
+                event_id=ident+":"+stage["id"]+":rejected"
+                with s.tx():
+                    current=s.todo(todo)
+                    if not s.ready(current) or delivery.contract(current)!=contract or lifecycle._read(root,"rev-parse","HEAD")!=candidate:
+                        raise Conflict("Todo or candidate changed before the negative Review verdict was recorded")
+                    if typed and delivery._target_ref(s,todo)!=forge_binding["target"]:
+                        raise Conflict("Rook MR binding changed before the negative Review verdict was recorded")
+                    s._event(event_id,todo,"pipeline.native_review_verdict",{
+                        "candidate":candidate,"verdict":"rejected","turn":turn_id,"task":runtime_task,
+                        "session":snap["task"]["session"],"outcome":"succeeded","response":turn.get("response")})
+                    s.db.execute("UPDATE inbox SET settled=1 WHERE id=?",(event_id,))
+                    s._upsert_phase_row(todo,pipeline.key(binding,stage["id"]),stage["title"],stage["ordinal"],
+                                        "blocked",stage["acceptance"],[],current["revision"])
+                return {"state":"blocked","stage":stage["id"],"reason":"independent Review found a blocker",
+                        "turn":turn_id,"verdict":"rejected","candidate":candidate}
+            return {"state": "blocked", "stage": stage["id"], "reason": "independent Review did not return a valid verdict for this candidate", "turn": turn_id}
     results = []
     for argv in checks:
         try:
@@ -273,7 +300,7 @@ def _checkpoint(s, todo, result):
     if not row:
         return
     plan = decode(row["payload"])
-    state = {k:result[k] for k in ("state","stage","turn","reason") if k in result}
+    state = {k:result[k] for k in ("state","stage","turn","reason","verdict","candidate") if k in result}
     dispatch = s.row("SELECT payload FROM inbox WHERE id=? AND todo_id=?",
                      ("native-pipeline-dispatch:"+str(result.get("turn","")),todo))
     if dispatch:
