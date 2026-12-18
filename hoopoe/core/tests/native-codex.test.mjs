@@ -43,9 +43,9 @@ for await (const input of readline.createInterface({input: process.stdin})) {
     if (count === 1) note('item/commandExecution/requestApproval', { turnId: nativeTurn, command: 'do not leak provider-secret' }, 'approval');
   } else if (id === 'approval') {
     assert.deepEqual(msg.result, { decision: 'decline' });
-    note('item/tool/requestUserInput', { turnId: nativeTurn, questions: [{id:'unit', question:'Which unit?'}] }, 'input');
+    note('item/tool/requestUserInput', { turnId: nativeTurn, questions: [{id:'unit', question:'Which unit?'},{id:'secret',question:'body must not leak',isSecret:true}] }, 'input');
   } else if (id === 'input') {
-    assert.deepEqual(msg.result, { answers: { unit: { answers: ['milliseconds'] } } });
+    assert.deepEqual(msg.result, { answers: { unit: { answers: ['milliseconds'] },secret:{answers:['fixture-value']} } });
     note('turn/completed', { turn: turn('completed') });
   } else if (method === 'thread/read') {
     assert.deepEqual(params, { threadId, includeTurns: true });
@@ -90,7 +90,9 @@ test('Codex resumes the exact thread, changes next turn model, correlates events
   await runtime.answer(ask.requestId, {kind:'deny'});
   await assert.rejects(runtime.answer(ask.requestId, {kind:'allow'}), /no longer pending/);
   const question = await wait(e => e.requestKind === 'input');
-  await runtime.answer(question.requestId, {kind:'input', text:'milliseconds'});
+  assert.deepEqual(question.questions,[{prompt:'Which unit?'},{prompt:'Codex 请求保密输入',secret:true}]);
+  assert.ok(!JSON.stringify(question).includes('body must not leak'));
+  await runtime.answer(question.requestId, {kind:'input', answers:[['milliseconds'],['fixture-value']]});
   await wait(e => e.outcome === 'succeeded');
   assert.deepEqual(events.filter(e => e.kind === 'input' || e.kind === 'text'), [
     {kind:'input', turnId:'op-1', nativeTurnId:'native-1'},

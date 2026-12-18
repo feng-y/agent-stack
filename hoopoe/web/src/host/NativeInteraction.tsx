@@ -1,3 +1,4 @@
+import './native-interaction.css';
 import {useRef,useState} from 'react';
 import {peers,type DirectRuntimeRequest,type DirectRuntimeState} from '../api/http.ts';
 
@@ -58,6 +59,7 @@ export function NativeInteraction({machine,goal,profile,runtime,fresh,refresh}:{
         {req.kind==='input'&&!sent[req.id]&&<NativeQuestionForm req={req} disabled={disabled} answer={answer}/>}
         {req.kind==='approval'&&<div className="peer-native-request">
           <b>Agent 请求审批</b><p>{req.detail || '原生 Runtime 等待一次性审批。'}</p>
+          <small>这里只显示请求摘要，不含完整执行参数。无法确认操作时，请先拒绝。</small>
           <button type="button" className="ct-button" disabled={disabled} onClick={()=>answer('allow')}>仅批准这次</button>
           <button type="button" className="ct-button" disabled={disabled} onClick={()=>answer('deny')}>拒绝</button>
         </div>}

@@ -31,11 +31,22 @@ for await (const line of stream) {
     emit({type:"user",uuid:msg.uuid});
     if (text === "approval") {
       emit({type:"control_request",request_id:"native-a",request:{subtype:"can_use_tool",tool_name:"Write",input:{file_path:"sample.txt"}}});
+    } else if (text === "grouped") {
+      emit({type:"control_request",request_id:"native-group",request:{subtype:"can_use_tool",tool_name:"AskUserQuestion",input:{questions:[
+        {question:"Which service?",options:[{label:"Pricing"}]},
+        {question:"Which probes?",multiSelect:true,options:[{label:"Latency"},{label:"Errors"}]}
+      ]}}});
     } else {
       emit({type:"result",subtype:"success",result:[model,args.includes("--resume"),arg("--permission-mode"),text].join("|")});
     }
   }
   if (msg.type === "control_response") {
+    if (msg.response.request_id === "native-group") {
+      const answers=msg.response.response.updatedInput?.answers;
+      if (answers?.["Which service?"]!=="Pricing" || answers?.["Which probes?"]!=="Latency, Errors") process.exit(1);
+      emit({type:"result",subtype:"success",result:"grouped accepted"});
+      continue;
+    }
     if (msg.response.request_id !== "native-a") process.exit(1);
     emit({type:"result",subtype:"success",result:msg.response.response.behavior});
   }
@@ -95,4 +106,18 @@ test("disconnect and native session mismatch cannot create false receipts or ret
     assert.equal(events.some(event => event.kind === "input"),false);
     await assert.rejects(conn.submit({id:"replay",text}),/closed/);
   }
+});
+
+test("Claude grouped native Ask preserves each question and multi-selection", {timeout:5000}, async (t)=>{
+  const {conn,bus}=await setup(t);
+  const pending=once(bus,"request");
+  await conn.submit({id:"ask",text:"grouped"});
+  const [request]=await pending;
+  assert.deepEqual(request.questions,[
+    {prompt:"Which service?",options:["Pricing"]},
+    {prompt:"Which probes?",multi:true,options:["Latency","Errors"]},
+  ]);
+  const finished=once(bus,"settled");
+  await conn.answer(request.requestId,{kind:"input",answers:[["Pricing"],["Latency","Errors"]]});
+  assert.equal((await finished)[0].outcome,"succeeded");
 });
