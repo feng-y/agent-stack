@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from chief_time import cli, delivery, handoff, native_approval, pipeline
 from chief_time.bridge import HCError
 from chief_time.store import Conflict, Store
