@@ -1,0 +1,184 @@
+"""A Bot-backed Worker: one Todo attempt runs through the shared Bot Runtime in a worktree Hoopoe created.
+
+The actions ledger owns the dispatch receipt (kind 'launch', association 'bot:<work>').
+BotHost and SuperAgent own the run, Wait, native session and recovery; no hc terminal is involved.
+"""
+import json
+import os
+from pathlib import Path
+import subprocess
+import uuid
+
+from .bot_cli import bot_executable
+from .bridge import action_key
+from .store import Conflict, decode, encode, now
+from . import lifecycle
+
+RUNTIMES = ("claude", "codex")
+# Profile-level model per Runtime, used only when the Bot's own launch does not name one for that Runtime.
+DEFAULTS = "bot-models.json"
+
+
+class BotFailed(Exception):
+    pass
+
+
+def call(state, *args):
+    executable = bot_executable()
+    if not executable:
+        raise Conflict("bot_component_not_installed: install agent-stack-bot or set HOOPOE_BOT_CLI")
+    p = subprocess.run([executable, str(state), *args], capture_output=True, text=True)
+    if p.returncode:
+        raise BotFailed((p.stderr.strip() or "bot command failed")[-500:])
+    return json.loads(p.stdout)
+
+
+def default_model(s, runtime):
+    path = Path(s.root) / DEFAULTS
+    if not path.exists():
+        return None
+    try:
+        value = json.loads(path.read_text()).get(runtime)
+    except (OSError, ValueError, AttributeError) as e:
+        raise Conflict("unreadable " + DEFAULTS + "; it maps a Runtime to a model name") from e
+    if value is not None and (not isinstance(value, str) or not value.strip()):
+        raise Conflict(DEFAULTS + " maps a Runtime to a model name")
+    return value
+
+
+def brief(t, worktree):
+    return "\n".join([
+        "Hoopoe Todo " + t["id"] + ": " + t["goal"],
+        "Acceptance: " + t["acceptance"],
+        "Work only in the Git worktree " + worktree + ". When the acceptance holds, commit the change there "
+        "as one candidate commit and report its SHA and the test output. Do not push.",
+    ])
+
+
+def bot_rows(s, todo=None, worker=None):
+    sql = "SELECT * FROM actions WHERE kind='launch' AND association LIKE 'bot:%'"
+    args = []
+    if todo:
+        sql += " AND todo_id=?"; args.append(todo)
+    if worker:
+        sql += " AND association=?"; args.append("bot:" + worker)
+    return s.rows(sql + " ORDER BY created,id", tuple(args))
+
+
+def dispatch(s, state, todo_id, bot_id, worktree, runtime=None):
+    """Explicit user dispatch of a Todo to a Bot. Same Bot, version, Runtime, model and worktree is one attempt."""
+    t = s.todo(todo_id)
+    path = os.path.realpath(worktree)
+    w = s.row("SELECT * FROM worktrees WHERE path=?", (path,))
+    if not w or w["state"] != "owned" or w["todo_id"] != todo_id:
+        raise Conflict("a Bot Worker runs only in a worktree Hoopoe created for this Todo (worktree-create)")
+    try:
+        installed = call(state, "export", bot_id)
+    except BotFailed as e:
+        raise Conflict("Bot " + bot_id + " unavailable: " + str(e)) from e
+    spec = installed["bundle"]["bot"]
+    runtime = runtime or spec["agent"]
+    if runtime not in RUNTIMES:
+        raise Conflict("a Bot Worker runs on " + " or ".join(RUNTIMES))
+    own = runtime == spec["agent"] and (spec.get("launch") or {}).get("model")
+    model = None if own else default_model(s, runtime)
+    target = {"worktree": path, "runtime": runtime, "model": model}
+    intent = {"bot": bot_id, "version": installed["version"]}
+    key = action_key(todo_id, 0, "launch", target, intent)
+    work, event = "hoopoe-" + key, "dispatch:" + key
+    previous = s.row("SELECT state FROM actions WHERE id=?", (key,))
+    if previous and previous["state"] in ("confirmed", "unknown"):
+        return {"duplicate": True, **status(s, state, worker=work)[0]}
+    # A changed Runtime, model, Bot version or worktree is a new attempt with its own native session.
+    attempt = len([r for r in bot_rows(s, todo_id) if r["id"] != key]) + 1
+    lifecycle._admit(s, key, todo_id, target, {**intent, "attempt": attempt}, "explicit local user dispatch", None, None, None,
+                     kind="launch", association="bot:" + work)
+    args = ["send", bot_id, work, event, brief(t, path), "--cwd", path, "--agent", runtime] + (["--model", model] if model else [])
+    try:
+        accepted = call(state, *args)
+    except BotFailed as e:
+        # BotHost admits an event atomically and idempotently, so its own record settles the receipt.
+        settle(s, state, key, bot_id, work, event, str(e))
+        raise Conflict("dispatch " + key + " not accepted: " + str(e)) from e
+    s.action_result(key, "confirmed", {"work": work, "events": [event], "accepted": accepted})
+    try:
+        call(state, "drain", bot_id, work)
+    except BotFailed:
+        pass  # The turn's outcome is read from BotHost status below; a failed drain is not a lost dispatch.
+    return status(s, state, worker=work)[0]
+
+
+def settle(s, state, key, bot_id, work, event, error):
+    try:
+        found = call(state, "status", bot_id, work, event).get("event")
+    except BotFailed:
+        found = None
+    s.action_result(key, "confirmed" if found else "absent",
+                    {"work": work, "events": [event], **({} if found else {"error": error})})
+
+
+def status(s, state, todo=None, worker=None, session=None):
+    result = []
+    for a in bot_rows(s, todo, worker):
+        target, intent, receipt = decode(a["target"]), decode(a["intent"]), decode(a["receipt"]) or {}
+        work = a["association"][len("bot:"):]
+        event = (receipt.get("events") or ["dispatch:" + a["id"]])[-1]
+        try:
+            b = call(state, "status", intent["bot"], work, event)
+        except BotFailed as e:
+            b = {"error": str(e)}
+        if a["state"] == "unknown" and b.get("event"):
+            s.action_result(a["id"], "confirmed", {"work": work, "events": [event], "recovered": "Bot event exists"})
+        thread = b.get("thread")
+        if thread and thread != a["native_session"]:
+            with s.tx():
+                s.db.execute("UPDATE actions SET native_session=? WHERE id=?", (thread, a["id"]))
+        if session and thread != session:
+            continue
+        updated = (b.get("event") or {}).get("updatedAt")
+        pending = [{"wait": w["id"], "question": w["question"]} for w in b.get("waits", []) if w["state"] == "open"]
+        if b.get("blocked"):
+            pending.append({"blocked": b["blocked"], "next": "dispatch-resume " + work})
+        result.append({
+            "todo": a["todo_id"], "action": a["id"], "dispatch": s.row("SELECT state FROM actions WHERE id=?", (a["id"],))["state"],
+            "attempt": intent["attempt"], "worker": work, "event": event, "bot": intent["bot"], "botVersion": intent["version"],
+            "runtime": target["runtime"], "model": b.get("model", target["model"]), "worktree": target["worktree"],
+            "nativeSession": thread, "run": (b.get("event") or {}).get("state"),
+            "lastActivity": max(a["updated"], updated / 1000 if updated else 0), "pending": pending,
+            "reply": (b.get("reply") or {}).get("text"), "head": git(target["worktree"], "rev-parse", "HEAD"),
+            "changes": git(target["worktree"], "status", "--porcelain"), **({"error": b["error"]} if "error" in b else {}),
+        })
+    return result
+
+
+def resume(s, state, worker, message):
+    """Explicit recovery: close the unknown native turn and continue the same native session."""
+    rows = bot_rows(s, worker=worker)
+    if not rows or rows[0]["state"] != "confirmed":
+        raise Conflict("no confirmed Bot Worker dispatch " + worker)
+    a = rows[0]
+    bot_id = decode(a["intent"])["bot"]
+    t = s.todo(a["todo_id"])
+    if t["status"] in lifecycle.TERMINAL:
+        raise Conflict("Todo has ended")
+    # BotHost accepts a resume only while the native outcome is unknown, so a repeat cannot send twice.
+    event = "resume:" + uuid.uuid4().hex
+    text = message or "Continue the Todo from where the interrupted turn stopped. Check the worktree state first."
+    try:
+        call(state, "resume", bot_id, worker, event, text)
+    except BotFailed as e:
+        raise Conflict("resume not accepted: " + str(e)) from e
+    with s.tx():
+        receipt = decode(s.row("SELECT receipt FROM actions WHERE id=?", (a["id"],))["receipt"])
+        receipt["events"] = receipt.get("events", []) + [event]
+        s.db.execute("UPDATE actions SET receipt=?,updated=? WHERE id=?", (encode(receipt), now(), a["id"]))
+    try:
+        call(state, "drain", bot_id, worker)
+    except BotFailed:
+        pass
+    return status(s, state, worker=worker)[0]
+
+
+def git(cwd, *args):
+    p = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True)
+    return p.stdout.strip() if p.returncode == 0 else None

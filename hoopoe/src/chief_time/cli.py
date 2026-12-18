@@ -409,6 +409,10 @@ def parser():
     p=cmd("worktrees");p.add_argument("--todo")
     for name,args in (("worktree-create",("id","repo","commit","name")),("worktree-cleanup",("path","ref"))):
         p=cmd(name,*args);p.add_argument("--generation",type=int);p.add_argument("--revision",type=int);p.add_argument("--wake")
+    p=cmd("dispatch","id");p.add_argument("--bot",required=True);p.add_argument("--worktree",required=True,help="a worktree-create path for this Todo")
+    p.add_argument("--runtime",choices=["claude","codex"],help="default: the Bot's own agent")
+    p=cmd("dispatch-status");p.add_argument("--todo");p.add_argument("--worker");p.add_argument("--session",help="native session id")
+    p=cmd("dispatch-resume","worker");p.add_argument("--message")
     p=cmd("recover-plan","member");p.add_argument("--profile",required=True)
     p=cmd("recover-worker","member");p.add_argument("--profile",required=True);p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake",required=True)
     p=cmd("delivery-target","id","host","project","mr");p.add_argument("--check",action="append",required=True)
@@ -787,6 +791,12 @@ def main():
             if c=="worktree-create":
                 out(lifecycle.create_worktree(s,a.id,a.repo,a.commit,a.name,**scope))
             else:out(lifecycle.cleanup_worktree(s,h,a.path,a.ref,**scope))
+        elif c in ("dispatch","dispatch-status","dispatch-resume"):
+            from . import bot_worker
+            if c=="dispatch-status":out(bot_worker.status(s,STATE/"bots",a.todo,a.worker,a.session));return 0
+            group_chat.human_only(s)
+            if c=="dispatch":out(bot_worker.dispatch(s,STATE/"bots",a.id,a.bot,a.worktree,a.runtime))
+            else:out(bot_worker.resume(s,STATE/"bots",a.worker,a.message))
         elif c=="recover-plan":
             from . import lifecycle
             out(lifecycle.recovery_plan(s,h,a.member,a.profile));return 0

@@ -174,30 +174,32 @@ def worktrees(s,todo_id=None):
     return s.rows(q,(todo_id,) if todo_id else ())
 
 
-def _admit(s,key,todo_id,target,intent,authorization,generation,revision,wake):
-    """Record the in-flight effect in the existing action ledger before touching Git."""
+def _admit(s,key,todo_id,target,intent,authorization,generation,revision,wake,kind="worktree",association=None):
+    """Record the in-flight effect in the existing action ledger before the external call."""
     if generation is not None:
-        # Automatic Chief: the Todo's authority must name 'worktree'.
-        s.prepare_action(generation,todo_id,revision,key,"worktree",target,intent,wake)
+        # Automatic Chief: the Todo's authority must name the kind.
+        s.prepare_action(generation,todo_id,revision,key,kind,target,intent,wake)
         s.begin_action(key,generation)
+        if association:
+            with s.tx():s.db.execute("UPDATE actions SET association=? WHERE id=?",(association,key))
         return
     if not isinstance(authorization,str) or not authorization.strip():
-        raise Conflict("worktree effects need explicit user authorization or an authorized Chief generation")
+        raise Conflict(kind+" effects need explicit user authorization or an authorized Chief generation")
     with s.tx():
         t=s.todo(todo_id)
-        if t["status"] in TERMINAL and intent["op"]=="create":raise Conflict("Todo has ended")
+        if t["status"] in TERMINAL and intent.get("op")!="remove":raise Conflict("Todo has ended")
         if s.row("SELECT id FROM actions WHERE todo_id=? AND state='unknown' AND id<>? LIMIT 1",(todo_id,key)):
             raise Conflict("reconcile unresolved effects on this Todo first")
         prev=s.row("SELECT state FROM actions WHERE id=?",(key,))
         if prev and prev["state"] not in ("absent","cancelled"):raise Conflict("action already recorded: "+prev["state"])
         stamped=encode({**intent,"authorization":authorization})
         if prev:
-            s.db.execute("UPDATE actions SET state='unknown',intent=?,receipt=NULL,generation=?,revision=?,updated=? WHERE id=?",
-                         (stamped,s.profile()["generation"],t["revision"],now(),key))
+            s.db.execute("UPDATE actions SET state='unknown',intent=?,receipt=NULL,generation=?,revision=?,updated=?,association=? WHERE id=?",
+                         (stamped,s.profile()["generation"],t["revision"],now(),association,key))
         else:
-            s.db.execute("INSERT INTO actions(id,todo_id,generation,revision,kind,target,intent,state,updated,sender,created)"
-                         " VALUES(?,?,?,?,'worktree',?,?,'unknown',?,'human',?)",
-                         (key,todo_id,s.profile()["generation"],t["revision"],encode(target),stamped,now(),now()))
+            s.db.execute("INSERT INTO actions(id,todo_id,generation,revision,kind,target,intent,state,updated,sender,created,association)"
+                         " VALUES(?,?,?,?,?,?,?,'unknown',?,'human',?,?)",
+                         (key,todo_id,s.profile()["generation"],t["revision"],kind,encode(target),stamped,now(),now(),association))
 
 
 def _settle(s,key,state,receipt,path,worktree_state):
