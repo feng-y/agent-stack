@@ -101,9 +101,10 @@ def refresh(s,todo,request):
             if not isinstance(seq,int) or seq<=cursor or not isinstance(content,dict):
                 raise Conflict("native host returned an invalid event page")
             stage=content.get("kind")
-            if stage in ("session","submitted","input","request","settled","model_selected","runtime_switched"):
+            if stage in ("session","submitted","input","request","settled","model_selected","runtime_switched",
+                         "selection_queued","selection_cancelled","selection_blocked"):
                 safe={k:content[k] for k in ("kind","turnId","nativeTurnId","sessionId","runtime","model","outcome",
-                                            "requestId","requestKind","from","to") if k in content}
+                                            "requestId","requestKind","from","to","previousSession","reason") if k in content}
                 s._event("direct-runtime-event:"+todo+":"+str(seq),todo,"worker.direct_runtime_observation",
                          {"sequence":seq,"epoch":row.get("epoch"),"event":safe})
             cursor=seq

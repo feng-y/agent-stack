@@ -29,7 +29,6 @@ test('stable task, next-turn model, explicit runtime switch and fenced late rece
     assert.equal(host.register('same-task',root,{runtime:'claude',model:'sonnet'}).epoch,1);
     await host.submit('same-task','a','Fix total',1);
     assert.equal(calls[1].turn.model,'sonnet');
-    await assert.rejects(()=>host.select('same-task',{runtime:'codex'},1),/unsettled/);
     const old=calls[0].emit;
     old({kind:'input',turnId:'a',nativeTurnId:'first'});
     old({kind:'text',turnId:'a',text:'I changed calculation.py.'});
@@ -80,4 +79,111 @@ test('restart resumes native handle and reconciles only an exact unknown turn',a
     assert.equal(calls.filter(c=>c.options).at(-1).options.nativeSessionId,'codex-session');
     assert.equal(next.inspect('work').pending.length,0);
   } finally {await next.close();rmSync(root,{recursive:true,force:true});}
+});
+
+test('pending selection survives restart and drains only after exact reconciliation',async()=>{
+  const {calls,openers}=fake();
+  const root=mkdtempSync(join(tmpdir(),'hoopoe-queued-'));
+  const db=join(root,'exec.db'),progs={claude:{executable:'claude'},codex:{executable:'codex'}};
+  const first=new NativeRuntimeHost(db,progs,openers);
+  first.register('work',root,{runtime:'codex',model:'original'});
+  await first.submit('work','first','Find the pricing regression',1);
+  const old=calls[0].emit;
+  old({kind:'input',turnId:'first',nativeTurnId:'exact'});
+  old({kind:'text',turnId:'first',text:'Pricing regression is in tax calculation.'});
+  const selection=await first.select('work',{runtime:'claude',model:'other'},1,'original');
+  assert.equal(selection.runtime,'codex'); assert.equal(selection.selection.runtime,'claude');
+  await assert.rejects(()=>first.submit('work','second','Fix it',1),/unsettled/);
+  old({kind:'settled',turnId:'first',outcome:'unknown'});
+  await first.close();
+  const next=new NativeRuntimeHost(db,progs,openers);
+  try {
+    assert.equal(next.inspect('work').selection.model,'other');
+    assert.equal(next.inspect('work').task.runtime,'codex');
+    assert.equal(await next.reconcile('work','first'),'succeeded');
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(next.inspect('work').task.epoch,2);
+    assert.equal(next.inspect('work').selection,null);
+    assert.equal((await next.submit('work','first','Find the pricing regression',1)).replayed,true);
+    await assert.rejects(()=>next.submit('work','second','Fix it',1),/stale/);
+    await next.submit('work','second','Fix it',2);
+    assert.equal(calls.at(-1).kind,'claude');
+    assert.equal(calls.at(-1).turn.model,'other');
+    assert.match(calls.at(-1).turn.text,/tax calculation/);
+    assert.equal(calls.filter(c=>c.turn).length,2);
+  } finally {await next.close();rmSync(root,{recursive:true,force:true});}
+});
+
+test('queued model changes retain native session and can be replaced or cancelled',async()=>{
+  const {calls,openers}=fake();
+  const root=mkdtempSync(join(tmpdir(),'hoopoe-queued-model-'));
+  const host=new NativeRuntimeHost(':memory:',{claude:{executable:'claude'},codex:{executable:'codex'}},openers);
+  try {
+    host.register('work',root,{runtime:'codex',model:'one'});
+    await host.submit('work','first','Inspect',1);
+    const emit=calls[0].emit;
+    await host.select('work',{runtime:'claude'},1,'one');
+    await host.select('work',{runtime:'codex',model:'one'},1,'one');
+    assert.equal(host.inspect('work').selection,null);
+    await host.select('work',{runtime:'codex',model:'two'},1,'one');
+    assert.equal(host.inspect('work').task.model,'one');
+    emit({kind:'input',turnId:'first',nativeTurnId:'one'});
+    emit({kind:'settled',turnId:'first',outcome:'succeeded'});
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(host.inspect('work').task.model,'two');
+    assert.equal(host.inspect('work').task.session,'codex-session');
+    await host.submit('work','second','Run tests',1);
+    assert.equal(calls.filter(c=>c.options).length,1);
+    assert.equal(calls.at(-1).turn.model,'two');
+  } finally {await host.close();rmSync(root,{recursive:true,force:true});}
+});
+
+test('unconfirmed close leaves queued handoff blocked and cannot submit to either runtime',async()=>{
+  const {calls,openers}=fake();
+  const root=mkdtempSync(join(tmpdir(),'hoopoe-close-unconfirmed-'));
+  const open=openers.claude; let closes=0;
+  openers.claude=async (...args)=>{
+    const h=await open(...args);
+    return {...h,close:async()=>{if(closes++===0)throw Error('no exit'); await h.close();}};
+  };
+  const host=new NativeRuntimeHost(':memory:',{claude:{executable:'claude'},codex:{executable:'codex'}},openers);
+  try {
+    host.register('work',root,{runtime:'claude'});
+    await host.submit('work','first','Inspect',1);
+    calls[0].emit({kind:'input',turnId:'first'});
+    calls[0].emit({kind:'settled',turnId:'first',outcome:'succeeded'});
+    await assert.rejects(()=>host.select('work',{runtime:'codex'},1),/close_unconfirmed/);
+    assert.equal(host.inspect('work').task.runtime,'claude');
+    assert.equal(host.inspect('work').selection.error,'native_handoff_close_unconfirmed');
+    await assert.rejects(()=>host.submit('work','second','Run tests',1),/close_unconfirmed/);
+    await host.select('work',{runtime:'codex'},1);
+    assert.equal(host.inspect('work').task.runtime,'codex');
+    assert.equal(calls.filter(c=>c.turn).length,1);
+  } finally {await host.close();rmSync(root,{recursive:true,force:true});}
+});
+
+test('many short native deltas are carried over, and unconfirmed success cannot drain a switch',async()=>{
+  const {calls,openers}=fake();
+  const root=mkdtempSync(join(tmpdir(),'hoopoe-delta-context-'));
+  const host=new NativeRuntimeHost(':memory:',{claude:{executable:'claude'},codex:{executable:'codex'}},openers);
+  try {
+    host.register('work',root,{runtime:'codex'});
+    await host.submit('work','first','Find the condition',1);
+    const emit=calls[0].emit;
+    await host.select('work',{runtime:'claude'},1);
+    emit({kind:'settled',turnId:'first',outcome:'succeeded'});
+    const unverified=host.inspect('work');
+    assert.equal(unverified.pending[0].state,'unknown');
+    assert.equal(unverified.events.at(-1).event.outcome,'unknown');
+    assert.equal(unverified.task.epoch,1);
+    emit({kind:'input',turnId:'first',nativeTurnId:'exact'});
+    for(const text of 'if subtotal_cents > 5000:\n'+'This condition fixes the boundary test. '.repeat(5)){
+      emit({kind:'text',turnId:'first',text});
+    }
+    emit({kind:'settled',turnId:'first',outcome:'succeeded'});
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.match(host.inspect('work').turns[0].response,/subtotal_cents > 5000/);
+    await host.submit('work','second','Continue with the fix',2);
+    assert.match(calls.at(-1).turn.text,/subtotal_cents > 5000/);
+  } finally {await host.close();rmSync(root,{recursive:true,force:true});}
 });

@@ -423,15 +423,21 @@ function DirectRuntimeControls({machine,goal,profile,revision,onChanged}:{
   const [editing,setEditing]=useState(false);
   useEffect(()=>{
     const abort=new AbortController();
-    void peers.directRuntime(machine,goal,abort.signal).then(value=>{
-      if(abort.signal.aborted)return;
-      setCurrent(value);setError('');
-      if(!editing){setRuntime(value.runtime);setModel(value.model??'');}
-    }).catch(e=>{if(!abort.signal.aborted)setError(String(e instanceof Error?e.message:e));});
-    return ()=>abort.abort();
+    let next:ReturnType<typeof setTimeout>|undefined;
+    const poll=async()=>{
+      try {
+        const value=await peers.directRuntime(machine,goal,abort.signal);
+        if(abort.signal.aborted)return;
+        setCurrent(value);
+        if(!editing){setRuntime((value.selection??value).runtime);setModel((value.selection??value).model??'');}
+      } catch(e){if(!abort.signal.aborted)setError(String(e instanceof Error?e.message:e));}
+      if(!abort.signal.aborted)next=setTimeout(()=>void poll(),2300);
+    };
+    void poll();
+    return ()=>{abort.abort();if(next!==undefined)clearTimeout(next);};
   },[machine,goal,revision,editing]);
   const save=async()=>{
-    if(!current || current.pending || busy)return;
+    if(!current || busy)return;
     setBusy(true);setError('');
     try {
       const result=await peers.selectDirectRuntime(machine,goal,{profile,runtime,model:model.trim(),
@@ -443,15 +449,17 @@ function DirectRuntimeControls({machine,goal,profile,revision,onChanged}:{
   return <details className="peer-task-id">
     <summary>直连 Runtime 与模型</summary>
     {current && <div>
-      <label>Runtime <select value={runtime} disabled={busy||current.pending}
+      <label>Runtime <select value={runtime} disabled={busy}
         onChange={e=>{setEditing(true);setRuntime(e.target.value as 'claude'|'codex');setModel('');}}>
         <option value="claude">Claude Code</option><option value="codex">Codex</option>
       </select></label>
-      <label>模型 ID <input value={model} disabled={busy||current.pending} placeholder="留空不额外覆盖模型"
+      <label>模型 ID <input value={model} disabled={busy} placeholder="留空不额外覆盖模型"
         onChange={e=>{setEditing(true);setModel(e.target.value);}} /></label>
-      <button type="button" disabled={busy||current.pending||(runtime===current.runtime&&model.trim()===(current.model??''))}
+      <button type="button" disabled={busy||(!current.selection?.error&&runtime===(current.selection??current).runtime&&model.trim()===((current.selection??current).model??''))}
         onClick={()=>void save()}>应用到下一轮</button>
-      {current.pending && <p>原生轮次尚未结算，完成或核对回执后可切换。</p>}
+      {current.selection?.error
+        ? <p role="alert">旧 Runtime 尚未确认退出，未切换。可重新申请，或选回当前配置取消。</p>
+        : current.selection && <p>已排队切换到 {current.selection.runtime==='claude'?'Claude Code':'Codex'}{current.selection.model?' / '+current.selection.model:''}，当前轮次结算后生效。</p>}
     </div>}
     {error&&<p role="alert">{error}</p>}
   </details>;
@@ -931,7 +939,7 @@ function DirectRuntimeChat({machine,goal,profile,changed}:{
   },[machine,goal]);
   const send=async(e:React.FormEvent)=>{
     e.preventDefault();
-    if(!runtime || runtime.pending || busy || !text.trim())return;
+    if(!runtime || runtime.pending || runtime.selection || busy || !text.trim())return;
     if(unresolved.current && unresolved.current.body!==text.trim()){
       setIssue('上一条消息的结果未确认，请先核对，不要另外发一条。');return;
     }
@@ -951,7 +959,7 @@ function DirectRuntimeChat({machine,goal,profile,changed}:{
     </article>)}
     <form onSubmit={send}>
       <label>发给直连 Runtime<textarea rows={2} value={text} onChange={e=>setText(e.target.value)}/></label>
-      <button type="submit" disabled={!runtime||runtime.pending||busy||!text.trim()}>发送</button>
+      <button type="submit" disabled={!runtime||runtime.pending||Boolean(runtime.selection)||busy||!text.trim()}>发送</button>
     </form>
     {runtime?.pending&&<small>等待当前原生轮次或核对回执</small>}
     {issue&&<p role="alert">{issue}</p>}

@@ -1,3 +1,4 @@
+import { waitForWriterExit } from './writer-exit.js';
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import type { NativeAnswer, NativeConnection, NativeEmit, NativeOpen, NativeTurn } from "./contracts.js";
@@ -230,7 +231,7 @@ export async function openCodex(options: NativeOpen, emit: NativeEmit): Promise<
     },
     async close() {
       disconnect();
-      if (child.exitCode === null && child.signalCode === null) child.kill();
+      await waitForWriterExit(child);
     }
   };
 }

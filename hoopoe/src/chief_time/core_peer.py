@@ -128,7 +128,7 @@ def local_call(catalog, op, args):
                         return fail(400,"invalid Runtime selection")
                     task=native_execution.command(store,todo,"select",{"runtime":args["runtime"],"model":args["model"] or None,
                         "epoch":int(args["epoch"]),"expectedModel":args["expectModel"] or None},request)
-                    data={"runtime":task["runtime"],"model":task["model"],"epoch":task["epoch"],"pending":False}
+                    data={"runtime":task["runtime"],"model":task["model"],"epoch":task["epoch"],"pending":task.get("pending",False),"selection":task.get("selection")}
                 elif op=="native-runtime-submit":
                     group.human_only(store)
                     if (not re.fullmatch(r"[0-9]{1,9}",args["epoch"]) or not re.fullmatch(r"[a-f0-9]{32}",args["turn"])
@@ -140,7 +140,7 @@ def local_call(catalog, op, args):
                 else:
                     snapshot=native_execution.command(store,todo,"state",{"after":2147483647},request)
                     task=snapshot["task"]
-                    data={"runtime":task["runtime"],"model":task["model"],"epoch":task["epoch"],"pending":bool(snapshot["pending"]),"turns":snapshot.get("turns",[])}
+                    data={"runtime":task["runtime"],"model":task["model"],"epoch":task["epoch"],"pending":bool(snapshot["pending"]),"selection":snapshot.get("selection"),"turns":snapshot.get("turns",[])}
         else:
             fields = {"state": {"goal"}, "agent": {"goal", "agent"}, "message": {"goal", "profile", "messageId", "body"},
                       "runtime-select":{"goal","profile","role","choice","model","expect"},"task-start":{"goal","profile"}}

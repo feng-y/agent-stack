@@ -1,3 +1,4 @@
+import { waitForWriterExit } from './writer-exit.js';
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
@@ -214,6 +215,6 @@ export async function openClaude(options: NativeOpen, emit: NativeEmit): Promise
         turn.interrupted = true;
       } finally { interruptPending = false; }
     },
-    async close() { stop("Claude Code connection closed before a native result"); },
+    async close() { stop("Claude Code connection closed before a native result"); await waitForWriterExit(child); },
   };
 }

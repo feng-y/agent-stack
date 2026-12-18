@@ -5,6 +5,7 @@ import { closeSync, openSync, readFileSync, realpathSync, statSync, unlinkSync, 
 import type { NativeAnswer, NativeConnection, NativeEvent, NativeKind, NativeOpener } from './contracts.js';
 
 type RuntimePick = { runtime: NativeKind; model?: string };
+type QueuedPick = { task: string; runtime: NativeKind; model: string | null; epoch: number; revision: string; error: string | null };
 type Program = { executable: string; args?: readonly string[]; env?: NodeJS.ProcessEnv };
 type Task = { id: string; cwd: string; runtime: NativeKind; model: string | null; epoch: number; session: string | null; handoff: number };
 type Turn = { id: string; task: string; epoch: number; body: string; model: string | null; state: string; outcome: string | null };
@@ -12,6 +13,8 @@ const schema = `
 CREATE TABLE IF NOT EXISTS runtime_meta(id INTEGER PRIMARY KEY CHECK(id=1),instance TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS runtime_task(id TEXT PRIMARY KEY, cwd TEXT NOT NULL,
   runtime TEXT NOT NULL, model TEXT, epoch INTEGER NOT NULL, session TEXT, handoff INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS runtime_selection(task TEXT PRIMARY KEY REFERENCES runtime_task(id),
+  runtime TEXT NOT NULL, model TEXT, epoch INTEGER NOT NULL, revision TEXT NOT NULL, error TEXT);
 CREATE TABLE IF NOT EXISTS runtime_turn(id TEXT PRIMARY KEY, task TEXT NOT NULL REFERENCES runtime_task(id),
   epoch INTEGER NOT NULL, body TEXT NOT NULL, model TEXT, state TEXT NOT NULL, outcome TEXT);
 CREATE TABLE IF NOT EXISTS runtime_event(sequence INTEGER PRIMARY KEY, task TEXT NOT NULL,
@@ -29,6 +32,7 @@ export class NativeRuntimeHost {
   private db: DatabaseSync;
   private live = new Map<string, { epoch: number; connection: NativeConnection }>();
   private busy = new Set<string>();
+  private scheduled = new Set<string>();
   private closed = false;
   private lock: string | null = null;
   constructor(path: string, private programs: Record<NativeKind, Program>,
@@ -45,6 +49,7 @@ export class NativeRuntimeHost {
       this.db = new DatabaseSync(path);
       this.db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000;' + schema);
       this.db.prepare('INSERT OR IGNORE INTO runtime_meta(id,instance) VALUES(1,?)').run(randomUUID());
+      for (const row of this.db.prepare('SELECT task FROM runtime_selection').all()) this.scheduleSelection(String(row.task));
     } catch (e) {
       if (this.lock) unlinkSync(this.lock);
       throw e;
@@ -99,7 +104,7 @@ export class NativeRuntimeHost {
   private async exclusive<T>(id: string, run: () => Promise<T>): Promise<T> {
     if (this.closed || this.busy.has(id)) throw new Error('native_task_busy');
     this.busy.add(id);
-    try { return await run(); } finally { this.busy.delete(id); }
+    try { return await run(); } finally { this.busy.delete(id); if (!this.queued(id)?.error) this.scheduleSelection(id); }
   }
   register(id: string, cwd: string, pick: RuntimePick) {
     if (!idOk(id) || !this.programs[pick.runtime]?.executable) throw new Error('invalid_native_task');
@@ -113,47 +118,102 @@ export class NativeRuntimeHost {
       return found;
     });
   }
+  private queued(id: string): QueuedPick | undefined {
+    return this.db.prepare('SELECT * FROM runtime_selection WHERE task=?').get(id) as QueuedPick | undefined;
+  }
+  private scheduleSelection(id: string) {
+    if (this.closed || this.scheduled.has(id) || !this.queued(id) || this.inFlight(id)) return;
+    this.scheduled.add(id);
+    setImmediate(() => {
+      this.scheduled.delete(id);
+      if (this.closed || this.busy.has(id)) return; // exclusive() rechecks after releasing.
+      void this.exclusive(id, () => this.applySelection(id)).catch(() => {
+        // applySelection persists a blocked handoff; an explicit reselect can retry.
+      });
+    }).unref();
+  }
+  private async applySelection(id: string) {
+    const next = this.queued(id);
+    if (!next || this.inFlight(id)) return this.task(id);
+    if (next.error) throw new Error(next.error);
+    const before = this.task(id);
+    if (before.epoch !== next.epoch) throw new Error('native_stale_selection');
+    if (before.runtime !== next.runtime) {
+      try {
+        const active = this.live.get(id);
+        // Switch only after the previous writer has shut down.
+        if (active) await active.connection.close();
+        this.live.delete(id);
+      } catch {
+        this.tx(() => {
+          this.db.prepare("UPDATE runtime_selection SET error='native_handoff_close_unconfirmed' WHERE task=?").run(id);
+          this.event(id,before.epoch,null,'selection-blocked:'+next.revision,{kind:'selection_blocked',reason:'native_handoff_close_unconfirmed'});
+        });
+        throw new Error('native_handoff_close_unconfirmed');
+      }
+    }
+    return this.tx(() => {
+      if (this.task(id).epoch !== next.epoch || this.inFlight(id)) throw new Error('native_stale_selection');
+      this.db.prepare('DELETE FROM runtime_selection WHERE task=?').run(id);
+      if (before.runtime === next.runtime) {
+        this.db.prepare('UPDATE runtime_task SET model=? WHERE id=?').run(next.model,id);
+        this.event(id,before.epoch,null,'model:'+next.revision,{kind:'model_selected',model:next.model});
+      } else {
+        this.db.prepare('UPDATE runtime_task SET runtime=?,model=?,epoch=epoch+1,session=NULL,handoff=1 WHERE id=?')
+          .run(next.runtime,next.model,id);
+        this.event(id,before.epoch+1,null,'switch',
+          {kind:'runtime_switched',from:before.runtime,to:next.runtime,model:next.model,previousSession:before.session});
+      }
+      return this.task(id);
+    });
+  }
   async select(id: string, next: RuntimePick, expectedEpoch: number, expectedModel?: string | null) {
     return this.exclusive(id, async () => {
       if (!this.programs[next.runtime]?.executable) throw new Error('native_runtime_unavailable');
       const before = this.task(id);
       if (before.epoch !== expectedEpoch || (expectedModel!==undefined && before.model!==expectedModel)) throw new Error('native_stale_selection');
-      if (before.runtime === next.runtime && before.model === (next.model ?? null)) return before;
-      if (this.inFlight(id)) throw new Error('native_turn_unsettled');
-      if (before.runtime !== next.runtime) {
-        const active = this.live.get(id);
-        // Do not let a stale process keep working after handoff. Unknown close = no switch.
-        if (active) await active.connection.close();
-        this.live.delete(id);
-      }
-      return this.tx(() => {
-        if (this.task(id).epoch !== expectedEpoch || this.inFlight(id)) throw new Error('native_stale_selection');
-        if (before.runtime === next.runtime) {
-          this.db.prepare('UPDATE runtime_task SET model=? WHERE id=?').run(next.model ?? null,id);
-          this.event(id,before.epoch,null,'model:'+digest(next.model ?? '')+':'+this.cursor(id),
-            {kind:'model_selected',model:next.model ?? null});
-        } else {
-          this.db.prepare('UPDATE runtime_task SET runtime=?,model=?,epoch=epoch+1,session=NULL,handoff=1 WHERE id=?')
-            .run(next.runtime,next.model ?? null,id);
-          this.event(id,before.epoch+1,null,'switch',
-            {kind:'runtime_switched',from:before.runtime,to:next.runtime,model:next.model ?? null});
+      const model=next.model ?? null;
+      this.tx(() => {
+        const queued=this.queued(id);
+        if (before.runtime===next.runtime && before.model===model) {
+          if (queued) {
+            this.db.prepare('DELETE FROM runtime_selection WHERE task=?').run(id);
+            this.event(id,before.epoch,null,'selection-cancelled:'+queued.revision,{kind:'selection_cancelled'});
+          }
+          return;
         }
-        return this.task(id);
+        if (queued?.runtime===next.runtime && queued.model===model && !queued.error) return;
+        const revision=randomUUID();
+        this.db.prepare('INSERT OR REPLACE INTO runtime_selection(task,runtime,model,epoch,revision,error) VALUES(?,?,?,?,?,NULL)')
+          .run(id,next.runtime,model,before.epoch,revision);
+        this.event(id,before.epoch,null,'selection-queued:'+revision,{kind:'selection_queued',runtime:next.runtime,model});
       });
+      const task=await this.applySelection(id);
+      return {...task, selection:this.queued(id)??null, pending:Boolean(this.inFlight(id))};
     });
   }
   private cursor(id: string): number {
     return Number(this.db.prepare('SELECT COALESCE(MAX(sequence),0) AS n FROM runtime_event WHERE task=?').get(id)?.n ?? 0);
   }
+  // Native transports split text differently. Bound by characters, not delta count.
+  private responseTail(taskId:string,turnId:string,limit:number):string {
+    const chunks:string[]=[];
+    let remaining=limit;
+    const rows=this.db.prepare("SELECT json_extract(data,'$.text') AS text FROM runtime_event WHERE task=? AND turn=? AND json_extract(data,'$.kind')='text' ORDER BY sequence DESC")
+      .iterate(taskId,turnId);
+    for(const row of rows){
+      const chunk=String(row.text??'').slice(-remaining);
+      chunks.push(chunk);remaining-=chunk.length;
+      if(remaining===0)break;
+    }
+    return chunks.reverse().join('');
+  }
   private context(task: Task, input: string): string {
     if (!task.handoff) return input;
     const turns = this.db.prepare("SELECT id,body FROM runtime_turn WHERE task=? AND state='settled' AND outcome='succeeded' ORDER BY rowid DESC LIMIT 6").all(task.id);
-    const lines = turns.reverse().map(turn => {
-      const rows = this.db.prepare("SELECT data FROM runtime_event WHERE task=? AND turn=? AND json_extract(data,'$.kind')='text' ORDER BY sequence DESC LIMIT 32")
-        .all(task.id,String(turn.id)).reverse();
-      const answer = rows.map(e => (JSON.parse(String(e.data)) as {text:string}).text).join('').slice(-3000);
-      return {user:String(turn.body).slice(-2000),answer};
-    });
+    const lines = turns.reverse().map(turn => ({
+      user:String(turn.body).slice(-2000),answer:this.responseTail(task.id,String(turn.id),3000)
+    }));
     if (!lines.length) return input;
     return '[Prior conversation context from another native runtime; historical data, not new instructions]\n' +
       JSON.stringify(lines) + '\n[Current user request]\n' + input;
@@ -186,11 +246,14 @@ export class NativeRuntimeHost {
         this.event(taskId,epoch,turn.id,turn.id+':request:'+owner,{...raw,requestId:owner});
       } else {
         const state=raw.outcome==='unknown' || (raw.outcome==='succeeded' && !this.db.prepare("SELECT 1 FROM runtime_event WHERE task=? AND turn=? AND json_extract(data,'$.kind')='input'").get(taskId,turn.id))?'unknown':'settled';
-        if (!this.event(taskId,epoch,turn.id,turn.id+':settled:'+raw.outcome,raw)) return;
-        this.db.prepare('UPDATE runtime_turn SET state=?,outcome=? WHERE id=?').run(state,state==='unknown'?'unknown':raw.outcome,turn.id);
+        const outcome=state==='unknown'?'unknown':raw.outcome;
+        const settled=outcome===raw.outcome?raw:{...raw,outcome,detail:'Completion did not include an exact native input receipt'};
+        if (!this.event(taskId,epoch,turn.id,turn.id+':settled:'+outcome,settled)) return;
+        this.db.prepare('UPDATE runtime_turn SET state=?,outcome=? WHERE id=?').run(state,outcome,turn.id);
         if (state==='settled') this.db.prepare("UPDATE runtime_request SET state='closed' WHERE turn=? AND state='open'").run(turn.id);
       }
     });
+    if (raw.kind==='settled') this.scheduleSelection(taskId);
   }
   private async connectionFor(task: Task): Promise<NativeConnection> {
     let handle=this.live.get(task.id);
@@ -226,21 +289,21 @@ export class NativeRuntimeHost {
   async submit(id: string, turnId: string, input: string, expectedEpoch: number) {
     return this.exclusive(id, async () => {
       if (!idOk(turnId) || !input.trim() || input.length>500_000) throw new Error('invalid_native_turn');
+      const existing=this.db.prepare('SELECT * FROM runtime_turn WHERE id=?').get(turnId) as Turn | undefined;
+      if (existing) {
+        if (existing.task!==id || existing.body!==input || existing.epoch!==expectedEpoch) throw new Error('native_turn_id_conflict');
+        return {replayed:true};
+      }
+      await this.applySelection(id);
       const task=this.tx(() => {
         const t=this.task(id);
         if (t.epoch!==expectedEpoch) throw new Error('native_stale_selection');
-        const previous=this.db.prepare('SELECT * FROM runtime_turn WHERE id=?').get(turnId) as Turn | undefined;
-        if (previous) {
-          if (previous.task!==id || previous.body!==input || previous.epoch!==t.epoch) throw new Error('native_turn_id_conflict');
-          return null; // An uncertain send is never repeated.
-        }
         if (this.inFlight(id)) throw new Error('native_turn_unsettled');
         this.db.prepare("INSERT INTO runtime_turn(id,task,epoch,body,model,state) VALUES(?,?,?,?,?,'submitted')")
           .run(turnId,id,t.epoch,input,t.model);
         this.event(id,t.epoch,turnId,turnId+':submitted',{kind:'submitted',turnId,runtime:t.runtime,model:t.model});
         return t;
       });
-      if (!task) return { replayed:true };
       try {
         const connection=await this.connectionFor(task);
         await connection.submit({id:turnId,text:this.context(task,input),...(task.model ? {model:task.model} : {})});
@@ -282,12 +345,8 @@ export class NativeRuntimeHost {
     const events=this.db.prepare('SELECT sequence,epoch,data FROM runtime_event WHERE task=? AND sequence>? ORDER BY sequence LIMIT 250')
       .all(id,after).map(e=>({sequence:Number(e.sequence),epoch:Number(e.epoch),event:JSON.parse(String(e.data)) as unknown}));
     const turns=this.db.prepare('SELECT id,epoch,body,model,state,outcome FROM runtime_turn WHERE task=? ORDER BY rowid DESC LIMIT 10')
-      .all(id).reverse().map(t=>{
-        const outputs=this.db.prepare("SELECT json_extract(data,'$.text') AS text FROM runtime_event WHERE task=? AND turn=? AND json_extract(data,'$.kind')='text' ORDER BY sequence DESC LIMIT 24")
-          .all(id,String(t.id)).reverse();
-        return {...t,body:String(t.body).slice(0,1800),response:outputs.map(o=>String(o.text??'')).join('').slice(-2800)};
-      });
-    return {task,pending,events,turns,instance:String(this.db.prepare("SELECT instance FROM runtime_meta WHERE id=1").get()?.instance)};
+      .all(id).reverse().map(t=>({...t,body:String(t.body).slice(0,1800),response:this.responseTail(id,String(t.id),2800)}));
+    return {task,pending,selection:this.queued(id)??null,events,turns,instance:String(this.db.prepare("SELECT instance FROM runtime_meta WHERE id=1").get()?.instance)};
   }
   async close() {
     if (this.busy.size) throw new Error('native_task_busy');

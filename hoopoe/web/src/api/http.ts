@@ -82,6 +82,7 @@ const machineCall = client(API_BASE);
 const machinePath = (key: string) => `machines/${encodeURIComponent(key)}`;
 const peerGoal = (key: string, goal: string) => `${machinePath(key)}/goals/${encodeURIComponent(goal)}`;
 export type DirectRuntimeState = { runtime:'claude'|'codex'; model:string|null; epoch:number; pending:boolean;
+  selection?:{runtime:'claude'|'codex'; model:string|null; error:string|null}|null;
   turns?:Array<{id:string;body:string;response:string;state:string;outcome:string|null}> };
 export const peers = {
   list: (signal?: AbortSignal) => machineCall<MachineDto[]>('machines', undefined, signal),
