@@ -69,7 +69,7 @@ Run from the Core directory:
 | Codex exits after native turn ID; Core stays running | Same recovery without restarting Core | Pass |
 | Claude exits after native input | Do not infer success, send a replacement, or switch away on unknown outcome | Pass (safety only) |
 | Claude changes between explicit model IDs | Second provider turn uses the selected model in the same session | Pass in fixture |
-| Claude clears a model override | Effective model returns to native default rather than just clearing the displayed field | Pass in fixture |
+| Claude clears a model override | Reopen the same Claude session using workspace launch settings, not the gateway's default alias | Pass in fixture |
 | Native approval blocks queued switch | Current one-shot deny crosses the wire once; stale or mismatched approval never takes effect | Pass in fixture |
 
 Separate acceptance once implemented: Claude exact-turn transcript recovery

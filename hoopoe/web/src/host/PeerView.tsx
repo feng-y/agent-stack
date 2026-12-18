@@ -453,7 +453,7 @@ function DirectRuntimeControls({machine,goal,profile,revision,onChanged}:{
         onChange={e=>{setEditing(true);setRuntime(e.target.value as 'claude'|'codex');setModel('');}}>
         <option value="claude">Claude Code</option><option value="codex">Codex</option>
       </select></label>
-      <label>模型 ID <input value={model} disabled={busy} placeholder="留空不额外覆盖模型"
+      <label>模型 ID <input value={model} disabled={busy} placeholder="留空使用工作区启动配置"
         onChange={e=>{setEditing(true);setModel(e.target.value);}} /></label>
       <button type="button" disabled={busy||(!current.selection?.error&&runtime===(current.selection??current).runtime&&model.trim()===((current.selection??current).model??''))}
         onClick={()=>void save()}>应用到下一轮</button>

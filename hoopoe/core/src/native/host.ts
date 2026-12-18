@@ -138,7 +138,12 @@ export class NativeRuntimeHost {
     if (next.error) throw new Error(next.error);
     const before = this.task(id);
     if (before.epoch !== next.epoch) throw new Error('native_stale_selection');
-    if (before.runtime !== next.runtime) {
+    // Claude's literal "default" alias can select a different gateway model
+    // than the owning workspace launch configuration. Clear by re-opening
+    // the same native session using the unchanged workspace launch config.
+    const restoreClaudeWorkspaceModel=before.runtime==='claude' &&
+      next.runtime==='claude' && before.model!==null && next.model===null;
+    if (before.runtime !== next.runtime || restoreClaudeWorkspaceModel) {
       try {
         const active = this.live.get(id);
         // Switch only after the previous writer has shut down.

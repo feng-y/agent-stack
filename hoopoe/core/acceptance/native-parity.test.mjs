@@ -46,10 +46,10 @@ const emit=packet=>console.log(JSON.stringify({session_id:session,...packet}));
 for await(const line of readline.createInterface({input:process.stdin})){
   const msg=JSON.parse(line);
   if(msg.type==='control_request'){
-    if(msg.request.subtype==='set_model')model=msg.request.model==='default'?'native-default':msg.request.model;
+    if(msg.request.subtype==='set_model')model=msg.request.model==='default'?'provider-default-alias':msg.request.model;
     emit({type:'control_response',response:{subtype:'success',request_id:msg.request_id}});
   } else if(msg.type==='user'){
-    if(!initialized){initialized=true;emit({type:'system',subtype:'init',model});}
+    if(!initialized){initialized=true;appendFileSync(ledger,'claude-session:'+session+'\n');emit({type:'system',subtype:'init',model});}
     appendFileSync(ledger,'send:'+msg.message.content[0].text+'\n');
     emit({type:'user',uuid:msg.uuid});
     if(mode==='after-ack')process.exit(20);
@@ -167,7 +167,10 @@ test('P1 gate: returning Claude to the native default must not silently keep the
   await f.host().submit('delivery','two','Verify rounding',1);
   const v=await until(()=>f.inspect().turns.find(x=>x.id==='two'&&x.state==='settled'),'second missing');
   assert.equal(f.inspect().task.model,null);
-  assert.equal(v.response,'native-default','UI cleared the override but Claude kept the old model');
+  assert.equal(v.response,'native-default','Clearing a model must restore the workspace model, not the previous override or provider alias');
+  const sessions=(await f.log()).split('\n').filter(l=>l.startsWith('claude-session:'));
+  assert.equal(sessions.length,2);
+  assert.equal(sessions[0],sessions[1], 'the relaunch must retain the exact native session');
 });
 
 
