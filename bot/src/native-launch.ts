@@ -25,6 +25,7 @@ export function botInstructions(bundle: BotBundle, version: string, names = Obje
 export async function nativeLaunch(installed: { version: string; bundle: BotBundle }, runtime: string, dir: string) {
   const { version, bundle } = installed;
   const { bot } = bundle;
+  if (bot.paused) throw new Error('bot_paused');
   if (bundle.skillSnapshot || bundle.mcpBindings?.length || bundle.toolkits?.length || bundle.dependencies?.required.length) {
     throw new Error('bot_native_dependencies_unsupported');
   }

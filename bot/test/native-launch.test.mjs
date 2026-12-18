@@ -51,8 +51,9 @@ test('Codex gets only the role on its command line and reports the notes it did 
   assert.ok(!text.includes(await readFile(join(home, 'MEMORY.md'), 'utf8')));
 });
 
-test('a Bot that declares Skills or MCP is refused, not loaded without them', async () => {
+test('a paused Bot, or one that declares Skills or MCP, is refused, not loaded without them', async () => {
   const bundle = { bot: { id: 'b', name: 'B', folder: 'b', avatar: null, paused: false, agent: 'claude' }, files: { 'SOUL.md': 'role\n' }, review: [] };
+  await assert.rejects(nativeLaunch({ version: 'v1', bundle: { ...bundle, bot: { ...bundle.bot, paused: true } } }, 'claude', '/nonexistent'), /bot_paused/);
   await assert.rejects(nativeLaunch({ version: 'v1', bundle: { ...bundle, skillSnapshot: { names: ['x'] } } }, 'claude', '/nonexistent'), /bot_native_dependencies_unsupported/);
   await assert.rejects(nativeLaunch({ version: 'v1', bundle: { ...bundle, dependencies: { required: [{ kind: 'mcp' }], inactiveAutomations: [] } } }, 'claude', '/nonexistent'), /bot_native_dependencies_unsupported/);
 });
