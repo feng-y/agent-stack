@@ -1,0 +1,70 @@
+name: Hoopoe Workbench package
+on:
+  pull_request:
+    paths:
+      - 'hoopoe/**'
+      - 'herdr-tools/**'
+      - 'scripts/build-hoopoe-workbench.sh'
+      - 'scripts/install-hoopoe-workbench.py'
+      - 'scripts/smoke-hoopoe-workbench.sh'
+      - '.github/workflows/hoopoe-workbench.yml'
+  push:
+    branches: [main, feat/hoopoe-ui-channel-thread]
+    paths:
+      - 'hoopoe/**'
+      - 'herdr-tools/**'
+      - 'scripts/build-hoopoe-workbench.sh'
+      - 'scripts/install-hoopoe-workbench.py'
+      - 'scripts/smoke-hoopoe-workbench.sh'
+      - '.github/workflows/hoopoe-workbench.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.2'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Assemble and check the Workbench distribution
+        run: |
+          python -m pip install 'setuptools==75.8.0' 'wheel==0.45.1'
+          npm --prefix hoopoe/web ci --no-audit --no-fund
+          npm --prefix herdr-tools ci --no-audit --no-fund
+          npm --prefix herdr-tools run build
+          shared="$(cd herdr-tools && npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP")"
+          npm --prefix hoopoe/core install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP/$shared"
+          bash scripts/build-hoopoe-workbench.sh "$RUNNER_TEMP/hoopoe-bundle"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hoopoe-workbench
+          path: ${{ runner.temp }}/hoopoe-bundle
+          if-no-files-found: error
+  install:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.2'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: hoopoe-workbench
+          path: ${{ runner.temp }}/hoopoe-bundle
+      - name: Smoke-test the same artifact without deploying
+        run: bash scripts/smoke-hoopoe-workbench.sh "$RUNNER_TEMP/hoopoe-bundle" "$GITHUB_SHA"
