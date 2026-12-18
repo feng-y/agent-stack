@@ -787,6 +787,9 @@ function FixedTaskProgress({ state, goal, deepLink, machine, opened, close, fold
       {date(thread.updated) && <time dateTime={new Date(thread.updated * 1000).toISOString()}>最后记录 {date(thread.updated)} · 北京时间</time>}
     </div>
     <section className="peer-tracking-pipeline" aria-label="任务流水线">
+      {thread.pipeline?.localReview && <p title={thread.pipeline.localReview.candidate}>
+        本地独立复审通过 · {thread.pipeline.localReview.candidate.slice(0, 12)}
+      </p>}
       {phases.length
         ? <><h3>交付 Pipeline <small>{thread.pipeline?.name}</small></h3><ol aria-label="流水线">{phases.map(p=><li key={p.id} data-state={p.status} aria-current={p.id === active?.id ? 'step' : undefined} data-next={p.id === next?.id || undefined}>
           <div className="peer-stage-label"><span title={p.title}>{p.title}</span><small>{p.id === active?.id ? '当前 · ' : p.id === next?.id ? '下一阶段 · ' : ''}{live && p.status !== 'completed' ? (!p.observed ? '回执未归档' : '') : <>{p.observed && '门禁 · '}{p.status === 'unverified' ? '待核对' : phaseLabels[p.status] || p.status}</>}</small></div>

@@ -61,7 +61,10 @@ authority, prior actions and relevant memory. The global list is for the human.
   genuinely disputed, with the evidence for that dispute. A separate merge
   authorization is still an Ask when the Todo authority does not cover it.
 - Verify against the actual artifact or project authority. A Worker claim or
-  an ended turn is not acceptance. For a Goal with `retire` authority, record
+  an ended turn is not acceptance. For a bound delivery Todo, pin the local
+  review evidence with its exact candidate and continue the authorized
+  Pipeline stages. Complete the Todo after formal Pipeline acceptance.
+  For a Goal with `retire` authority, record
   completion with concrete `--evidence` and `--delivery` (the accepted native
   reply ID). The Driver checks the same idle Pi Session and delivery and reads
   back its normal exit. Inspect the retirement receipt before claiming it

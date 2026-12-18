@@ -185,9 +185,26 @@ Core restarts. No plan is discovered or started merely by opening a Task. A
 pending or uncertain turn is not verification. Core records
 a clean committed candidate and runs the supplied checks itself. Verification runs
 in a fresh detached checkout and separate native session, then rechecks the exact
-candidate. The standard Pipeline stops at Verification. For the Rook Pipeline
-an operator must register the existing current open main MR with the same head/base
-before Review can run; the runner stops before Multica, merge, or release. No
-reviewer inherits authority to publish, and the command never performs remote
-write operations. Use local checks appropriate for the selected checkout; credentials
-and Runtime policies remain owned by the Workspace.
+candidate. The standard Pipeline stops at Verification. A Rook Pipeline without
+a registered MR records an independent local Review for the exact candidate.
+The Todo stays eligible and formal Review waits for the open main MR with the
+same head and diff base.
+
+With express authorization to publish the owned branch and open its GitLab MR,
+the operator can add the following field to the plan and run the same command:
+
+```json
+"open_mr": {"host": "gitlab.example.com", "project": "team/repo", "required_checks": ["test"]}
+```
+
+Hoopoe matches the push URL of `origin` to that project, pushes the reviewed
+commit without force, and opens an MR to `main`. Core recovers the original
+action by reading the owned GitLab project and source branch. A known IID
+awaits exact `diff_refs` without another push or creation request. After an
+uncertain result, Core reads back the original action even if the MR list is
+temporarily empty. The existing operator `delivery-target` command still binds
+an expressly authorized existing MR.
+
+The runner records formal Review and leaves Multica, merge and release to the
+subsequent Pipeline stages and their authority. Runtime policies and credentials
+remain owned by the Workspace.

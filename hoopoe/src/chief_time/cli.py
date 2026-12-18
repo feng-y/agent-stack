@@ -1004,6 +1004,8 @@ def main():
                  "work_items":s.row("SELECT COUNT(*) n FROM work_items")["n"] if s.row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='work_items'") else 0,
                  "artifacts":s.row("SELECT COUNT(*) n FROM artifacts")["n"] if s.row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='artifacts'") else 0})
         elif c=="update":
+            if a.status=="cancelled" and a.generation is None:
+                group_chat.human_only(s)
             if a.generation is not None:
                 actor(s,h,a.generation)
                 if a.status=="completed":live_rook(s,h,a.id)
@@ -1281,6 +1283,8 @@ def main():
         elif c=="reconcile-action":
             if s.row("SELECT id FROM actions WHERE id=? AND kind='merge'",(a.action,)):
                 raise Conflict("use delivery-reconcile for actual remote merge evidence")
+            if s.row("SELECT id FROM actions WHERE id=? AND kind='push'",(a.action,)):
+                raise Conflict("the native Pipeline reconciles the original GitLab MR action by readback")
             if s.row("SELECT id FROM actions WHERE id=? AND kind='retire'",(a.action,)):
                 raise Conflict("retirement is verified by hc terminal readback, never by a manual success claim")
             if a.state=="confirmed" and s.row("SELECT id FROM actions WHERE id=? AND kind='rook'",(a.action,)):

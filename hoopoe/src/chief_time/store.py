@@ -1210,6 +1210,9 @@ class Store:
                 raise Conflict("goal and acceptance are required")
             if new["status"]=="completed" and any(self.todo(d)["status"]!="completed" for d in new["depends_on"]):
                 raise Conflict("unmet dependency")
+            if status == "completed":
+                from .pipeline import guard_completion
+                guard_completion(self, t, new)
             if any(new[k]!=t[k] for k in ("goal","acceptance","spec_ref","depends_on","authority","project")) or new["status"]=="cancelled":
                 if t["decision"]:
                     self._legacy_decision(t)

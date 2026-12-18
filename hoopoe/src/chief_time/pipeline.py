@@ -137,6 +137,22 @@ def project(s, binding):
                        **({"observed":observed_facts[d["id"]]} if d["id"] in observed_facts else {})})
         prev_done = prev_done and status == "completed"
     result = {"id": binding["id"], "name": binding["name"], "stages": stages, "currentId": current}
+    if typed and owner and stages[0]["status"] == "completed":
+        from . import delivery
+        development = stages[0]["receipt"]
+        row = s.row("SELECT payload FROM inbox WHERE todo_id=? AND kind='pipeline.native_local_review' "
+                    "AND json_extract(payload,'$.candidate')=? AND json_extract(payload,'$.base')=? "
+                    "AND json_extract(payload,'$.contract')=? ORDER BY created DESC LIMIT 1",
+                    (owner, development["candidate"], development["base"], delivery.contract(s.todo(owner))))
+        if row:
+            local = decode(row["payload"])
+            result["localReview"] = {k:local[k] for k in ("candidate","base","artifact","turn")}
+            if not forge and stages[1]["status"] == "pending":
+                plan = s.row("SELECT json_extract(payload,'$.checkpoint.reason') AS reason FROM inbox WHERE id=?",
+                             ("native-pipeline:"+owner,))
+                result["currentId"] = "review"
+                result["observed"] = {"blockedReason": (plan or {}).get("reason") or
+                                      "local Review passed; awaiting the exact MR for formal Review"}
     if forge:
         blocker = forge.get("reason")
         if typed and current is None:
@@ -411,3 +427,16 @@ def guard_merge(s,todo,intent):
             raise Conflict("merge blocked: same-candidate "+stage["title"]+" receipt is missing or stale")
     if stages[1]["receipt"]["review_id"]!=intent.get("review"):
         raise Conflict("merge requires the exact Review recorded in the Pipeline")
+
+
+def guard_completion(s, current, proposed):
+    from . import delivery, handoff
+    binding = handoff.meta(s.root).get("pipeline")
+    if not binding or binding.get("ownerTodoId") != current["id"]:
+        return
+    if delivery.contract(proposed) != delivery.contract(current):
+        raise Conflict("record acceptance of the changed contract before completing the Pipeline Todo")
+    for stage in project(s, binding)["stages"]:
+        proof = stage.get("receipt")
+        if stage["status"] != "completed" or (proof and not pipeline_proofs.still_current(s, current["id"], proof)):
+            raise Conflict("Todo completion requires formal Pipeline acceptance: " + stage["id"])

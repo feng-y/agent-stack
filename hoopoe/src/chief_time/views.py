@@ -98,6 +98,10 @@ def inspect_todo(s,todo_id,*,include_learning=False):
             "worktrees":s.rows("SELECT * FROM worktrees WHERE todo_id=? ORDER BY updated DESC",(todo_id,)),
             "delivery_target":s.row("SELECT * FROM delivery_targets WHERE todo_id=?",(todo_id,)),
             "reviews":s.rows("SELECT * FROM delivery_reviews WHERE todo_id=? ORDER BY created DESC LIMIT 10",(todo_id,))}
+    from . import handoff, pipeline
+    bound = handoff.meta(s.root).get("pipeline")
+    if bound and bound.get("ownerTodoId") == todo_id:
+        detail["pipeline"] = pipeline.project(s, bound)
     # Only decision-context callers request bodies. The default Web Todo
     # and management overview continue exposing their existing memory views.
     if include_learning:

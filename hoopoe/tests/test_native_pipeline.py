@@ -93,18 +93,27 @@ class NativePipelineTest(unittest.TestCase):
                 self.assertNotEqual(s.todo("work")["status"],"completed")
                 self.assertEqual(pipeline.project(s,handoff.meta(root)["pipeline"])["stages"][1]["status"],"completed")
 
-    def test_rook_requires_existing_independent_forge_review(self):
+    def test_local_review_survives_restart_without_forge_authority_or_formal_verdict(self):
         with TemporaryDirectory() as d:
             s, sha, plan = self.fixture(d,pipeline.ROOK)
             wire = Wire(sha)
             with closing(s):
                 native_pipeline.step(s,"work",plan,wire)
                 self.assertEqual(native_pipeline.step(s,"work",plan,wire)["stage"],"development")
+                native_pipeline.step(s,"work",plan,wire)
+                got=native_pipeline.step(s,"work",plan,wire)
+                self.assertEqual(got["stage"],"local-review")
+                self.assertEqual(got["pipeline"]["localReview"]["candidate"],sha)
+            with closing(Store(s.root)) as s:
+                # No transport is authorized or needed to wait on the same Todo.
                 got=native_pipeline.step(s,"work",plan,wire)
                 self.assertEqual(got["state"],"awaiting_forge_review")
                 self.assertEqual(got["pipeline"]["stages"][0]["receipt"]["candidate"],sha)
                 self.assertEqual(got["pipeline"]["stages"][1]["status"],"pending")
-                self.assertEqual(len(wire.sends),1)
+                self.assertIsNone(s.row("SELECT 1 FROM delivery_targets"))
+                self.assertIsNone(s.row("SELECT 1 FROM delivery_reviews"))
+                self.assertIsNone(s.row("SELECT 1 FROM actions WHERE kind='push'"))
+                self.assertEqual(len(wire.sends),2)
 
     def test_rook_native_review_seals_only_same_open_main_mr(self):
         from chief_time import delivery

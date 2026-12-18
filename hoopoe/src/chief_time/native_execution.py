@@ -140,17 +140,21 @@ def active_pipeline_lane(s,todo):
     repair=_latest_repair(s,todo,ident)
     suffix=ident[:16] + ("-r"+str(repair["round"]) if repair else "")
     active_ident=ident + ("-r"+str(repair["round"]) if repair else "")
-    is_review=review["status"] in ("active","reviewing","blocked","completed")
+    local_review = s.row("SELECT 1 FROM inbox WHERE id=? AND todo_id=?",
+                         ("native-pipeline-dispatch:pipeline-"+active_ident+"-local-review", todo))
+    is_formal = review["status"] in ("active","reviewing","blocked","completed")
+    is_review = is_formal or (dev["status"]=="completed" and local_review)
     stage=review if is_review else dev
     if not is_review and not repair:
         return {"stage":dev["id"]}
     if is_review:
-        role="review"
-        cwd=str(s.root/("native-review-"+suffix))
+        role="local-review" if local_review and not s.row("SELECT 1 FROM inbox WHERE id=? AND todo_id=?",
+                      ("native-pipeline-dispatch:pipeline-"+active_ident+"-"+review["id"],todo)) else "review"
+        cwd=str(s.root/("native-"+role+"-"+suffix))
     else:
         role="repair"
         cwd=plan["config"]["worktree"]
-    turn="pipeline-"+active_ident+"-"+stage["id"]
+    turn="pipeline-"+active_ident+"-"+(role if role=="local-review" else stage["id"])
     dispatch=s.row("SELECT payload FROM inbox WHERE id=? AND todo_id=?",
                    ("native-pipeline-dispatch:"+turn,todo))
     if not dispatch:
