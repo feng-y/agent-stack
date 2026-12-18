@@ -416,6 +416,10 @@ def parser():
     p=cmd("review-status","id");p.add_argument("--refresh",action="store_true")
     p=cmd("delivery-merge","id");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake",required=True)
     cmd("delivery-reconcile","action")
+    p=cmd("review-open-branch","id","reviewer","host","project","remote","target_branch");p.add_argument("--generation",type=int,required=True);p.add_argument("--wake",required=True)
+    p=cmd("push-open","id");p.add_argument("--check",action="append",required=True)
+    cmd("push-reconcile","action")
+    cmd("ci-status","id","sha")
     p=cmd("rook-account","username");p.add_argument("--script");p.add_argument("--node");p.add_argument("--on",default="");p.add_argument("--interval",type=float,default=60)
     p.add_argument("--allow",action="append",choices=["send","launch","worktree","merge","accept"],default=[])
     cmd("rook-projects")
@@ -816,6 +820,26 @@ def main():
         elif c=="delivery-reconcile":
             from . import delivery
             out(delivery.reconcile_merge(s,delivery.Transport(),a.action))
+        elif c=="review-open-branch":
+            from . import delivery
+            actor(s,h,a.generation)
+            w=s.open_wake()
+            if not w or w["id"]!=a.wake or w["state"]!="running":raise Conflict("review needs current claimed wake")
+            if not s.ready(s.todo(a.id)):raise Conflict("delivery goal is not ready")
+            m=group_chat.resolve(s,a.reviewer,automatic=True);t=h.checked(m["binding"])
+            if not identity.labels_match(t.get("labels") or {},s.profile()["id"],m):
+                raise Conflict("reviewer ownership is not verified")
+            out(delivery.open_review(s,delivery.Transport(),a.id,m["member_id"],(a.host,a.project,a.remote,a.target_branch)))
+        elif c=="push-open":
+            group_chat.human_only(s)
+            from . import delivery
+            out(delivery.push_open(s,delivery.Transport(),a.id,a.check,"explicit local user push-open"))
+        elif c=="push-reconcile":
+            from . import delivery
+            out(delivery.reconcile_push_open(s,delivery.Transport(),a.action))
+        elif c=="ci-status":
+            from . import delivery
+            out(delivery.ci_status(s,delivery.Transport(),a.id,a.sha));return 0
         elif c.startswith("rook-"):
             from . import rook
             if c=="rook-account":

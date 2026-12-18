@@ -919,6 +919,17 @@ class GitHubDeliveryTests(DeliveryCase):
             self.assertEqual(final, self.action(out["action"])["state"])
         self.assertEqual("read-back failed: gh: Bad Gateway (HTTP 502)", out["receipt"]["response"]["error"])
 
+    def test_github_branch_pulls_are_listed_and_opened_through_gh(self):
+        state = json.loads((self.dir / "state.json").read_text())
+        state["routes"][f"repos/{REPO}/pulls?state=open&per_page=100&head=acme%3Achief%2Ffeat"] = [[gh_pr()]]
+        state["routes"][f"repos/{REPO}/pulls"] = gh_pr()
+        (self.dir / "state.json").write_text(json.dumps(state))
+        self.assertEqual([{"iid": PR, "state": "opened", "sha": A, "target_branch": "main", "web_url": URL}],
+                         self.gl.mrs(GH, REPO, "chief/feat"))
+        self.gl.create_mr(GH, REPO, "chief/feat", "main", "ship feature")
+        self.assertEqual(["api", "--hostname", GH, f"repos/{REPO}/pulls", "-X", "POST",
+                          "-f", "head=chief/feat", "-f", "base=main", "-f", "title=ship feature"], self.argv()[-1])
+
     def test_router_sends_github_to_gh_and_other_hosts_to_glab(self):
         t = d.Transport()
         self.assertIsInstance(t._for(GH), d.GhTransport)
@@ -943,7 +954,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(json.dumps(out).encode())
 
-    do_GET = do_PUT = _reply
+    do_GET = do_PUT = do_POST = _reply
 
     def log_message(self, *a):
         pass
@@ -968,12 +979,20 @@ class GlabTransportTests(unittest.TestCase):
                 self.assertEqual((200, {"state": "merged", "sha": A}), t.merge(HOST, PROJECT, IID, A))
                 self.assertEqual((409, {"message": "SHA mismatch"}), t.merge(HOST, PROJECT, IID, B))
                 self.assertEqual(502, t.merge(HOST, PROJECT, IID, "e" * 40)[0])
+                t.mrs(HOST, PROJECT, "chief/feat")
+                t.create_mr(HOST, PROJECT, "chief/feat", "main", "ship feature")
         srv.shutdown()
         srv.server_close()
         method, path, body, _ = Fixture.seen[2]
         self.assertEqual(("PUT", "/api/v4/projects/team%2Fapp/merge_requests/7/merge", {"sha": A}),
                          (method, path, json.loads(body)))
         self.assertTrue(all(s[3] for s in Fixture.seen), "only the fixture token may reach the fixture server")
+        self.assertEqual(("GET", "/api/v4/projects/team%2Fapp/merge_requests?state=opened&per_page=100&source_branch=chief%2Ffeat"),
+                         Fixture.seen[-2][:2])
+        method, path, body, _ = Fixture.seen[-1]
+        self.assertEqual(("POST", "/api/v4/projects/team%2Fapp/merge_requests",
+                          {"source_branch": "chief/feat", "target_branch": "main", "title": "ship feature"}),
+                         (method, path, json.loads(body)))
 
 
 if __name__ == "__main__":

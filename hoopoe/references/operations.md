@@ -320,6 +320,22 @@ A failed review cannot be shopped to
 a different reviewer on the same candidate/contract; correct the candidate
 first.
 
+Before any MR exists, C review-open-branch TODO REVIEWER_HANDLE HOST
+NAMESPACE/PROJECT REMOTE TARGET_BRANCH --generation G --wake WAKE binds the
+same kind of review to the head of the Todo's one owned worktree branch. Its
+base is the merge-base with REMOTE's TARGET_BRANCH as fetched at that moment.
+A new commit on the branch voids it the same way a new MR head does. A human
+then runs C push-open TODO --check JOB [--check JOB]. It pushes exactly the
+reviewed SHA to REMOTE without force and opens one MR or PR against
+TARGET_BRANCH. It records the effect in the action ledger and registers the
+target. The passed review moves onto the MR only when the MR's read-back head,
+target branch and base match the review. It refuses when the branch head is
+not the reviewed SHA. A retry or C push-reconcile ACTION reads the remote
+branch head and the open MRs of that source branch; it never creates a second
+MR. C ci-status TODO SHA prints each required check of the registered target
+at that SHA as passed, failed, running, missing or unreadable. A read failure
+is unreadable, never failed or passed.
+
 Before asking a merge decision, build the delivery checklist from actual
 records: project-required gates (for Rook: sync latest main, independent Review
 pass, applicable tests, Multica deployment and regression on the same
