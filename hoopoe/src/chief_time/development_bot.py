@@ -50,7 +50,8 @@ def instruction(s, todo_id, worker_id, text):
     )
     if not launches:
         return text
-    job = decode(launches[0]["intent"]).get("bot")
+    launched = decode(launches[0]["intent"])
+    job = launched.get("bot")
     if not job:
         return text
     base = {"id","name","job","version"}
@@ -60,9 +61,18 @@ def instruction(s, todo_id, worker_id, text):
             or sha256(encode({k:v for k,v in job.items() if k!="version"}).encode()).hexdigest()[:16] != job["version"]):
         raise Conflict("development Bot launch receipt has an invalid definition snapshot")
     todo = s.todo(todo_id)
+    report = (
+        "\n\nAcknowledge the exact instruction with the installed Hoopoe CLI: "
+        "post @chief '<what you received>' --kind progress --reply-to <id from chief-msg marker>. "
+        "When the candidate commit and local tests are ready, post @chief '<tests and evidence path>' "
+        "--kind complete --reply-to <same id> --candidate <full commit SHA>. "
+        "Do not claim completion on a blocked run; send a help post instead. "
+        "This report does not authorize merge or release."
+        if launched.get("dispatch_receipts") else ""
+    )
     return (
         f"Role: {job['name']} ({job['id']}@{job['version']})\n"
         f"Responsibility: {job['job']}\n\n"
         f"Goal: {todo['goal']}\nAcceptance: {todo['acceptance']}\n\n"
-        f"Current instruction: {text}"
+        f"Current instruction: {text}{report}"
     )

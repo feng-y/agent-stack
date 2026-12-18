@@ -35,3 +35,17 @@ Use normal `start` with a distinct terminal or the configured runtime after
 reconciliation. The retired terminal will not be selected by its old labels.
 The destination must demonstrate that it received its own task input; a shared
 worktree, recent transcript, or successful process start is not that evidence.
+
+For newly launched development Bots, the task panel shows the recorded
+dispatch separately from the stage. A confirmed spawn is not a binding, a
+binding is not receipt of the instruction, and a candidate report is not
+validation. The Worker can acknowledge the exact send with
+`post @chief ... --kind progress --reply-to <chief-msg-id>`; a validated
+exact native transcript can also establish that receipt after restart.
+Report a tested candidate with
+`post @chief ... --kind complete --reply-to <chief-msg-id> --candidate <full-sha>`.
+The Core checks the latest dispatch's report against the actual clean
+worktree, pinned test evidence and open MR before entering Review. Manual
+takeover may instead record independently verified operator evidence.
+A late report remains tied to the original dispatch and cannot satisfy the
+replacement's gate. No gate advances merge or release authority.

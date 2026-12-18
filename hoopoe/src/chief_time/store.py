@@ -1884,7 +1884,7 @@ class Store:
             self.db.execute("UPDATE actions SET state='prepared',receipt=?,updated=? WHERE id=? AND sender='human' AND state='unknown'",
                             (encode({"reason":reason}),now(),aid))
 
-    def post_worker(self,member,message_id,body,kind,relation):
+    def post_worker(self,member,message_id,body,kind,relation,candidate=None):
         """A verified member submits evidence, never a grant of authority."""
         if kind not in ("progress","help","decision","complete","review") or not body.strip() or len(body)>16000:
             raise Conflict("post requires a supported kind and 1..16000 characters")
@@ -1899,6 +1899,14 @@ class Store:
                         or not (decode(a["target"])==member["binding"] or
                                 (a["native_session"] and a["native_session"]==member["native_session"]))):
                     raise Conflict("post reply-to is not a delivered or in-flight instruction for this Worker")
+            if relation and kind=="progress":
+                from .dispatch_receipts import input_receipt
+                input_receipt(self,member,relation,member.get("native_session"),"worker_ack")
+            if candidate is not None:
+                if kind!="complete" or not relation:
+                    raise Conflict("--candidate requires a completion post linked with --reply-to")
+                from .dispatch_receipts import report_receipt
+                report_receipt(self, member, relation, candidate, message_id)
             source="worker post / "+kind
             linked="chief-msg:"+relation if relation else None
             old=self.row("SELECT * FROM group_native WHERE id=?",(message_id,))
@@ -1996,7 +2004,7 @@ class Store:
             self._publish(ident,target,"coordination","From "+src["todo_id"]+" / "+source_id+": "+note)
             return ident
 
-    def capture_group(self,member,records,stream=None,*,gap=None):
+    def capture_group(self,member,records,stream=None,*,gap=None,inputs=(),input_session=None):
         """Atomically persist actual native records and their worker wake events."""
         with self.tx():
             # Fence a scan against a concurrent membership replacement or release.
@@ -2035,6 +2043,14 @@ class Store:
                 self._event(ident,member["todo_id"],"worker.transcript_gap" if member["role"]=="worker" else "chief.transcript_gap",gap)
                 self._publish(ident,member["todo_id"],"transcript_gap",
                               "Native transcript recovery is incomplete: "+gap["reason"]+" at byte "+str(gap["offset"]))
+            if inputs and not archive and member["role"]=="worker" and t["status"] not in ("completed","cancelled"):
+                from .dispatch_receipts import input_receipt
+                # Native receipts require an exact stream. Pi records are read
+                # through its separately verified native binding.
+                sid = native if stream else input_session or (w["native_session"] if member["binding"].get("pi_ref") else None)
+                if sid and w["native_session"] in (None,sid):
+                    for aid in inputs:
+                        input_receipt(self,member,aid,sid,"native_transcript")
             added=0
             for r in records:
                 n=self.db.execute("INSERT OR IGNORE INTO group_native(id,member,todo_id,role,address,session_id,kind,body,source,relation,created,captured,worker_id)"
@@ -2067,7 +2083,7 @@ class Store:
             raise Conflict("receipt/evidence required")
         with self.tx(allow_frozen=True):
             a=self.row("SELECT * FROM actions WHERE id=?",(action_id,))
-            if a and a["state"]=="confirmed" and (decode(a["receipt"]) or {}).get("native_reply"):
+            if a and a["state"]=="confirmed" and any((decode(a["receipt"]) or {}).get(k) for k in ("native_reply","native_input")):
                 return
             if not a or a["state"]!="unknown":
                 raise Conflict("only in-flight/uncertain actions can be reconciled")

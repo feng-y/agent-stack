@@ -87,6 +87,10 @@ def attest(s,binding,todo,stage,attestation,*,coordinator=None):
                 if not facts or facts["head"]!=attestation["candidate"] or facts["branch"]!=work["branch"]:
                     raise Conflict("development proof must name the actual candidate HEAD of an owned worktree")
                 if coordinator is not None:
+                    from .dispatch_receipts import require_candidate
+                    dispatch=require_candidate(s,todo,attestation["worktree"],attestation["candidate"])
+                    if dispatch:
+                        snapshot["dispatch"]=dispatch
                     from .handoff import artifacts
                     if artifact["kind"]!="file" or _read(work["path"],"status","--porcelain")!="":
                         raise Conflict("coordinator Development proof requires a clean owned worktree and a pinned local evidence file")
@@ -130,4 +134,12 @@ def read(s,todo,binding,stage,refs):
 
 def still_current(s,todo,receipt):
     from .delivery import contract
-    return receipt.get("contract")==contract(s.todo(todo))
+    if receipt.get("contract")!=contract(s.todo(todo)):
+        return False
+    if receipt.get("dispatch"):
+        from .dispatch_receipts import require_candidate
+        try:
+            return require_candidate(s,todo,receipt["worktree"],receipt["candidate"])==receipt["dispatch"]
+        except Conflict:
+            return False
+    return True

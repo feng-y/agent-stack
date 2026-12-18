@@ -410,7 +410,7 @@ def parser():
     p=cmd("say","mention","message");p.add_argument("--message-id")
     p=cmd("ui-state");p.add_argument("--limit",type=int,default=80);p.add_argument("--todo");p.add_argument("--thread");p.add_argument("--include-patrol",action="store_true")
     cmd("chat")
-    p=cmd("post","mention","message");p.add_argument("--kind",choices=["progress","help","decision","complete","review"],default="progress");p.add_argument("--message-id");p.add_argument("--reply-to")
+    p=cmd("post","mention","message");p.add_argument("--kind",choices=["progress","help","decision","complete","review"],default="progress");p.add_argument("--message-id");p.add_argument("--reply-to");p.add_argument("--candidate")
     p=cmd("mail");p.add_argument("--request",required=True)
     p=cmd("respond","post_id","message");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake",required=True)
     p=cmd("coordinate","source_id","target","finding");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake",required=True)
@@ -800,7 +800,7 @@ def main():
         elif c=="say":out(group_chat.say(s,h,a.mention,a.message,a.message_id))
         elif c=="post":
             if a.mention!="@chief":raise Conflict("Worker posts target @chief")
-            out(group_chat.post(s,h,a.message,a.kind,a.message_id,a.reply_to));return 0
+            out(group_chat.post(s,h,a.message,a.kind,a.message_id,a.reply_to,a.candidate));return 0
         elif c=="mail":
             out(group_chat.mail(s,h,a.request));return 0
         elif c=="respond":
@@ -1155,13 +1155,15 @@ def main():
                 if a.profile:intent["profile"]=a.profile
                 if pinned:intent["runtime"]={"role":a.runtime_role,**{k:v for k,v in pinned.items() if k!="argv"}}
                 if use_bot and not recovery_launch:
+                    intent["dispatch_receipts"]=1
                     if orca_export:
                         from .portable_bot import snapshot
                         intent["bot"]=snapshot(orca_export)
                     else:
                         from .development_bot import snapshot
                         intent["bot"]=snapshot(s.root.parent)
-                if recovering:intent.update(recovering)
+                if recovering:
+                    intent.update(recovering)
             if a.intent_ref:intent["intent_ref"]=a.intent_ref
             live_rook(s,h,a.id)
             key=action_key(a.id,a.revision,c,{"member_id":m["member_id"]} if c=="send" else target,intent)

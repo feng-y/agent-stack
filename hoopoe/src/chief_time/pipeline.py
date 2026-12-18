@@ -71,6 +71,8 @@ def project(s, binding):
     from . import launch_readiness
     startup = next((v for v in launch_readiness.pending(s)
                     if v["todoId"] == owner), None) if owner else None
+    from . import dispatch_receipts
+    attempts = dispatch_receipts.project(s, owner) if typed else []
     stages, prev_done, current = [], True, None
     for index, d in enumerate(binding["stages"]):
         records = s.rows("SELECT todo_id,status,evidence,updated FROM phases WHERE phase_key=? "
@@ -83,7 +85,7 @@ def project(s, binding):
         if proof and proof.get("artifact"):
             exact=["artifact:"+proof["artifact"]]
         observed = row["status"] if row else "pending"
-        if not row and typed and index == 0 and _development_dispatched(s, owner):
+        if not row and typed and index == 0 and (any(a["state"] in ("input_received","candidate_reported") for a in attempts[:1]) if attempts else _development_dispatched(s, owner)):
             observed = "active"
         startup_blocker = startup if index == 0 and observed in ("pending", "active", "blocked") else None
         if startup_blocker:
@@ -108,6 +110,8 @@ def project(s, binding):
                        **({"observed":observed_facts[d["id"]]} if d["id"] in observed_facts else {})})
         prev_done = prev_done and status == "completed"
     result = {"id": binding["id"], "name": binding["name"], "stages": stages, "currentId": current}
+    if attempts:
+        result["dispatches"] = attempts
     # The verified external rollout and the native gate ledger serve different purposes.
     live = observed_facts.get("production")
     if live and live["status"] == "live":
@@ -253,6 +257,8 @@ def guard_development_launch(s,todo,target,intent,action_id):
         return
     runtime=intent.get("runtime") or {}
     current=project(s,b)["stages"][0]["status"]
+    if current=="completed" and intent.get("dispatch_receipts")==1:
+        raise Conflict("sealed Development must be reopened before dispatching another development Worker")
     if current=="completed" and runtime.get("role")!="development":
         return
     if target.get("machine"):

@@ -144,6 +144,8 @@ export interface PipelineDto {
   id: string;
   name: string;
   currentId: string | null;
+  dispatches?: Array<{ id: string; state: string; address: string | null;
+    report: { candidate: string; message: string } | null }>;
   delivery?: { status: "live"; version: string; run: string; verifiedAt: Epoch; unrecordedGates: string[] };
   stages: Array<Omit<PhaseDto,'status'> & {
     status: PhaseDto['status'] | 'unverified';

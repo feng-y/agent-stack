@@ -16,6 +16,9 @@ def classify(text):
     if ("quick safety check" in value and "yes, i trust this folder" in value
             and "no, exit" in value):
         return "directory_trust"
+    if ("folder access" in value and "trust this folder?" in value and "trust and continue" in value
+            and "back to agent command center" in value):
+        return "directory_trust"
     if ("hooks need review" in value and "continue without trusting" in value):
         return "hooks_review"
     return None
