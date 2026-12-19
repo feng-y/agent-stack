@@ -36,6 +36,12 @@ jobs:
       - name: Build Workbench Web assets for Core HTTP tests
         run: npm ci && npm run build
         working-directory: hoopoe/web
+      - name: Build SuperAgent Core for Workbench follow-up
+        run: npm ci && npm run build
+        working-directory: superagent
+      - name: Install Workbench SuperAgent Host dependencies
+        run: npm ci
+        working-directory: hoopoe/superagent-host
       - run: python3 -m unittest discover -s hoopoe/tests -v
       - run: python3 -B superagent/environment/test_environment.py
 
