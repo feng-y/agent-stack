@@ -136,6 +136,14 @@ def project(s, binding):
         proof=pipeline_proofs.read(s,row["todo_id"],binding,d["id"],evidence) if row and typed else None
         if proof and proof.get("artifact"):
             exact=["artifact:"+proof["artifact"]]
+        elif proof and proof.get("source") == "core-review":
+            # Native Review stores the pinned proof address as the exact review
+            # record's message identity. Human Review stores a message ID instead.
+            review = s.row("SELECT message_id FROM delivery_reviews WHERE id=? AND todo_id=?",
+                           (proof["review_id"], row["todo_id"]))
+            ref = (review or {}).get("message_id") or ""
+            if ref.startswith("artifact:") and _artifact(s,row["todo_id"],ref):
+                exact=[ref]
         observed = row["status"] if row else "pending"
         # An admitted repair keeps already-open Development active while its
         # exact input remains unconfirmed; the Worker observation stays separate.

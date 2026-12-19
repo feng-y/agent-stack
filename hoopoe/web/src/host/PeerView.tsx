@@ -1046,11 +1046,12 @@ function TaskReport({ state, goal, deepLink, openArtifact }: { state: StateDto; 
 
 function StageReceipts({ state }: { state: StateDto }) {
   const stages = state.thread.pipeline?.stages ?? [];
+  const evidence = candidateEvidence(state);
   if (!stages.some(stage => stage.receipt)) return null;
   return <section className="peer-report-section" aria-label="阶段回执">
       <h2>阶段回执</h2>
       {stages.filter(stage=>stage.receipt).map(stage=><details key={stage.id} className="peer-fold">
-        <summary>{stage.title} · {stage.receipt!.source==='operator-readback'?'人工核验':'Core 回执'} · {stage.receipt!.candidate.slice(0,10)}</summary>
+        <summary>{stage.title} · {!evidence.verifiedStages.includes(stage) && '历史或待核验 · '}{stage.receipt!.source==='operator-readback'?'人工核验':'Core 回执'} · {stage.receipt!.candidate.slice(0,10)}</summary>
         <p>候选：<code>{stage.receipt!.candidate}</code></p>
         {stage.receipt!.merge_commit && <p>合入版本：<code>{stage.receipt!.merge_commit}</code></p>}
         {stage.receipt!.environment && <p>环境：{stage.receipt!.environment}</p>}
@@ -1211,8 +1212,8 @@ function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh, onCo
         本地独立复审通过 · {thread.pipeline.localReview.candidate.slice(0, 12)}
       </p>}
       {phases.length
-        ? <><h3>交付 Pipeline <small>{thread.pipeline?.name}</small></h3><ol aria-label="流水线">{phases.map(p=><li key={p.id} data-state={p.status} aria-current={p.id === active?.id ? 'step' : undefined} data-next={p.id === next?.id || undefined}>
-          <div className="peer-stage-label"><span title={p.title}>{p.title}</span><small>{p.id === active?.id ? '当前 · ' : p.id === next?.id ? '下一阶段 · ' : ''}{live && p.status !== 'completed' ? (!p.observed ? '回执未归档' : '') : <>{p.observed && '门禁 · '}{p.status === 'unverified' ? '待核对' : phaseLabels[p.status] || p.status}</>}</small></div>
+        ? <><h3>交付 Pipeline <small>{thread.pipeline?.name}</small></h3><ol aria-label="流水线">{phases.map(p=><li key={p.id} data-state={evidence.stageStatus(p)} aria-current={p.id === active?.id ? 'step' : undefined} data-next={p.id === next?.id || undefined}>
+          <div className="peer-stage-label"><span title={p.title}>{p.title}</span><small>{p.id === active?.id ? '当前 · ' : p.id === next?.id ? '下一阶段 · ' : ''}{live && p.status !== 'completed' ? (!p.observed ? '回执未归档' : '') : <>{p.observed && '门禁 · '}{evidence.stageStatus(p) === 'unverified' ? '待核对' : phaseLabels[p.status] || p.status}</>}</small></div>
           {p.observed && <small title={`${p.observed.candidate} · ${p.observed.run || p.observed.source}`}>
             实际进度 · {({created:'已创建发布单',merged:'已合入',opened:'MR 已开启',closed:'MR 已关闭',building:'构建中',deploying:'部署中',live:'已上线',deployed:'已部署',evaluating:'评估中',passed:'评估通过',failed:'失败',blocked:'阻塞','missing-merge-sha':'缺少合入 SHA','wrong-target':'目标分支不符',unknown:'待核对'} as Record<string,string>)[p.observed.status] || p.observed.status}
           </small>}
@@ -1220,7 +1221,8 @@ function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh, onCo
           {evidence.proofs.filter(proof => proof.stageId === p.id).map(proof => <ProofLink key={proof.receipt + proof.version} proof={proof} open={openStageArtifact} stale={down}/>)}
           {p.id === active?.id && <div className="peer-current-stage">
             <strong>当前阶段 · {p.title}</strong><p>{p.acceptance}</p>
-            {!evidence.proofs.some(proof => proof.stageId === p.id) && <p>当前阶段未记录已核验证据</p>}
+            {!evidence.verifiedStages.includes(p) && <p>当前阶段未记录已核验证据</p>}
+            {evidence.verifiedStages.includes(p) && !evidence.proofs.some(proof => proof.stageId === p.id) && <p>阶段已核验，未记录独立产出附件。</p>}
             {p.startupBlocker ? <p>Worker 已启动，当前会话尚未就绪。请在 Herdr 会话 <code>{p.startupBlocker.address}</code>
               确认{p.startupBlocker.reason === 'directory_trust' ? '目录信任' : ' Hook 审核'}：<code>{p.startupBlocker.worktree}</code>。</p>
               : p.todoId && p.todoId === brief.decision?.todoId
@@ -1413,9 +1415,11 @@ function PeerThread({ machine, goal, channel, onChannel, title, deepLink, draftS
         <section aria-label="当前候选证据">
           <h2>当前候选证据</h2>
           {evidence?.identity?.candidate && <p><code title={evidence.identity.candidate}>{evidence.identity.candidate.slice(0, 10)}</code></p>}
-          {!evidence?.proofs.length && <p>当前候选尚无已核验的阶段证据。</p>}
-          {evidence?.current && !evidence.proofs.some(proof => proof.stageId === evidence.current?.id) &&
+          {!evidence?.verifiedStages.length && <p>当前候选尚无已核验的阶段证据。</p>}
+          {evidence?.current && !evidence.verifiedStages.includes(evidence.current) &&
             <p>{evidence.current.title}尚未核验。</p>}
+          {evidence?.verifiedStages.filter(stage => !evidence.proofs.some(proof => proof.stageId === stage.id)).map(stage =>
+            <p key={stage.id}>{stage.title} · {down ? '上次核验' : '已核验'} · 无独立产出附件</p>)}
           {evidence?.proofs.map(proof => <p key={proof.receipt + proof.version}><ProofLink proof={proof} open={openArtifact} stale={down}/></p>)}
           <button type="button" className="peer-plain" aria-haspopup="dialog" onClick={() => reportDialog.current?.showModal()}>历史与其他记录 ↗</button>
         </section>

@@ -69,7 +69,7 @@ test('A verified → B pending → B exact stage proof, despite a reused URL', (
     id:'material', versionId, taskId, title:versionId, url:'https://example.test/reused', requests:[], version:'',current:null,
   });
   add('va'); add('vb', 'other'); add('vb');
-  const pipeline = s.thread.pipeline = {id:'p', name:'Pipeline', currentId:'review', stages:[
+  const pipeline: NonNullable<StateDto['thread']['pipeline']> = s.thread.pipeline = {id:'p', name:'Pipeline', currentId:'review', stages:[
     makeStage('development','completed',candidateA,'va'), makeStage('review','active'),
   ], candidateIdentity: {todoId:'todo',attemptId:'a',candidate:candidateA,sealed:true}};
   assert.deepEqual(candidateEvidence(s).proofs.map(p=>[p.stageId,p.version]), [['development','va']]);
@@ -77,6 +77,7 @@ test('A verified → B pending → B exact stage proof, despite a reused URL', (
   pipeline.currentId = 'development';
   assert.deepEqual(candidateEvidence(s).proofs, []);
   assert.deepEqual(candidateEvidence(s).history.map(p=>p.version), ['va']);
+  assert.equal(candidateEvidence(s).stageStatus(pipeline.stages[0]!), 'unverified');
   assert.deepEqual(deliveryReport(s).evidence.map(e=>e.pin?.version), ['va','vb']);
   pipeline.currentId = 'review';
   pipeline.stages[0] = makeStage('development','completed',candidateB,'vb');

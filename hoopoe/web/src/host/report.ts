@@ -78,6 +78,10 @@ export function candidateEvidence(state: StateDto) {
     const stage = pipeline?.stages.find(item => item.id === proof.stageId);
     return stage?.status === 'completed' && stage.todoId === identity.todoId && proof.candidate === identity.candidate;
   }) : [];
+  const verifiedStages = (pipeline?.stages ?? []).filter(stage => identity?.sealed &&
+    stage.status === 'completed' && stage.todoId === identity.todoId && stage.receipt?.candidate === identity.candidate);
+  const stageStatus = (stage: NonNullable<typeof pipeline>['stages'][number]) =>
+    identity && stage.receipt && stage.status === 'completed' && !verifiedStages.includes(stage) ? 'unverified' : stage.status;
   const currentVersions = new Set(proofs.map(proof => proof.receipt + ':' + proof.version));
-  return { identity, current, proofs, history: history.filter(proof => !currentVersions.has(proof.receipt + ':' + proof.version)) };
+  return { identity, current, proofs, verifiedStages, stageStatus, history: history.filter(proof => !currentVersions.has(proof.receipt + ':' + proof.version)) };
 }
