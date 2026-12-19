@@ -174,12 +174,13 @@ def development_observation(s, todo):
     route = s.row("SELECT route_state FROM workers WHERE todo_id=? AND worker_id=?", (todo,launch["worker_id"]))
     if not route or route["route_state"]!="bound":
         return None
-    # Retain a stable launch identity while fencing old inputs on the same Worker.
+    # Once an explicit repair exists, routine notes cannot replace its UI proof.
+    # For original launches, retain legacy observation of their latest input.
     send=s.row("""
         SELECT id,state,updated,target,native_session,intent FROM actions
          WHERE todo_id=? AND worker_id=? AND kind='send' AND created>=?
            AND state IN ('prepared','unknown','confirmed')
-         ORDER BY created DESC,rowid DESC LIMIT 1
+         ORDER BY (json_extract(intent,'$.repair_of') IS NOT NULL) DESC,created DESC,rowid DESC LIMIT 1
     """,(todo,launch["worker_id"],launch["created"]))
     if not send or send["state"]=="prepared":
         return None

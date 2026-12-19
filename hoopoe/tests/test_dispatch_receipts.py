@@ -209,6 +209,9 @@ class DispatchReceiptTests(unittest.TestCase):
                 self.assertEqual(pipeline.project(s,spec)["workerObservation"]["state"],"candidate_reported")
                 self.assertEqual([v["status"] for v in pipeline.project(s,spec)["stages"][:2]],["active","pending"])
                 self.assertEqual(dispatch_receipts.require_candidate(s,"work",p,second),repair)
+                send("6"*40,{"message":"routine note after repair report"})
+                observed=pipeline.project(s,spec)["workerObservation"]
+                self.assertEqual((observed["dispatch"],observed["state"]),(repair,"candidate_reported"))
                 with self.assertRaisesRegex(Conflict,"current reported Dispatch"):
                     send("superseded",{"message":"ignore new attempt","repair_of":"launch"})
                 send(repair2,{"message":"revise again","repair_of":repair})
