@@ -1078,7 +1078,7 @@ function RuntimeObservation({state,stale}:{state:StateDto;stale:boolean}) {
   const stage=pipelineFocus(thread.pipeline).current;
   const shown=evidence?.stage===stage?.id?evidence:undefined;
   const mark=shown?({dispatched:'已派发，等待接手回执',received:'Worker 已接手',finished:'Worker 已结束，待阶段验收',
-    failed:'Worker 执行失败',unconfirmed:'原派发结果未确认'}[shown.state]):'当前阶段没有绑定的接手回执';
+    failed:'Worker 执行失败',unconfirmed:'原派发结果未确认',candidate_reported:'候选已回报，待阶段验收'}[shown.state]):'当前阶段没有绑定的接手回执';
   return <section className="peer-runtime-observation" aria-label="运行观察">
     <h2>运行观察</h2>
     {stale&&<p role="status">连接中断，仅显示上次读回</p>}
@@ -1090,7 +1090,7 @@ function RuntimeObservation({state,stale}:{state:StateDto;stale:boolean}) {
       {thread.supervisionBacklog.delayed && ' · 当前唤醒尚未结算'}
     </p>}
     <p><b>Worker</b> · {mark}</p>
-    {shown&&<p className="peer-muted">{agentRuntimeName(shown.runtime==='claude'?'claude-code':shown.runtime)}
+    {shown&&<p className="peer-muted">{shown.source==='hc'&&'HC · '}{agentRuntimeName(shown.runtime==='claude'?'claude-code':shown.runtime)}
       {' · '}{date(shown.updatedAt)} · <code>{shown.dispatch.slice(-18)}</code></p>}
   </section>;
 }

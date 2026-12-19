@@ -152,8 +152,8 @@ export interface PipelineDto {
     report: { candidate: string; message: string } | null }>;
   delivery?: { status: "live"; version: string; run: string; verifiedAt: Epoch; unrecordedGates: string[] };
   observed?: { blockedReason: string | null };
-  workerObservation?: { stage: string; runtime: string; dispatch: string; updatedAt: Epoch;
-    state: 'dispatched' | 'received' | 'finished' | 'failed' | 'unconfirmed' };
+  workerObservation?: { stage: string; runtime: string; dispatch: string; updatedAt: Epoch; source?: 'hc';
+    state: 'dispatched' | 'received' | 'finished' | 'candidate_reported' | 'failed' | 'unconfirmed' };
   stages: Array<Omit<PhaseDto,'status'> & {
     status: PhaseDto['status'] | 'unverified';
     todoId: string | null;

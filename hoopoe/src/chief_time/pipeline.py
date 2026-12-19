@@ -219,6 +219,15 @@ def project(s, binding):
                     str(record.get("task","")).startswith(s.profile()["id"]+":"+owner+":")):
                 result["workerObservation"]={**{k:observation[k] for k in ("stage","runtime","state","updatedAt")},
                                              "dispatch":latest["id"].removeprefix("native-pipeline-dispatch:")}
+    # Use the same stage-bound slot for receipts from either runtime path.
+    # Only the HC development launch has a typed role and input receipt here;
+    # do not infer Review from an attached Reviewer or a Tool's online status.
+    if (typed and owner and result["currentId"]=="development" and "workerObservation" not in result and
+            not direct and not s.row("SELECT 1 FROM inbox WHERE id IN (?,?)",
+                                     ("direct-runtime:"+owner,"native-pipeline:"+owner))):
+        hc_observation=dispatch_receipts.development_observation(s,owner)
+        if hc_observation:
+            result["workerObservation"]=hc_observation
     if attempts:
         result["dispatches"] = attempts
     if direct:
