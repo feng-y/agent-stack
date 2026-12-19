@@ -99,8 +99,8 @@ function WorkspaceEnrollment({onSaved,onOpen}: {onSaved:()=>void; onOpen:(id:str
   const [saved,setSaved]=useState<string>();
   const [error,setError]=useState('');
   const lock=useRef(false);
-  const fields=[['label','工作区名称','lemon_32t'],
-    ['ssh','已有 SSH 别名','lemon_32t'],['node','Core ID','运行 hoopoe-cli core-peer-id'],
+  const fields=[['label','工作区名称','开发机'],
+    ['ssh','已有 SSH 别名','dev-linux'],['node','Core ID','运行 hoopoe-cli core-peer-id'],
     ['cli','Core 安装路径','/home/you/.local/bin/hoopoe-core']] as const;
   return <details className="peer-runtime-picker" open>
     <summary><b>新增工作区</b></summary>
