@@ -119,7 +119,12 @@ def _forge_receipts(s,todo,facts):
 
 
 def project(s, binding):
-    if not valid_binding(binding):
+    if not isinstance(binding, dict):
+        return None
+    ident = binding.get("id")
+    # Preserve projection of older built-in snapshots; exact built-in validation
+    # still applies on transfer and recording. A custom ID needs a valid schema.
+    if not (isinstance(ident, str) and ident in TEMPLATES) and not workspace_pipelines.valid_binding(binding):
         return None
     # Pinned contract is authoritative; never classify a task by project name.
     owner = binding.get("ownerTodoId")
