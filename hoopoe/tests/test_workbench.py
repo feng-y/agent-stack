@@ -136,6 +136,15 @@ class WorkbenchTest(unittest.TestCase):
             other_task = inspect(remote/create("b","other"))
             self.assertEqual([n["body"] for n in other_task["learning"]["notes"]],[browser["common"]])
             self.assertFalse((remote/previous/".runtime-bindings.json").exists())
+            authorized = browser["startup"]["task"]
+            startup = call("state", {"goal": authorized})
+            self.assertEqual(startup["thread"]["runtimeBindings"]["chief"], browser["runtime"]["chief"])
+            self.assertEqual(startup["thread"]["chiefStart"]["reason"], browser["startup"]["receipt"]["reason"])
+            execution = inspect(remote/authorized)
+            self.assertEqual(set(execution["todo"]["authority"]), {"worktree", "launch", "send"})
+            self.assertEqual(execution["worktrees"], [])
+            with closing(sqlite3.connect(f"file:{remote/authorized/'chief.db'}?mode=ro", uri=True)) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM actions").fetchone(), (0,))
             with closing(sqlite3.connect(f"file:{task_root/'chief.db'}?mode=ro",uri=True)) as db:
                 self.assertEqual(db.execute("SELECT count(*) FROM actions").fetchone(),(0,))
             print("Workspace settings evidence " + json.dumps({

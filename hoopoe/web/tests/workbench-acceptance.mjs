@@ -97,9 +97,13 @@ try {
   const progress = page.getByRole('region', { name: '任务进展' });
   await progress.locator('.peer-task-strip-line').getByText(/待开始/).waitFor();
   await progress.locator('.peer-task-strip-line').getByText(/任务耗时/).waitFor();
+  await progress.locator('.peer-task-strip-line').getByText('已登记，未启动', { exact: true }).waitFor({ timeout: 4000 });
+  await progress.locator('.peer-task-strip-next').getByText('仅登记，未授权推进。', { exact: false }).waitFor();
+  assert.equal(await progress.getByRole('button', { name: '启动 Hoopoe', exact: true }).count(), 0);
   await progress.getByRole('button', { name: '阶段与证据' }).click();
   await page.getByRole('dialog', { name: '阶段与证据' })
     .getByText(taskOptions.pipelines.find(p => p.id === taskOptions.defaultPipeline).name).waitFor();
+  assert.equal(await page.getByRole('button', { name: '选择执行入口' }).count(), 0);
   await page.getByRole('button', { name: '关闭阶段与证据' }).click();
   const right = page.getByRole('complementary', { name: '任务详情' });
   await right.getByText('暂无待决事项', { exact: true }).waitFor();
@@ -135,6 +139,8 @@ try {
   const breadcrumb = page.getByRole('main').getByRole('button', { name: '#fixture', exact: true });
   await breadcrumb.waitFor();
   await page.getByRole('log', { name: '监管与关键进展' }).getByText(body, { exact: true }).waitFor();
+  assert.equal(state.thread.workbenchStart, 'observe');
+  await page.getByRole('region', { name: '任务进展' }).locator('.peer-task-strip-line').getByText('已登记，未启动', { exact: true }).waitFor();
   const saved = state.messages.filter(m => m.id === 'input:' + receipt.messageId);
   assert.equal(saved.length, 1);
   assert.equal(state.thread.agents.length, 0);

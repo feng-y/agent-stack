@@ -47,7 +47,24 @@ try {
   await binding.getByText('fixture-ssh', { exact: true }).waitFor();
   await shot('settings-01-workspace');
 
-  await button('Provider 与默认执行').click();
+  await button('返回工作台').click();
+  await button('打开 #fixture 项目').click();
+  const taskDialog = page.getByRole('dialog', { name: '交办任务 · #fixture' });
+  await button('交办任务').click();
+  await taskDialog.getByLabel('任务名').fill('Authorized startup fixture');
+  await taskDialog.getByLabel('交付目标').fill('Verify task startup admission');
+  await taskDialog.getByLabel('验收条件').fill('Use the owning Core default');
+  await taskDialog.getByLabel('范围').selectOption('develop');
+  const authorized = await read('tasks', () => button('创建任务（不启动）').click());
+  assert.equal(authorized.started, false);
+  const progress = () => page.getByRole('region', { name: '任务进展' });
+  await progress().locator('.peer-task-strip-next').getByText('所属工作区未配置默认主控执行入口。', { exact: false }).waitFor();
+  const authorizedUrl = page.url();
+  assert.equal(new URL(authorizedUrl).searchParams.get('thread'), authorized.thread);
+  assert.equal(await progress().getByRole('button', { name: '启动 Hoopoe', exact: true }).count(), 0);
+  await shot('task-start-01-missing-default');
+  await progress().getByRole('button', { name: '打开默认执行设置' }).click();
+  assert.equal(new URL(page.url()).searchParams.get('thread'), authorized.thread);
   await button('配置 Magpie').click();
   await page.getByRole('spinbutton', { name: 'Magpie 端口' }).fill(port);
   const probe = await read('magpie-config', () => button('检查模型目录').click());
@@ -65,6 +82,23 @@ try {
   };
   const chief = await saveRuntime('chief');
   const runtime = await saveRuntime('development');
+  await button('返回工作台').click();
+  assert.equal(page.url(), authorizedUrl);
+  const start = progress().getByRole('button', { name: '启动 Hoopoe', exact: true });
+  await start.waitFor();
+  await button('阶段与证据').click();
+  assert.equal(await button('选择执行入口').count(), 0);
+  await button('关闭阶段与证据').click();
+  await shot('task-start-02-authorized');
+  const started = await read(`goals/${authorized.thread}/start-chief`, () => start.click());
+  assert.equal(started.state, 'blocked'); // CHIEF_HC points to /usr/bin/false in this fixture.
+  assert.ok(started.reason);
+  await page.reload();
+  await progress().locator('.peer-task-strip-line').getByText('启动受阻', { exact: true }).waitFor();
+  await progress().getByRole('status').filter({ hasText: started.reason }).waitFor();
+
+  await button('设置').click();
+  await button('Provider 与默认执行').click();
   const executionUrl = page.url();
   await shot('settings-02-execution');
 
@@ -105,9 +139,18 @@ try {
   await projectMemory().waitFor();
   assert.equal(await projectMemory().inputValue(), project);
   await shot('settings-03-project-readback');
+  const assertNarrowSettings = async () => {
+    await projectMemory().waitFor();
+    assert.equal(await projectMemory().inputValue(), project);
+    assert.ok((await projectMemory().boundingBox()).width > 280);
+    assert.equal(await page.locator('.peer-topbar:visible').count(), 1);
+    assert.equal(await page.getByRole('heading', { name: '项目设置', level: 1, exact: true }).count(), 1);
+  };
   await page.setViewportSize({ width: 390, height: 844 });
-  assert.ok((await projectMemory().boundingBox()).width > 280);
+  await assertNarrowSettings();
   await shot('settings-03-project-readback-narrow');
+  await page.reload();
+  await assertNarrowSettings();
   await page.setViewportSize({ width: 1440, height: 900 });
 
   await page.goto(executionUrl);
@@ -147,6 +190,14 @@ try {
   assert.equal(state.thread.runtimeBindings.development.ref, runtime.ref);
   assert.equal(state.thread.runtimeBindings.chief.ref, chief.ref);
   assert.ok(state.thread.developmentBot.version);
+  assert.equal(state.thread.workbenchStart, 'observe');
+  await progress().locator('.peer-task-strip-line').getByText('已登记，未启动', { exact: true }).waitFor();
+  assert.equal(await progress().getByRole('button', { name: '启动 Hoopoe', exact: true }).count(), 0);
+  const denied = await page.evaluate(async ({ id, profile }) => (await fetch(
+    `/api/chief/v1/machines/fixture-host/goals/${id}/start-chief`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ profile }),
+    })).status, { id: created.thread, profile: state.served.profileId });
+  assert.equal(denied, 403);
   await shot('settings-05-adopted-defaults');
   const writes = [];
   context.on('request', request => {
@@ -214,6 +265,7 @@ try {
   console.log(JSON.stringify({
     browser: browser.version(), channel, pipeline: state.thread.pipeline.id,
     bot: state.thread.developmentBot, runtime: state.thread.runtimeBindings,
+    startup: { task: authorized.thread, receipt: started, observeDenied: denied },
     task: created.thread, profile: state.served.profileId, role, common, project,
     navigation, provider: { port: Number(port), modelCount: probe.modelCount }, route: route.pathname + route.search,
   }));

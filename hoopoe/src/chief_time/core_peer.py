@@ -242,17 +242,9 @@ def local_call(catalog, op, args):
                 return fail(404, "unknown Goal")
             with closing(web.open_store(root, write=op in ("message","runtime-select","task-start"))) as store:
                 if op == "task-start":
-                    from . import handoff
-                    from .bridge import HC
-                    from .runtime_catalog import bindings
-                    if store.profile()["id"]!=args["profile"] or store.profile()["transfer_id"]:
+                    if store.profile()["id"] != args["profile"] or store.profile()["transfer_id"]:
                         return fail(409,"task identity changed or was transferred")
-                    group.human_only(store)
-                    if store.row("SELECT 1 FROM inbox WHERE kind='worker.direct_runtime_selected' LIMIT 1"):
-                        return fail(409,"this Task uses a direct Runtime; do not start a terminal Chief")
-                    if not store.profile()["binding"] and "chief" not in bindings(root):
-                        return fail(409,"select the Task's Chief Runtime before starting")
-                    data=handoff.ensure_chief(store,HC(),attempts=1)
+                    data = web.ensure_task_chief(store, require_binding=True)
                 elif op == "runtime-select":
                     from .execution_choices import ensure_choice
                     from .runtime_catalog import pin

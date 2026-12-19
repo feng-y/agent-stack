@@ -20,7 +20,7 @@ from . import __version__
 from . import delivery, followup, group, handoff, push_bridge, task_feedback
 from .bridge import HC, HCError, same_identity
 from .rook import fresh
-from .store import SCHEMA_VERSION, Conflict, Store, decode, encode, now
+from .store import SCHEMA_VERSION, Conflict, Store, decode, encode, engine, now
 from .views import goal_roots, inspect_todo, valid_goal_name
 
 PREFIX = "/api/chief/v1/"
@@ -557,10 +557,55 @@ def create_thread(catalog, b):
     return {**thread_summary(root), "start": chief}
 
 
+def workbench_start(s, metadata, profile, bindings):
+    if not metadata.get("creationFingerprint"):
+        return None, None
+    owner = (metadata.get("pipeline") or {}).get("ownerTodoId")
+    if (not owner or profile["transfer_id"] or s.transferred_out(owner) or engine(s.root) == "superagent"
+            or s.row("SELECT 1 FROM inbox WHERE id IN (?,?)", ("direct-runtime:" + owner, "native-pipeline:" + owner))):
+        return "inactive", None
+    todo = s.todo(owner)
+    if todo["status"] in TERMINAL:
+        return "inactive", None
+    if "launch" not in todo["authority"]:
+        return "observe", None
+    if profile["binding"] and profile["mode"] != "stopped":
+        return "running", None
+    if not s.ready(todo):
+        return "waiting", None
+    if profile["binding"]:
+        return "resume", None
+    if "chief" in bindings:
+        return "start", None
+    default = runtime_catalog.defaults(s.root.parent).get("chief")
+    return ("start", default["ref"]) if default else ("configure", None)
+
+
+def ensure_task_chief(s, *, require_binding=False):
+    group.human_only(s)
+    profile = s.profile()
+    bindings = runtime_catalog.bindings(s.root)
+    readiness, default_ref = workbench_start(s, handoff.meta(s.root), profile, bindings)
+    if readiness == "observe":
+        raise ApiError(403, "forbidden", "此 Task 未授权启动。")
+    if readiness == "configure":
+        raise ApiError(409, "conflict", "所属工作区未配置默认主控执行入口。")
+    if readiness in ("inactive", "waiting"):
+        raise ApiError(409, "conflict", "此 Task 当前无法启动 Hoopoe。")
+    if require_binding and readiness is None:
+        if s.row("SELECT 1 FROM inbox WHERE kind='worker.direct_runtime_selected' LIMIT 1"):
+            raise ApiError(409, "conflict", "this Task uses a direct Runtime; do not start a terminal Chief")
+        if not profile["binding"] and "chief" not in bindings:
+            raise ApiError(409, "conflict", "select the Task's Chief Runtime before starting")
+    if default_ref:
+        # Older unbound Tasks can use a newly saved default at first start.
+        runtime_catalog.pin(s.root, "chief", default_ref, enforce_expected=True)
+    return handoff.ensure_chief(s, HC(), attempts=1)
+
+
 def start_chief(catalog, name):
     with closing(Store(goal_root(catalog, name))) as s:
-        group.human_only(s)
-        return handoff.ensure_chief(s, HC(), attempts=1)
+        return ensure_task_chief(s)
 
 
 def exists(s, table, ident):
@@ -677,6 +722,8 @@ def get_state(s, q):
     projected = projection(s)
     work = work_state(s, [s.todo(r["id"]) for r in s.rows("SELECT id FROM todos")], projected["asks"])
     bot = m.get("developmentBot")
+    bindings = runtime_catalog.bindings(s.root)
+    start_readiness, _ = workbench_start(s, m, p, bindings)
     return {"served": served(s),
             "profile": {"id": p["id"], "mode": p["mode"], "health": p["health"], "generation": p["generation"], "bindingPresent": bool(p["binding"]),
                         "observedAt": p["observed_at"], "frozen": bool(p["transfer_id"])},
@@ -696,7 +743,8 @@ def get_state(s, q):
                        **({"developmentBot": {k:bot[k] for k in ("id","name","version")}} if bot else {}),
                        "feedbackCandidate": task_feedback.current_candidate(s,pipeline_owner) if pipeline_owner else None,
                        "supervision": followup.projection(s,pipeline_owner) if pipeline_owner else None,
-                       "runtimeBindings": {role: {k: v[k] for k in ("ref", "kind", "source", "model") if k in v} for role,v in runtime_catalog.bindings(s.root).items()},
+                       "runtimeBindings": {role: {k: v[k] for k in ("ref", "kind", "source", "model") if k in v} for role, v in bindings.items()},
+                       **({"workbenchStart": start_readiness} if start_readiness else {}),
                        "managementFacts": management_fact_list(s),
                        "workStatus": work["status"], "stalled": work["stalled"],
                        **projected},

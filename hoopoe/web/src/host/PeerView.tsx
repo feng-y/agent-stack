@@ -227,14 +227,14 @@ function RuntimeDefaults({ machine, label, data, down, reload }: ExecutionChoice
     try {
       const r=await peers.setRuntimeDefault(machine,{role,choice:clear?'':choice,model:clear?'':model,expect:saved?.ref||''});
       if(!r || (clear ? Boolean(r[role]) : !r[role])) throw Error('没有收到可核对的默认入口回执。');
-      notice(clear?'已清除，新任务不会自动绑定此角色。':'已保存，新建任务会自动使用此默认值。');
+      notice(clear?'已清除默认执行入口。':'已保存默认执行入口。');
       pick('');pickModel('');
     } catch(e) {notice(e instanceof Error?e.message:'未确认保存，请刷新后再试。');}
     finally {lock.current=false;setBusy(false);reload();}
   };
   return <section className="peer-runtime-picker" aria-label="工作区默认执行">
     <h3>默认执行 · {label}</h3>
-    <p>仅作用于这台 Core 上新建的任务。不修改已有绑定，也不会自动启动 Agent。</p>
+    <p>新建任务使用此处的默认值。经工作台交办的任务若还没有主控绑定，首次启动可采用当前默认主控。</p>
     {down ? <p role="status">当前 Core 暂不可用。</p> :
       !data ? <p role="status">正在读取…</p> :
       !configured ? <p>该 Core 还不支持工作区默认入口。</p> :
@@ -525,14 +525,14 @@ function DirectRuntimeControls({machine,goal,profile,revision,onChanged}:{
   </details>;
 }
 
-function StartTask({machine,goal,state,refresh}:{machine:string;goal:string;state:StateDto;refresh:()=>void}) {
+function StartTask({machine,goal,state,disabled,refresh}:{machine:string;goal:string;state:StateDto;disabled:boolean;refresh:()=>void}) {
   const [feedback,setFeedback]=useState('');
   const [sending,setSending]=useState(false);
   const locked=useRef(false);
   if (state.profile.frozen || (state.profile.bindingPresent && state.profile.mode!=='stopped') || state.thread.workStatus==='completed') return null;
-  const configured=Boolean(state.thread.runtimeBindings?.chief || state.profile.bindingPresent);
+  const reason = feedback || (state.thread.workbenchStart && state.thread.chiefStart?.reason);
   return <div className="peer-start-task">
-    <button type="button" className="peer-runtime-open" disabled={!configured || sending} onClick={async()=>{
+    <button type="button" className="peer-runtime-open" disabled={disabled || sending} onClick={async()=>{
       if (locked.current) return;
       locked.current=true;setSending(true);
       try {
@@ -540,9 +540,9 @@ function StartTask({machine,goal,state,refresh}:{machine:string;goal:string;stat
         setFeedback(r?.state==='started' || r?.state==='running' ? '已读到主控启动回执。' : r?.reason || '启动尚未确认。请先查当前状态。');
       } catch(e){setFeedback(e instanceof Error?e.message:'启动结果未确认，先核对，勿重复派发。');}
       finally {locked.current=false;setSending(false);refresh();}
-    }}>{state.profile.bindingPresent?'恢复 Hoopoe':'启动 Hoopoe'}</button>
-    {!configured && <small>先为主控选入口</small>}
-    {feedback && <p role="status">{feedback}</p>}
+    }}>{state.profile.bindingPresent ? '恢复 Hoopoe' : state.thread.workbenchStart && state.thread.chiefStart ? '核对启动' : '启动 Hoopoe'}</button>
+    {disabled && !state.thread.workbenchStart && <small>先为主控选入口</small>}
+    {reason && <p role="status">{reason}</p>}
   </div>;
 }
 
@@ -682,7 +682,8 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
       preferred={preferred} onPrefer={preferMachine} onSelect={openSettings} onLinked={recordChannel} onRetry={retry}/> :
       goal ? <PeerThread key={JSON.stringify([machine, goal])} machine={machine} goal={goal}
       channel={selected ? selected.channel ?? null : undefined} onChannel={pick}
-      title={selected && goalName(selected.thread, selected.title, selected.goal)} draftStore={draftStore} mobileContext={mobileContext} /> :
+      title={selected && goalName(selected.thread, selected.title, selected.goal)} draftStore={draftStore} mobileContext={mobileContext}
+      onConfigure={() => openSettings('execution')} /> :
       <ChannelPage key={current ?? ''} machine={machine} channel={current} info={info}
         tasks={channelTasks(tasks, current)} loading={!data || !channels.data} down={down || channels.down}
         unauthenticated={error === 'unauthenticated' || channels.error === 'unauthenticated'} store={draftStore}
@@ -915,9 +916,9 @@ function taskElapsed(state: StateDto) {
   return days ? `${days} 天 ${hours} 小时` : hours ? `${hours} 小时 ${minutes % 60} 分钟` : `${minutes} 分钟`;
 }
 
-function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh }: {
+function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh, onConfigure }: {
   state: StateDto; goal: string; deepLink?: string; machine: string; down: boolean;
-  refresh: () => void;
+  refresh: () => void; onConfigure: () => void;
 }) {
   const { thread } = state;
   const r = deliveryReport(state);
@@ -930,7 +931,11 @@ function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh }: {
   const live = thread.pipeline?.delivery;
   const focus = pipelineFocus(thread.pipeline);
   const { current: active, next } = live ? { current: undefined, next: undefined } : focus;
-  const notStarted = state.profile.mode === 'stopped' && !state.profile.bindingPresent && Boolean(next?.ordinal === 0) && thread.workStatus === 'waiting';
+  const initial = state.profile.mode === 'stopped' && !state.profile.bindingPresent && next?.ordinal === 0
+    && thread.workStatus === 'waiting' && !thread.chiefStart;
+  const start = thread.workbenchStart;
+  const legacyNotStarted = !start && initial;
+  const canStart = start === 'start' || start === 'resume';
   const needsChiefRuntime = !thread.runtimeBindings?.chief && !state.profile.bindingPresent;
   const activeArtifacts = new Set(active?.evidence.map(ref=>ref.replace(/^artifact:/,'')) ?? []);
   const exactEvidence = thread.artifacts.filter(a=>a.versionId && activeArtifacts.has(a.versionId));
@@ -944,20 +949,34 @@ function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh }: {
     'chief native dialog pending': '阻塞：主控有待处理弹窗',
     'chief approval pending': '主控等待审批',
   } as Record<string, string>)[state.profile.health] ?? '已阻塞' : null;
-  const taskStatus = live ? '已上线' : runtimeBlock ?? (brief.decision?.kind === 'merge' ? '等你确认合入' : brief.decision ? r.status : chiefApproval ? '主控等待审批' : notStarted ? '未启动' : r.status);
+  const initialStatus = start === 'observe' ? '已登记，未启动' : '未启动';
+  const startIssue = canStart && thread.chiefStart
+    ? (thread.chiefStart.state === 'waiting_for_native_readiness' ? '等待启动核对' : '启动受阻') : null;
+  const taskStatus = live ? '已上线' : runtimeBlock ?? (brief.decision?.kind === 'merge' ? '等你确认合入'
+    : brief.decision ? r.status : chiefApproval ? '主控等待审批' : startIssue ?? (initial ? initialStatus : r.status));
   const owner = brief.owner === '你' ? '你' : brief.owner ? nativeId(machine,brief.owner) || brief.owner : '未记录责任人';
   const review = brief.review;
   const proof = brief.evidence?.title || (review ? '独立验收：'+(review.state === 'passed' ? '通过' : review.state === 'failed' ? '未通过' : '未完成')+(review.sha ? ' · '+review.sha.slice(0,10) : '') : null);
   const elapsed = taskElapsed(state);
-  const nextAction = live ? '上线已核验' : notStarted ? (needsChiefRuntime ? '选择主控执行入口' : '启动 Hoopoe') : brief.action;
+  const nextAction = live ? '上线已核验' : brief.decision ? brief.action
+    : start === 'observe' ? (initial ? '仅登记，未授权推进。' : '当前 Todo 未授权启动。')
+    : start === 'configure' ? '所属工作区未配置默认主控执行入口。'
+    : start === 'waiting' && initial ? '当前 Todo 暂不具备自动推进条件。'
+    : canStart ? (start === 'resume' ? '恢复 Hoopoe' : startIssue ? '核对启动' : '启动 Hoopoe')
+    : legacyNotStarted ? (needsChiefRuntime ? '选择主控执行入口' : '启动 Hoopoe') : brief.action;
   return <section className="peer-task-strip" aria-label="任务进展">
     <div className="peer-task-strip-line">
-      <span className="peer-status" data-state={live ? 'completed' : waiting ? 'waiting' : thread.workStatus}>{waiting && !brief.decision ? '等待核对' : taskStatus}</span>
+      <span className="peer-status" data-state={live ? 'completed' : startIssue ? 'blocked' : waiting ? 'waiting' : thread.workStatus}>{waiting && !brief.decision ? '等待核对' : taskStatus}</span>
       <strong>{active ? active.title : next ? `待开始 · ${next.title}` : live ? '交付完成' : '未记录当前阶段'}</strong>
       <small>任务耗时 {elapsed || '未记录'}</small>
       <button type="button" className="peer-thread-link" aria-haspopup="dialog" onClick={()=>stagesDialog.current?.showModal()}>阶段与证据</button>
     </div>
-    <p className="peer-task-strip-next"><b>下一步</b> {nextAction}</p>
+    <div className="peer-task-strip-next"><b>下一步</b>{' '}
+      {canStart && !live && !brief.decision
+        ? <StartTask key={state.served.profileId} machine={machine} goal={goal} state={state} disabled={down} refresh={refresh}/>
+        : <>{nextAction}{start === 'configure' && !live && !brief.decision &&
+          <button type="button" className="peer-thread-link" onClick={onConfigure}>打开默认执行设置</button>}</>}
+    </div>
     {waiting && <p className="peer-muted peer-task-waiting" title={waiting}>{waiting}</p>}
     <dialog ref={stagesDialog} className="peer-progress-dialog peer-stage-dialog" aria-labelledby="task-stage-title">
       <div className="peer-dialog-head"><h2 id="task-stage-title">阶段与证据</h2>
@@ -1042,7 +1061,7 @@ function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh }: {
       <b>任务下一步</b>
       {live ? <span>上线已核验，无待执行发布步骤。{live.unrecordedGates.includes('review') && ' Review 回执未归档，不影响已上线结论。'}</span> : brief.decision
         ? <button className="peer-decision-open" type="button" aria-haspopup="dialog" onClick={()=>decisionDialog.current?.showModal()}>{brief.action} <span aria-hidden="true">↗</span></button>
-        : <span title={brief.action}>{!notStarted && thread.workStatus !== 'completed' && <small>{owner}：</small>}{notStarted ? (needsChiefRuntime ? '选择主控执行入口，再启动 Hoopoe。' : '启动 Hoopoe。') : excerpt(brief.action,118)}</span>}
+        : <span title={nextAction}>{!initial && !canStart && thread.workStatus !== 'completed' && <small>{owner}：</small>}{excerpt(nextAction,118)}</span>}
     </div>
     <div className="peer-delivery-record">
       {live ? <button type="button" onClick={()=>dialog.current?.showModal()}><b>依据</b> 发布 {live.run.replace(/^caster:/,'')}</button> : proof
@@ -1050,19 +1069,19 @@ function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh }: {
         : brief.progress ? <button type="button" onClick={()=>dialog.current?.showModal()} title={brief.progress.title}><b>最近进展</b> {excerpt(brief.progress.title,74)}</button> : null}
       {!live && brief.decision && brief.decision.basis && !proof && <button type="button" onClick={()=>decisionDialog.current?.showModal()}><b>依据</b> 查看原决策记录</button>}
     </div>
-    {!live && <section className="peer-execution-controls" aria-label="执行设置">
+    {!live && (!start || thread.pipeline?.directRuntime) && <section className="peer-execution-controls" aria-label="执行设置">
       <h3>执行设置</h3>
     {down ? <p>任务状态暂不可读，执行设置已停用。</p> : thread.pipeline?.directRuntime
       ? <DirectRuntimeControls key={state.served.profileId} machine={machine} goal={goal} profile={state.served.profileId}
           revision={thread.pipeline.directRuntime.sequence??thread.pipeline.directRuntime.epoch} onChanged={refresh}/>
       : <RuntimePicker key={state.served.profileId} machine={machine} goal={goal} state={state} changed={refresh} initialRole={needsChiefRuntime ? 'chief' : 'development'}/>}
-    {!down && !thread.pipeline?.directRuntime && <StartTask key={state.served.profileId+'-start'} machine={machine} goal={goal} state={state} refresh={refresh}/>}
+    {!down && !thread.pipeline?.directRuntime && <StartTask key={state.served.profileId+'-start'} machine={machine} goal={goal} state={state} disabled={needsChiefRuntime} refresh={refresh}/>}
+    </section>}
     {Boolean(Object.keys(thread.runtimeBindings ?? {}).length) && <details className="peer-task-runtime">
       <summary>Task Runtime 绑定</summary>
       <ul>{Object.entries(thread.runtimeBindings ?? {}).map(([role,b])=><li key={role}><small>{role}</small><code>{b.ref}{b.model ? ` · ${b.model}` : ''}</code></li>)}</ul>
     </details>}
     {thread.developmentBot && <p>开发 Bot · {thread.developmentBot.name} <code>{thread.developmentBot.version}</code></p>}
-    </section>}
     </dialog>
     <dialog ref={dialog} className="peer-progress-dialog" aria-labelledby="progress-details-title">
       <div className="peer-dialog-head"><h2 id="progress-details-title">任务进展详情</h2><button type="button" className="ct-icon-button" aria-label="关闭进展详情" onClick={()=>dialog.current?.close()}><X size={18}/></button></div>
@@ -1088,9 +1107,9 @@ function StageTimes({ stage }: { stage: NonNullable<StateDto['thread']['pipeline
   </>;
 }
 
-function PeerThread({ machine, goal, channel, onChannel, title, deepLink, draftStore, mobileContext }: {
+function PeerThread({ machine, goal, channel, onChannel, title, deepLink, draftStore, mobileContext, onConfigure }: {
   machine: string; goal: string; channel?: string | null; onChannel: (channel: string) => void; title?: string; deepLink?: string; draftStore: DraftStore;
-  mobileContext: boolean;
+  mobileContext: boolean; onConfigure: () => void;
 }) {
   const [read] = useState(() => (signal: AbortSignal) => peers.state(machine, goal, signal));
   const [refresh, reload] = useState(0);
@@ -1133,7 +1152,7 @@ function PeerThread({ machine, goal, channel, onChannel, title, deepLink, draftS
           <h1>{goalName(goal,state.thread.title,state.thread.goal)}</h1>
           {state.thread.goal && state.thread.goal !== goalName(goal,state.thread.title,state.thread.goal) && <p className="peer-muted peer-task-goal">{state.thread.goal}</p>}
           {conclusion && <p className="peer-task-conclusion">{excerpt(conclusion, 160)}</p>}
-          <FixedTaskProgress state={state} goal={goal} deepLink={deepLink} machine={machine} down={down} refresh={()=>reload(x=>x+1)}/>
+          <FixedTaskProgress state={state} goal={goal} deepLink={deepLink} machine={machine} down={down} refresh={()=>reload(x=>x+1)} onConfigure={onConfigure}/>
         </header>
         <div className="ct-chat peer-chat" aria-label="Hoopoe 对话">
           {(fullHistory || hidden > 0) && <div className="peer-chat-bar">

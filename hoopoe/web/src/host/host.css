@@ -545,6 +545,7 @@ body { min-width: 320px; }
 .peer-task-strip-line .peer-thread-link { margin:0 0 0 auto; }
 .peer-task-strip-next { margin:5px 0 0; overflow-wrap:anywhere; }
 .peer-task-strip-next b { margin-inline-end:4px; }
+.peer-task-strip-next .peer-start-task { display:inline; }
 .peer-task-waiting { margin:3px 0 0; overflow-wrap:anywhere; }
 .peer-stage-dialog > .peer-progress-bar { margin-top:10px; }
 .peer-task-context { padding:6px 14px; font-size:12px; }
