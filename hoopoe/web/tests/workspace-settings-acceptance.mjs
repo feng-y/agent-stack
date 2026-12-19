@@ -43,7 +43,9 @@ try {
   await page.getByLabel('浏览器默认工作区').selectOption('fixture-host');
   await button('设为默认工作区').click();
   await page.getByText('已保存默认工作区。', { exact: true }).waitFor();
-  const binding = page.getByRole('region', { name: 'Host 与 Core' });
+  const binding = page.getByRole('region', { name: '已登记工作区' });
+  assert.equal(await binding.getByLabel('Core ID').isVisible(), false);
+  await binding.getByText('连接详情', { exact: true }).click();
   await binding.getByText('fixture-ssh', { exact: true }).waitFor();
   await shot('settings-01-workspace');
 
