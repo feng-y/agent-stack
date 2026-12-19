@@ -478,7 +478,7 @@ const date = (value?: number | null) => value && Number.isFinite(value) ? DATE.f
 const nativeId = (machine: string, address: string) => /^t[0-9a-z]+$/i.test(address) ? machine + '/' + address : address;
 const phaseLabels: Record<string, string> = { unverified: '待核验', pending: '未开始', active: '进行中', reviewing: '评审中', completed: '已完成', blocked: '阻塞' };
 
-const WORKBENCH_TABS = [['all','全部任务'],['attention','待我决定'],['active','正在推进'],['follow','需跟进'],['history','已归档']] as const;
+const WORKBENCH_TABS = [['all','全部任务'],['attention','待我决定'],['active','正在推进'],['follow','需跟进'],['history','历史任务']] as const;
 type WorkbenchTab = typeof WORKBENCH_TABS[number][0];
 
 const EMPTY_TASK={title:'',goal:'',acceptance:'',pipeline:'',scope:'observe'};
@@ -822,7 +822,7 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
           && <p className="peer-muted">没有匹配的任务</p>}
         {data?.some(t => t.unavailable) && <p className="peer-muted">{data.filter(t => t.unavailable).length} 个任务暂不可读</p>}
         {!query && <button type="button" className="peer-plain peer-archive-link" aria-current={!goal&&current===null&&workspaceTab==='history'?'page':undefined}
-          onClick={()=>focusWorkspace('history')}>已归档</button>}
+          onClick={()=>focusWorkspace('history')}>历史任务</button>}
       </div>
       <footer className="peer-identity">
         <span><UserRound size={15}/> 本机操作者</span>

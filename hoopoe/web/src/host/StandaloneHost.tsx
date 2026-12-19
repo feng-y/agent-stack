@@ -35,7 +35,7 @@ const wide = () => !window.matchMedia('(max-width: 900px)').matches;
 const TABS = new Set<ThreadTab>(['chat', 'progress', 'artifacts', 'management']);
 
 // Group only by the Channel the Core recorded at admission; never by project or path text.
-const channelLabel = (t: Live) => t.channel ? '#' + t.channel : '未归属';
+const channelLabel = (t: Live) => t.channel || '未归属';
 
 function readPage(draftStore: DraftStore): Page {
   const q = new URLSearchParams(location.search);
