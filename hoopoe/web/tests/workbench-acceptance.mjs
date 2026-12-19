@@ -120,7 +120,8 @@ try {
   assert.equal(await page.getByRole('button', { name: '选择执行入口' }).count(), 0);
   await page.getByRole('button', { name: '关闭阶段与证据' }).click();
   const right = page.getByRole('complementary', { name: '任务详情' });
-  await right.getByText('现在没有需要你处理的事项。', { exact: true }).waitFor();
+  await right.getByRole('region', { name: '运行观察' }).waitFor();
+  assert.equal(await right.getByRole('region', { name: '待我决定' }).count(), 0);
   await right.getByText(/Worker 与运行详情/).click();
   await right.getByText('当前没有执行中的 Agent').waitFor();
   await right.getByText(/Worker 与运行详情/).click();
