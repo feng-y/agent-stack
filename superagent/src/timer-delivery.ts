@@ -17,6 +17,8 @@ export type TimerSpec = {
   workRef?: string;
   /** The Run that set this follow-up; its native session is continued when the timer fires. */
   sessionId?: string;
+  /** Deterministic control lane: the event is handled by AgentDefinition.control, never by the model. */
+  control?: string;
 };
 
 export type StoredTimer = TimerSpec & { paused?: boolean; missed?: number };
@@ -40,7 +42,8 @@ function checkedTimer(timer: TimerSpec): TimerSpec {
     timer.intervalMs !== undefined && (!Number.isSafeInteger(timer.intervalMs) || timer.intervalMs <= 0) ||
     timer.intervalMinutes !== undefined && timer.intervalMs !== undefined ||
     timer.workRef !== undefined && (typeof timer.workRef !== 'string' || !timer.workRef || timer.workRef.length > 200 || sensitive.test(timer.workRef)) ||
-    timer.sessionId !== undefined && (typeof timer.sessionId !== 'string' || !timer.sessionId || timer.sessionId.length > 200 || sensitive.test(timer.sessionId))) {
+    timer.sessionId !== undefined && (typeof timer.sessionId !== 'string' || !timer.sessionId || timer.sessionId.length > 200 || sensitive.test(timer.sessionId)) ||
+    timer.control !== undefined && (typeof timer.control !== 'string' || !/^[a-z][a-z0-9.-]{0,63}$/.test(timer.control))) {
     throw new SuperAgentError(400, 'invalid_timer');
   }
   return timer;
@@ -82,9 +85,9 @@ export class TimerStore {
       .sort(([leftKey, left], [rightKey, right]) => left.dueAt - right.dueAt || leftKey.localeCompare(rightKey));
   }
 
-  async list(scope: Scope): Promise<Record<string, StoredTimer>> {
+  async list(scope: Scope, connection?: TransactionContext): Promise<Record<string, StoredTimer>> {
     checkedScope(scope);
-    return (await this.documents.transaction(db => this.read(db, scope))).value;
+    return (await this.documents.transaction(db => this.read(db, scope), connection)).value;
   }
 
   async cancel(scope: Scope, scheduleId: string): Promise<boolean> {
@@ -140,7 +143,7 @@ export class TimerStore {
           source: 'timer',
           kind: 'timer.due',
           occurredAt: timer.dueAt,
-          payload: { timer: true, ...occurrence },
+          payload: { timer: true, ...occurrence, ...(timer.control ? { control: timer.control } : {}) },
           ...(timer.workRef ? { workRef: timer.workRef } : {}),
           ...(timer.sessionId ? { sessionId: timer.sessionId } : {}),
         });
