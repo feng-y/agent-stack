@@ -1695,6 +1695,9 @@ class Store:
                 if not bound or decode(bound["binding"])!=target:
                     raise Conflict("worker identity is not bound to this todo")
                 wid=bound["worker_id"];sid=bound["native_session"]
+                if "repair_of" in intent:
+                    from .dispatch_receipts import guard_repair
+                    guard_repair(self,todo_id,wid,intent["repair_of"])
             association=None
             if reply_to:
                 if kind!="send" or intent.get("reply_to")!=reply_to or not wake_id:
@@ -1834,6 +1837,10 @@ class Store:
                 bound=self.row("SELECT binding FROM workers WHERE todo_id=? AND address=? AND route_state='bound'",(a["todo_id"],target["address"]))
                 if not bound or decode(bound["binding"])!=target:
                     raise Conflict("worker identity no longer bound")
+                pending = decode(a["intent"])
+                if "repair_of" in pending:
+                    from .dispatch_receipts import guard_repair
+                    guard_repair(self,a["todo_id"],a["worker_id"],pending["repair_of"],ignore=action_id)
             if a["kind"]=="launch":
                 intent=decode(a["intent"])
                 from .pipeline import guard_development_launch

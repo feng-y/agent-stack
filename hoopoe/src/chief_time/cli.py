@@ -620,7 +620,7 @@ def parser():
     p=cmd("settle","wake","summary");p.add_argument("--generation",type=int,required=True);p.add_argument("--defer-unknown",action="store_true");p.add_argument("--quiet",action="store_true")
     p=cmd("recover-wake","wake","evidence");p.add_argument("--generation",type=int,required=True)
     p=cmd("reconcile-wake","wake","evidence");p.add_argument("--not-delivered",action="store_true",required=True)
-    p=cmd("send","id","address","message");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake");p.add_argument("--intent-ref")
+    p=cmd("send","id","address","message");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake");p.add_argument("--intent-ref");p.add_argument("--repair-of",help="create a new same-Worker attempt from the current reported Dispatch")
     p=cmd("launch","id");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake");p.add_argument("--cwd",required=True);p.add_argument("--on");p.add_argument("--intent-ref")
     group=p.add_mutually_exclusive_group(required=True);group.add_argument("--argv-json");group.add_argument("--profile");group.add_argument("--runtime-role");group.add_argument("--development-bot",action="store_true")
     p=cmd("reconcile-action","action","state","evidence")
@@ -1266,6 +1266,8 @@ def main():
                 from .development_bot import instruction
                 delivery.check_review_dispatch(s,delivery.Transport(),m["member_id"],a.message)
                 intent={"message":instruction(s,a.id,m["member_id"],a.message)}
+                if a.repair_of:
+                    intent["repair_of"]=a.repair_of
             else:
                 pinned=None
                 use_bot=getattr(a,"development_bot",False) or getattr(a,"runtime_role",None)=="development"

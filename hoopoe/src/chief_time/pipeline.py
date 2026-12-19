@@ -137,7 +137,11 @@ def project(s, binding):
         if proof and proof.get("artifact"):
             exact=["artifact:"+proof["artifact"]]
         observed = row["status"] if row else "pending"
-        if not row and typed and index == 0 and (direct_input or (any(a["state"] in ("input_received","candidate_reported") for a in attempts[:1]) if attempts else _development_dispatched(s, owner))):
+        # An admitted repair keeps already-open Development active while its
+        # exact input remains unconfirmed; the Worker observation stays separate.
+        if not row and typed and index == 0 and (direct_input or (
+                any(a.get("retryOf") or a["state"] in ("input_received","candidate_reported")
+                    for a in attempts[:1]) if attempts else _development_dispatched(s, owner))):
             observed = "active"
         startup_blocker = startup if index == 0 and observed in ("pending", "active", "blocked") else None
         if startup_blocker:
