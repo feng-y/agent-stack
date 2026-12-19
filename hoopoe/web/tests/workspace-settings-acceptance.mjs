@@ -28,7 +28,7 @@ try {
   const workspace = () => sidebar().getByRole('combobox', { name: '工作区', exact: true });
   const assertWorkspace = async id => {
     await workspace().locator(`option[value="${id}"]:checked`).waitFor({ state: 'attached' });
-    await sidebar().getByText(/^已连接 · v/).waitFor();
+    await sidebar().getByText('已连接').waitFor();
   };
   const role = 'Review the sample changes and record the exact verification evidence.';
   const common = 'Always include the fixture test result.';
@@ -65,6 +65,7 @@ try {
   await shot('task-start-01-missing-default');
   await progress().getByRole('button', { name: '打开默认执行设置' }).click();
   assert.equal(new URL(page.url()).searchParams.get('thread'), authorized.thread);
+  await page.getByLabel('Magpie Provider').locator('summary').first().click();
   await button('配置 Magpie').click();
   await page.getByRole('spinbutton', { name: 'Magpie 端口' }).fill(port);
   const probe = await read('magpie-config', () => button('检查模型目录').click());
@@ -80,13 +81,14 @@ try {
     assert.equal(saved.model, 'dummy/model');
     return saved;
   };
+  await page.getByLabel('工作区默认执行').locator('summary').click();
   const chief = await saveRuntime('chief');
   const runtime = await saveRuntime('development');
   await button('返回工作台').click();
   assert.equal(page.url(), authorizedUrl);
   const start = progress().getByRole('button', { name: '启动 Hoopoe', exact: true });
   await start.waitFor();
-  await button('阶段与证据').click();
+  await button('查看 Pipeline ↗').click();
   assert.equal(await button('选择执行入口').count(), 0);
   await button('关闭阶段与证据').click();
   await shot('task-start-02-authorized');
@@ -98,7 +100,7 @@ try {
   await progress().getByRole('status').filter({ hasText: started.reason }).waitFor();
 
   await button('设置').click();
-  await button('Provider 与默认执行').click();
+  await button('模型与默认执行').click();
   const executionUrl = page.url();
   await shot('settings-02-execution');
 
@@ -107,7 +109,7 @@ try {
   const pipeline = await read('pipeline-default', () => button('保存默认 Pipeline').click());
   assert.equal(pipeline.defaultPipeline, 'rook-delivery@1');
 
-  await button('Bot 与 Memory').click();
+  await button('Bot 与记忆').click();
   await page.getByLabel('载入 Orca Markdown').setInputFiles({ name: 'SOUL.md', mimeType: 'text/markdown', buffer: Buffer.from(role) });
   const soul = await read('bot-settings', () => button('保存Bot 模板').click());
   assert.equal(soul.text, role);
@@ -115,6 +117,7 @@ try {
   await page.getByRole('textbox', { name: 'Bot 共用 Memory', exact: true }).fill(common);
   assert.equal((await read('bot-settings', () => button('保存Bot 共用 Memory').click())).text, common);
 
+  await button('返回工作台').click();
   await button('打开 #fixture 项目').click();
   await button('项目设置').click();
   await button('编辑 #fixture 目录').click();
@@ -143,7 +146,7 @@ try {
     await projectMemory().waitFor();
     assert.equal(await projectMemory().inputValue(), project);
     assert.ok((await projectMemory().boundingBox()).width > 280);
-    assert.equal(await page.locator('.peer-topbar:visible').count(), 1);
+    assert.equal(await page.locator('.peer-bar:visible').count(), 1);
     assert.equal(await page.getByRole('heading', { name: '项目设置', level: 1, exact: true }).count(), 1);
   };
   await page.setViewportSize({ width: 390, height: 844 });
@@ -154,6 +157,9 @@ try {
   await page.setViewportSize({ width: 1440, height: 900 });
 
   await page.goto(executionUrl);
+  await page.getByLabel('Magpie Provider').getByText('模型目录可读').waitFor();
+  await page.getByLabel('Magpie Provider').locator('summary').first().click();
+  await page.getByLabel('工作区默认执行').locator('summary').click();
   await page.getByText('http://127.0.0.1:' + port, { exact: true }).waitFor();
   await page.getByText('当前默认：Claude Code · Magpie · dummy/model', { exact: true }).waitFor();
   await page.getByLabel('默认角色').selectOption('development');
@@ -162,7 +168,7 @@ try {
   await page.getByRole('list', { name: '模板阶段' }).getByText('Review', { exact: true }).waitFor();
   assert.equal(await page.getByRole('combobox', { name: '默认 Pipeline' }).inputValue(), pipeline.defaultPipeline);
   await shot('settings-04-pipeline-readback');
-  await button('Bot 与 Memory').click();
+  await button('Bot 与记忆').click();
   await page.getByRole('textbox', { name: 'Bot 模板', exact: true }).waitFor();
   assert.equal(await page.getByRole('textbox', { name: 'Bot 模板', exact: true }).inputValue(), role);
   await page.getByLabel('编辑范围').selectOption('memory');
@@ -211,7 +217,7 @@ try {
   await sidebar().getByRole('group', { name: '#other 任务' }).getByText('暂无任务').waitFor();
   await folder('置顶 #other').click();
   assert.equal(await folder('置顶 #other').getAttribute('aria-pressed'), 'true');
-  assert.equal(await sidebar().getByRole('button', { expanded: true }).first().textContent(), '#other');
+  assert.equal(await sidebar().getByRole('button', { expanded: true }).first().getAttribute('aria-label'), '#other');
 
   const original = await page.evaluate(async id => {
     const response = await fetch(`/api/chief/v1/machines/fixture-host/goals/${id}/state`);

@@ -232,6 +232,8 @@ def local_call(catalog, op, args):
                     data={"runtime":task["runtime"],"model":task["model"],"epoch":task["epoch"],"pending":bool(snapshot["pending"]),"selection":snapshot.get("selection"),"turns":snapshot.get("turns",[]),"requests":snapshot.get("requests",[]),"stop":snapshot.get("stop"),"queue":snapshot.get("queue",[]),"queueBlock":snapshot.get("queueBlock"),"pipelineStage":snapshot.get("pipelineStage")}
         else:
             fields = {"state": {"goal"}, "agent": {"goal", "agent"}, "message": {"goal", "profile", "messageId", "body"},
+                      "artifact": {"goal", "profile", "artifact", "version"},
+                      "decision": {"goal", "profile", "todoId", "decisionId", "expectedRevision", "answer"},
                       "runtime-select":{"goal","profile","role","choice","model","expect"},"task-start":{"goal","profile"}}
             optional = (web.MESSAGE_OPTIONS.keys() - {"profile"} | {"recipient"}) if op == "message" else set()
             if (not isinstance(op,str) or op not in fields or not fields[op] <= set(args) <= fields[op] | optional
@@ -240,7 +242,7 @@ def local_call(catalog, op, args):
             root = web.goal_root(catalog, args["goal"])
             if not (root / "chief.db").is_file():
                 return fail(404, "unknown Goal")
-            with closing(web.open_store(root, write=op in ("message","runtime-select","task-start"))) as store:
+            with closing(web.open_store(root, write=op in ("message","decision","runtime-select","task-start"))) as store:
                 if op == "task-start":
                     if store.profile()["id"] != args["profile"] or store.profile()["transfer_id"]:
                         return fail(409,"task identity changed or was transferred")
@@ -253,6 +255,23 @@ def local_call(catalog, op, args):
                     group.human_only(store)
                     ref=ensure_choice(catalog,args["choice"],args["model"])
                     data=pin(root,args["role"],ref,args["expect"] or None,enforce_expected=True)
+                elif op == "artifact":
+                    from urllib.parse import urlencode
+                    if store.profile()["id"] != args["profile"]:
+                        return fail(409, "Goal identity changed")
+                    item = store.artifact(args["artifact"], args["version"])
+                    if not item or (item["id"], item["versionId"]) != (args["artifact"], args["version"]):
+                        return fail(404, "unknown pinned artifact version")
+                    data = web.get_artifact(store, item["id"], urlencode({"version": item["versionId"]}))
+                elif op == "decision":
+                    if store.profile()["id"] != args["profile"]:
+                        return fail(409, "Goal identity changed")
+                    revision = args["expectedRevision"]
+                    if len(args["answer"]) > web.MAX_TEXT or len(revision) > 16 or not revision.isascii() or not revision.isdecimal():
+                        return fail(400, "invalid decision")
+                    group.human_only(store)
+                    data = web.post_decision(store, {"todoId": args["todoId"], "decisionId": args["decisionId"],
+                                                     "expectedRevision": int(revision), "answer": args["answer"]})
                 elif op == "message":
                     if store.profile()["id"] != args["profile"]:
                         return fail(409, "Goal identity changed")
@@ -269,7 +288,7 @@ def local_call(catalog, op, args):
     except Conflict as e:
         return fail(409, str(e))
     except (OSError, sqlite3.Error):
-        return fail(502 if op == "message" else 503, "Goal unavailable; read back before sending again")
+        return fail(502 if op in ("message", "decision") else 503, "Goal unavailable; read back before sending again")
 
 
 def stdio(catalog):

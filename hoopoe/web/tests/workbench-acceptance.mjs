@@ -34,19 +34,20 @@ try {
 
   await page.getByRole('button', { name: '设置', exact: true }).click();
   const readingChoices = response('runtime-choices');
-  await page.getByRole('button', { name: 'Provider 与默认执行', exact: true }).click();
+  await page.getByRole('button', { name: '模型与默认执行', exact: true }).click();
   const choices = await read(readingChoices);
-  const provider = page.getByRole('article', { name: 'Magpie Provider' });
+  const provider = page.getByLabel('Magpie Provider');
   await provider.getByText('模型目录可读').waitFor();
+  await provider.locator('summary').first().click();
   await provider.getByText(choices.magpieProvider.endpoint, { exact: true }).waitFor();
   assert.equal(choices.magpieProvider.models.length, 2);
   assert.equal(choices.nativeStartup, 'not-tested');
   const native = choices.choices.filter(c => c.source === 'native');
   assert.deepEqual(native.map(c => c.name).sort(), ['Claude Code', 'Codex']);
+  const accounts = page.getByRole('group', { name: '原生账户' });
   for (const choice of native) {
-    const account = page.getByRole('article', { name: '原生账户' }).getByRole('listitem').filter({ hasText: choice.name });
-    const value = choice.ready ? '找到 CLI' : '未找到 CLI';
-    assert.equal((await account.textContent()).trim(), choice.name + ' · ' + value);
+    if (choice.ready) await accounts.getByText(choice.name + ' · 原生', {exact: true}).waitFor();
+    else await accounts.getByText(choice.name + ' · 未找到 CLI', {exact: true}).waitFor({state: 'attached'});
   }
   await shot('02-owner-core-settings');
   await page.getByRole('button', { name: '返回工作台', exact: true }).click();
@@ -96,20 +97,20 @@ try {
   await page.getByRole('heading', { name: heading, exact: true }).waitFor();
   const progress = page.getByRole('region', { name: '任务进展' });
   await progress.locator('.peer-task-strip-line').getByText(/待开始/).waitFor();
-  await progress.locator('.peer-task-strip-line').getByText(/任务耗时/).waitFor();
+  assert.doesNotMatch(await progress.locator('.peer-task-strip-line').textContent(), /任务耗时|分钟/);
   await progress.locator('.peer-task-strip-line').getByText('已登记，未启动', { exact: true }).waitFor({ timeout: 4000 });
   await progress.locator('.peer-task-strip-next').getByText('仅登记，未授权推进。', { exact: false }).waitFor();
   assert.equal(await progress.getByRole('button', { name: '启动 Hoopoe', exact: true }).count(), 0);
-  await progress.getByRole('button', { name: '阶段与证据' }).click();
+  await progress.getByRole('button', { name: /查看 Pipeline/ }).click();
   await page.getByRole('dialog', { name: '阶段与证据' })
     .getByText(taskOptions.pipelines.find(p => p.id === taskOptions.defaultPipeline).name).waitFor();
   assert.equal(await page.getByRole('button', { name: '选择执行入口' }).count(), 0);
   await page.getByRole('button', { name: '关闭阶段与证据' }).click();
   const right = page.getByRole('complementary', { name: '任务详情' });
-  await right.getByText('暂无待决事项', { exact: true }).waitFor();
-  await right.getByText(/Worker 与 Runtime/).click();
+  await right.getByText('现在没有需要你处理的事项。', { exact: true }).waitFor();
+  await right.getByText(/Worker 与运行详情/).click();
   await right.getByText('当前没有执行中的 Agent').waitFor();
-  await right.getByText(/Worker 与 Runtime/).click();
+  await right.getByText(/Worker 与运行详情/).click();
   const route = new URL(page.url());
   assert.equal(route.searchParams.get('machine'), 'local');
   assert.equal(route.searchParams.get('channel'), 'fixture');
@@ -136,7 +137,7 @@ try {
   const reopening = response(statePath);
   await page.goto(route.href);
   const state = await read(reopening);
-  const breadcrumb = page.getByRole('main').getByRole('button', { name: '#fixture', exact: true });
+  const breadcrumb = page.getByRole('main').getByRole('button', { name: 'fixture', exact: true });
   await breadcrumb.waitFor();
   await page.getByRole('log', { name: '监管与关键进展' }).getByText(body, { exact: true }).waitFor();
   assert.equal(state.thread.workbenchStart, 'observe');

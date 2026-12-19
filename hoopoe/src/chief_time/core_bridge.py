@@ -12,7 +12,7 @@ NATIVE_MUTATIONS = {
     "native-runtime-answer": ("native-runtime-answer", ("profile","request","kind","answers")),
     "native-runtime-interrupt": ("native-runtime-interrupt", ("profile","epoch","turn")),
 }
-MUTATIONS = {"message","task-start","task-create","channel-link","magpie-connect","runtime-default","pipeline-default","bot-save",
+MUTATIONS = {"message","decision","task-start","task-create","channel-link","magpie-connect","runtime-default","pipeline-default","bot-save",
              *(op for op, _ in NATIVE_MUTATIONS.values())}
 
 
@@ -74,6 +74,8 @@ def route(handler, method, parts, query):
             op = "state"
         elif method == "GET" and len(tail) == 4 and tail[2] == "agents" and tail[3]:
             op, args = "agent", {**args, "agent": tail[3]}
+        elif method == "GET" and len(tail) == 6 and tail[2] == "artifacts" and all(tail[3:]):
+            op, args = "artifact", {**args, "artifact": tail[3], "version": tail[4], "profile": tail[5]}
         elif method == "POST" and tail[2:] == ["runtime-selection"]:
             op,args="runtime-select",{**args,**handler.body({"profile":str,"role":str,"choice":str,"model":str,"expect":str})}
         elif method == "GET" and tail[2:] == ["native-runtime"]:
@@ -83,6 +85,9 @@ def route(handler, method, parts, query):
             args.update(handler.body(dict.fromkeys(fields, str)))
         elif method=="POST" and tail[2:]==["start-chief"]:
             op,args="task-start",{**args,**handler.body({"profile":str})}
+        elif method == "POST" and tail[2:] == ["decisions"]:
+            body = handler.body({"profile": str, "todoId": str, "decisionId": str, "expectedRevision": int, "answer": str})
+            op, args = "decision", {**args, **body, "expectedRevision": str(body["expectedRevision"])}
         elif method == "POST" and tail[2:] == ["messages"]:
             from .web_api import MESSAGE_OPTIONS
             op, args = "message", {**args, **handler.body({"profile": str, "messageId": str, "body": str},

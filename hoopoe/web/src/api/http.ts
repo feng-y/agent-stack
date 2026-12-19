@@ -1,6 +1,6 @@
 import type { ChannelDto, RuntimeDto, RuntimeBindingDto, RuntimeChoicesDto } from './types.ts';
 import { ChiefApiError } from './error.ts';
-import type { AgentDetailDto, ApiErrorCode, ChiefApi, PostMessageInput, PostMessageResult, StateDto, CreatedThread, StateQuery, ThreadSummary } from './types.ts';
+import type { AgentDetailDto, AnswerDecisionInput, ApiErrorCode, ArtifactReadDto, ChiefApi, PostMessageInput, PostMessageResult, StateDto, CreatedThread, StateQuery, ThreadSummary } from './types.ts';
 
 const STATUS: Record<number, ApiErrorCode> = {
   400: 'invalid', 401: 'unauthenticated', 403: 'forbidden', 404: 'not_found', 409: 'conflict', 503: 'unavailable',
@@ -145,6 +145,10 @@ export const peers = {
   goals: (key: string, signal?: AbortSignal) => machineCall<ThreadSummary[]>(`${machinePath(key)}/goals`, undefined, signal),
   state: (key: string, goal: string, signal?: AbortSignal) => machineCall<StateDto>(`${peerGoal(key, goal)}/state`, undefined, signal),
   agent: (key: string, goal: string, id: string, signal?: AbortSignal) => machineCall<AgentDetailDto>(`${peerGoal(key, goal)}/agents/${encodeURIComponent(id)}`, undefined, signal),
+  artifact: (key: string, goal: string, profile: string, id: string, version: string, signal?: AbortSignal) =>
+    machineCall<ArtifactReadDto>(`${peerGoal(key, goal)}/artifacts/${[id, version, profile].map(encodeURIComponent).join('/')}`, undefined, signal),
+  answer: (key: string, goal: string, profile: string, input: AnswerDecisionInput) =>
+    machineCall(`${peerGoal(key, goal)}/decisions`, { ...input, profile }),
   async message(key: string, goal: string, profile: string, { recipient, messageId, ...input }: PostMessageInput) {
     const ack = await machineCall<PostMessageResult>(`${peerGoal(key, goal)}/messages`, {
       profile, messageId, ...input, ...(recipient === '@task' ? { recipient } : {}),

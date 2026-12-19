@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assignmentSections, agentRuntimeName, agentUpdate, channelTasks, decisionText, forWorkspace, goalName, pipelineFocus, stageTimes, taskBrief, taskBuckets, taskName, UNOWNED, workbenchChat } from '../src/host/workbench.ts';
+import { assignmentSections, agentRuntimeName, agentUpdate, channelTasks, forWorkspace, goalName, pipelineFocus, stageTimes, taskBrief, taskBuckets, taskName, UNOWNED, workbenchChat } from '../src/host/workbench.ts';
+import { decisionText } from '../src/features/chat/provenance.ts';
 import type { AgentDto, MessageDto, PipelineDto, StateDto, ThreadSummary, TodoDto } from '../src/api/types.ts';
 const m = (id: string, kind: MessageDto['kind'], other: Partial<MessageDto> = {}) =>
   ({id, kind, speaker:'Chief', body:id, deliveryTodoIds:[], relation:null, ...other} as MessageDto);

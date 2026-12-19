@@ -1,6 +1,6 @@
 import { nextActionText } from "../components/coreText.ts";
 import type { AgentDto, PipelineDto, StateDto, ThreadSummary } from '../api/types.ts';
-import { rows } from '../features/chat/provenance.ts';
+import { decisionText, rows } from '../features/chat/provenance.ts';
 
 const line = (value?: string | null) => value?.split(/\r?\n/).map(s => s.trim()).find(Boolean) ?? '';
 const identifier = /^(?:[a-z]+([-_][a-z0-9]+)+|[a-z0-9_]+\/[a-z0-9_./-]+|[\da-f]{7,}|t[\da-z]{3,})$/i;
@@ -77,11 +77,6 @@ export function agentUpdate(state: StateDto, agent: AgentDto) {
     : ['working','done','idle','waiting'].includes(native) ? '上次可达' : '连通性未确认';
   const turn = agent.routeState === 'bound' && ['working','done','idle','waiting','error'].includes(native) ? native : 'unobserved';
   return { hc, turn, receipt, text: line(latest ? latest.result : agent.currentWorkItem?.title), at: latest?.at ?? null };
-}
-
-// The decision envelope belongs to the core, not to the authored message.
-export function decisionText(body: string) {
-  return body.replace(/^[ \t]*<!-- chief:decision=[a-z][a-z0-9_-]* -->[ \t]*$/gm,'').trim();
 }
 
 export function agentRuntimeName(runtime: string) {

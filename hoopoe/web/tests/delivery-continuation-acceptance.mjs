@@ -98,15 +98,20 @@ try {
     if (process.argv.includes('--verified')) {
       const stage = snapshot.thread.pipeline.stages.find(item => item.id === 'review');
       assert.equal(stage.status, 'completed');
-      const output = context.getByRole('region', { name: '产出', exact: true });
-      await output.getByText(`Review · Core 回执 · ${stage.receipt.candidate.slice(0, 10)}`, { exact: true }).click();
-      await output.getByText(stage.receipt.candidate, { exact: true }).last().waitFor();
+      const delivery = page.getByRole('button', {name: '查看交付', exact: true});
+      const output = page.getByRole('dialog', {name: '任务进展详情'}).getByRole('region', {name: '阶段回执'});
+      const openReceipt = async () => {
+        await delivery.click();
+        await output.getByText(`Review · Core 回执 · ${stage.receipt.candidate.slice(0, 10)}`, { exact: true }).click();
+        await output.getByText(stage.receipt.candidate, { exact: true }).last().waitFor();
+      };
+      await openReceipt();
       await page.reload();
       const pipeline = snapshot.thread.pipeline;
       const current = pipeline.stages.find(item => item.id === pipeline.currentId);
       const nextStage = current ?? pipeline.stages.find(item => item.status === 'pending');
-      await strip.locator('.peer-task-strip-line').getByText(current ? current.title : '待开始 · ' + nextStage.title, { exact: true }).waitFor();
-      await output.getByText(`Review · Core 回执 · ${stage.receipt.candidate.slice(0, 10)}`, { exact: true }).click();
+      await strip.locator('.peer-task-strip-line strong').filter({hasText: current ? current.title : '待开始 · ' + nextStage.title}).waitFor();
+      await openReceipt();
       await shot('workflow-review-recovered');
       console.log(`PASS Workbench browser: Review receipt ${stage.receipt.candidate} retained after reopen`);
     } else if (process.argv.includes('--paused')) {
@@ -116,11 +121,10 @@ try {
       assert.equal(snapshot.thread.supervision.nextCheckAt, undefined);
       console.log('PASS Workbench browser: paused supervision retains the last check');
     } else {
-      await strip.locator('.peer-task-strip-line').getByText('Review', { exact: true }).waitFor();
-      await strip.locator('.peer-task-waiting').filter({ hasText: /waiting for the known GitLab MR/ }).waitFor();
+      await strip.locator('.peer-task-strip-line strong').filter({hasText: 'Review'}).waitFor();
       await supervision.getByText('后台监督 · 等待核对').waitFor();
       await shot('workflow-review-waiting');
-      await strip.getByRole('button', { name: '阶段与证据' }).click();
+      await strip.getByRole('button', { name: /查看 Pipeline/ }).click();
       const progress = page.getByRole('dialog', { name: '阶段与证据' });
       const local = progress.getByText(/本地独立复审通过/);
       await local.waitFor();
@@ -141,7 +145,7 @@ try {
       assert.equal(Date.parse(await next.getAttribute('datetime')), Number(due));
       await supervision.getByText('已到期').waitFor();
       await page.setViewportSize({ width: 390, height: 844 });
-      await strip.locator('.peer-task-strip-line').getByText('Review', { exact: true }).waitFor();
+      await strip.locator('.peer-task-strip-line strong').filter({hasText: 'Review'}).waitFor();
       await shot('workflow-review-waiting-narrow');
       await page.getByRole('button', { name: '展开任务详情' }).click();
       await supervision.getByText('下次核对').waitFor();

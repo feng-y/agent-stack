@@ -7,11 +7,50 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
+from chief_time import core_peer, handoff
+from chief_time.store import Store
+from test_delivery import binding
 from test_delivery_continuation import installed_core, invoke, register_fixture_peer
 from test_execution_choices import fake_gateway
 
 
 class WorkbenchTest(unittest.TestCase):
+    def test_workbench_decision_and_output_keep_exact_owner_receipts(self):
+        with TemporaryDirectory() as directory:
+            catalog = Path(directory)
+            root = handoff.create(catalog, "one", "fixture", "Decision fixture", owner_todo_id="work",
+                                  initial_todo={"goal": "Inspect", "acceptance": "Read back", "authority": ["send"]})
+            output = catalog / "result.txt"
+            output.write_text("Pinned result")
+            with closing(Store(root)) as store:
+                generation = store.activate(binding("t-chief", 10), auto=True)["generation"]
+                ask = store.ask("work", store.todo("work")["revision"], generation, "Continue?", "Dry-run only", ["Hold"])
+                pinned = store.pin_artifact("work", path=str(output), title="Result",
+                                            created_by="user", pinned_by="user", source_kind="user_attach")
+                identity = store.profile()["id"]
+            base = {"goal": "one", "profile": identity}
+            decision = {**base, "todoId": "work", "decisionId": ask["decision_id"],
+                        "expectedRevision": str(ask["revision"]), "answer": "Hold"}
+            self.assertEqual(core_peer.local_call(catalog, "decision", {**decision, "profile": "wrong"})["status"], 409)
+            self.assertEqual(core_peer.local_call(catalog, "decision", {**decision, "expectedRevision": "0"})["status"], 409)
+            for _ in range(2):
+                self.assertEqual(core_peer.local_call(catalog, "decision", decision)["status"], 200)
+            self.assertEqual(core_peer.local_call(catalog, "decision", {**decision, "answer": "Go"})["status"], 409)
+            state = core_peer.local_call(catalog, "state", {"goal": "one"})["data"]
+            self.assertEqual(state["thread"]["asks"], [])
+            receipts = [message for message in state["messages"] if message["id"] == "outbox:answer:" + ask["decision_id"]]
+            self.assertEqual([receipt["body"] for receipt in receipts], ["Hold"])
+            with closing(Store(root)) as store:
+                self.assertEqual(store.rows("SELECT id FROM actions"), [])
+                self.assertEqual(len(store.rows("SELECT id FROM inbox WHERE id=?", ("answer:" + ask["decision_id"],))), 1)
+            artifact = {**base, "artifact": pinned["id"], "version": pinned["versionId"]}
+            self.assertEqual(core_peer.local_call(catalog, "artifact", {**artifact, "version": "wrong"})["status"], 404)
+            self.assertEqual(core_peer.local_call(catalog, "artifact", artifact)["data"]["content"], "Pinned result")
+            output.write_text("Changed result")
+            readback = core_peer.local_call(catalog, "artifact", artifact)["data"]
+            self.assertFalse(readback["current"])
+            self.assertIsNone(readback["content"])
+
     @unittest.skipUnless(os.environ.get("HOOPOE_TEST_BROWSER"), "opt-in installed Web acceptance")
     def test_empty_workspace_to_task_thread(self):
         with TemporaryDirectory() as directory, fake_gateway(False) as port:
