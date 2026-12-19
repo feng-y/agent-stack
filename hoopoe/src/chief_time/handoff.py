@@ -216,7 +216,7 @@ def create(catalog, name, project, title, source=None, chief_argv=None, pipeline
     runtime_bindings=defaults(catalog)
     if chief_argv:
         runtime_bindings.pop("chief",None)  # an explicit operator launch profile still wins
-    binding = pipeline.bind(pipeline_id, owner_todo_id, os.environ.get("HOOPOE_DEFAULT_PIPELINE"))
+    binding = pipeline.bind(pipeline_id if pipeline_id is not None else pipeline.default_for(catalog), owner_todo_id)
     root = catalog / name
     if root.exists():
         raise Conflict("Thread name already exists")
@@ -231,6 +231,8 @@ def create(catalog, name, project, title, source=None, chief_argv=None, pipeline
             if initial_todo:
                 s.create_todo(owner_todo_id, initial_todo["goal"], initial_todo["acceptance"], initial_todo["authority"],
                               auto=bool(initial_todo["authority"]),project=project)
+                for note in initial_todo.get("notes", []):
+                    s.note(*note)
         atomic_json(staged / META, {"project": project, "title": title, "source": source, "created": now(), "artifacts": [],
                                     "pipeline": binding, **(metadata or {})})
         if runtime_bindings:

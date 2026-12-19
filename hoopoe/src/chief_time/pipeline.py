@@ -1,6 +1,9 @@
 """Versioned task bindings; legacy checklists are not delivery receipts."""
 from copy import deepcopy
 from hashlib import sha256
+import json
+import os
+from pathlib import Path
 from .store import Conflict, decode, encode
 from . import pipeline_proofs
 
@@ -27,6 +30,35 @@ TEMPLATES = {
         ("production", "主流量上线", "有明确授权和主流量上线回执，不能用合入或 Multica 代替"),
     ]),
 }
+
+DEFAULT_FILE = ".pipeline-default.json"
+
+
+def default_for(catalog):
+    try:
+        value = json.loads((Path(catalog) / DEFAULT_FILE).read_text())
+    except FileNotFoundError:
+        value = os.environ.get("HOOPOE_DEFAULT_PIPELINE") or DEFAULT
+    except (OSError, ValueError) as exc:
+        raise Conflict("Pipeline default unreadable") from exc
+    if not isinstance(value, str) or value not in TEMPLATES:
+        raise Conflict("unknown Workspace default Pipeline")
+    return value
+
+
+def set_default(catalog, template_id, expected):
+    from .deployment import atomic_json
+    from .handoff import catalog_lock
+    bind(template_id)
+    with catalog_lock(catalog):
+        current = default_for(catalog)
+        if current == template_id:
+            return current
+        if current != expected:
+            raise Conflict("Workspace default Pipeline changed; read it again")
+        atomic_json(Path(catalog) / DEFAULT_FILE, template_id)
+        return template_id
+
 
 def bind(ident=None, todo_id=None, default=None):
     ident = ident if ident is not None else (default or DEFAULT)

@@ -17,7 +17,7 @@ from urllib.request import Request, urlopen
 
 from chief_time import handoff, pipeline
 from chief_time.store import Store, decode
-from test_lifecycle import binding, run
+from test_lifecycle import binding, make_repo, run
 import test_native_pipeline as native
 
 
@@ -90,6 +90,19 @@ def installed_core(env):
         finally:
             core.terminate()
             core.wait(timeout=5)
+
+
+def register_fixture_peer(core, env, ssh, catalog, label="Fixture Core"):
+    owner_env = {**env, "CHIEF_TIME_CATALOG": str(catalog)}
+    node = invoke("core-peer-id", env=owner_env, check=True).stdout.strip()
+    ssh.write_text("#!/usr/bin/python3\nimport os, sys\n"
+                   f"assert sys.argv[-3:] == ['fixture-ssh', {core!r}, 'peer']\n"
+                   f"os.environ['CHIEF_TIME_CATALOG'] = {str(catalog)!r}\n"
+                   f"os.execv({core!r}, [{core!r}, 'peer'])\n")
+    ssh.chmod(0o700)
+    subprocess.run([core, "add", "fixture-host", label, "fixture-ssh", node, core],
+                   env=env, check=True, capture_output=True)
+    return node
 
 
 def eventually(read, predicate, timeout=16):
@@ -202,7 +215,47 @@ class DeliveryContinuationTest(unittest.TestCase):
     def test_core_restarts_after_lost_gitlab_response_and_advances_only_exact_mr(self):
         with TemporaryDirectory() as d:
             path = Path(d)
-            s, candidate, plan = native.NativePipelineTest().fixture(d, pipeline.ROOK)
+            peer_core = os.environ.get("HOOPOE_TEST_CORE")
+            browser_script = Path(__file__).resolve().parents[1]/"web/tests/delivery-continuation-acceptance.mjs"
+            catalog = path/"goals"
+            socket = path/"native.sock"
+            env = {**os.environ, "PATH": str(path)+os.pathsep+os.environ["PATH"],
+                   "CHIEF_TIME_CATALOG": str(catalog), "HOOPOE_NATIVE_RUNTIME_SOCKET": str(socket),
+                   "HOOPOE_PEERS": str(path/"peers.json"), "CHIEF_HC": str(path/"no-hc")}
+            env.pop("HC_TERMINAL_ID", None)
+            for name in ("CODEX_HOME", "CLAUDE_CONFIG_DIR"):
+                env[name] = str(path/name)
+            admission = None
+            browser_task = []
+            if peer_core and os.environ.get("HOOPOE_TEST_BROWSER"):
+                observer = path/"observer"
+                observer.mkdir(mode=0o700)
+                register_fixture_peer(peer_core, env, path/"ssh", observer, label="Observer Core")
+                repo, base = make_repo(d)
+                run(repo, "update-ref", "refs/remotes/origin/main", base)
+                trees = path/"linked-worktrees"
+                trees.mkdir()
+                with installed_core(env) as (launch, state):
+                    run_browser = subprocess.run(
+                        ["node", str(browser_script), "--admit", str(repo), str(trees)], input=launch,
+                        text=True, capture_output=True, timeout=45)
+                    self.assertEqual(run_browser.returncode, 0, run_browser.stderr)
+                    admission = json.loads(run_browser.stdout)
+                    created = state(goal=admission["task"])
+                    self.assertEqual(created["served"]["profileId"], admission["profile"])
+                    self.assertEqual(created["thread"]["pipeline"]["id"], pipeline.ROOK)
+                    self.assertEqual(created["todos"][0]["authority"], ["worktree", "launch", "send"])
+                root = catalog/admission["task"]
+                browser_task = ["--task", root.name, "--channel", "fixture", "--feedback", admission["feedback"]]
+                worktree = json.loads(invoke("--root", str(root), "worktree-create", "work", str(repo),
+                                             base, "isolated", env=env, check=True).stdout)["path"]
+                run(worktree, "commit", "--allow-empty", "-m", "exact candidate")
+                candidate = run(worktree, "rev-parse", "HEAD")
+                plan = {"worktree": worktree, "development": {"runtime": "codex"},
+                        "review": {"runtime": "claude"}, "checks": [["git", "diff", "--check"]]}
+                s = Store(root)
+            else:
+                s, candidate, plan = native.NativePipelineTest().fixture(d, pipeline.ROOK)
             with closing(s):
                 root = s.root
                 s.change_todo("work", 1, status="active")
@@ -223,12 +276,7 @@ class DeliveryContinuationTest(unittest.TestCase):
                 executable.chmod(0o700)
             (path/"forge.json").write_text(json.dumps({"mr": forge, "real_git": shutil.which("git"),
                                                        "remote": remote, "bare": str(bare)}))
-            socket = path/"native.sock"
             config = path/"plan.json"
-            env = {**os.environ, "PATH": str(path)+os.pathsep+os.environ["PATH"],
-                   "CHIEF_TIME_CATALOG": str(root.parent), "HOOPOE_NATIVE_RUNTIME_SOCKET": str(socket),
-                   "HOOPOE_PEERS": str(path/"peers.json"), "CHIEF_HC": str(path/"no-hc")}
-            env.pop("HC_TERMINAL_ID", None)
             argv = ("--root", str(root), "native-pipeline", "work", str(config))
             wire = native.Wire(candidate)
 
@@ -270,7 +318,7 @@ class DeliveryContinuationTest(unittest.TestCase):
                     (path/"mode").write_text(mode)
                     with installed_core(env) as (launch, state):
                         wait_for("reason", reason)
-                        web = state()
+                        web = state(goal=root.name)
                         cli = json.loads(invoke("--root", str(root), "inspect", "work", env=env, check=True).stdout)
                         self.assertEqual(cli["pipeline"], web["thread"]["pipeline"])
                         self.assertEqual(cli["todo"]["status"], web["todos"][0]["status"])
@@ -301,7 +349,7 @@ class DeliveryContinuationTest(unittest.TestCase):
                                 self.assertFalse(timer["paused"])
                                 due = timer["dueAt"]
                                 eventually(time.time, lambda checked: checked >= due/1000)
-                                projected = state()
+                                projected = state(goal=root.name)
                                 self.assertEqual(projected["profile"]["id"], profile)
                                 supervision = projected["thread"]["supervision"]
                                 self.assertEqual(supervision["state"], "waiting")
@@ -310,20 +358,22 @@ class DeliveryContinuationTest(unittest.TestCase):
                                 read_cli = invoke("--root", str(root), "inspect", "work", env=env, check=True)
                                 self.assertEqual(json.loads(read_cli.stdout)["supervision"], supervision)
                                 if os.environ.get("HOOPOE_TEST_BROWSER"):
-                                    subprocess.run(["node", str(Path(__file__).resolve().parents[1] /
-                                                   "web/tests/delivery-continuation-acceptance.mjs"),
-                                                   str(due), profile], input=launch, text=True, check=True, timeout=20)
+                                    subprocess.run(["node", str(browser_script), str(due), profile, *browser_task],
+                                                   input=launch, text=True, check=True, timeout=20)
                                 print(f"MR_TIMER task={root.name} profile={profile} todo=work iid=7 "
                                       f"persistedDueMs={due} nextCheckAt={due/1000} due=true paused=false")
                             finally:
                                 hold.unlink()
                 (path/"mode").write_text("exact")
-                with installed_core(env) as (_, state):
+                with installed_core(env) as (launch, state):
                     wait_for("state", "verified")
-                    remote_pipeline = state()["thread"]["pipeline"]
+                    remote_pipeline = state(goal=root.name)["thread"]["pipeline"]
                     self.assertEqual([stage["status"] for stage in remote_pipeline["stages"]],
                                      ["completed", "completed", "pending", "pending", "pending"])
                     self.assertEqual(remote_pipeline["stages"][1]["receipt"]["candidate"], candidate)
+                    if os.environ.get("HOOPOE_TEST_BROWSER"):
+                        subprocess.run(["node", str(browser_script), "--verified", *browser_task],
+                                       input=launch, text=True, check=True, timeout=20)
                 self.assertEqual(len(set(wire.sends)), 3)
                 self.assertEqual(len(wire.sends), 3)
                 calls = [json.loads(line) for line in (path/"forge.log").read_text().splitlines()]
@@ -336,6 +386,12 @@ class DeliveryContinuationTest(unittest.TestCase):
                     self.assertEqual(len(s.rows("SELECT 1 FROM delivery_reviews WHERE state='passed'")), 1)
                     self.assertEqual(s.row("SELECT settled FROM inbox WHERE kind='pipeline.native_verified' "
                                            "AND id LIKE '%:review'")["settled"], 0)
+                    self.assertFalse(s.rows("SELECT id FROM actions WHERE kind IN ('merge','deploy','release')"))
+                if admission:
+                    print("WORKFLOW " + json.dumps({
+                        **admission, "candidate": candidate, "mr": 7, "nativeTurns": len(wire.sends),
+                        "forgeCreates": 1, "mergeReleaseActions": 0,
+                    }), flush=True)
 
     def test_superagent_recovers_review_receipt_without_notification_after_core_restart(self):
         from chief_time.followup import KIND

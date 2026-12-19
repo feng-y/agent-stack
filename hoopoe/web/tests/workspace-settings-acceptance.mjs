@@ -1,0 +1,318 @@
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { text } from 'node:stream/consumers';
+import { chromium } from 'playwright-core';
+
+const launch = (await text(process.stdin)).trim();
+const [worktreeRoot, port, existingTask] = process.argv.slice(2);
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: ['--no-sandbox'],
+});
+try {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  context.setDefaultTimeout(20000);
+  let page = await context.newPage();
+  const button = name => page.getByRole('button', { name, exact: true });
+  const read = async (path, click, method = 'POST') => {
+    const pending = page.waitForResponse(r => r.request().method() === method
+      && new URL(r.url()).pathname.endsWith('/machines/fixture-host/' + path));
+    await click();
+    const response = await pending;
+    assert.equal(response.status(), 200, await response.text());
+    return response.json();
+  };
+  const shot = async file => {
+    if (process.env.HOOPOE_TEST_SCREENSHOTS) await page.screenshot({ path: join(process.env.HOOPOE_TEST_SCREENSHOTS, file + '.png') });
+  };
+  const sidebar = () => page.getByRole('navigation', { name: '项目与任务' });
+  const workspace = () => sidebar().getByRole('combobox', { name: '工作区', exact: true });
+  const assertWorkspace = async id => {
+    await workspace().locator(`option[value="${id}"]:checked`).waitFor({ state: 'attached' });
+    await sidebar().getByText('已连接').waitFor();
+  };
+  const role = 'Review the sample changes and record the exact verification evidence.';
+  const common = 'Always include the fixture test result.';
+  const project = 'For this repo, keep the acceptance note in the fixture evidence.';
+
+  await page.goto(launch);
+  await page.waitForFunction(() => !location.hash);
+  await assertWorkspace('local');
+  await workspace().selectOption('fixture-host');
+  await assertWorkspace('fixture-host');
+  await button('设置').click();
+  await page.getByLabel('浏览器默认工作区').selectOption('fixture-host');
+  await button('设为默认工作区').click();
+  await page.getByText('已保存默认工作区。', { exact: true }).waitFor();
+  const binding = page.getByRole('region', { name: 'Host 与 Core' });
+  await binding.getByText('fixture-ssh', { exact: true }).waitFor();
+  await shot('settings-01-workspace');
+
+  await button('返回工作台').click();
+  await button('打开 #fixture 项目').click();
+  const taskDialog = page.getByRole('dialog', { name: '交办任务 · #fixture' });
+  await button('交办任务').click();
+  await taskDialog.getByLabel('任务名').fill('Authorized startup fixture');
+  await taskDialog.getByLabel('交付目标').fill('Verify task startup admission');
+  await taskDialog.getByLabel('验收条件').fill('Use the owning Core default');
+  await taskDialog.getByLabel('范围').selectOption('develop');
+  const authorized = await read('tasks', () => button('创建任务（不启动）').click());
+  assert.equal(authorized.started, false);
+  const progress = () => page.getByRole('region', { name: '任务进展' });
+  await progress().locator('.peer-task-strip-next').getByText('所属工作区未配置默认主控执行入口。', { exact: false }).waitFor();
+  const authorizedUrl = page.url();
+  assert.equal(new URL(authorizedUrl).searchParams.get('thread'), authorized.thread);
+  assert.equal(await progress().getByRole('button', { name: '启动 Hoopoe', exact: true }).count(), 0);
+  await shot('task-start-01-missing-default');
+  await progress().getByRole('button', { name: '打开默认执行设置' }).click();
+  assert.equal(new URL(page.url()).searchParams.get('thread'), authorized.thread);
+  await page.getByLabel('Magpie Provider').locator('summary').first().click();
+  await button('配置 Magpie').click();
+  await page.getByRole('spinbutton', { name: 'Magpie 端口' }).fill(port);
+  const probe = await read('magpie-config', () => button('检查模型目录').click());
+  assert.deepEqual(probe, { saved: false, port: Number(port), modelCount: 2 });
+  assert.equal((await read('magpie-config', () => button('保存').click())).saved, true);
+  const saveRuntime = async role => {
+    await page.getByLabel('默认角色').selectOption(role);
+    await page.getByLabel('默认执行入口').selectOption('magpie:claude-code');
+    await page.getByLabel('默认模型').selectOption('dummy/model');
+    const saved = (await read('runtime-default', () => button('保存默认').click()))[role];
+    await page.getByText('当前默认：Claude Code · Magpie · dummy/model', { exact: true }).waitFor();
+    assert.equal(saved.source, 'magpie');
+    assert.equal(saved.model, 'dummy/model');
+    return saved;
+  };
+  await page.getByLabel('工作区默认执行').locator('summary').click();
+  const chief = await saveRuntime('chief');
+  const runtime = await saveRuntime('development');
+  await button('返回工作台').click();
+  assert.equal(page.url(), authorizedUrl);
+  const start = progress().getByRole('button', { name: '启动 Hoopoe', exact: true });
+  await start.waitFor();
+  await button('查看 Pipeline ↗').click();
+  assert.equal(await button('选择执行入口').count(), 0);
+  await button('关闭阶段与证据').click();
+  await shot('task-start-02-authorized');
+  const started = await read(`goals/${authorized.thread}/start-chief`, () => start.click());
+  assert.equal(started.state, 'blocked'); // CHIEF_HC points to /usr/bin/false in this fixture.
+  assert.ok(started.reason);
+  await page.reload();
+  await progress().locator('.peer-task-strip-line').getByText('启动受阻', { exact: true }).waitFor();
+  await progress().getByRole('status').filter({ hasText: started.reason }).waitFor();
+
+  await button('设置').click();
+  await button('模型与默认执行').click();
+  const executionUrl = page.url();
+  await shot('settings-02-execution');
+
+  await button('Pipeline').click();
+  await page.getByRole('combobox', { name: '默认 Pipeline' }).selectOption('rook-delivery@1');
+  const pipeline = await read('pipeline-default', () => button('保存默认 Pipeline').click());
+  assert.equal(pipeline.defaultPipeline, 'rook-delivery@1');
+
+  await button('Bot 与记忆').click();
+  await page.getByLabel('载入 Orca Markdown').setInputFiles({ name: 'SOUL.md', mimeType: 'text/markdown', buffer: Buffer.from(role) });
+  const soul = await read('bot-settings', () => button('保存Bot 模板').click());
+  assert.equal(soul.text, role);
+  await page.getByLabel('编辑范围').selectOption('memory');
+  await page.getByRole('textbox', { name: 'Bot 共用 Memory', exact: true }).fill(common);
+  assert.equal((await read('bot-settings', () => button('保存Bot 共用 Memory').click())).text, common);
+
+  await button('返回工作台').click();
+  await button('打开 #fixture 项目').click();
+  await button('项目设置').click();
+  await button('编辑 #fixture 目录').click();
+  await page.getByRole('dialog', { name: '编辑 #fixture 目录' })
+    .getByLabel('worktree 根目录（已有目录）').fill(worktreeRoot);
+  const channel = await read('channels', () => button('保存目录绑定').click());
+  assert.equal(channel.worktreeRoot, worktreeRoot);
+  const projectRegion = () => page.getByRole('region', { name: '项目目录' });
+  await projectRegion().getByText(worktreeRoot, { exact: true }).waitFor();
+  await page.getByRole('textbox', { name: '项目 Memory' }).fill(project);
+  const memory = await read('channels/fixture/bot-settings', () => button('保存项目 Memory').click());
+  assert.equal(memory.text, project);
+  const projectUrl = page.url();
+
+  await page.close();
+  page = await context.newPage();
+  await page.goto(new URL('/', launch).href);
+  await assertWorkspace('fixture-host');
+  await page.goto(projectUrl);
+  await projectRegion().getByText(worktreeRoot, { exact: true }).waitFor();
+  const projectMemory = () => page.getByRole('textbox', { name: '项目 Memory', exact: true });
+  await projectMemory().waitFor();
+  assert.equal(await projectMemory().inputValue(), project);
+  await shot('settings-03-project-readback');
+  const assertNarrowSettings = async () => {
+    await projectMemory().waitFor();
+    assert.equal(await projectMemory().inputValue(), project);
+    assert.ok((await projectMemory().boundingBox()).width > 280);
+    assert.equal(await page.locator('.peer-bar:visible').count(), 1);
+    assert.equal(await page.getByRole('heading', { name: '项目设置', level: 1, exact: true }).count(), 1);
+  };
+  await page.setViewportSize({ width: 390, height: 844 });
+  await assertNarrowSettings();
+  await shot('settings-03-project-readback-narrow');
+  await page.reload();
+  await assertNarrowSettings();
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  await page.goto(executionUrl);
+  await page.getByLabel('Magpie Provider').getByText('模型目录可读').waitFor();
+  await page.getByLabel('Magpie Provider').locator('summary').first().click();
+  await page.getByLabel('工作区默认执行').locator('summary').click();
+  await page.getByText('http://127.0.0.1:' + port, { exact: true }).waitFor();
+  await page.getByText('当前默认：Claude Code · Magpie · dummy/model', { exact: true }).waitFor();
+  await page.getByLabel('默认角色').selectOption('development');
+  await page.getByText('当前默认：Claude Code · Magpie · dummy/model', { exact: true }).waitFor();
+  await button('Pipeline').click();
+  await page.getByRole('list', { name: '模板阶段' }).getByText('Review', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('combobox', { name: '默认 Pipeline' }).inputValue(), pipeline.defaultPipeline);
+  await shot('settings-04-pipeline-readback');
+  await button('Bot 与记忆').click();
+  await page.getByRole('textbox', { name: 'Bot 模板', exact: true }).waitFor();
+  assert.equal(await page.getByRole('textbox', { name: 'Bot 模板', exact: true }).inputValue(), role);
+  await page.getByLabel('编辑范围').selectOption('memory');
+  await page.getByRole('textbox', { name: 'Bot 共用 Memory', exact: true }).waitFor();
+  assert.equal(await page.getByRole('textbox', { name: 'Bot 共用 Memory', exact: true }).inputValue(), common);
+  await button('返回工作台').click();
+
+  await button('打开 #fixture 项目').click();
+  await button('交办任务').click();
+  const task = page.getByRole('dialog', { name: '交办任务 · #fixture' });
+  await task.getByText('Rook 研发交付 · rook-delivery@1', { exact: true }).waitFor({ state: 'attached' });
+  assert.equal(await task.getByLabel('交付 Pipeline').inputValue(), 'rook-delivery@1');
+  await task.getByLabel('任务名').fill('Remote settings fixture');
+  await task.getByLabel('交付目标').fill('Observe the sample behavior');
+  await task.getByLabel('验收条件').fill('Keep evidence from the fixture');
+  const created = await read('tasks', () => button('创建任务（不启动）').click());
+  assert.equal(created.started, false);
+  await page.getByRole('heading', { name: 'Remote settings fixture' }).waitFor();
+  const route = new URL(page.url());
+  assert.equal(route.searchParams.get('machine'), 'fixture-host');
+  assert.equal(route.searchParams.get('thread'), created.thread);
+  const state = await page.evaluate(async id => (await fetch(
+    `/api/chief/v1/machines/fixture-host/goals/${id}/state`)).json(), created.thread);
+  assert.equal(state.thread.pipeline.id, pipeline.defaultPipeline);
+  assert.equal(state.thread.runtimeBindings.development.ref, runtime.ref);
+  assert.equal(state.thread.runtimeBindings.chief.ref, chief.ref);
+  assert.ok(state.thread.developmentBot.version);
+  assert.equal(state.thread.workbenchStart, 'observe');
+  await progress().locator('.peer-task-strip-line').getByText('已登记，未启动', { exact: true }).waitFor();
+  assert.equal(await progress().getByRole('button', { name: '启动 Hoopoe', exact: true }).count(), 0);
+  const denied = await page.evaluate(async ({ id, profile }) => (await fetch(
+    `/api/chief/v1/machines/fixture-host/goals/${id}/start-chief`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ profile }),
+    })).status, { id: created.thread, profile: state.served.profileId });
+  assert.equal(denied, 403);
+  await shot('settings-05-adopted-defaults');
+  const writes = [];
+  context.on('request', request => {
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method()) && new URL(request.url()).pathname.startsWith('/api/chief/v1/')) {
+      writes.push(new URL(request.url()).pathname);
+    }
+  });
+  await sidebar().getByText('本机操作者', { exact: true }).waitFor();
+  const folder = name => sidebar().getByRole('button', { name, exact: true });
+  await folder('#other').click();
+  await sidebar().getByRole('group', { name: '#other 任务' }).getByText('暂无任务').waitFor();
+  await folder('置顶 #other').click();
+  assert.equal(await folder('置顶 #other').getAttribute('aria-pressed'), 'true');
+  assert.equal(await sidebar().getByRole('button', { expanded: true }).first().getAttribute('aria-label'), '#other');
+
+  const original = await page.evaluate(async id => {
+    const response = await fetch(`/api/chief/v1/machines/fixture-host/goals/${id}/state`);
+    return response.json();
+  }, existingTask);
+  const control = () => sidebar().getByRole('group', { name: '#fixture 任务' }).getByRole('button', { name: 'Control task' });
+  await control().click();
+  await page.getByRole('heading', { name: 'Control task', exact: true }).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('thread'), existingTask);
+  const sameTask = page.url();
+  await button('折叠侧栏').click();
+  await sidebar().waitFor({ state: 'hidden' });
+  await page.close();
+  page = await context.newPage();
+  await page.goto(sameTask);
+  await sidebar().waitFor({ state: 'hidden' });
+  await button('展开侧栏').click();
+  await assertWorkspace('fixture-host');
+  assert.equal(await folder('置顶 #other').getAttribute('aria-pressed'), 'true');
+  await sidebar().getByRole('group', { name: '#other 任务' }).getByText('暂无任务').waitFor();
+  assert.equal(await control().getAttribute('aria-current'), 'page');
+  await page.getByRole('heading', { name: 'Control task', exact: true }).waitFor();
+  await shot('workflow-step1-desktop');
+
+  const twoFrames = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const box = selector => page.locator(selector).boundingBox();
+  for (const [width, height, left, right] of [[1512, 945, 216, 236], [2560, 1440, 256, 304]]) {
+    await page.setViewportSize({width, height});
+    await twoFrames();
+    const header = await box('header.peer-bar');
+    const thread = await box('.peer-thread');
+    assert.deepEqual(header, {x: 0, y: 0, width, height: 46});
+    assert.deepEqual(thread, {x: left, y: 46, width: width - left - right, height: height - 46});
+    assert.equal((await box('.peer-tasks')).width, left);
+    assert.equal((await box('.peer-agents')).width, right);
+    const heading = await box('.peer-chat-heading');
+    const composer = await box('.peer-compose');
+    assert.equal(heading.x + heading.width / 2, thread.x + thread.width / 2);
+    assert.equal(heading.width, Math.min(thread.width - 74, 1000));
+    assert.equal(composer.x, heading.x);
+    assert.equal(composer.width, heading.width);
+    assert.equal(composer.y + composer.height, height - (width === 2560 ? 24 : 18));
+    await shot(`workflow-task-${width}`);
+  }
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await twoFrames();
+  const draft = '未发送的任务反馈';
+  const composer = page.getByRole('textbox', {name:'任务反馈'});
+  await composer.fill(draft);
+  const sheet = { x: 0, y: 46, width: 390, height: 798 };
+  await button('展开任务详情').click();
+  assert.deepEqual(await box('.peer-agents'), sheet);
+  assert.equal(await page.locator('.peer-thread').getAttribute('inert'), '');
+  await shot('workflow-task-phone-details');
+  await button('折叠任务详情').click();
+  assert.equal(await composer.inputValue(), draft);
+  await button('展开侧栏').click();
+  await assertWorkspace('fixture-host');
+  assert.deepEqual(await box('.peer-tasks'), sheet);
+  assert.equal(await page.locator('.peer-thread').getAttribute('inert'), '');
+  assert.equal(await control().getAttribute('aria-current'), 'page');
+  await shot('workflow-step1-narrow-sidebar');
+  await control().click();
+  await sidebar().waitFor({ state: 'hidden' });
+  assert.equal(page.url(), sameTask);
+  assert.equal(await composer.inputValue(), draft);
+  await composer.clear();
+  await shot('workflow-step1-narrow-task');
+
+  await button('展开侧栏').click();
+  await workspace().selectOption('local');
+  await page.getByRole('main').getByRole('button', { name: '关联已有项目', exact: true }).waitFor();
+  await button('展开侧栏').click();
+  await assertWorkspace('local');
+  assert.equal(await folder('#fixture').count(), 0);
+  assert.equal(new URL(page.url()).searchParams.get('thread'), null);
+  await workspace().selectOption('fixture-host');
+  await button('展开侧栏').click();
+  await assertWorkspace('fixture-host');
+  assert.equal(await folder('置顶 #other').getAttribute('aria-pressed'), 'true');
+  await folder('#fixture').click();
+  await control().click();
+  await page.getByRole('heading', { name: 'Control task', exact: true }).waitFor();
+  assert.equal(page.url(), sameTask);
+  assert.deepEqual(writes, []);
+  const navigation = { task: existingTask, profile: original.served.profileId, workspaces: ['local', 'fixture-host'], navigationWrites: writes.length };
+
+  console.log(JSON.stringify({
+    browser: browser.version(), channel, pipeline: state.thread.pipeline.id,
+    bot: state.thread.developmentBot, runtime: state.thread.runtimeBindings,
+    startup: { task: authorized.thread, receipt: started, observeDenied: denied },
+    task: created.thread, profile: state.served.profileId, role, common, project,
+    navigation, provider: { port: Number(port), modelCount: probe.modelCount }, route: route.pathname + route.search,
+  }));
+} finally {
+  await browser.close();
+}

@@ -338,7 +338,9 @@ export interface RuntimeDto {
 
 export interface ThreadDto {
   runtimeBindings?: Record<string,RuntimeBindingDto>;
+  workbenchStart?: "observe" | "configure" | "start" | "resume" | "running" | "waiting" | "inactive";
   pipeline?: PipelineDto | null;
+  developmentBot?: { id: string; name: string; version: string };
   feedbackCandidate?: { action: string; candidate: string } | null;
   supervision?: {
     state: 'unregistered' | 'watching' | 'waiting' | 'paused' | 'ended';

@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { errorCode } from '../../api/error.ts';
-import type { ApiErrorCode, MessageDto } from '../../api/types.ts';
+import type { AnswerDecisionInput, ApiErrorCode, MessageDto, StateDto } from '../../api/types.ts';
 import { Markdown } from '../../components/Markdown.tsx';
 import { ERROR_TEXT, formatClock, label } from '../../components/ui.tsx';
 import { useChief } from '../../module/context.ts';
+import { decisionText } from './provenance.ts';
 
 const RECEIPT: Record<string, string> = {
   queued: '已写入，等待 Chief 读取', delivered: 'Chief 已收到', processed: 'Chief 已处理', replied: 'Chief 已回复',
@@ -12,23 +13,37 @@ const RECEIPT: Record<string, string> = {
 // The one actionable surface for an Ask. After an answer the card stays as history: resolved or superseded, never clickable.
 export function AskCard({ message, decisionId }: { message: MessageDto; decisionId: string }) {
   const { api, state, route, go, refresh } = useChief();
+  return <DecisionCard decisionId={decisionId} state={state} created={message.created} fallback={message}
+    focused={route.focus === decisionId} disabled={state.profile.frozen} refresh={refresh}
+    answer={input => api.answerDecision(input)} openReport={(id, versionId) => go({
+      tab: 'artifacts', artifact: { id, versionId }, artifactFrom: 'ask', artifactReturnAsk: decisionId,
+    })}/>;
+}
+
+export function DecisionCard({ decisionId, state, created, fallback, disabled, focused, answer: submit, refresh, openReport }: {
+  decisionId: string; state: StateDto; created: number; fallback?: MessageDto; disabled?: boolean; focused?: boolean;
+  answer: (input: AnswerDecisionInput) => Promise<unknown>; refresh: () => void;
+  openReport?: (id: string, versionId: string) => void;
+}) {
   // An answered Ask leaves thread.asks; its history row keeps the basis and report version readable.
   const ask = state.thread.asks.find(a => a.id === decisionId)
     ?? state.thread.historyAsks.find(a => a.id === decisionId);
   const answer = state.messages.find(m => m.id === 'outbox:answer:' + decisionId);
   const agent = state.thread.agents.find(a => a.id === ask?.agentId);
-  const todo = state.todos.find(t => t.id === (ask?.todoId ?? message.todoId));
+  const todo = state.todos.find(t => t.id === (ask?.todoId ?? fallback?.todoId));
   const [other, setOther] = useState<string | null>(null);
   const [sending, setSending] = useState<string | null>(null);
   const [failure, setFailure] = useState<{ code: ApiErrorCode; message: string } | null>(null);
-  const [question, ...basis] = message.body.split('\n');
+  const [fallbackQuestion, ...fallbackBasis] = (fallback?.body ?? '').split('\n');
+  const question = decisionText(ask?.question ?? fallbackQuestion ?? '');
+  const basis = decisionText(ask?.basis ?? fallbackBasis.join('\n'));
 
   async function reply(text: string) {
-    if (!ask || !text.trim() || sending) return;
+    if (!ask || !text.trim() || sending || disabled) return;
     setSending(text);
     setFailure(null);
     try {
-      await api.answerDecision({ todoId: ask.todoId, decisionId: ask.id, expectedRevision: ask.revision, answer: text });
+      await submit({ todoId: ask.todoId, decisionId: ask.id, expectedRevision: ask.revision, answer: text });
       setOther(null);
     } catch (error) {
       setFailure({ code: errorCode(error), message: error instanceof Error ? error.message : String(error) });
@@ -41,16 +56,16 @@ export function AskCard({ message, decisionId }: { message: MessageDto; decision
   const status = ask?.state === 'answered' || answer ? 'resolved' : ask?.state === 'open' ? 'open' : 'superseded';
   return (
     <section className="ct-card ct-ask" id={'ask-' + decisionId} data-ask={decisionId} data-status={status}
-      data-focused={route.focus === decisionId || undefined} tabIndex={-1}>
+      data-focused={focused || undefined} tabIndex={-1}>
       <div className="ct-row">
         {status === 'open' ? <span className="ct-pending">● 待你处理</span>
           : status === 'resolved' ? <span className="ct-done">✓ 已答复</span>
           : <span className="ct-meta">已失效</span>}
-        {message.todoId ? <span className="ct-meta">类别 {message.todoId}</span> : null}
+        {todo && <span className="ct-meta">类别 {todo.id}</span>}
         <span className="ct-grow" />
       </div>
       <h3>{question}</h3>
-      <div className="ct-ask-basis"><span>Chief 说明</span>{basis.join('\n').trim() ? <Markdown text={basis.join('\n')} /> : '未记录建议'}</div>
+      <div className="ct-ask-basis"><span>Chief 说明</span>{basis.trim() ? <Markdown text={basis} /> : '未记录建议'}</div>
       {ask?.candidate ? <p className="ct-meta">候选：<b>{ask.candidate}</b></p> : null}
       {ask?.checklist.length ? (
         <div className="ct-ask-basis">
@@ -61,13 +76,11 @@ export function AskCard({ message, decisionId }: { message: MessageDto; decision
       {ask?.reportRef ? (
         <p className="ct-meta">
           依据报告：{state.thread.artifacts.find(a => a.id === ask.reportRef)?.title ?? ask.reportRef}
-          {ask.reportVersionId ? (
-            <button type="button" className="ct-link"
-              onClick={() => go({ tab: 'artifacts', artifact: { id: ask.reportRef!, versionId: ask.reportVersionId! },
-                artifactFrom: 'ask', artifactReturnAsk: ask.id })}>
-              打开当时版本 ›
-            </button>
-          ) : <span className="ct-warn-text"> · 未记录当时报告版本（缺口），不能定位到版本</span>}
+          {ask.reportVersionId
+            ? openReport
+              ? <button type="button" className="ct-link" onClick={() => openReport(ask.reportRef!, ask.reportVersionId!)}>打开当时版本 ›</button>
+              : <span> · 版本 <code>{ask.reportVersionId}</code></span>
+            : <span className="ct-warn-text"> · 未记录当时报告版本（缺口），不能定位到版本</span>}
         </p>
       ) : null}
       {todo ? (
@@ -79,24 +92,24 @@ export function AskCard({ message, decisionId }: { message: MessageDto; decision
         </dl>
       ) : null}
       <p className="ct-meta">
-        {agent ? `${agent.handle} · ${agent.runtime}` : ask ? 'Thread 级' : ''}{agent || ask ? ' · ' : ''}{formatClock(message.created)}
+        {agent ? `${agent.handle} · ${agent.runtime}` : ask ? 'Thread 级' : ''}{agent || ask ? ' · ' : ''}{formatClock(created)}
       </p>
       {status === 'open' ? (
         <>
           <div className="ct-actions">
             {ask!.options.map(o => (
-              <button key={o} type="button" className="ct-button" disabled={!!sending} onClick={() => reply(o)}>
+              <button key={o} type="button" className="ct-button" disabled={disabled || !!sending} onClick={() => reply(o)}>
                 {sending === o ? '提交中…' : o}
               </button>
             ))}
-            {other === null ? <button type="button" className="ct-link" disabled={!!sending} onClick={() => setOther('')}>其他答复</button> : null}
+            {other === null ? <button type="button" className="ct-link" disabled={disabled || !!sending} onClick={() => setOther('')}>其他答复</button> : null}
           </div>
           {other !== null ? (
             <form className="ct-other" onSubmit={e => { e.preventDefault(); void reply(other); }}>
               <textarea autoFocus rows={2} value={other} onChange={e => setOther(e.target.value)} aria-label="其他答复" placeholder="写下你的答复…" />
               <div className="ct-actions">
-                <button type="submit" className="ct-button ct-primary" disabled={!other.trim() || !!sending}>{sending === other ? '提交中…' : '答复'}</button>
-                <button type="button" className="ct-button" onClick={() => setOther(null)} disabled={!!sending}>取消</button>
+                <button type="submit" className="ct-button ct-primary" disabled={disabled || !other.trim() || !!sending}>{sending === other ? '提交中…' : '答复'}</button>
+                <button type="button" className="ct-button" onClick={() => setOther(null)} disabled={disabled || !!sending}>取消</button>
               </div>
             </form>
           ) : null}
@@ -113,7 +126,7 @@ export function AskCard({ message, decisionId }: { message: MessageDto; decision
         <>
           <p className="ct-answer">
             我的答复：<b>{answer.body}</b>
-            <span className="ct-receipt" data-state={answer.state ?? undefined}>{RECEIPT[answer.state ?? ''] ?? label(answer.state ?? 'unknown')}</span>
+            <span className="ct-receipt" data-state={answer.state ?? undefined}>{answer.state ? RECEIPT[answer.state] ?? label(answer.state) : 'Core 已记录'}</span>
           </p>
           {failure && (failure.code === 'unknown' || failure.code === 'unavailable') ? (
             <p className="ct-error" role="alert">答复响应丢失；重新读取后已确认写入，未重复提交。</p>

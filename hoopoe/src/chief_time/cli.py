@@ -1199,8 +1199,8 @@ def main():
                 if pinned:intent["runtime"]={"role":a.runtime_role,**{k:v for k,v in pinned.items() if k!="argv"}}
                 if use_bot and not recovery_launch:
                     intent["dispatch_receipts"]=1
-                    from .development_bot import snapshot
-                    intent["bot"]=snapshot(s.root.parent)
+                    from .development_bot import for_task
+                    intent["bot"]=for_task(s.root)
                 if recovering:
                     intent.update(recovering)
             if a.intent_ref:intent["intent_ref"]=a.intent_ref

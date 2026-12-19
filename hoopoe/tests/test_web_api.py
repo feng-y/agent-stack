@@ -139,7 +139,18 @@ class WebApiTest(unittest.TestCase):
             status, payload, _ = self.request("machines")
             self.assertEqual(status, 200)
             self.assertEqual([p["key"] for p in payload], ["local", "linux"])
-        self.assertEqual(self.request(root + "/decisions", body)[0], 404)
+        # The new peer decision endpoint exists, but must reject unrelated
+        # message bodies before contacting the owning Core.
+        self.assertEqual(self.request(root + "/decisions", body)[0], 400)
+        decision = {"profile": "pinned", "todoId": "todo", "decisionId": "ask",
+                    "expectedRevision": 7, "answer": "hold"}
+        with patch.object(core_bridge, "run", return_value={"status": 502, "error": "unknown"}) as runner:
+            self.assertEqual(self.request(root + "/decisions", decision, origin="https://not-local.test")[0], 403)
+            runner.assert_not_called()
+            status, payload, _ = self.request(root + "/decisions", decision)
+            self.assertEqual((status, payload["error"]["code"]), (502, "unknown"))
+            runner.assert_called_once_with("call", "linux", "decision",
+                                           body={"goal": "goal", **decision, "expectedRevision": "7"})
 
     def test_push_routes_use_existing_auth_and_server_event_source(self):
         from unittest.mock import Mock

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assignmentSections, agentRuntimeName, agentUpdate, channelTasks, decisionText, duration, forWorkspace, goalName, pipelineFocus, stageTimes, taskBrief, taskBuckets, taskName, UNOWNED, workbenchChat } from '../src/host/workbench.ts';
+import { assignmentSections, agentRuntimeName, agentUpdate, channelTasks, forWorkspace, goalName, pipelineFocus, stageTimes, taskBrief, taskBuckets, taskName, UNOWNED, workbenchChat } from '../src/host/workbench.ts';
+import { decisionText } from '../src/features/chat/provenance.ts';
 import type { AgentDto, MessageDto, PipelineDto, StateDto, ThreadSummary, TodoDto } from '../src/api/types.ts';
 const m = (id: string, kind: MessageDto['kind'], other: Partial<MessageDto> = {}) =>
   ({id, kind, speaker:'Chief', body:id, deliveryTodoIds:[], relation:null, ...other} as MessageDto);
@@ -47,8 +48,11 @@ test('use actual review binding and result; never promote outdated review or rep
   s.todos=[{id:'todo-a',goal:'修复消息',latestReview:{current:true,reviewerHandle:'wb'}} as TodoDto];
   s.thread.managementFacts=[{agentId:'a',at:15,result:'验证通过\n详情'},{agentId:'b',at:17,result:'之前的结果'}] as StateDto['thread']['managementFacts'];
   assert.deepEqual(assignmentSections(s,[a,b]).map(g=>g.name),['修复消息','独立验收 · 修复消息']);
-  assert.deepEqual(agentUpdate(s,a),{text:'验证通过',at:15});
-  assert.deepEqual(agentUpdate(s,b),{text:'',at:20});
+  assert.equal(agentUpdate(s,a).text,'验证通过');
+  assert.equal(agentUpdate(s,a).at,15);
+  assert.equal(agentUpdate(s,b).text,'');
+  assert.equal(agentUpdate(s,b).receipt?.updated,20);
+  assert.equal(agentUpdate(s,b).at,null);
 });
 
 test('each Todo groups its own agents, with recognizable runtime names and clean decision copy',()=>{
@@ -180,15 +184,29 @@ test('Channel lists use the recorded Channel only', () => {
   assert.deepEqual(channelTasks(tasks, null).map(t => t.thread), ['a', 'b', 'c', 'd']);
 });
 
-test('stage times come from Core stage records and never invent a start', () => {
-  const stage = (status: string, created: number | null, updated: number | null) =>
-    ({ id: 's', title: 'S', status, ordinal: 0, acceptance: '', evidence: [], todoId: 'work', created, updated }) as PipelineDto['stages'][number];
-  assert.deepEqual(stageTimes(stage('completed', 1000, 4600), false), { start: 1000, end: 4600, seconds: 3600 });
-  assert.deepEqual(stageTimes(stage('completed', 4600, 4600), false), { start: null, end: 4600, seconds: null });
-  assert.deepEqual(stageTimes(stage('active', 1000, 2000), true), { start: 1000, end: null, seconds: null });
-  assert.deepEqual(stageTimes(stage('active', null, null), true), { start: null, end: null, seconds: null });
-  assert.deepEqual(stageTimes(stage('pending', null, null), false), { start: null, end: null, seconds: null });
-  assert.equal(duration(3600), '1 小时 0 分钟');
-  assert.equal(duration(600), '10 分钟');
-  assert.equal(duration(null), '');
+test('Core stage updates and external observations are distinct from start and finish events', () => {
+  const stage = { id: 's', title: 'S', status: 'completed', ordinal: 0, acceptance: '', evidence: [],
+    todoId: 'work', created: 1000, updated: 4600 };
+  assert.deepEqual(stageTimes(stage), { recordedAt: 4600, observedAt: null });
+  assert.deepEqual(stageTimes({...stage, status:'active', updated:null}), { recordedAt:null, observedAt:null });
+  assert.deepEqual(stageTimes({...stage, status:'pending'}), { recordedAt:null, observedAt:null });
+  const observed = { status:'opened', candidate:'abc', source:'forge', updated:5000 };
+  assert.deepEqual(stageTimes({...stage, status:'pending', observed}), { recordedAt:null, observedAt:5000 });
+});
+
+test('HC reachability, Runtime turn and action receipts are independent', () => {
+  const s = state([]);
+  const agent = { id:'a', routeState:'bound', nativeStatus:'idle', lastReceipt:null } as AgentDto;
+  assert.deepEqual(agentUpdate(s,agent), { hc:'上次可达', turn:'idle', receipt:null, text:'', at:null });
+  agent.nativeStatus='done';
+  assert.equal(agentUpdate(s,agent).turn,'done');
+  assert.equal(agentUpdate(s,agent).receipt,null);
+  agent.lastReceipt={id:'send',kind:'send',state:'unknown',updated:50};
+  agent.nativeStatus='missing';
+  assert.equal(agentUpdate(s,agent).hc,'不可达');
+  assert.equal(agentUpdate(s,agent).receipt?.state,'unknown');
+  agent.nativeStatus='working';
+  agent.routeState='detached';
+  assert.equal(agentUpdate(s,agent).hc,'未绑定');
+  assert.equal(agentUpdate(s,agent).turn,'unobserved');
 });

@@ -8,7 +8,7 @@ import { summaryText, threadName, workStatusText } from '../components/coreText.
 import { ChiefModule, type ChiefTheme, type DraftStore, type ThreadRoute, type ThreadTab } from '../module/index.ts';
 import { draftKey, newMessageId, startKey } from '../module/send.ts';
 import { HerdrViewer } from '../features/agents/HerdrViewer.tsx';
-import { MachineSettings, PeerView } from './PeerView.tsx';
+import { DEFAULT_WORKSPACE_KEY, MachineSettings, PeerView, settingsRoute, type SettingsRoute } from './PeerView.tsx';
 import { forWorkspace } from './workbench.ts';
 import { PushControl } from './PushControl.tsx';
 
@@ -29,7 +29,7 @@ export const localDraftStore = (storage = safeStorage()): DraftStore => ({
 
 const catalog = goalCatalog();
 type Live = Extract<ThreadSummary, { unavailable?: false }>;
-type Page = { view: 'peer'; machine: string; channel: string | null; goal: string | null } | { view: 'thread'; thread: string; route: ThreadRoute } | { view: 'overview' } | { view: 'herdr' } | { view: 'new'; project: string };
+type Page = { view: 'peer'; machine: string; channel: string | null; goal: string | null; settings?: SettingsRoute | null } | { view: 'thread'; thread: string; route: ThreadRoute } | { view: 'overview' } | { view: 'herdr' } | { view: 'new'; project: string };
 
 const wide = () => !window.matchMedia('(max-width: 900px)').matches;
 const TABS = new Set<ThreadTab>(['chat', 'progress', 'artifacts', 'management']);
@@ -37,22 +37,24 @@ const TABS = new Set<ThreadTab>(['chat', 'progress', 'artifacts', 'management'])
 // Group only by the Channel the Core recorded at admission; never by project or path text.
 const channelLabel = (t: Live) => t.channel ? '#' + t.channel : '未归属';
 
-function readPage(): Page {
+function readPage(draftStore: DraftStore): Page {
   const q = new URLSearchParams(location.search);
   const thread = q.get('thread');
   const machine = q.get('machine');
-  if (machine) return { view: 'peer', machine, channel: q.get('channel'), goal: thread };
+  if (machine) return { view: 'peer', machine, channel: q.get('channel'), goal: thread, settings: settingsRoute(q.get('settings')) };
   if (q.get('view') === 'herdr') return { view: 'herdr' };
   if (q.get('view') === 'new') return { view: 'new', project: q.get('project') ?? '' };
-  if (!thread) return { view: 'overview' };
+  if (q.get('view') === 'overview') return { view: 'overview' };
+  if (!thread) return { view: 'peer', machine: draftStore.get(DEFAULT_WORKSPACE_KEY) ?? 'local', channel: q.get('channel'), goal: null };
   const tab = q.get('tab') as ThreadTab;
   return { view: 'thread', thread, route: { tab: TABS.has(tab) ? tab : 'chat', agent: q.get('agent'), focus: null, agentsOpen: q.has('agents') ? q.get('agents') === '1' : wide() } };
 }
 
 function writePage(page: Page, push: boolean) {
   const q = new URLSearchParams();
-  if (page.view === 'peer') { q.set('machine', page.machine); if (page.channel) q.set('channel', page.channel); if (page.goal) q.set('thread', page.goal); }
+  if (page.view === 'peer') { q.set('machine', page.machine); if (page.channel) q.set('channel', page.channel); if (page.goal) q.set('thread', page.goal); if (page.settings) q.set('settings', page.settings); }
   if (page.view === 'herdr') q.set('view', 'herdr');
+  if (page.view === 'overview') q.set('view', 'overview');
   if (page.view === 'new') { q.set('view', 'new'); if (page.project) q.set('project', page.project); }
   if (page.view === 'thread') {
     q.set('thread', page.thread);
@@ -71,7 +73,7 @@ export function StandaloneHost() {
   const theme = (new URLSearchParams(location.search).get('theme') ?? 'system') as ChiefTheme;
   const [threads, setThreads] = useState<ThreadSummary[] | null>(null);
   const [error, setError] = useState<ApiErrorCode | null>(null);
-  const [page, setPage] = useState(readPage);
+  const [page, setPage] = useState(() => readPage(draftStore));
   const [live, setLive] = useState<{ thread: string; state: StateDto } | null>(null);
   const [railOpen, setRailOpen] = useState(false);
   const [revision, reload] = useState(0);
@@ -80,7 +82,9 @@ export function StandaloneHost() {
   liveRef.current = live;
   pageRef.current = page;
 
+  const legacyPage = page.view !== 'peer';
   useEffect(() => {
+    if (!legacyPage) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     const abort = new AbortController();
@@ -103,16 +107,16 @@ export function StandaloneHost() {
     }
     void load();
     return () => { active = false; abort.abort(); clearTimeout(timer); };
-  }, [revision]);
+  }, [revision, legacyPage]);
 
   useEffect(() => {
-    const back = () => setPage(readPage());
+    const back = () => setPage(readPage(draftStore));
     addEventListener('popstate', back);
     return () => removeEventListener('popstate', back);
-  }, []);
+  }, [draftStore]);
 
   function go(next: Page, push = true) {
-    writePage(next, push && (next.view !== page.view || (next.view === 'thread' && page.view === 'thread' && next.thread !== page.thread) || (next.view === 'peer' && page.view === 'peer' && (next.goal !== page.goal || next.channel !== page.channel || next.machine !== page.machine))));
+    writePage(next, push && (next.view !== page.view || (next.view === 'thread' && page.view === 'thread' && next.thread !== page.thread) || (next.view === 'peer' && page.view === 'peer' && (next.goal !== page.goal || next.channel !== page.channel || next.machine !== page.machine || next.settings !== page.settings))));
     setPage(next);
     setRailOpen(false);
   }
@@ -136,10 +140,11 @@ export function StandaloneHost() {
   } else if (page.view === 'peer') {
     const shown = () => pageRef.current.view === 'peer' ? pageRef.current.machine : null;
     const peer = page;
-    content = <PeerView key={page.machine} machine={page.machine} channel={page.channel} goal={page.goal}
+    content = <PeerView key={page.machine} machine={page.machine} channel={page.channel} goal={page.goal} settings={page.settings ?? null}
       onMachine={machine => go({ view: 'peer', machine, channel: null, goal: null })}
-      onOpen={forWorkspace(page.machine, shown, (goal: string | null) => go({ ...peer, goal }))}
-      onChannel={forWorkspace(page.machine, shown, (channel: string | null) => go({ ...peer, channel, goal: null }))} draftStore={draftStore} />;
+      onSettings={settings => go({ ...peer, settings })}
+      onOpen={forWorkspace(page.machine, shown, (goal: string, channel: string | null) => go({ ...peer, goal, channel, settings: null }))}
+      onChannel={forWorkspace(page.machine, shown, (channel: string | null) => go({ ...peer, channel, goal: null, settings: null }))} draftStore={draftStore} />;
   } else if (page.view === 'herdr') {
     content = <HerdrViewer onRail={() => setRailOpen(true)} />;
   } else if (page.view === 'overview') {

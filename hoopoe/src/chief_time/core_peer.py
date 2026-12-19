@@ -93,6 +93,34 @@ def local_call(catalog, op, args):
                 return fail(400,"invalid Runtime default role or model")
             ref=ensure_choice(catalog,args["choice"],args["model"]) if args["choice"] else ""
             data=set_default(catalog,args["role"],ref,args["expect"])
+        elif op == "task-options":
+            if args:
+                return fail(400, "invalid arguments")
+            from . import development_bot, pipeline
+            try:
+                bot = development_bot.task_context(catalog)[0]
+            except (Conflict, OSError, UnicodeError):
+                bot = None
+            data = {
+                "pipelines": list(pipeline.TEMPLATES.values()),
+                "defaultPipeline": pipeline.default_for(catalog),
+                "developmentBot": development_bot.public(bot) if bot else None,
+            }
+        elif op == "pipeline-default":
+            from .pipeline import set_default
+            if set(args)!={"template","expect"} or not all(isinstance(v,str) for v in args.values()):
+                return fail(400,"invalid Pipeline default request")
+            data={"defaultPipeline":set_default(catalog,args["template"],args["expect"])}
+        elif op in ("bot-settings", "bot-save"):
+            from . import development_bot
+            fields = {"channel"} if op == "bot-settings" else {"channel", "field", "text", "expect"}
+            if set(args) != fields or not all(isinstance(v,str) for v in args.values()):
+                return fail(400, "invalid Bot settings request")
+            try:
+                data = (development_bot.settings(catalog,args["channel"]) if op == "bot-settings"
+                        else development_bot.save_setting(catalog,args["field"],args["channel"],args["text"],args["expect"]))
+            except ValueError as e:
+                return fail(400,str(e))
         elif op == "channels":
             if args:
                 return fail(400, "invalid arguments")
@@ -100,10 +128,12 @@ def local_call(catalog, op, args):
             data=list_channels(catalog)
         elif op == "channel-link":
             from .channels import link
-            if set(args)!={"name","repo","worktreeRoot"} or not all(isinstance(v,str) for v in args.values()):
+            fields = {"name","repo","worktreeRoot"}
+            if set(args) not in (fields, fields | {"expectRepo","expectWorktreeRoot"}) or not all(isinstance(v,str) for v in args.values()):
                 return fail(400,"invalid Channel request")
+            expected = {"name":args["name"],"repo":args["expectRepo"],"worktreeRoot":args["expectWorktreeRoot"]} if "expectRepo" in args else None
             try:
-                data=link(catalog,args["name"],args["repo"],args["worktreeRoot"])
+                data=link(catalog,args["name"],args["repo"],args["worktreeRoot"],expected)
             except ValueError as e:
                 return fail(400,str(e))
         elif op == "task-create":
@@ -202,6 +232,8 @@ def local_call(catalog, op, args):
                     data={"runtime":task["runtime"],"model":task["model"],"epoch":task["epoch"],"pending":bool(snapshot["pending"]),"selection":snapshot.get("selection"),"turns":snapshot.get("turns",[]),"requests":snapshot.get("requests",[]),"stop":snapshot.get("stop"),"queue":snapshot.get("queue",[]),"queueBlock":snapshot.get("queueBlock"),"pipelineStage":snapshot.get("pipelineStage")}
         else:
             fields = {"state": {"goal"}, "agent": {"goal", "agent"}, "message": {"goal", "profile", "messageId", "body"},
+                      "artifact": {"goal", "profile", "artifact", "version"},
+                      "decision": {"goal", "profile", "todoId", "decisionId", "expectedRevision", "answer"},
                       "runtime-select":{"goal","profile","role","choice","model","expect"},"task-start":{"goal","profile"}}
             optional = (web.MESSAGE_OPTIONS.keys() - {"profile"} | {"recipient"}) if op == "message" else set()
             if (not isinstance(op,str) or op not in fields or not fields[op] <= set(args) <= fields[op] | optional
@@ -210,19 +242,11 @@ def local_call(catalog, op, args):
             root = web.goal_root(catalog, args["goal"])
             if not (root / "chief.db").is_file():
                 return fail(404, "unknown Goal")
-            with closing(web.open_store(root, write=op in ("message","runtime-select","task-start"))) as store:
+            with closing(web.open_store(root, write=op in ("message","decision","runtime-select","task-start"))) as store:
                 if op == "task-start":
-                    from . import handoff
-                    from .bridge import HC
-                    from .runtime_catalog import bindings
-                    if store.profile()["id"]!=args["profile"] or store.profile()["transfer_id"]:
+                    if store.profile()["id"] != args["profile"] or store.profile()["transfer_id"]:
                         return fail(409,"task identity changed or was transferred")
-                    group.human_only(store)
-                    if store.row("SELECT 1 FROM inbox WHERE kind='worker.direct_runtime_selected' LIMIT 1"):
-                        return fail(409,"this Task uses a direct Runtime; do not start a terminal Chief")
-                    if not store.profile()["binding"] and "chief" not in bindings(root):
-                        return fail(409,"select the Task's Chief Runtime before starting")
-                    data=handoff.ensure_chief(store,HC(),attempts=1)
+                    data = web.ensure_task_chief(store, require_binding=True)
                 elif op == "runtime-select":
                     from .execution_choices import ensure_choice
                     from .runtime_catalog import pin
@@ -231,6 +255,23 @@ def local_call(catalog, op, args):
                     group.human_only(store)
                     ref=ensure_choice(catalog,args["choice"],args["model"])
                     data=pin(root,args["role"],ref,args["expect"] or None,enforce_expected=True)
+                elif op == "artifact":
+                    from urllib.parse import urlencode
+                    if store.profile()["id"] != args["profile"]:
+                        return fail(409, "Goal identity changed")
+                    item = store.artifact(args["artifact"], args["version"])
+                    if not item or (item["id"], item["versionId"]) != (args["artifact"], args["version"]):
+                        return fail(404, "unknown pinned artifact version")
+                    data = web.get_artifact(store, item["id"], urlencode({"version": item["versionId"]}))
+                elif op == "decision":
+                    if store.profile()["id"] != args["profile"]:
+                        return fail(409, "Goal identity changed")
+                    revision = args["expectedRevision"]
+                    if len(args["answer"]) > web.MAX_TEXT or len(revision) > 16 or not revision.isascii() or not revision.isdecimal():
+                        return fail(400, "invalid decision")
+                    group.human_only(store)
+                    data = web.post_decision(store, {"todoId": args["todoId"], "decisionId": args["decisionId"],
+                                                     "expectedRevision": int(revision), "answer": args["answer"]})
                 elif op == "message":
                     if store.profile()["id"] != args["profile"]:
                         return fail(409, "Goal identity changed")
@@ -247,7 +288,7 @@ def local_call(catalog, op, args):
     except Conflict as e:
         return fail(409, str(e))
     except (OSError, sqlite3.Error):
-        return fail(502 if op == "message" else 503, "Goal unavailable; read back before sending again")
+        return fail(502 if op in ("message", "decision") else 503, "Goal unavailable; read back before sending again")
 
 
 def stdio(catalog):
