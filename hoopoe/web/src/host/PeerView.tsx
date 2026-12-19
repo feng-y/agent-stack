@@ -4,7 +4,7 @@ import { NativeInteraction } from './NativeInteraction.tsx';
 import type { DirectRuntimeState } from '../api/http.js';
 
 import { useEffect, useId, useRef, useState, type RefObject } from 'react';
-import { ChevronRight, MessageSquare, PanelLeft, Pin, Plus, Search, Settings, UserRound, X } from 'lucide-react';
+import { Bot, ChevronRight, MessageSquare, PanelLeft, PanelRight, Pin, Plus, Search, Settings, X } from 'lucide-react';
 import { agentGroups, deliveryReport, evidenceLink } from './report.ts';
 import { peers } from '../api/http.ts';
 import { useRead } from './useRead.ts';
@@ -752,15 +752,18 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
       route={settings} channel={current} info={info} down={channels.down} loading={channels.data === undefined}
       preferred={preferred} onPrefer={preferMachine} onSelect={openSettings} onLinked={recordChannel} onOpenWorkspace={selectWorkspace} onOpenProject={pick} onExecutionSettings={() => openSettings('execution')} onRetry={retry}/> : <>
     <header className="peer-bar">
-      <button ref={sidebarToggle} type="button" className="peer-ctl" aria-label={sidebarOpen ? '折叠侧栏' : '展开侧栏'}
+      <button ref={sidebarToggle} type="button" className="peer-ctl peer-panel-toggle" aria-label={sidebarOpen ? '折叠侧栏' : '展开侧栏'}
         aria-expanded={sidebarOpen} aria-controls="peer-workspace-sidebar"
-        onClick={() => togglePanel('navigation')}><PanelLeft size={15}/>{sidebarOpen && <span className="peer-phone-return">返回</span>}</button>
+        title={sidebarOpen ? '折叠侧栏' : '展开侧栏'} onClick={() => togglePanel('navigation')}>
+        <PanelLeft size={18} aria-hidden="true"/>
+      </button>
       <b>Hoopoe</b><span className="peer-grow"/>
       {goal && <>
         <button type="button" className="peer-plain" aria-haspopup="dialog" disabled={!hasState} onClick={openReport}>查看交付</button>
-        <button ref={detailsToggle} type="button" className="peer-ctl" onClick={() => togglePanel('details')} aria-controls="peer-task-context"
-          aria-label={contextOpen ? '折叠任务详情' : '展开任务详情'} aria-expanded={contextOpen}>
-          <span className={contextOpen ? 'peer-phone-hide' : undefined}>右栏</span>{contextOpen && <span className="peer-phone-return">返回</span>}
+        <button ref={detailsToggle} type="button" className="peer-ctl peer-panel-toggle" onClick={() => togglePanel('details')} aria-controls="peer-task-context"
+          aria-label={contextOpen ? '折叠任务详情' : '展开任务详情'} aria-expanded={contextOpen}
+          title={contextOpen ? '折叠任务详情' : '展开任务详情'}>
+          <PanelRight size={18} aria-hidden="true"/>
         </button>
       </>}
     </header>
@@ -808,8 +811,7 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
               <button type="button" className="peer-project-action" aria-label={`打开 ${project.title} 项目`}
                 title="打开项目" onClick={() => pick(project.name)}><ChevronRight size={14}/></button>
             </div>
-            {expanded && <div className="peer-project-threads" role="group" aria-label={`${project.title} Threads`}>
-              <div className="peer-thread-tree-title">Threads</div>
+            {expanded && <div className="peer-project-threads" role="group" aria-label={`${project.title} 的任务`}>
               {children.map(task => <button type="button" className="peer-project-row peer-thread-tree-row" key={task.thread}
                 aria-current={goal === task.thread ? 'page' : undefined}
                 onClick={() => openTask(task.thread, task.channel ?? null)}>
@@ -825,10 +827,13 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
         {!query && <button type="button" className="peer-plain peer-archive-link" aria-current={!goal&&current===null&&workspaceTab==='history'?'page':undefined}
           onClick={()=>focusWorkspace('history')}>历史任务</button>}
       </div>
-      <footer className="peer-identity">
-        <span><UserRound size={15}/> 本机操作者</span>
-        <button type="button" className="peer-plain" onClick={() => openSettings('bot')}>Bot 与记忆</button>
-        <button type="button" className="peer-plain" aria-label="设置" onClick={() => openSettings('workspace')}>全局设置</button>
+      <footer className="peer-sidebar-settings" aria-label="设置入口">
+        <button type="button" className="peer-sidebar-setting" onClick={() => openSettings('bot')}>
+          <Bot size={15} aria-hidden="true"/> Bot 与记忆
+        </button>
+        <button type="button" className="peer-sidebar-setting" onClick={() => openSettings('workspace')}>
+          <Settings size={15} aria-hidden="true"/> 设置
+        </button>
       </footer>
     </nav>
     {narrow && (sidebarOpen || contextOpen) && <button className="peer-scrim" type="button" aria-label="关闭侧栏面板" onClick={closePanels}/>}

@@ -211,10 +211,12 @@ try {
       writes.push(new URL(request.url()).pathname);
     }
   });
-  await sidebar().getByText('本机操作者', { exact: true }).waitFor();
+  assert.equal(await sidebar().getByText('本机操作者', { exact: true }).count(),0);
+  await sidebar().getByRole('button', { name: 'Bot 与记忆', exact: true }).waitFor();
+  await sidebar().getByRole('button', { name: '设置', exact: true }).waitFor();
   const folder = name => sidebar().getByRole('button', { name, exact: true });
   await folder('other').click();
-  await sidebar().getByRole('group', { name: 'other Threads' }).getByText('暂无任务').waitFor();
+  await sidebar().getByRole('group', { name: 'other 的任务' }).getByText('暂无任务').waitFor();
   await folder('置顶 other').click();
   assert.equal(await folder('置顶 other').getAttribute('aria-pressed'), 'true');
   assert.equal(await sidebar().getByRole('button', { expanded: true }).first().getAttribute('aria-label'), 'other');
@@ -223,7 +225,7 @@ try {
     const response = await fetch(`/api/chief/v1/machines/fixture-host/goals/${id}/state`);
     return response.json();
   }, existingTask);
-  const control = () => sidebar().getByRole('group', { name: 'fixture Threads' }).getByRole('button', { name: 'Control task' });
+  const control = () => sidebar().getByRole('group', { name: 'fixture 的任务' }).getByRole('button', { name: 'Control task' });
   await control().click();
   await page.getByRole('heading', { name: 'Control task', exact: true }).waitFor();
   assert.equal(new URL(page.url()).searchParams.get('thread'), existingTask);
@@ -237,7 +239,7 @@ try {
   await button('展开侧栏').click();
   await assertWorkspace('fixture-host');
   assert.equal(await folder('置顶 other').getAttribute('aria-pressed'), 'true');
-  await sidebar().getByRole('group', { name: 'other Threads' }).getByText('暂无任务').waitFor();
+  await sidebar().getByRole('group', { name: 'other 的任务' }).getByText('暂无任务').waitFor();
   assert.equal(await control().getAttribute('aria-current'), 'page');
   await page.getByRole('heading', { name: 'Control task', exact: true }).waitFor();
   await shot('workflow-step1-desktop');
