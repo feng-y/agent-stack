@@ -27,8 +27,13 @@
 .peer-plain:hover, .peer-worker-details > summary:hover { color: var(--peer-green); text-decoration: underline; }
 .peer-plain:disabled, .peer-ctl:disabled { opacity: .55; cursor: default; }
 .peer-ctl { display: inline-flex; align-items: center; border: 1px solid var(--peer-line); border-radius: 6px; padding: 1px 7px; white-space: nowrap; }
-.peer-ctl svg { margin-block: 3px; }
-.peer-phone-return { display: none; }
+.peer-ctl.peer-panel-toggle {
+  display: inline-grid; place-items: center; flex: none; box-sizing: border-box;
+  width: 34px; height: 34px; padding: 0; border: 0; border-radius: 8px;
+}
+.peer-ctl:hover, .peer-sidebar-setting:hover { color: var(--peer-text); background: var(--peer-soft); }
+.peer-panel-toggle[aria-expanded=true] { color: var(--peer-green); background: var(--peer-soft); }
+.peer-ctl:focus-visible, .peer-sidebar-setting:focus-visible { outline: 2px solid var(--peer-green); outline-offset: 2px; }
 .peer-badge { border-radius: 7px; padding: 3px 8px; color: var(--peer-green); background: var(--peer-soft); white-space: nowrap; }
 .peer-apple .peer-body {
   display: grid; --side-width: 216px; --inspector-width: 236px;
@@ -63,9 +68,16 @@
 .peer-apple .peer-project-threads button { margin-top: 5px; padding: 5px 7px; line-height: 1.6; }
 .peer-apple .peer-project-threads button[aria-current=page] { background: #dce9df; color: #204731; font-weight: 680; }
 .peer-apple .peer-catalog-tools { justify-content: space-between; margin: 10px 8px 0; color: var(--peer-muted); }
-.peer-apple .peer-identity { display: block; padding: 13px 0 0; font-size: 13px; }
-.peer-apple .peer-identity > span { padding: 0; font-size: inherit; }
-.peer-apple .peer-identity > button { font-size: 12px; color: var(--peer-muted); }
+.peer-sidebar-settings {
+  flex: none; display: flex;
+  padding-top: 9px; border-top: 1px solid var(--peer-line);
+}
+.peer-sidebar-setting {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 4px 6px;
+  border: 0; border-radius: 7px; background: transparent; color: var(--peer-muted);
+  font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer;
+}
+.peer-sidebar-setting svg { flex: none; }
 .peer-scrim { display: none; }
 .peer-apple .peer-thread > .peer-chat-heading { padding: 0; border: 0; }
 .peer-thread-path { color: var(--peer-muted); font-size: 12px; }
@@ -152,9 +164,8 @@
     padding-bottom: max(20px, env(safe-area-inset-bottom));
   }
   .peer-apple .peer-thread { padding-block: 16px max(18px, env(safe-area-inset-bottom)); }
-  .peer-apple .peer-scrim, .peer-phone-hide { display: none; }
-  .peer-phone-return { display: inline; }
-  .peer-ctl .peer-phone-return { margin-inline: 3px; }
+  .peer-apple .peer-scrim { display: none; }
+  .peer-panel-toggle { width: 38px; height: 38px; }
   .peer-apple .peer-task-strip { font-size: 11px; }
   .peer-apple .peer-settings-page { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
   .peer-apple .peer-settings-nav { flex-direction: row; flex-wrap: wrap; border-inline-end: 0; border-bottom: 1px solid var(--peer-line); }
@@ -214,7 +225,6 @@
   .peer-apple .peer-task-strip-next { grid-column: 1 / -1; min-width: 0; }
 }
 
-.peer-apple .peer-new-workspace { display:inline-flex; align-items:center; gap:4px; margin-block-start:6px; }
 
 .peer-apple .peer-workspace-overview { display:grid; gap:4px; padding-block:4px; }
 .peer-apple .peer-workspace-overview > div:first-child,
@@ -230,7 +240,6 @@
 .peer-apple .peer-archive-link { margin-top:8px; font-size:12px; }
 
 .peer-apple .peer-project-threads { border-inline-start:1px solid var(--peer-line); padding-inline-start:5px; margin-inline-start:14px; }
-.peer-apple .peer-thread-tree-title { color:var(--peer-muted); font-size:10px; font-weight:650; letter-spacing:.035em; margin:5px 0 2px 6px; }
 .peer-apple .peer-thread-tree-row { font-size:12px; gap:6px; margin-top:1px; }
 .peer-apple .peer-thread-tree-row svg { color:var(--peer-muted); flex:none; }
 .peer-apple .peer-thread-tree-row[aria-current=page] svg { color:var(--peer-green); }

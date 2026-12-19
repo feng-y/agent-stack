@@ -436,9 +436,6 @@ body { min-width: 320px; }
 .peer-project-action { flex:none; width:25px; height:29px; }
 .peer-project-threads { margin:0 0 4px 14px; padding-left:5px; border-inline-start:1px solid var(--peer-line); }
 .peer-project-threads p { margin:4px 6px; }
-.peer-identity { flex:none; display:flex; align-items:center; justify-content:space-between; gap:4px; padding:9px 0; border-top:1px solid var(--peer-line); }
-.peer-identity > span { display:flex; align-items:center; gap:5px; font-size:12px; padding-left:4px; }
-.peer-identity > .host-nav { width:auto; padding:6px; font-size:12px; }
 .peer-brandline { display:flex; align-items:center; gap:10px; min-width:0; }
 .peer-workspace-settings { width:min(40rem, calc(100vw - 2rem)); }
 .peer-settings-nav { display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:4px 0 8px; }
