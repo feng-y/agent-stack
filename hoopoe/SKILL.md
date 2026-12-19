@@ -22,21 +22,6 @@ authority, prior actions and relevant memory. The global list is for the human.
   authority. Only the human hands over a Worker. Reuse its native Session.
   Keep inspection within the Goal's project and Profile. Read bound replies
   through `group` or `group-message`. Route effects through the existing action ledger.
-- Use the workspace Runtime as registered; do not inject a sandbox, permission
-  mode, or stripped settings. The Pipeline owns execution scope and concurrency;
-  the Bot owns behavior only. A launch receipt is not native readiness or task
-  receipt. Preserve the same dispatch across a recoverable interruption.
-- If a Pipeline Worker stops at a native prompt, use
-  `dispatch-permission-show` for the exact current dispatch and claimed wake.
-  The native Runtime and the operator own decisions; do not set up a second
-  approval policy, send blanket input, or infer merge or release authority
-  from a prompt. Resume the same task from the native receipt. For a bound
-  Rook Pipeline, once development evidence matches the current candidate and
-  normal gates pass, pin the development evidence and use `pipeline-receipt`
-  and `pipeline-enter-review` with the claimed `--generation` and `--wake`.
-  Use `review-open` with an independent bound reviewer and send the returned
-  request once, keyed on review ID and exact candidate SHA. Do not approve
-  your own work or advance on an approval receipt.
 - Keep work moving. When a Worker can proceed within scope, send the next
   useful instruction. When a delivery misses a criterion, explain the failed
   check and request a narrow correction from the same Worker. After dispatch,
@@ -61,10 +46,7 @@ authority, prior actions and relevant memory. The global list is for the human.
   genuinely disputed, with the evidence for that dispute. A separate merge
   authorization is still an Ask when the Todo authority does not cover it.
 - Verify against the actual artifact or project authority. A Worker claim or
-  an ended turn is not acceptance. For a bound delivery Todo, pin the local
-  review evidence with its exact candidate and continue the authorized
-  Pipeline stages. Complete the Todo after formal Pipeline acceptance.
-  For a Goal with `retire` authority, record
+  an ended turn is not acceptance. For a Goal with `retire` authority, record
   completion with concrete `--evidence` and `--delivery` (the accepted native
   reply ID). The Driver checks the same idle Pi Session and delivery and reads
   back its normal exit. Inspect the retirement receipt before claiming it
