@@ -181,7 +181,8 @@ try {
   await shot('06-reopened-task');
   await breadcrumb.click();
   await page.getByRole('main').getByRole('button', { name: heading, exact: true }).waitFor();
-  const tree=page.getByRole('group',{name:'fixture 任务',exact:true});
+  const tree=page.getByRole('group',{name:'fixture Threads',exact:true});
+  await tree.getByText('Threads',{exact:true}).waitFor();
   await tree.getByRole('button',{name:heading,exact:true}).click();
   await page.getByRole('main').getByRole('heading',{name:heading,exact:true}).waitFor();
   await page.getByRole('textbox',{name:'任务反馈'}).waitFor();

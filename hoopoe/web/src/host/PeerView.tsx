@@ -4,7 +4,7 @@ import { NativeInteraction } from './NativeInteraction.tsx';
 import type { DirectRuntimeState } from '../api/http.js';
 
 import { useEffect, useId, useRef, useState, type RefObject } from 'react';
-import { ChevronRight, PanelLeft, Pin, Plus, Search, Settings, UserRound, X } from 'lucide-react';
+import { ChevronRight, MessageSquare, PanelLeft, Pin, Plus, Search, Settings, UserRound, X } from 'lucide-react';
 import { agentGroups, deliveryReport, evidenceLink } from './report.ts';
 import { peers } from '../api/http.ts';
 import { useRead } from './useRead.ts';
@@ -808,11 +808,12 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
               <button type="button" className="peer-project-action" aria-label={`打开 ${project.title} 项目`}
                 title="打开项目" onClick={() => pick(project.name)}><ChevronRight size={14}/></button>
             </div>
-            {expanded && <div className="peer-project-threads" role="group" aria-label={`${project.title} 任务`}>
-              {children.map(task => <button type="button" className="peer-project-row" key={task.thread}
+            {expanded && <div className="peer-project-threads" role="group" aria-label={`${project.title} Threads`}>
+              <div className="peer-thread-tree-title">Threads</div>
+              {children.map(task => <button type="button" className="peer-project-row peer-thread-tree-row" key={task.thread}
                 aria-current={goal === task.thread ? 'page' : undefined}
                 onClick={() => openTask(task.thread, task.channel ?? null)}>
-                <span>{goalName(task.thread, task.title, task.goal)}</span>
+                <MessageSquare size={12} aria-hidden="true"/><span>{goalName(task.thread, task.title, task.goal)}</span>
               </button>)}
               {!children.length && <p className="peer-muted">{down ? '任务暂不可读' : data ? '暂无任务' : '正在读取任务…'}</p>}
             </div>}

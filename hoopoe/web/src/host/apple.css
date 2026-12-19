@@ -228,3 +228,9 @@
 .peer-apple .peer-workspace-counters [data-status=attention] b { color:light-dark(#794e21,#ffd59d); }
 .peer-apple .peer-project-count { margin-inline-start:auto; color:var(--peer-muted); font-size:10px; }
 .peer-apple .peer-archive-link { margin-top:8px; font-size:12px; }
+
+.peer-apple .peer-project-threads { border-inline-start:1px solid var(--peer-line); padding-inline-start:5px; margin-inline-start:14px; }
+.peer-apple .peer-thread-tree-title { color:var(--peer-muted); font-size:10px; font-weight:650; letter-spacing:.035em; margin:5px 0 2px 6px; }
+.peer-apple .peer-thread-tree-row { font-size:12px; gap:6px; margin-top:1px; }
+.peer-apple .peer-thread-tree-row svg { color:var(--peer-muted); flex:none; }
+.peer-apple .peer-thread-tree-row[aria-current=page] svg { color:var(--peer-green); }
