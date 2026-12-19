@@ -213,3 +213,5 @@
   .peer-apple .peer-task-strip-line > .peer-strip-status,
   .peer-apple .peer-task-strip-next { grid-column: 1 / -1; min-width: 0; }
 }
+
+.peer-apple .peer-new-workspace { display:inline-flex; align-items:center; gap:4px; margin-block-start:6px; }

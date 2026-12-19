@@ -92,7 +92,7 @@ def installed_core(env):
             core.wait(timeout=5)
 
 
-def register_fixture_peer(core, env, ssh, catalog, label="Fixture Core"):
+def register_fixture_peer(core, env, ssh, catalog, label="Fixture Core", *, register=True):
     owner_env = {**env, "CHIEF_TIME_CATALOG": str(catalog)}
     node = invoke("core-peer-id", env=owner_env, check=True).stdout.strip()
     ssh.write_text("#!/usr/bin/python3\nimport os, sys\n"
@@ -100,8 +100,9 @@ def register_fixture_peer(core, env, ssh, catalog, label="Fixture Core"):
                    f"os.environ['CHIEF_TIME_CATALOG'] = {str(catalog)!r}\n"
                    f"os.execv({core!r}, [{core!r}, 'peer'])\n")
     ssh.chmod(0o700)
-    subprocess.run([core, "add", "fixture-host", label, "fixture-ssh", node, core],
-                   env=env, check=True, capture_output=True)
+    if register:
+        subprocess.run([core, "add", "fixture-host", label, "fixture-ssh", node, core],
+                       env=env, check=True, capture_output=True)
     return node
 
 

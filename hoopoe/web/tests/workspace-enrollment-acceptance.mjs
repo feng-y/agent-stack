@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import {text} from 'node:stream/consumers';
+import {chromium} from 'playwright-core';
+const launch=(await text(process.stdin)).trim();
+const [node,cli]=process.argv.slice(2);
+const browser=await chromium.launch({executablePath:process.env.CHROME||'/usr/bin/google-chrome',args:['--no-sandbox']});
+try {
+  const page=await browser.newPage();
+  page.setDefaultTimeout(12000);
+  await page.goto(launch);
+  await page.waitForFunction(()=>!location.hash);
+  await page.getByRole('button',{name:'新增工作区',exact:true}).click();
+  const payload={key:'fixture-host',label:'Fixture Core',ssh:'fixture-ssh',node,cli};
+  const url=new URL('/api/chief/v1/machines',launch).href;
+  const post=(data,origin)=>page.request.post(url,{data,headers:{Origin:origin}});
+  assert.equal((await post(payload,'https://example.invalid')).status(),403);
+  assert.equal((await post({...payload,node:'f'.repeat(32)},new URL(launch).origin)).status(),502);
+  assert.equal((await (await page.request.get(url)).json()).length,1);
+  const names={key:'工作区标识',label:'工作区名称',ssh:'已有 SSH 别名',node:'Core ID',cli:'Core 安装路径'};
+  for (const [key,label] of Object.entries(names)) await page.getByLabel(label,{exact:true}).fill(payload[key]);
+  const response=page.waitForResponse(r=>r.url()===url && r.request().method()==='POST');
+  await page.getByRole('button',{name:'核验并添加工作区',exact:true}).click();
+  assert.equal((await response).status(),201);
+  assert.equal((await post(payload,new URL(launch).origin)).status(),201);
+  assert.equal((await (await page.request.get(url)).json()).length,2);
+  await page.getByRole('button',{name:'打开新工作区',exact:true}).click();
+  await page.waitForURL(u=>u.searchParams.get('machine')==='fixture-host');
+  await page.getByRole('button',{name:'关联已有项目',exact:true}).waitFor();
+  await page.getByRole('button',{name:'工作区设置 ↗',exact:true}).click();
+  await page.getByRole('button',{name:'配置 Bot 与记忆',exact:true}).click();
+  await page.getByRole('button',{name:'配置 Runtime 与模型',exact:true}).waitFor();
+  console.log('Workspace proof: cross-origin denied, wrong identity not saved, one saved Core after a retry, projects and settings open in the new workspace');
+} finally {await browser.close();}

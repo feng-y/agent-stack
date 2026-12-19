@@ -61,9 +61,17 @@ async function main() {
   if (cmd === 'add' && key && rest.length === 4) {
     const [label, ssh, node, cli] = rest;
     const peer = parsePeer({ key, label, ssh, node, cli });
+    const same = (p: typeof peer) => p.key === peer.key && p.node === peer.node &&
+      p.label === peer.label && p.ssh === peer.ssh && p.cli === peer.cli;
+    const existing = (await catalog.list()).find(p => p.key === key);
+    if (existing) {
+      if (!same(existing)) throw Error('workspace key already registered');
+      write({ key, label: peer.label });
+      return;
+    }
     const status = await callPeer(peer, 'status', {});
     if (status.status !== 200) throw Error(status.error);
-    await catalog.update(peers => [...peers, peer]);
+    await catalog.update(peers => peers.some(same) ? peers : [...peers, peer]);
     write({ key, label: peer.label });
     return;
   }

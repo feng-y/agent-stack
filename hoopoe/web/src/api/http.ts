@@ -105,6 +105,9 @@ export type DirectRuntimeState = { runtime:'claude'|'codex'; model:string|null; 
   turns?:Array<{id:string;body:string;response:string;state:string;outcome:string|null}>; queue?:DirectQueueItem[];queueBlock?:string|null; pipelineStage?:string|null };
 export const peers = {
   list: (signal?: AbortSignal) => machineCall<MachineDto[]>('machines', undefined, signal),
+  addWorkspace: (data: {key:string;label:string;ssh:string;node:string;cli:string}) =>
+    machineCall<Pick<MachineDto, 'key'|'label'>>('machines', data),
+
   status: (key: string, signal?: AbortSignal) => machineCall<{ version: string }>(`${machinePath(key)}/status`, undefined, signal),
   runtimes: (key: string, signal?: AbortSignal) => machineCall<RuntimeDto[]>(`${machinePath(key)}/runtimes`, undefined, signal),
   choices: (key: string, signal?: AbortSignal) => machineCall<RuntimeChoicesDto>(`${machinePath(key)}/runtime-choices`, undefined, signal),

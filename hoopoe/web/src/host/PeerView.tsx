@@ -62,9 +62,10 @@ function WorkspaceSwitch({ machine, onSelect, onManage }: { machine: string; onS
     </label>
     <div className="peer-workspace-health">
       <span title={host}>工作区 · <PeerHealth key={machine} id={machine}/></span>
-      <button className="peer-plain" type="button" onClick={onManage}>机器 ↗</button>
+      <button className="peer-plain" type="button" onClick={onManage}>工作区设置 ↗</button>
       {down && <small role="status">已登记工作区暂不可读</small>}
     </div>
+    <button className="peer-plain peer-new-workspace" type="button" onClick={onManage}><Plus size={14} aria-hidden="true"/> 新增工作区</button>
   </div>;
 }
 
@@ -92,10 +93,45 @@ export function MachineSettings({ machine, onSelect }: { machine: string; onSele
   </>;
 }
 
-function SettingsPage({ machine, route, channel, info, loading, down, preferred, onPrefer, onSelect, onLinked, onRetry, onExecutionSettings }: {
+function WorkspaceEnrollment({onSaved,onOpen}: {onSaved:()=>void; onOpen:(id:string)=>void}) {
+  const [form,change]=useState({key:'',label:'',ssh:'',node:'',cli:''});
+  const [saving,setSaving]=useState(false);
+  const [saved,setSaved]=useState<string>();
+  const [error,setError]=useState('');
+  const lock=useRef(false);
+  const fields=[['label','工作区名称','lemon_32t'],['key','工作区标识','lemon_32t'],
+    ['ssh','已有 SSH 别名','lemon_32t'],['node','Core ID','运行 hoopoe-cli core-peer-id'],
+    ['cli','Core 安装路径','/home/you/.local/bin/hoopoe-core']] as const;
+  return <details className="peer-runtime-picker" open>
+    <summary><b>新增工作区</b></summary>
+    <p>连接一台已安装 Hoopoe Core 的主机。使用这台机器已有的 SSH 连接，不输入密码或私钥。</p>
+    <form onSubmit={async e=>{
+      e.preventDefault(); if (lock.current) return;
+      lock.current=true;setSaving(true);setError('');setSaved(undefined);
+      try {
+        const normalized={key:form.key.trim(),label:form.label.trim(),ssh:form.ssh.trim(),node:form.node.trim(),cli:form.cli.trim()};
+        const result=await peers.addWorkspace(normalized);
+        if (result?.key!==normalized.key) throw Error('未收到工作区回执。先刷新列表。');
+        setSaved(result.key);onSaved();
+      } catch (reason) {setError(reason instanceof Error?reason.message:'未确认新增，先刷新列表。');}
+      finally {lock.current=false;setSaving(false);}
+    }}>
+      {fields.map(([key,label,hint])=><label key={key}>{label}
+        <input required value={form[key]} placeholder={hint} maxLength={key==='cli'?600:key==='node'?32:80}
+          disabled={saving} autoComplete="off" spellCheck={false}
+          onChange={e=>{change({...form,[key]:e.target.value});setSaved(undefined);setError('');}}/>
+      </label>)}
+      <button type="submit" className="ct-button" disabled={saving || Boolean(saved)}>{saving?'正在核验连接…':'核验并添加工作区'}</button>
+    </form>
+    {error && <p role="alert">{error}</p>}
+    {saved && <p role="status">已连接并保存。 <button type="button" className="ct-button" onClick={()=>onOpen(saved)}>打开新工作区</button></p>}
+  </details>;
+}
+
+function SettingsPage({ machine, route, channel, info, loading, down, preferred, onPrefer, onSelect, onLinked, onRetry, onExecutionSettings, onOpenWorkspace }: {
   machine: string; route: SettingsRoute; channel: string | null; info?: ChannelDto; loading: boolean; down: boolean;
   preferred: string; onPrefer: (id: string) => boolean; onSelect: (route: SettingsRoute | null) => void;
-  onLinked: (entry: ChannelDto) => void; onRetry: () => void; onExecutionSettings: () => void;
+  onLinked: (entry: ChannelDto) => void; onRetry: () => void; onExecutionSettings: () => void; onOpenWorkspace: (id:string) => void;
 }) {
   const [read] = useState(() => peers.list);
   const [check, recheck] = useState(0);
@@ -123,7 +159,9 @@ function SettingsPage({ machine, route, channel, info, loading, down, preferred,
       </nav>
       <div className="ct-scroll peer-settings-content">
         <h1>{project ? '项目设置' : WORKSPACE_SETTINGS.find(([id]) => id === route)?.[1]}</h1>
-        {route === 'workspace' && <section className="peer-runtime-picker" aria-label="Host 与 Core">
+        {route === 'workspace' && <>
+          <WorkspaceEnrollment onSaved={() => recheck(v => v + 1)} onOpen={onOpenWorkspace}/>
+          <section className="peer-runtime-picker" aria-label="Host 与 Core">
           <h2>Host 与 Core</h2>
           <p>{label} · <PeerHealth key={check} id={machine}/></p>
           <button type="button" className="ct-button" onClick={() => recheck(value => value + 1)}>重新检查连接</button>
@@ -137,7 +175,17 @@ function SettingsPage({ machine, route, channel, info, loading, down, preferred,
           <button type="button" className="ct-button" disabled={machinesDown || !binding}
             onClick={() => setFeedback(onPrefer(chosen) ? '已保存默认工作区。' : '浏览器无法保存默认工作区。')}>设为默认工作区</button>
           {feedback && <p role="status">{feedback}</p>}
-        </section>}
+        </section>
+        <section className="peer-runtime-picker" aria-label="工作区设置入口">
+          <h2>配置 {label}</h2>
+          <div className="peer-provider-actions">
+            <button type="button" className="ct-button" onClick={() => onSelect(null)}>返回项目与任务</button>
+            <button type="button" className="ct-button" onClick={onExecutionSettings}>配置模型与默认执行</button>
+            <button type="button" className="ct-button" onClick={() => onSelect('pipeline')}>配置 Pipeline</button>
+            <button type="button" className="ct-button" onClick={() => onSelect('bot')}>配置 Bot 与记忆</button>
+          </div>
+        </section>
+        </>}
         {route === 'execution' && <ExecutionSettings machine={machine} label={label}/>}
         {route === 'pipeline' && <PipelineSettings machine={machine}/>}
         {route === 'bot' && <BotSettings machine={machine} onRuntimeSettings={onExecutionSettings}/>}
@@ -652,7 +700,7 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
   }}>
     {settings ? <SettingsPage key={JSON.stringify([machine, settings === 'project' ? current : null])} machine={machine}
       route={settings} channel={current} info={info} down={channels.down} loading={channels.data === undefined}
-      preferred={preferred} onPrefer={preferMachine} onSelect={openSettings} onLinked={recordChannel} onExecutionSettings={() => openSettings('execution')} onRetry={retry}/> : <>
+      preferred={preferred} onPrefer={preferMachine} onSelect={openSettings} onLinked={recordChannel} onOpenWorkspace={selectWorkspace} onExecutionSettings={() => openSettings('execution')} onRetry={retry}/> : <>
     <header className="peer-bar">
       <button ref={sidebarToggle} type="button" className="peer-ctl" aria-label={sidebarOpen ? '折叠侧栏' : '展开侧栏'}
         aria-expanded={sidebarOpen} aria-controls="peer-workspace-sidebar"

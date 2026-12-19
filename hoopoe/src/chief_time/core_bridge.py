@@ -1,6 +1,7 @@
 """Use the installed TypeScript Core from the existing authenticated Web listener."""
 import json
 import os
+import re
 import subprocess
 
 MAX_RESPONSE = 4 * 1024 * 1024 + 8192
@@ -37,6 +38,23 @@ def route(handler, method, parts, query):
         if not isinstance(peers, list):
             raise ApiError(503, "unavailable", "local hoopoe-core is not available")
         return handler.reply(200, [{"key": "local", "label": "本机", "local": True}, *peers])
+    if parts == ["machines"] and method == "POST":
+        from urllib.parse import urlsplit
+        # Enrollment uses the local application's SSH account. Do not offer
+        # enrollment through a reverse-proxied or public Workbench session.
+        origin = urlsplit(handler.headers.get("Origin", ""))
+        if origin.hostname not in ("localhost", "127.0.0.1", "::1") or handler.client_address[0] not in ("127.0.0.1", "::1"):
+            raise ApiError(403, "forbidden", "只能从本机工作台添加已配对的 SSH 工作区")
+        p = handler.body(dict.fromkeys(("key","label","ssh","node","cli"), str))
+        if (p["key"] == "local" or not all(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}",p[k])
+                for k in ("key","ssh")) or not re.fullmatch(r"[0-9a-f]{32}",p["node"])
+                or not re.fullmatch(r"/[a-zA-Z0-9_./-]+/hoopoe-core",p["cli"]) or len(p["cli"]) > 600
+                or not p["label"].strip() or len(p["label"]) > 80 or re.search(r"[\x00-\x1f\x7f]",p["label"])):
+            raise ApiError(400, "invalid", "工作区名称、SSH 别名、Core ID 或安装路径格式不正确")
+        saved = run("add", *(p[k] for k in ("key","label","ssh","node","cli")))
+        if not isinstance(saved,dict) or saved.get("key") != p["key"]:
+            raise ApiError(502, "unknown", "未确认新增。先刷新工作区列表；若未出现，再核对 SSH 和 Core ID")
+        return handler.reply(201,saved)
     if len(parts) < 3 or not parts[1]:
         raise ApiError(404, "not_found", "no such peer route")
     key = parts[1]

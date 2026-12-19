@@ -100,6 +100,30 @@ class WorkbenchTest(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get("HOOPOE_TEST_BROWSER") and os.environ.get("HOOPOE_TEST_CORE"),
                          "opt-in installed Web acceptance")
+    def test_enroll_workspace_from_browser_pins_identity(self):
+        core = os.environ["HOOPOE_TEST_CORE"]
+        with TemporaryDirectory() as directory:
+            p = Path(directory)
+            local, remote, helpers = [p/n for n in ("local","remote","bin")]
+            for folder in [local, remote, helpers]:
+                folder.mkdir(mode=0o700)
+            peers = p/"peers.json"
+            env = {**os.environ, "CHIEF_TIME_CATALOG":str(local), "HOOPOE_PEERS":str(peers),
+                   "PATH":str(helpers)+os.pathsep+os.environ["PATH"]}
+            node = register_fixture_peer(core, env, helpers/"ssh", remote, register=False)
+            script = Path(__file__).resolve().parents[1]/"web/tests/workspace-enrollment-acceptance.mjs"
+            with installed_core(env) as (launch, _):
+                run = subprocess.run(["node",str(script),node,core],input=launch,text=True,
+                                     timeout=55,capture_output=True)
+                self.assertEqual(run.returncode,0,run.stderr)
+            self.assertEqual(json.loads(peers.read_text()), [{"key":"fixture-host","label":"Fixture Core",
+                             "ssh":"fixture-ssh","node":node,"cli":core}])
+            self.assertFalse(list(local.glob("task-*")))
+            self.assertFalse(list(remote.glob("task-*")))
+            print(run.stdout.strip())
+
+    @unittest.skipUnless(os.environ.get("HOOPOE_TEST_BROWSER") and os.environ.get("HOOPOE_TEST_CORE"),
+                         "opt-in installed Web acceptance")
     def test_settings_persist_and_snapshot_on_the_owning_core(self):
         core = os.environ["HOOPOE_TEST_CORE"]
         with TemporaryDirectory() as directory, fake_gateway(False) as port:
