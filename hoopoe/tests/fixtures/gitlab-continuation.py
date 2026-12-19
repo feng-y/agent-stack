@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 from urllib.parse import parse_qs, urlsplit
 
 path = Path(sys.argv[0]).parent
@@ -42,6 +43,14 @@ elif endpoint.path == project+"/merge_requests/7":
         value.update(state="merged", merge_commit_sha="d"*40)
     if mode == "pending":
         value["diff_refs"] = None
+        hold = path/"hold-diff-refs"
+        if hold.exists():
+            (path/"diff-refs-held").touch()
+            deadline = time.monotonic()+25
+            while hold.exists():
+                if time.monotonic() >= deadline:
+                    sys.exit("fixture diff_refs hold timed out")
+                time.sleep(.05)
     if mode == "wrong":
         value.update(sha="b"*40, diff_refs=dict(mr["diff_refs"], head_sha="b"*40))
     if mode == "wrong-base":

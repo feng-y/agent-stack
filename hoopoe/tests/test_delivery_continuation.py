@@ -275,10 +275,40 @@ class DeliveryContinuationTest(unittest.TestCase):
                             action = s.row("SELECT state,receipt FROM actions WHERE kind='push'")
                             self.assertEqual(action["state"], "unknown")
                             self.assertEqual(decode(action["receipt"])["mr"], None if mode == "ambiguous" else 7)
-                        if mode == "pending" and os.environ.get("HOOPOE_TEST_BROWSER"):
-                            subprocess.run(["node", str(Path(__file__).resolve().parents[1] /
-                                           "web/tests/delivery-continuation-acceptance.mjs")],
-                                           input=launch, text=True, check=True, timeout=30)
+                        if mode == "pending" and (os.environ.get("HOOPOE_TEST_CORE")
+                                                  or os.environ.get("HOOPOE_TEST_BROWSER")):
+                            # Hold the real readback after SuperAgent advances its durable timer.
+                            hold = path/"hold-diff-refs"
+                            hold.touch()
+                            try:
+                                eventually((path/"diff-refs-held").exists, bool)
+                                profile = web["profile"]["id"]
+                                database = root/"superagent/superagent.db"
+                                with closing(sqlite3.connect(database.as_uri()+"?mode=ro", uri=True)) as conn:
+                                    row, = conn.execute(
+                                        "SELECT content FROM superagent_document_v1 "
+                                        "WHERE document_scope='superagent-timer' AND owner_id=? "
+                                        "AND json_extract(content,'$.\"hoopoe.followup\".workRef')='work'", (profile,))
+                                timer = decode(row[0])["hoopoe.followup"]
+                                self.assertFalse(timer["paused"])
+                                due = timer["dueAt"]
+                                eventually(time.time, lambda checked: checked >= due/1000)
+                                projected = state()
+                                self.assertEqual(projected["profile"]["id"], profile)
+                                supervision = projected["thread"]["supervision"]
+                                self.assertEqual(supervision["state"], "waiting")
+                                self.assertEqual(supervision.get("nextCheckAt"), due/1000)
+                                self.assertTrue(supervision.get("nextCheckDue"))
+                                read_cli = invoke("--root", str(root), "inspect", "work", env=env, check=True)
+                                self.assertEqual(json.loads(read_cli.stdout)["supervision"], supervision)
+                                if os.environ.get("HOOPOE_TEST_BROWSER"):
+                                    subprocess.run(["node", str(Path(__file__).resolve().parents[1] /
+                                                   "web/tests/delivery-continuation-acceptance.mjs"),
+                                                   str(due), profile], input=launch, text=True, check=True, timeout=20)
+                                print(f"MR_TIMER task={root.name} profile={profile} todo=work iid=7 "
+                                      f"persistedDueMs={due} nextCheckAt={due/1000} due=true paused=false")
+                            finally:
+                                hold.unlink()
                 (path/"mode").write_text("exact")
                 with installed_core(env) as (_, state):
                     wait_for("state", "verified")
