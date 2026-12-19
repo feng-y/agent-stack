@@ -4,7 +4,7 @@ import { text } from 'node:stream/consumers';
 import { chromium } from 'playwright-core';
 
 const launch = (await text(process.stdin)).trim();
-const [worktreeRoot, port] = process.argv.slice(2);
+const [worktreeRoot, port, existingTask] = process.argv.slice(2);
 const browser = await chromium.launch({
   executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: ['--no-sandbox'],
 });
@@ -24,6 +24,12 @@ try {
   const shot = async file => {
     if (process.env.HOOPOE_TEST_SCREENSHOTS) await page.screenshot({ path: join(process.env.HOOPOE_TEST_SCREENSHOTS, file + '.png') });
   };
+  const sidebar = () => page.getByRole('navigation', { name: '项目与任务' });
+  const workspace = () => sidebar().getByRole('combobox', { name: '工作区', exact: true });
+  const assertWorkspace = async id => {
+    await workspace().locator(`option[value="${id}"]:checked`).waitFor({ state: 'attached' });
+    await sidebar().getByText(/^已连接 · v/).waitFor();
+  };
   const role = 'Review the sample changes and record the exact verification evidence.';
   const common = 'Always include the fixture test result.';
   const project = 'For this repo, keep the acceptance note in the fixture evidence.';
@@ -33,7 +39,7 @@ try {
   await button('设置').click();
   await page.getByLabel('已登记 Host/Core').selectOption('fixture-host');
   await button('设为默认工作区').click();
-  await button('工作区 Fixture Core').waitFor();
+  await assertWorkspace('fixture-host');
   await button('设置').click();
   const binding = page.getByRole('region', { name: 'Host 与 Core' });
   await binding.getByText('fixture-ssh', { exact: true }).waitFor();
@@ -81,7 +87,7 @@ try {
   await page.close();
   page = await context.newPage();
   await page.goto(new URL('/', launch).href);
-  await button('工作区 Fixture Core').waitFor();
+  await assertWorkspace('fixture-host');
   await button('设置').click();
   await page.getByRole('region', { name: '项目目录' }).getByText(worktreeRoot, { exact: true }).waitFor();
   await button('Provider').click();
@@ -105,7 +111,7 @@ try {
   await shot('settings-03-project-memory-readback');
   await button('关闭设置').click();
 
-  await page.getByRole('navigation', { name: 'Channel' }).getByRole('button', { name: /^#fixture\b/ }).click();
+  await button('打开 #fixture 项目').click();
   await button('交办任务').click();
   const task = page.getByRole('dialog', { name: '交办任务 · #fixture' });
   await task.getByText('Rook 研发交付 · rook-delivery@1', { exact: true }).waitFor({ state: 'attached' });
@@ -125,11 +131,74 @@ try {
   assert.equal(state.thread.runtimeBindings.development.ref, runtime.ref);
   assert.ok(state.thread.developmentBot.version);
   await shot('settings-04-task-snapshot');
+  const writes = [];
+  context.on('request', request => {
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method()) && new URL(request.url()).pathname.startsWith('/api/chief/v1/')) {
+      writes.push(new URL(request.url()).pathname);
+    }
+  });
+  await sidebar().getByText('本机操作者', { exact: true }).waitFor();
+  const folder = name => sidebar().getByRole('button', { name, exact: true });
+  await folder('#other').click();
+  await sidebar().getByRole('group', { name: '#other 任务' }).getByText('暂无任务').waitFor();
+  await folder('置顶 #other').click();
+  assert.equal(await folder('置顶 #other').getAttribute('aria-pressed'), 'true');
+  assert.equal(await sidebar().getByRole('button', { expanded: true }).first().textContent(), '#other');
+
+  const original = await page.evaluate(async id => {
+    const response = await fetch(`/api/chief/v1/machines/fixture-host/goals/${id}/state`);
+    return response.json();
+  }, existingTask);
+  const control = () => sidebar().getByRole('group', { name: '#fixture 任务' }).getByRole('button', { name: 'Control task' });
+  await control().click();
+  await page.getByRole('heading', { name: 'Control task', exact: true }).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('thread'), existingTask);
+  const sameTask = page.url();
+  await button('折叠侧栏').click();
+  await sidebar().waitFor({ state: 'hidden' });
+  await page.close();
+  page = await context.newPage();
+  await page.goto(sameTask);
+  await sidebar().waitFor({ state: 'hidden' });
+  await button('展开侧栏').click();
+  await assertWorkspace('fixture-host');
+  assert.equal(await folder('置顶 #other').getAttribute('aria-pressed'), 'true');
+  await sidebar().getByRole('group', { name: '#other 任务' }).getByText('暂无任务').waitFor();
+  assert.equal(await control().getAttribute('aria-current'), 'page');
+  await page.getByRole('heading', { name: 'Control task', exact: true }).waitFor();
+  await shot('workflow-step1-desktop');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await button('展开侧栏').click();
+  await assertWorkspace('fixture-host');
+  assert.equal(await control().getAttribute('aria-current'), 'page');
+  await shot('workflow-step1-narrow-sidebar');
+  await control().click();
+  await sidebar().waitFor({ state: 'hidden' });
+  assert.equal(page.url(), sameTask);
+  await shot('workflow-step1-narrow-task');
+
+  await button('展开侧栏').click();
+  await workspace().selectOption('local');
+  await assertWorkspace('local');
+  await page.getByRole('main').getByRole('button', { name: '关联已有项目', exact: true }).waitFor();
+  assert.equal(await folder('#fixture').count(), 0);
+  assert.equal(new URL(page.url()).searchParams.get('thread'), null);
+  await workspace().selectOption('fixture-host');
+  await assertWorkspace('fixture-host');
+  assert.equal(await folder('置顶 #other').getAttribute('aria-pressed'), 'true');
+  await folder('#fixture').click();
+  await control().click();
+  await page.getByRole('heading', { name: 'Control task', exact: true }).waitFor();
+  assert.equal(page.url(), sameTask);
+  assert.deepEqual(writes, []);
+  const navigation = { task: existingTask, profile: original.served.profileId, workspaces: ['local', 'fixture-host'], navigationWrites: writes.length };
+
   console.log(JSON.stringify({
     browser: browser.version(), channel, pipeline: state.thread.pipeline.id,
     bot: state.thread.developmentBot, runtime: state.thread.runtimeBindings.development,
     task: created.thread, profile: state.served.profileId, role, common, project,
-    provider: { port: Number(port), modelCount: probe.modelCount }, route: route.pathname + route.search,
+    navigation, provider: { port: Number(port), modelCount: probe.modelCount }, route: route.pathname + route.search,
   }));
 } finally {
   await browser.close();

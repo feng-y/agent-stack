@@ -114,10 +114,12 @@ class WorkbenchTest(unittest.TestCase):
             previous = create("a","fixture")
             script = Path(__file__).resolve().parents[1]/"web/tests/workspace-settings-acceptance.mjs"
             with installed_core(env) as (launch, _):
-                run = subprocess.run(["node",str(script),str(new_trees),str(port)],input=launch,text=True,
+                run = subprocess.run(["node",str(script),str(new_trees),str(port),previous],input=launch,text=True,
                                      timeout=125,capture_output=True)
                 self.assertEqual(run.returncode,0,run.stderr)
                 browser = json.loads(run.stdout)
+            self.assertEqual(browser["navigation"]["task"], previous)
+            self.assertEqual(call("state", {"goal": previous})["served"]["profileId"], browser["navigation"]["profile"])
             self.assertFalse(list(local.glob("task-*")))
             self.assertEqual(call("task-options",{})["defaultPipeline"],browser["pipeline"])
             self.assertNotIn(browser["project"],json.dumps(call("task-options",{})))

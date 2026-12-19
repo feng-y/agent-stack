@@ -2,7 +2,7 @@ import { NativeInteraction } from './NativeInteraction.tsx';
 import type { DirectRuntimeState } from '../api/http.js';
 
 import { useEffect, useId, useRef, useState } from 'react';
-import { ArrowUp, ChevronLeft, ChevronRight, Menu, Paperclip, Plus, Settings, Sparkles, X } from 'lucide-react';
+import { ArrowUp, ChevronLeft, ChevronRight, Folder, PanelLeft, Paperclip, Pin, Plus, Settings, Sparkles, UserRound, X } from 'lucide-react';
 import { agentGroups, deliveryReport } from './report.ts';
 import { peers } from '../api/http.ts';
 import { useRead } from './useRead.ts';
@@ -35,14 +35,15 @@ function useFolded() {
   const [folded, setFolded] = useState(() => {
     try {
       const saved = JSON.parse(localStorage.getItem('hoopoe.workbench.layout.v3') ?? '{}');
-      return { catalog: saved?.catalog === true, progress: saved?.progress === true };
-    } catch { return { catalog: false, progress: false }; }
+      return { catalog: saved?.catalog === true, progress: saved?.progress === true, narrow: saved?.narrow !== false };
+    } catch { return { catalog: false, progress: false, narrow: true }; }
   });
-  const toggle = (panel: 'catalog' | 'progress') => setFolded(old => ({...old,[panel]:!old[panel]}));
+  const toggle = (panel: keyof typeof folded) => setFolded(old => ({...old,[panel]:!old[panel]}));
+  const closeNarrow = () => setFolded(old => old.narrow ? old : {...old, narrow: true});
   useEffect(() => {
     try { localStorage.setItem('hoopoe.workbench.layout.v3',JSON.stringify(folded)); } catch { /* storage optional */ }
   },[folded]);
-  return { ...folded, toggle };
+  return { ...folded, toggle, closeNarrow };
 }
 
 function FoldControl({ folded, name, toggle }: { folded: boolean; name: string; toggle: () => void }) {
@@ -50,24 +51,32 @@ function FoldControl({ folded, name, toggle }: { folded: boolean; name: string; 
     aria-expanded={!folded} onClick={toggle}>{folded ? <ChevronRight size={15}/> : <ChevronLeft size={15}/>}</button>;
 }
 
-function WorkspaceSwitch({ machine, onSelect }: {machine:string;onSelect:(id:string)=>void}) {
-  const dialog=useRef<HTMLDialogElement>(null);
-  const [open,setOpen]=useState(false);
-  const [read]=useState(()=>peers.list);
-  const {data}=useRead(read,0,15000);
-  const name=data?.find(x=>x.key===machine)?.label || (machine==='local'?'本机':machine);
-  return <>
-    <button type="button" className="host-nav peer-workspace-switch" aria-haspopup="dialog"
-      onClick={()=>{dialog.current?.showModal();setOpen(true);}}>
-      <span>工作区</span> <b>{name}</b>
-    </button>
-    <dialog ref={dialog} className="host-machines" onClose={()=>setOpen(false)} aria-labelledby="workspace-title">
-      <div className="ct-row"><h2 className="ct-grow" id="workspace-title">切换工作区</h2>
-        <button type="button" className="ct-icon-button" onClick={()=>dialog.current?.close()} aria-label="关闭工作区"><X size={16}/></button></div>
-      <p className="peer-muted">每个工作区连到一台 Core，有各自的任务和执行配置。</p>
-      {open && <MachineList machine={machine} onSelect={id=>{dialog.current?.close();onSelect(id);}}/>}
-    </dialog>
-  </>;
+function WorkspaceSwitch({ machine, onSelect }: { machine: string; onSelect: (id: string) => void }) {
+  const [read] = useState(() => peers.list);
+  const { data, down } = useRead(read, 0, 15000);
+  const owner = data?.find(entry => entry.key === machine);
+  return <div className="peer-workspace-switch">
+    <label>工作区
+      <select value={machine} onChange={e => onSelect(e.target.value)}>
+        {!owner && <option value={machine}>{machine === 'local' ? '本机' : machine}</option>}
+        {data?.map(entry => <option value={entry.key} key={entry.key}>{entry.label}</option>)}
+      </select>
+    </label>
+    <div className="peer-workspace-health">
+      <span>{owner?.ssh ? `Host ${owner.ssh} · Core ${owner.node}` : machine === 'local' ? '本机 Core' : machine}</span>
+      <PeerHealth id={machine}/>
+      {down && <small role="status">已登记工作区暂不可读</small>}
+    </div>
+  </div>;
+}
+
+type ProjectPreference = { expanded?: boolean; pinned?: boolean };
+
+function readProjectPreferences(store: DraftStore, key: string): Record<string, ProjectPreference> {
+  try {
+    const saved = JSON.parse(store.get(key) ?? '{}');
+    return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+  } catch { return {}; }
 }
 
 export function MachineSettings({ machine, onSelect, workbench }: { machine: string; onSelect: (id: string) => void; workbench?: WorkbenchSettings }) {
@@ -542,7 +551,7 @@ function StartTask({machine,goal,state,refresh}:{machine:string;goal:string;stat
 
 export function PeerView({ machine, channel, goal, onOpen, onChannel, onMachine, draftStore }: {
   machine: string; channel: string | null; goal: string | null; draftStore: DraftStore;
-  onOpen: (goal: string | null) => void; onChannel: (channel: string | null) => void; onMachine: (machine: string) => void;
+  onOpen: (goal: string, channel: string | null) => void; onChannel: (channel: string | null) => void; onMachine: (machine: string) => void;
 }) {
   const [read] = useState(() => (signal: AbortSignal) => peers.goals(machine, signal));
   const [readChannels] = useState(() => (signal: AbortSignal) => peers.channels(machine, signal));
@@ -555,14 +564,39 @@ export function PeerView({ machine, channel, goal, onOpen, onChannel, onMachine,
   const retry = () => { refreshTasks(v => v + 1); relink(v => v + 1); };
   const canLink = !down && !channels.down && channels.data !== undefined;
   const openLink = () => { if (canLink) linkDialog.current?.showModal(); };
-  const [mobile, showMobile] = useState<'tasks' | 'progress' | 'agents' | null>(null);
+  const [mobile, showMobile] = useState<'progress' | 'agents' | null>(null);
   const folded = useFolded();
-  const toggleMobile = (panel: 'tasks' | 'progress' | 'agents') => showMobile(old => old === panel ? null : panel);
+  const [narrow, setNarrow] = useState(() => matchMedia('(max-width: 940px)').matches);
+  useEffect(() => {
+    const size = matchMedia('(max-width: 940px)');
+    const change = () => setNarrow(size.matches);
+    size.addEventListener('change', change);
+    return () => size.removeEventListener('change', change);
+  }, []);
+  const sidebarOpen = !(narrow ? folded.narrow : folded.catalog);
+  const toggleMobile = (panel: 'progress' | 'agents') => {
+    folded.closeNarrow();
+    showMobile(old => old === panel ? null : panel);
+  };
+  const preferencesKey = `hoopoe.project-navigation:${machine}`;
+  const [preferences, setPreferences] = useState(() => readProjectPreferences(draftStore, preferencesKey));
+  const updateProject = (name: string, change: ProjectPreference) => {
+    const next = { ...preferences, [name]: { ...preferences[name], ...change } };
+    setPreferences(next);
+    draftStore.set(preferencesKey, JSON.stringify(next));
+  };
   const tasks = (data ?? []).filter((t): t is Exclude<ThreadSummary, {unavailable: true}> => !t.unavailable);
   const selected = goal ? tasks.find(t => t.thread === goal) : undefined;
   const current = selected ? selected.channel ?? UNOWNED : channel;
   const unowned = channelTasks(tasks, UNOWNED);
-  const pick = (id: string | null) => { onChannel(id); showMobile(null); };
+  const closePanels = () => { showMobile(null); folded.closeNarrow(); };
+  const pick = (id: string | null) => { onChannel(id); closePanels(); };
+  const openTask = (id: string, project: string | null) => { onOpen(id, project); closePanels(); };
+  const selectWorkspace = (id: string) => { showMobile(null); onMachine(id); };
+  const projects = [
+    ...(channels.data ?? []).map(c => ({ name: c.name, title: '#' + c.name })),
+    ...(unowned.length ? [{ name: UNOWNED, title: '未归属' }] : []),
+  ].sort((a, b) => Number(!!preferences[b.name]?.pinned) - Number(!!preferences[a.name]?.pinned));
   const recordChannel = (entry: ChannelDto) => {
     channels.setData(old => {
       const current = old ?? [];
@@ -575,13 +609,56 @@ export function PeerView({ machine, channel, goal, onOpen, onChannel, onMachine,
   return <div data-chief-time="" className="ct-root peer-root peer-v3" data-fold-catalog={folded.catalog || undefined}
     data-fold-progress={folded.progress || undefined} data-channel-page={!goal || undefined}>
     <header className="peer-topbar">
-      <div className="peer-brandline"><div className="peer-brand"><strong>H</strong> Hoopoe</div>
-        <WorkspaceSwitch machine={machine} onSelect={id=>{showMobile(null);onMachine(id);}}/></div>
+      <div className="peer-brandline">
+        <button type="button" className="peer-sidebar-toggle" aria-label={sidebarOpen ? '折叠侧栏' : '展开侧栏'}
+          aria-expanded={sidebarOpen} aria-controls="peer-workspace-sidebar"
+          onClick={() => { showMobile(null); folded.toggle(narrow ? 'narrow' : 'catalog'); }}><PanelLeft size={18}/></button>
+        <div className="peer-brand">Hoopoe</div>
+      </div>
       <div className="peer-top-actions">
-        <button type="button" className="peer-mobile-toggle" onClick={() => toggleMobile('tasks')} aria-expanded={mobile === 'tasks'}><Menu size={16} /> Channel</button>
         {goal && <button type="button" className="peer-mobile-toggle" onClick={() => toggleMobile('progress')} aria-expanded={mobile === 'progress'}>进展</button>}
         {goal && <button type="button" className="peer-mobile-toggle" onClick={() => toggleMobile('agents')} aria-expanded={mobile === 'agents'}>Agent</button>}
-        <MachineSettings machine={machine} onSelect={id => { showMobile(null); onMachine(id); }}
+      </div>
+    </header>
+    <nav id="peer-workspace-sidebar" className="peer-tasks" data-mobile-open={!folded.narrow || undefined} aria-label="项目与任务">
+      <WorkspaceSwitch machine={machine} onSelect={selectWorkspace}/>
+      <div className="peer-side-head"><h2>项目</h2><span className="peer-catalog-tools">
+        <button type="button" className="peer-create-task" aria-haspopup="dialog" aria-label="关联已有 repo 目录"
+          title="关联已有 repo 目录" disabled={!canLink} onClick={openLink}><Plus size={14}/></button>
+      </span></div>
+      <div className="peer-task-list">
+        <button type="button" className="peer-project-row peer-project-home" aria-current={!goal && current === null ? 'page' : undefined} onClick={() => pick(null)}>全部任务</button>
+        {channels.down && <p className="peer-muted" role="status">项目暂不可读{channels.data ? '，显示上次读取的结果' : ''}。</p>}
+        {projects.map(project => {
+          const expanded = preferences[project.name]?.expanded ?? current === project.name;
+          const pinned = preferences[project.name]?.pinned === true;
+          const children = channelTasks(tasks, project.name).sort((a, b) => b.updated - a.updated);
+          return <div className="peer-project" key={project.name}>
+            <div className="peer-project-header">
+              <button type="button" className="peer-project-row" aria-expanded={expanded}
+                onClick={() => updateProject(project.name, { expanded: !expanded })}>
+                <ChevronRight size={13}/><Folder size={15}/><span>{project.title}</span>
+              </button>
+              <button type="button" className="peer-project-action" aria-label={`置顶 ${project.title}`} aria-pressed={pinned}
+                title={pinned ? '取消置顶' : '置顶'} onClick={() => updateProject(project.name, { pinned: !pinned })}><Pin size={13}/></button>
+              <button type="button" className="peer-project-action" aria-label={`打开 ${project.title} 项目`}
+                title="打开项目" onClick={() => pick(project.name)}><ChevronRight size={14}/></button>
+            </div>
+            {expanded && <div className="peer-project-threads" role="group" aria-label={`${project.title} 任务`}>
+              {children.map(task => <button type="button" className="peer-project-row" key={task.thread}
+                aria-current={goal === task.thread ? 'page' : undefined}
+                onClick={() => openTask(task.thread, task.channel ?? null)}>
+                <span>{goalName(task.thread, task.title, task.goal)}</span>
+              </button>)}
+              {!children.length && <p className="peer-muted">{down ? '任务暂不可读' : data ? '暂无任务' : '正在读取任务…'}</p>}
+            </div>}
+          </div>;
+        })}
+        {data?.some(t => t.unavailable) && <p className="peer-muted">{data.filter(t => t.unavailable).length} 个任务暂不可读</p>}
+      </div>
+      <footer className="peer-identity">
+        <span><UserRound size={15}/> 本机操作者</span>
+        <MachineSettings machine={machine} onSelect={selectWorkspace}
           workbench={{ catalogFolded:folded.catalog,progressFolded:folded.progress,toggle:folded.toggle,
             preferred, channels:channels.data ?? [], channelsReady:canLink, onLinked:recordChannel,
             preferMachine:id => {
@@ -591,34 +668,13 @@ export function PeerView({ machine, channel, goal, onOpen, onChannel, onMachine,
               return true;
             },
           }} />
-      </div>
-    </header>
-    <nav className="peer-tasks" data-mobile-open={mobile === 'tasks' || undefined} aria-label="Channel">
-      <FoldControl folded={folded.catalog} name="Channel 列表" toggle={() => folded.toggle('catalog')}/>
-      <span className="peer-fold-name" aria-hidden="true">Channel</span>
-      <button type="button" className="peer-mobile-toggle peer-mobile-close" onClick={() => showMobile(null)} aria-label="关闭 Channel 列表"><X size={15}/></button>
-      <div className="peer-side-head"><h2>Channel</h2><span className="peer-catalog-tools">
-        <button type="button" className="peer-create-task" aria-haspopup="dialog" aria-label="关联已有 repo 目录"
-          title="关联已有 repo 目录" disabled={!canLink} onClick={openLink}><Plus size={14}/></button>
-        <ChannelLinker machine={machine} dialog={linkDialog} disabled={!canLink} linked={entry => {
-          recordChannel(entry);
-          pick(entry.name);
-        }}/></span></div>
-      <div className="peer-task-list">
-        <button type="button" className="peer-task" aria-current={!goal && current === null ? 'true' : undefined} onClick={() => pick(null)}>
-          <b>全部任务</b>{data && <small>{tasks.length} 项</small>}</button>
-        {channels.down && <p role="status">Channel 列表暂不可用{channels.data ? '，显示上次读取的结果' : ''}。</p>}
-        {channels.data?.map(c => {
-          const { active, all } = taskBuckets(channelTasks(tasks, c.name));
-          return <button type="button" className="peer-task" key={c.name} title={`${c.repo}\nworktree 根目录：${c.worktreeRoot}`}
-            aria-current={current === c.name ? 'true' : undefined} onClick={() => pick(c.name)}>
-            <b>#{c.name}</b>{data && <small>{active.length} 进行中 · {all.length} 项</small>}</button>;
-        })}
-        {unowned.length > 0 && <button type="button" className="peer-task" aria-current={current === UNOWNED ? 'true' : undefined} onClick={() => pick(UNOWNED)}>
-          <b>未归属</b><small>{unowned.length} 项 · 交办时未记录 Channel</small></button>}
-        {data?.some(t => t.unavailable) && <p className="peer-muted">{data.filter(t => t.unavailable).length} 个任务暂不可读</p>}
-      </div>
+      </footer>
     </nav>
+    <ChannelLinker machine={machine} dialog={linkDialog} disabled={!canLink} linked={entry => {
+          recordChannel(entry);
+          updateProject(entry.name, { expanded: true });
+          pick(entry.name);
+        }}/>
     {goal ? <PeerThread key={JSON.stringify([machine, goal])} machine={machine} goal={goal}
       channel={selected ? selected.channel ?? null : undefined} onChannel={pick}
       title={selected && goalName(selected.thread, selected.title, selected.goal)} draftStore={draftStore} mobile={mobile} closeMobile={() => showMobile(null)}
@@ -627,7 +683,8 @@ export function PeerView({ machine, channel, goal, onOpen, onChannel, onMachine,
         tasks={channelTasks(tasks, current)} loading={!data || !channels.data} down={down || channels.down}
         unauthenticated={error === 'unauthenticated' || channels.error === 'unauthenticated'} store={draftStore}
         emptyWorkspace={current === null && channels.data?.length === 0} onLink={openLink} onRetry={retry}
-        onOpen={id => { onOpen(id); showMobile(null); }} created={id => { refreshTasks(v => v + 1); onOpen(id); }}/>}
+        onOpen={id => openTask(id, tasks.find(task => task.thread === id)?.channel ?? null)}
+        created={id => { refreshTasks(v => v + 1); openTask(id, current); }}/>}
   </div>;
 }
 
@@ -659,7 +716,7 @@ function ChannelPage({ machine, channel, info, tasks, loading, down, unauthentic
       </p>}
       {!down && !loading && emptyWorkspace && <div className="peer-conversation-empty">
         <strong>此工作区还没有 Channel</strong><p>关联已有的 repo 后，即可在 Channel 交办任务。</p>
-        <button type="button" className="ct-button" aria-haspopup="dialog" onClick={onLink}>关联 repo</button>
+        <button type="button" className="ct-button" aria-haspopup="dialog" onClick={onLink}>关联已有项目</button>
       </div>}
       {visible.length > 0 && <table className="peer-thread-table"><thead><tr><th>任务</th><th>当前阶段</th><th>状态</th><th>更新</th></tr></thead>
         <tbody>{visible.map(t => <tr key={t.thread}>

@@ -142,7 +142,7 @@ export function StandaloneHost() {
     const peer = page;
     content = <PeerView key={page.machine} machine={page.machine} channel={page.channel} goal={page.goal}
       onMachine={machine => go({ view: 'peer', machine, channel: null, goal: null })}
-      onOpen={forWorkspace(page.machine, shown, (goal: string | null) => go({ ...peer, goal }))}
+      onOpen={forWorkspace(page.machine, shown, (goal: string, channel: string | null) => go({ ...peer, goal, channel }))}
       onChannel={forWorkspace(page.machine, shown, (channel: string | null) => go({ ...peer, channel, goal: null }))} draftStore={draftStore} />;
   } else if (page.view === 'herdr') {
     content = <HerdrViewer onRail={() => setRailOpen(true)} />;

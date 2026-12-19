@@ -51,7 +51,7 @@ try {
   await shot('02-owner-core-settings');
   await page.getByRole('button', { name: '关闭设置' }).click();
 
-  await page.getByRole('main').getByRole('button', { name: '关联 repo' }).click();
+  await page.getByRole('main').getByRole('button', { name: '关联已有项目', exact: true }).click();
   await page.getByLabel('Channel 名称').fill('fixture');
   await page.getByLabel('源 repo 路径', { exact: false }).fill(repo);
   await page.getByLabel('worktree 根目录', { exact: false }).fill(worktrees);
@@ -123,15 +123,16 @@ try {
   const reopening = response(statePath);
   await page.goto(route.href);
   const state = await read(reopening);
-  await page.getByRole('button', { name: '#fixture', exact: true }).waitFor();
+  const breadcrumb = page.getByRole('main').getByRole('button', { name: '#fixture', exact: true });
+  await breadcrumb.waitFor();
   await page.getByRole('log', { name: '监管与关键进展' }).getByText(body, { exact: true }).waitFor();
   const saved = state.messages.filter(m => m.id === 'input:' + receipt.messageId);
   assert.equal(saved.length, 1);
   assert.equal(state.thread.agents.length, 0);
   assert.equal(state.thread.pipeline.id, taskOptions.defaultPipeline);
   await shot('06-reopened-task');
-  await page.getByRole('button', { name: '#fixture', exact: true }).click();
-  await page.getByRole('button', { name: heading, exact: true }).waitFor();
+  await breadcrumb.click();
+  await page.getByRole('main').getByRole('button', { name: heading, exact: true }).waitFor();
   console.log(JSON.stringify({
     browser: browser.version(), route: route.pathname + route.search, profile: state.served.profileId,
     created, bot, pipeline: state.thread.pipeline.id, native: native.map(({ name, ready }) => ({ name, ready })),
