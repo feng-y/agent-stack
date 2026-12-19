@@ -1494,6 +1494,26 @@ class Store:
                 created.append(key)
         return created
 
+    def wake_backlog(self, wake, todo_id=None):
+        """Project unclaimed delivery evidence without acknowledging or replaying it."""
+        if not wake or wake["state"] != "running":
+            return None
+        args = (todo_id,) if todo_id else ()
+        scope = " AND i.todo_id=?" if todo_id else ""
+        r = self.row(
+            "SELECT count(*) AS count, min(i.created) AS oldest,"
+            " sum(CASE WHEN i.kind='worker.candidate_reported' THEN 1 ELSE 0 END) AS candidates"
+            " FROM inbox i JOIN todos t ON t.id=i.todo_id"
+            " WHERE i.settled=0 AND i.wake_id IS NULL"
+            " AND i.kind IN ('worker.candidate_reported','worker.done')"
+            " AND t.mode='auto' AND t.status NOT IN ('completed','cancelled')" + scope, args)
+        if not r["count"]:
+            return None
+        # updated is the durable claim time while the wake remains running.
+        return {"pendingCount":r["count"],"candidateCount":r["candidates"],
+                "oldestQueuedAt":r["oldest"],"claimedAt":wake["updated"],
+                "delayed":now()-r["oldest"]>=120}
+
     def pending_events(self, control_kinds=("effect.resolve",)):
         # Paused/manual/terminal tasks remain visible but do not trigger
         # autonomous work; pending events can be handled after resume.
@@ -1589,7 +1609,9 @@ class Store:
 
     def events_for(self, wake_id):
         return [{**r,"payload":decode(r["payload"])} for r in self.rows(
-            "SELECT i.* FROM inbox i LEFT JOIN todos t ON i.todo_id=t.id WHERE i.wake_id=? AND i.settled=0 ORDER BY COALESCE(t.priority,0) DESC,i.created,i.id",(wake_id,))]
+            "SELECT i.* FROM inbox i LEFT JOIN todos t ON i.todo_id=t.id WHERE i.wake_id=? AND i.settled=0"
+            " ORDER BY COALESCE(t.priority,0) DESC, CASE WHEN i.kind='timer.due' THEN 1 ELSE 0 END,"
+            " i.created,i.id",(wake_id,))]
 
     def recover_running(self, wake_id, generation, evidence):
         if not evidence.strip():

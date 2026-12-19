@@ -1084,6 +1084,11 @@ function RuntimeObservation({state,stale}:{state:StateDto;stale:boolean}) {
     {stale&&<p role="status">连接中断，仅显示上次读回</p>}
     <p><b>Pipeline</b> · {stage?.title??'无当前阶段'}</p>
     {thread.supervision?<Supervision state={state}/>:<p>后台监督 · 未记录</p>}
+    {thread.supervisionBacklog && <p role="status">
+      {thread.supervisionBacklog.candidateCount ? '候选回执已入队，尚未处理' : 'Worker 完成回执已入队，尚未处理'}
+      {' · '}{thread.supervisionBacklog.pendingCount} 条 · 最早 {date(thread.supervisionBacklog.oldestQueuedAt)}
+      {thread.supervisionBacklog.delayed && ' · 当前唤醒尚未结算'}
+    </p>}
     <p><b>Worker</b> · {mark}</p>
     {shown&&<p className="peer-muted">{agentRuntimeName(shown.runtime==='claude'?'claude-code':shown.runtime)}
       {' · '}{date(shown.updatedAt)} · <code>{shown.dispatch.slice(-18)}</code></p>}

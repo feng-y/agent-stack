@@ -350,6 +350,13 @@ export interface ThreadDto {
     nextCheckAt?: Epoch;
     nextCheckDue?: boolean;
   } | null;
+  supervisionBacklog?: {
+    pendingCount: number;
+    candidateCount: number;
+    oldestQueuedAt: Epoch;
+    claimedAt: Epoch;
+    delayed: boolean;
+  } | null;
   createdAt?: Epoch | null; // recorded handoff time; do not infer from updated
   deliveryDueAt?: Epoch | null;
   deliveredAt?: Epoch | null;

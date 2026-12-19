@@ -225,6 +225,44 @@ class ChiefStateTests(unittest.TestCase):
         self.assertEqual("uncertain",self.s.open_wake()["state"])
         tick(self.s,h);self.assertEqual(1,h.sends)
 
+    def test_candidate_waiting_behind_claimed_wake_is_visible_and_released_once(self):
+        from unittest.mock import patch
+        from chief_time import web_api
+        from chief_time.pipeline import bind, ROOK
+        from chief_time.deployment import atomic_json
+        atomic_json(self.s.root/"thread.json",{"pipeline":bind(ROOK,"a")})
+        w=self.wake()
+        e="candidate-report:test"
+        self.s.event("other","a","timer.due",{})
+        self.s.event(e,"a","worker.candidate_reported",{"candidate":"3c29c55c"})
+        self.s.event("manual","a","worker.done",{})
+        old=self.s.row("SELECT created FROM inbox WHERE id=?",(e,))["created"]
+        class FakeHC:
+            sends=0
+            state="working"
+            def checked(self,b):return {"status":{"state":self.state},"turn":4}
+            def observe(self,b):return {"status":"working","turn":1}
+            def send(self,b,message):
+                self.sends+=1
+                return {"started":True}
+        h=FakeHC()
+        with patch("chief_time.store.now",return_value=old+121):
+            self.assertEqual(tick(self.s,h)["state"],"open_wake")
+            self.assertEqual(h.sends,0)
+            self.assertIn("evidence queued",self.s.profile()["health"])
+            back=web_api.get_state(self.s,"")["thread"]["supervisionBacklog"]
+            self.assertEqual((back["pendingCount"],back["candidateCount"],back["delayed"]),(2,1,True))
+        self.assertIsNone(self.s.row("SELECT wake_id FROM inbox WHERE id=?",(e,))["wake_id"])
+        self.s.settle(w,self.g,"recorded and yielded")
+        self.assertIsNone(web_api.get_state(self.s,"")["thread"]["supervisionBacklog"])
+        h.state="done"
+        next_w=tick(self.s,h)["wake"]
+        self.assertNotEqual(w,next_w)
+        ids=[x["id"] for x in self.s.claim(next_w,self.g,turn=5)]
+        self.assertEqual(ids.count(e),1)
+        self.assertLess(ids.index(e),ids.index("other"))
+        self.assertEqual(h.sends,1)
+
     def test_driver_recovers_claimed_turn(self):
         w=self.wake()
         class FakeHC:
