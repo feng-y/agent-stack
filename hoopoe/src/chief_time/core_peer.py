@@ -93,6 +93,19 @@ def local_call(catalog, op, args):
                 return fail(400,"invalid Runtime default role or model")
             ref=ensure_choice(catalog,args["choice"],args["model"]) if args["choice"] else ""
             data=set_default(catalog,args["role"],ref,args["expect"])
+        elif op == "task-options":
+            if args:
+                return fail(400, "invalid arguments")
+            from . import development_bot, pipeline
+            try:
+                bot = development_bot.snapshot(catalog)
+            except (Conflict, OSError, UnicodeError):
+                bot = None
+            data = {
+                "pipelines": [{"id": entry["id"], "name": entry["name"]} for entry in pipeline.TEMPLATES.values()],
+                "defaultPipeline": pipeline.DEFAULT,
+                "developmentBot": {key: bot[key] for key in ("id", "name", "version")} if bot else None,
+            }
         elif op == "channels":
             if args:
                 return fail(400, "invalid arguments")

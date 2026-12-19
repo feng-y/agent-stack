@@ -42,7 +42,7 @@ def route(handler, method, parts, query):
     key = parts[1]
     tail = parts[2:]
     op, args = "", {}
-    if method == "GET" and tail in (["status"], ["goals"], ["channels"], ["runtimes"], ["runtime-choices"]):
+    if method == "GET" and tail in (["status"], ["goals"], ["channels"], ["runtimes"], ["runtime-choices"], ["task-options"]):
         op = tail[0]
     elif method == "POST" and tail == ["channels"]:
         op,args="channel-link",handler.body({"name":str,"repo":str,"worktreeRoot":str})

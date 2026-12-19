@@ -126,7 +126,7 @@ try {
   // Login with the capability, then land on the stable route the CLI hands out.
   await page.goto(launch);
   await page.waitForURL(u => !u.hash);
-  await page.goto(`${origin}/`);
+  await page.goto(`${origin}/?view=overview`);
 
   // V01: overview groups work by display project, never by worktree path, and navigates.
   await page.getByRole('heading', { name: '需要你关注的 Thread' }).waitFor();

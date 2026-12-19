@@ -78,6 +78,11 @@ export function createHttpApi(base: string): ChiefApi {
 }
 
 export interface MachineDto { key: string; label: string; local?: boolean }
+export interface TaskOptionsDto {
+  pipelines: { id: string; name: string }[];
+  defaultPipeline: string;
+  developmentBot: { id: string; name: string; version: string } | null;
+}
 const machineCall = client(API_BASE);
 const machinePath = (key: string) => `machines/${encodeURIComponent(key)}`;
 const peerGoal = (key: string, goal: string) => `${machinePath(key)}/goals/${encodeURIComponent(goal)}`;
@@ -115,6 +120,7 @@ export const peers = {
   directQueue: (key:string, goal:string, data:DirectQueueRequest) =>
     machineCall<{id:string;revision:number;state:string}>(`${peerGoal(key,goal)}/native-runtime-queue`,data),
   channels: (key: string, signal?: AbortSignal) => machineCall<ChannelDto[]>(`${machinePath(key)}/channels`, undefined, signal),
+  taskOptions: (key: string, signal?: AbortSignal) => machineCall<TaskOptionsDto>(`${machinePath(key)}/task-options`, undefined, signal),
   linkChannel: (key: string, data: ChannelDto) => machineCall<ChannelDto>(`${machinePath(key)}/channels`, data),
   createTask: (key: string, data: {requestId:string;title:string;project:string;goal:string;acceptance:string;pipeline:string;scope:string;channel:string}) =>
     machineCall<{thread:string; title:string; started:false}>(`${machinePath(key)}/tasks`,data),

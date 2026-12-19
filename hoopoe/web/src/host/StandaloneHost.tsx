@@ -44,7 +44,8 @@ function readPage(): Page {
   if (machine) return { view: 'peer', machine, channel: q.get('channel'), goal: thread };
   if (q.get('view') === 'herdr') return { view: 'herdr' };
   if (q.get('view') === 'new') return { view: 'new', project: q.get('project') ?? '' };
-  if (!thread) return { view: 'overview' };
+  if (q.get('view') === 'overview') return { view: 'overview' };
+  if (!thread) return { view: 'peer', machine: 'local', channel: q.get('channel'), goal: null };
   const tab = q.get('tab') as ThreadTab;
   return { view: 'thread', thread, route: { tab: TABS.has(tab) ? tab : 'chat', agent: q.get('agent'), focus: null, agentsOpen: q.has('agents') ? q.get('agents') === '1' : wide() } };
 }
@@ -53,6 +54,7 @@ function writePage(page: Page, push: boolean) {
   const q = new URLSearchParams();
   if (page.view === 'peer') { q.set('machine', page.machine); if (page.channel) q.set('channel', page.channel); if (page.goal) q.set('thread', page.goal); }
   if (page.view === 'herdr') q.set('view', 'herdr');
+  if (page.view === 'overview') q.set('view', 'overview');
   if (page.view === 'new') { q.set('view', 'new'); if (page.project) q.set('project', page.project); }
   if (page.view === 'thread') {
     q.set('thread', page.thread);
@@ -80,7 +82,9 @@ export function StandaloneHost() {
   liveRef.current = live;
   pageRef.current = page;
 
+  const legacyPage = page.view !== 'peer';
   useEffect(() => {
+    if (!legacyPage) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     const abort = new AbortController();
@@ -103,7 +107,7 @@ export function StandaloneHost() {
     }
     void load();
     return () => { active = false; abort.abort(); clearTimeout(timer); };
-  }, [revision]);
+  }, [revision, legacyPage]);
 
   useEffect(() => {
     const back = () => setPage(readPage());

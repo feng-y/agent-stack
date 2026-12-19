@@ -474,6 +474,7 @@ body { min-width: 320px; }
 .peer-v3 .peer-conversation-empty { padding:clamp(25px,5vh,52px) 0; color:var(--peer-muted); font-size:13px; }
 .peer-v3 .peer-conversation-empty strong,.peer-v3 .peer-agents-empty strong { color:var(--peer-text); font-weight:600; }
 .peer-v3 .peer-conversation-empty p,.peer-v3 .peer-agents-empty p { margin:5px 0 0; line-height:1.5; }
+.peer-v3 .peer-conversation-empty > button { margin-top:12px; }
 .peer-v3 .peer-agents-empty { margin-top:10px; font-size:12px; color:var(--peer-muted); }
 
 .peer-provider-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; }
