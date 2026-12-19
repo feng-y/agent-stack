@@ -6,6 +6,8 @@ from .store import Conflict, decode
 
 KIND = "task.feedback"
 ROUTED = "SuperAgent Task Feedback"
+HC_ROUTED = "HC Chief Task Feedback"
+HC_PREFIX = "task-feedback-chief:"
 
 
 class Forbidden(Conflict):
@@ -55,7 +57,26 @@ def accept(s, todo, body, message_id, *, profile=None, action="", candidate="", 
         if kind == "repair" and not {"launch","send","worktree"}.issubset(t["authority"]):
             raise Forbidden("Task has no Development authority")
         s._event(ident, todo, KIND, {**payload, "contract":delivery.contract(t)})
+        # The canonical note and its wake carrier commit together. A bound
+        # terminal Chief consumes the carrier in its usual scoped Inbox wake;
+        # SuperAgent/direct Pipeline does not also claim this same note.
+        if (kind == "note" and p["binding"] and _hc_route(s)
+                and not s.row("SELECT 1 FROM inbox WHERE id=?", ("native-pipeline:"+todo,))):
+            s._event(HC_PREFIX+message_id, todo, "human.message",
+                     {"message_id":message_id, "body":body, "source":"Task feedback note; existing authority only",
+                      "feedbackAction":action, "feedbackCandidate":candidate, "feedbackEvidence":evidence})
+            s.db.execute("UPDATE inbox SET settled=1,disposition=? WHERE id=?", (HC_ROUTED,ident))
         return receipt(s, s.row("SELECT * FROM inbox WHERE id=?", (ident,)))
+
+
+def _hc_route(s):
+    from .store import engine
+    try:
+        return engine(s.root) == "native"
+    except Conflict:
+        # Broken runtime metadata is not a reason to lose an operator note.
+        # Keep it durable and do not guess a recipient.
+        return False
 
 
 def route(s, profile, todo):
@@ -90,6 +111,21 @@ def receipt(s,row):
         result["relatedCandidate"] = data["candidate"]
     if data["evidence"]:
         result["evidence"] = data["evidence"]
+    if row["disposition"] == HC_ROUTED:
+        carrier = s.row("SELECT i.settled,i.disposition,i.wake_id,w.state,w.claimed FROM inbox i "
+                        "LEFT JOIN wakes w ON i.wake_id=w.id WHERE i.id=? AND i.todo_id=?",
+                        (HC_PREFIX+message,todo))
+        if not carrier:
+            result["state"] = "feedback_no_route"
+        elif carrier["settled"] and carrier["state"] == "settled" and carrier["claimed"]:
+            result.update(state="feedback_chief_settled", supervisionWake=carrier["wake_id"])
+        elif carrier["settled"]:
+            result["state"] = "feedback_no_route"
+        elif carrier["state"] == "running" and carrier["claimed"]:
+            result.update(state="feedback_chief_claimed", supervisionWake=carrier["wake_id"])
+        else:
+            result["state"] = "feedback_chief_queued"
+        return result
     if row["disposition"] == "stale":
         result["state"] = "feedback_stale"
     elif row["disposition"] == "no route":

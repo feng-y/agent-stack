@@ -30,3 +30,13 @@ already-bound native session: no new launch, no new ledger. Regress same Task an
 reporting SHA A, then a repair to SHA B: an unmarked send, an unconfirmed repair, or SHA A on
 the repair must not certify SHA B. Once the exact input and SHA B arrive, only B is eligible
 for Development acceptance; SHA A's report and evidence remain intact.
+
+### A Task note on an HC-backed Task
+
+A note in a bound HC-backed Task is not considered handled just because the Task
+stored it. Keep one user-facing receipt; distinguish a durable note awaiting the
+Chief wake, the exact claimed wake, and a settled supervision round. None of
+these is a Worker completion or permission to open a merge request. Repeating
+the same message ID and recovering transport must not create a second wake
+carrier. Pausing leaves the note queued. An existing native Pipeline must keep
+its own feedback path, and do not replay historical no-route notes on upgrade.
