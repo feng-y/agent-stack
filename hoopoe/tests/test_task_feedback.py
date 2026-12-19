@@ -1,0 +1,214 @@
+from contextlib import closing
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+from urllib.error import HTTPError
+
+from chief_time import handoff, pipeline
+from chief_time.store import Store, decode
+from test_delivery_continuation import eventually, installed_core, installed_native_host, invoke
+from test_lifecycle import binding
+import test_native_pipeline as native
+
+NOTE = "Keep the local check in the acceptance evidence."
+
+
+class TaskFeedbackTest(unittest.TestCase):
+    def env(self,root,path):
+        env = {**os.environ,"CHIEF_TIME_CATALOG":str(root.parent),
+               "HOOPOE_NATIVE_RUNTIME_SOCKET":str(path/"runtime.sock"),
+               "HOOPOE_PEERS":str(path/"peers.json"),"CHIEF_HC":"/usr/bin/false"}
+        env.pop("HC_TERMINAL_ID",None)
+        return env
+
+    def browser(self,launch,*args):
+        path = Path(__file__).resolve().parents[1]/"web/tests/task-feedback-acceptance.mjs"
+        return subprocess.run(["node", str(path), *args],input=launch,text=True,check=True,
+                              capture_output=True,timeout=30).stdout
+
+    def test_unbound_task_intake_and_scope(self):
+        with TemporaryDirectory() as d:
+            path = Path(d)
+            root = handoff.create(path/"goals","task","Fixture","Observe",pipeline_id=pipeline.ROOK,
+                                  owner_todo_id="work",initial_todo={"goal":"Observe","acceptance":"Evidence","authority":[]})
+            with closing(Store(root)) as s:
+                profile = s.profile()["id"]
+            body = {"recipient":"@task","profile":profile,"messageId":"a"*32,"body":"An observation"}
+            with installed_core(self.env(root,path)) as (_,read):
+                with self.assertRaises(HTTPError) as forbidden:
+                    read("messages",{**body,"kind":"repair","action":"before","candidate":"b"*40})
+                self.assertEqual(forbidden.exception.code,403)
+                with self.assertRaises(HTTPError) as wrong_profile:
+                    read("messages",{**body,"profile":"other"})
+                self.assertEqual(wrong_profile.exception.code,409)
+                receipt = read("messages",body)
+                self.assertEqual((receipt["state"],receipt["target"]),("received","Task"))
+                def observed():
+                    return next((m for m in read()["messages"] if m["id"]=="input:"+"a"*32),{})
+                eventually(observed,lambda m:m.get("state")=="feedback_no_route")
+                self.assertEqual(read("messages",{k:v for k,v in body.items() if k!="recipient"})["acceptedAt"],
+                                 receipt["acceptedAt"])
+                env = self.env(root,path)
+                node = invoke("core-peer-id",env=env,check=True).stdout.strip()
+                got = invoke("core-peer",env=env,check=True,input=json.dumps(
+                    {"v":"hoopoe-core.v1","id":"c"*32,"op":"message","node":node,"args":{"goal":"task",**body}}))
+                self.assertEqual(json.loads(got.stdout)["data"]["acceptedAt"],receipt["acceptedAt"])
+            with closing(Store(root)) as s:
+                self.assertEqual(s.pending_events(),[])
+                self.assertFalse(s.rows("SELECT * FROM actions"))
+
+    def test_duplicate_note_preserves_active_task_and_prepared_action(self):
+        with TemporaryDirectory() as d:
+            path = Path(d)
+            root, other = [handoff.create(path/"goals", name, "Fixture", name, pipeline_id=pipeline.DEFAULT,
+                                         owner_todo_id="work", initial_todo={
+                                             "goal":"Develop","acceptance":"Evidence","authority":["send"]})
+                           for name in ("task","other-task")]
+            handoff.atomic_json(root/"engine.json",{"engine":"superagent"})
+            target = binding("fixture-worker",1)
+            with closing(Store(root)) as s:
+                profile = s.engage_superagent()
+                todo = s.change_todo("work",s.todo("work")["revision"],status="active")
+                s.bind("work",target)
+                s.prepare_action(profile["generation"],"work",todo["revision"],"existing-send","send",
+                                 target,{"message":"Run the existing check"})
+                action = s.row("SELECT * FROM actions WHERE id='existing-send'")
+                self.assertEqual(action["state"],"prepared")
+            body = {"recipient":"@task","profile":profile["id"],"messageId":"d"*32,"body":NOTE}
+            env = self.env(root,path)
+
+            def assert_preserved(read):
+                state = read()
+                saved = next(t for t in state["todos"] if t["id"]=="work")
+                self.assertFalse(state["profile"]["bindingPresent"])
+                self.assertEqual((saved["status"],saved["mode"],saved["revision"]),
+                                 ("active","auto",todo["revision"]))
+                with closing(Store(root)) as s:
+                    self.assertEqual(s.rows("SELECT * FROM actions"),[action])
+                    self.assertFalse(s.rows("SELECT 1 FROM inbox WHERE kind='pipeline.native_repair_requested'"))
+
+            with installed_core(env) as (_,read):
+                assert_preserved(read)
+                read("messages",body)  # Discard the response to simulate a lost intake receipt.
+                assert_preserved(read)
+            with installed_core(env) as (_,read):
+                def find_receipt():
+                    return next((m["feedbackReceipt"] for m in read()["messages"]
+                                 if m["id"]=="input:"+body["messageId"]),{})
+                accepted = eventually(find_receipt,lambda r:r.get("state")=="feedback_no_route")
+                self.assertEqual(read("messages",body),accepted)
+                for goal, request in (("task",{**body,"body":"changed feedback"}),("other-task",body)):
+                    with self.assertRaises(HTTPError) as conflict:
+                        read("messages",request,goal=goal)
+                    self.assertEqual(conflict.exception.code,409)
+                assert_preserved(read)
+            with closing(Store(root)) as s, closing(Store(other)) as other_store:
+                self.assertEqual(s.rows("SELECT id,todo_id,settled FROM inbox WHERE kind='task.feedback'"),
+                                 [{"id":"task-feedback:"+body["messageId"],"todo_id":"work","settled":1}])
+                self.assertFalse(other_store.rows("SELECT 1 FROM inbox WHERE kind='task.feedback'"))
+            print("FEEDBACK note_after_core_restart=1 task=active/auto original_action=prepared "
+                  "repair_dispatches=0 body_and_task_conflicts=409")
+
+    def test_one_repair_after_busy_worker_and_core_restart(self):
+        with TemporaryDirectory() as d:
+            path = Path(d)
+            store, candidate, plan = native.NativePipelineTest().fixture(d,pipeline.DEFAULT)
+            with closing(store):
+                root, profile = store.root, store.profile()["id"]
+            socket = path/"runtime.sock"
+            plan["development"] = {"runtime":"claude"}
+            plan["checks"] = [["git","diff","--check"],["git","status","--porcelain"]]
+            config = path/"plan.json"
+            config.write_text(json.dumps(plan))
+            env = self.env(root,path)
+            base = ("--root",str(root))
+
+            def turns():
+                with closing(sqlite3.connect(runtime)) as conn:
+                    return conn.execute("SELECT id,state,outcome FROM runtime_turn ORDER BY rowid").fetchall()
+
+            def events(kind):
+                with closing(Store(root)) as s:
+                    return [decode(r["payload"]) for r in s.rows(
+                        "SELECT payload FROM inbox WHERE kind=? ORDER BY created,rowid",(kind,))]
+
+            with installed_native_host(path,socket,"claude-feedback.py") as runtime:
+                start = invoke(*base,"native-pipeline","work",str(config),env=env,check=True)
+                original = json.loads(start.stdout)["turn"]
+                eventually(turns,lambda rows:rows and rows[0][1]=="received")
+                with installed_core(env) as (launch,read):
+                    self.assertFalse(read()["profile"]["bindingPresent"])
+                    if os.environ.get("HOOPOE_TEST_BROWSER"):
+                        note = json.loads(self.browser(launch))
+                    else:
+                        note = read("messages",{"profile":profile,"messageId":"1"*32,"body":NOTE})
+                    self.assertEqual(turns(),[(original,"received",None)])
+                    self.assertFalse(events("pipeline.native_repair_requested"))
+                    # The bridge commits intake before Core reads the next native stage.
+                    eventually(lambda:events("pipeline.followup_checked"),
+                               lambda rows:any(r.get("feedbackRouted")==1 for r in rows))
+                    (path/"release-development").touch()
+                    busy = eventually(turns,lambda rows:len(rows)==2 and rows[-1][1]=="received")
+                    note_id = "input:"+note["messageId"]
+                    def message(mid):
+                        return next(m for m in read()["messages"] if m["id"]==mid)["feedbackReceipt"]
+                    note_receipt = eventually(lambda:message(note_id),lambda m:m.get("inputReceipt"))
+                    self.assertEqual(note_receipt["dispatch"],busy[-1][0])
+                    feedback = {"recipient":"@task","profile":profile,"messageId":"2"*32,"kind":"repair",
+                                "action":original,"candidate":candidate,"body":"Correct the fixture output",
+                                "evidence":"fixture acceptance check"}
+                    ack = read("messages",feedback)
+                    self.assertEqual(ack["state"],"received")
+                    with self.assertRaises(HTTPError) as collision:
+                        read("messages",{**feedback,"body":"different content"})
+                    self.assertEqual(collision.exception.code,409)
+                    legacy = invoke(*base,"say","@chief",feedback["body"],"--message-id",feedback["messageId"],
+                                    "--profile",profile,"--kind","repair","--action",original,"--candidate",candidate,
+                                    "--evidence",feedback["evidence"],env=env,check=True)
+                    self.assertEqual(json.loads(legacy.stdout)["acceptedAt"],ack["acceptedAt"])
+                    eventually(lambda:events("pipeline.followup_checked"),
+                               lambda rows:sum(r.get("feedbackRouted",0) for r in rows)==2)
+                    self.assertEqual(turns(),busy)
+                    self.assertFalse(events("pipeline.native_repair_requested"))
+                with installed_core(env) as (launch,read):
+                    self.assertEqual(read("messages",feedback)["acceptedAt"],ack["acceptedAt"])
+                    self.assertEqual(turns(),busy)
+                    self.assertEqual(message("input:"+"2"*32)["state"],"feedback_waiting")
+                    (path/"release-review").touch()
+                    submitted = eventually(turns,lambda rows:len(rows)==3 and rows[-1][1]=="submitted")
+                # The original repair Worker acknowledges input while Core is down.
+                (path/"accept-repair").touch()
+                reached = eventually(turns,lambda rows:rows[-1]==(submitted[-1][0],"received",None))
+                with installed_core(env) as (launch,read):
+                    self.assertEqual(read("messages",feedback)["acceptedAt"],ack["acceptedAt"])
+                    repaired = eventually(lambda:message("input:"+"2"*32),lambda m:m.get("inputReceipt"))
+                    self.assertEqual(repaired["dispatch"],reached[-1][0])
+                    self.assertNotIn("candidate",repaired)
+                    self.assertEqual(len(events("pipeline.native_repair_requested")),1)
+                    (path/"release-repair").touch()
+                    proven = eventually(lambda:message("input:"+"2"*32),lambda m:m.get("verification"),timeout=35)
+                    self.assertEqual(read("messages",feedback),proven)
+                    self.assertNotEqual(proven["candidate"],candidate)
+                    self.assertEqual(len(turns()),4)
+                    self.assertEqual([v["status"] for v in read()["thread"]["pipeline"]["stages"]],
+                                     ["completed","completed","pending"])
+                    if os.environ.get("HOOPOE_TEST_BROWSER"):
+                        self.browser(launch,"--verified")
+                dispatches = [json.loads(line) for line in (path/"runtime.log").read_text().splitlines()]
+                self.assertEqual([r["role"] for r in dispatches],["development","review","repair","review"])
+                self.assertNotIn(NOTE,dispatches[0]["prompt"])
+                self.assertIn(NOTE,dispatches[1]["prompt"])
+                self.assertEqual(len({r["session"] for r in dispatches}),4)
+                self.assertEqual(dispatches[2]["cwd"],plan["worktree"])
+                with closing(Store(root)) as s:
+                    self.assertEqual(s.rows("SELECT kind FROM actions"),[{"kind":"worktree"}])
+                    self.assertFalse(s.rows("SELECT * FROM delivery_targets"))
+                    self.assertFalse(s.rows("SELECT * FROM group_inputs"))
+                    self.assertEqual(len(events("task.feedback")),2)
+                print(f"FEEDBACK {ack['messageId']} original={candidate} repaired={proven['candidate']} "
+                      f"dispatch={proven['dispatch']} native={proven['inputReceipt']['nativeTurnId']} "
+                      "repair_dispatches=1 merge_release_actions=0")

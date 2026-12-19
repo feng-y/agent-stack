@@ -17,7 +17,7 @@ import threading
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import __version__
-from . import delivery, followup, group, handoff, push_bridge
+from . import delivery, followup, group, handoff, push_bridge, task_feedback
 from .bridge import HC, HCError, same_identity
 from .rook import fresh
 from .store import SCHEMA_VERSION, Conflict, Store, decode, encode, now
@@ -620,7 +620,7 @@ def chat_receipt(s, r):
     """A user message or Ask answer carries the Chief's receipt for its own inbox event."""
     event = ("group:" + r["id"][6:] if r["id"].startswith("input:")
              else "answer:" + r["id"][14:] if r["id"].startswith("outbox:answer:") else None)
-    if not event:
+    if not event or r.get("feedback_receipt"):
         return r
     got = handoff.receipt(s, r["id"], event)
     return {**r, "state": got["state"], "reply_id": got.get("reply") or got.get("record")}
@@ -637,7 +637,7 @@ def message_dto(s, r):
             "target": r.get("target"), "todoId": r.get("todo"), "body": r["body"], "created": r["created"],
             "state": r.get("state"), "runtimeState": r.get("runtime_state"), "replyId": r.get("reply_id"),
             "threadId": r.get("thread_id"), "source": r.get("source"), "relation": r.get("relation"),
-            "deliveryTodoIds": reviewed}
+            "deliveryTodoIds": reviewed, **({"feedbackReceipt":r["feedback_receipt"]} if "feedback_receipt" in r else {})}
 
 
 def query(q, allowed):
@@ -686,6 +686,7 @@ def get_state(s, q):
                        "progress": progress(s), "artifacts": state_artifacts(s, m),
                        "phases": phases, "planState": "recorded" if phases else "none",
                        "pipeline": pipeline.project(s, m.get("pipeline")),
+                       "feedbackCandidate": task_feedback.current_candidate(s,pipeline_owner) if pipeline_owner else None,
                        "supervision": followup.projection(s,pipeline_owner) if pipeline_owner else None,
                        "runtimeBindings": {role: {k: v[k] for k in ("ref", "kind", "source", "model") if k in v} for role,v in runtime_catalog.bindings(s.root).items()},
                        "managementFacts": management_fact_list(s),
@@ -730,12 +731,30 @@ def get_todo(s, todo_id):
             "worktrees": [{k: w[k] for k in ("path", "branch", "state")} for w in d["worktrees"]]}
 
 
+MESSAGE_OPTIONS = dict.fromkeys(("profile","kind","action","candidate","evidence"), str)
+
+
 def post_message(s, b):
     if not MESSAGE_ID.fullmatch(b["messageId"]):
         raise ApiError(400, "invalid", "messageId must be 32 lowercase hex characters")
-    if b["recipient"] != "@chief" or not b["body"].strip():
-        raise ApiError(400, "invalid", "send a nonempty message to @chief")
-    # h=None: say only queues; the Chief Driver owns delivery.
+    if b["recipient"] not in ("@chief","@task") or not b["body"].strip():
+        raise ApiError(400, "invalid", "send a nonempty message to the Task or @chief")
+    todo = task_feedback.owner(s)
+    profile = b.get("profile")
+    if profile is not None and profile != s.profile()["id"]:
+        raise ApiError(409,"conflict","Profile identity changed")
+    if todo:
+        if b["recipient"] == "@task" and not profile:
+            raise ApiError(400,"invalid","Task Feedback requires the Profile ID")
+        try:
+            return task_feedback.accept(s,todo,b["body"],b["messageId"],profile=profile,
+                                        **{k:b[k] for k in ("kind","action","candidate","evidence") if k in b})
+        except task_feedback.Invalid as exc:
+            raise ApiError(400,"invalid",str(exc)) from exc
+        except task_feedback.Forbidden as exc:
+            raise ApiError(403,"forbidden",str(exc)) from exc
+    if b["recipient"] == "@task" or set(b).intersection(MESSAGE_OPTIONS.keys()-{"profile"}):
+        raise ApiError(409,"conflict","Task Feedback requires a bound Pipeline")
     r = group.say(s, None, b["recipient"], b["body"], b["messageId"])
     return {"messageId": r["message_id"], "state": r["state"], "target": r["target"]}
 
@@ -1092,13 +1111,13 @@ class Handler(BaseHTTPRequestHandler):
         if item or resource not in POST or url.query:
             raise ApiError(404, "not_found", "no such route")
         fields, handler = POST[resource]
-        body = self.body(fields)
+        body = self.body(fields, optional=MESSAGE_OPTIONS if resource == "messages" else None)
         with closing(open_store(root, write=True)) as s:
             group.human_only(s)
             value = handler(s, body)
         self.reply(200, value)
 
-    def body(self, fields):
+    def body(self, fields, *, optional=None):
         if self.headers.get_content_type() != "application/json":
             raise ApiError(400, "invalid", "Content-Type must be application/json")
         try:
@@ -1111,9 +1130,12 @@ class Handler(BaseHTTPRequestHandler):
             b = json.loads(self.rfile.read(size))
         except (ValueError, UnicodeDecodeError):
             raise ApiError(400, "invalid", "body is not JSON")
-        if not isinstance(b, dict) or set(b) != set(fields):
+        allowed = {**fields, **(optional or {})}
+        if not isinstance(b, dict) or not set(fields) <= set(b) <= set(allowed):
             raise ApiError(400, "invalid", "body must have exactly: " + ", ".join(fields))
-        for k, kind in fields.items():
+        for k, kind in allowed.items():
+            if k not in b:
+                continue
             # bool is an int subclass; a revision must be a real integer.
             if not isinstance(b[k], kind) or isinstance(b[k], bool) or (kind is str and len(b[k]) > MAX_TEXT):
                 raise ApiError(400, "invalid", "invalid " + k)

@@ -73,9 +73,11 @@ def installed_core(env):
                 headers={"Origin": origin, "Content-Type": "application/json"}), timeout=5) as session:
                 cookie = session.headers["Set-Cookie"].split(";", 1)[0]
 
-            def state():
-                with urlopen(Request(origin + "/api/chief/v1/machines/local/goals/task/state",
-                                     headers={"Cookie": cookie}), timeout=5) as response:
+            def state(resource="state", body=None, *, goal="task"):
+                with urlopen(Request(f"{origin}/api/chief/v1/machines/local/goals/{goal}/{resource}",
+                                     data=json.dumps(body).encode() if body is not None else None,
+                                     headers={"Cookie":cookie,"Origin":origin,"Content-Type":"application/json"}),
+                             timeout=5) as response:
                     return json.load(response)
 
             yield launch, state
@@ -96,14 +98,14 @@ def eventually(read, predicate, timeout=16):
 
 
 @contextmanager
-def installed_native_host(path, socket):
+def installed_native_host(path, socket, fixture="claude-followup.py"):
     core = os.environ.get("HOOPOE_TEST_CORE")
     source = Path(__file__).resolve().parents[1]/"core/dist/peer-cli.js"
     if not core and not source.is_file():
         raise unittest.SkipTest("build Hoopoe Core or set HOOPOE_TEST_CORE to its installed entry")
     entry = [core] if core else ["node", str(source)]
     program = {"executable": sys.executable,
-               "args": [str(Path(__file__).with_name("fixtures")/"claude-followup.py"), str(path)]}
+               "args": [str(Path(__file__).with_name("fixtures")/fixture), str(path)]}
     config = path/"runtime.json"
     config.write_text(json.dumps({"claude": program, "codex": program}))
     config.chmod(0o600)

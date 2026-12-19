@@ -123,8 +123,10 @@ export const peers = {
   goals: (key: string, signal?: AbortSignal) => machineCall<ThreadSummary[]>(`${machinePath(key)}/goals`, undefined, signal),
   state: (key: string, goal: string, signal?: AbortSignal) => machineCall<StateDto>(`${peerGoal(key, goal)}/state`, undefined, signal),
   agent: (key: string, goal: string, id: string, signal?: AbortSignal) => machineCall<AgentDetailDto>(`${peerGoal(key, goal)}/agents/${encodeURIComponent(id)}`, undefined, signal),
-  async message(key: string, goal: string, profile: string, { messageId, body }: PostMessageInput) {
-    const ack = await machineCall<PostMessageResult>(`${peerGoal(key, goal)}/messages`, { profile, messageId, body });
+  async message(key: string, goal: string, profile: string, { recipient, messageId, ...input }: PostMessageInput) {
+    const ack = await machineCall<PostMessageResult>(`${peerGoal(key, goal)}/messages`, {
+      profile, messageId, ...input, ...(recipient === '@task' ? { recipient } : {}),
+    });
     if (ack?.messageId !== messageId || typeof ack.state !== 'string') throw new ChiefApiError('unknown', 'no matching remote receipt');
     return ack;
   },

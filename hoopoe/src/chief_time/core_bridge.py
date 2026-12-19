@@ -74,7 +74,9 @@ def route(handler, method, parts, query):
         elif method=="POST" and tail[2:]==["start-chief"]:
             op,args="task-start",{**args,**handler.body({"profile":str})}
         elif method == "POST" and tail[2:] == ["messages"]:
-            op, args = "message", {**args, **handler.body({"profile": str, "messageId": str, "body": str})}
+            from .web_api import MESSAGE_OPTIONS
+            op, args = "message", {**args, **handler.body({"profile": str, "messageId": str, "body": str},
+                                                          optional={**MESSAGE_OPTIONS,"recipient":str})}
     if not op:
         raise ApiError(404, "not_found", "no such peer route")
     if key == "local":

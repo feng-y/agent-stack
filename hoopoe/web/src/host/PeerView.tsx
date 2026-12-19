@@ -954,12 +954,18 @@ function PeerThread({ machine, goal, channel, onChannel, title, deepLink, draftS
               {!items.length && <div className="peer-conversation-empty"><strong>还没有监管消息</strong><p>{state.profile.mode === 'stopped' ? 'Hoopoe 尚未运行。可以先补充要求，消息会记录在任务中。' : '可以在这里追问、补充要求或纠偏。'}</p></div>}
               {items.map(({ kind, m }) => <ChatMessage key={m.id} own={kind === 'user'} body={kind === 'ask' ? decisionText(m.body) : m.body}
                 timestamp={new Date(m.created * 1000).toISOString()} clock={date(m.created) || formatClock(m.created)}
-                tags={kind === 'ask' ? <span className="ct-chip">决策记录</span> : kind === 'user' && m.state ? <span className="ct-chip">{label(m.state)}</span> : undefined} />)}
+                tags={kind === 'ask' ? <span className="ct-chip">决策记录</span> : kind === 'user' && m.state ? <>
+                  <span className="ct-chip" title={m.feedbackReceipt?.inputReceipt?.nativeTurnId}>{m.feedbackReceipt?.verificationStage === 'local-review' ? '新候选已通过本地复审' : label(m.state)}</span>
+                  {m.feedbackReceipt?.candidate && <span className="ct-chip" title={m.feedbackReceipt.verification}>
+                    <code>{m.feedbackReceipt.candidate}</code>
+                  </span>}
+                </> : undefined} />)}
             </section>
           </div>
-          {state.thread.pipeline?.directRuntime
-            ? <DirectRuntimeChat key={state.served.profileId+'-native'} profile={state.served.profileId} machine={machine} goal={goal} changed={()=>reload(x=>x+1)}/>
-            : <PeerComposer key={state.served.profileId} state={state} machine={machine} goal={goal} store={draftStore} down={down} onSent={id => { rememberSent(previous => new Set([...previous, `input:${id}`])); atBottom.current = true; follow.current = true; reload(x => x + 1); }} />}
+          {state.thread.pipeline?.directRuntime &&
+            <DirectRuntimeChat key={state.served.profileId+'-native'} profile={state.served.profileId} machine={machine} goal={goal} changed={()=>reload(x=>x+1)}/>}
+          <PeerComposer key={state.served.profileId} state={state} machine={machine} goal={goal} store={draftStore} down={down}
+            onSent={id => { rememberSent(previous => new Set([...previous, `input:${id}`])); atBottom.current = true; follow.current = true; reload(x => x + 1); }} />
         </div>
       </> : <div className="peer-empty"><h2>{title || goal}</h2><p>{down ? '目前无法读取该任务。' : '正在读取任务…'}</p></div>}
     </main>
@@ -1123,6 +1129,9 @@ function PeerComposer({ state, machine, goal, store, down, onSent }: {
   const scope = JSON.stringify([machine, goal, state.served.profileId]);
   const dk = draftKey(scope, '@chief'), pk = pendingKey(scope, '@chief');
   const [pending, setPending] = useState(() => readPending(store, pk));
+  const [repair, setRepair] = useState<StateDto['thread']['feedbackCandidate']>(null);
+  const task = Boolean(state.thread.pipeline);
+  const candidate = state.thread.feedbackCandidate;
   const [draft, setDraft] = useState(() => pending?.body || store.get(dk) || '');
   const editor = useRef<HTMLTextAreaElement>(null);
   const [link, setLink] = useState<string | null>(null);
@@ -1142,19 +1151,20 @@ function PeerComposer({ state, machine, goal, store, down, onSent }: {
   const observed = pending && state.messages.some(m => m.id === `input:${pending.messageId}`);
   useEffect(() => {
     if (!observed || busy.current) return;
-    store.remove(pk); store.remove(dk); setPending(null); setDraft('');
+    store.remove(pk); store.remove(dk); setPending(null); setDraft(''); setRepair(null);
     setFeedback('已在远端记录中确认收到。');
   }, [observed, store, pk, dk, sending]);
   async function send() {
     if (busy.current || !draft.trim() || down || state.profile.frozen) return;
     busy.current = true; setSending(true);
-    const input = pending ?? { recipient: '@chief' as const, body: draft.trim(), messageId: newMessageId() };
+    const input = pending ?? { recipient: task ? '@task' as const : '@chief' as const,
+      body: draft.trim(), messageId: newMessageId(), ...(repair ? {kind:'repair' as const,...repair} : {}) };
     setPending(input);
     try {
       const result = await deliver({ postMessage: payload => peers.message(machine, goal, state.served.profileId, payload) }, store, pk, input);
       if (result.kind === 'sent') {
-        setPending(null); setDraft(''); store.remove(dk);
-        setFeedback(`远端已记录：${label(result.state)}。这不是 Agent 回复。`);
+        setPending(null); setDraft(''); setRepair(null); store.remove(dk);
+        setFeedback(`已收到 Core 回执 · ${label(result.state)}`);
       } else if (result.kind === 'unknown') {
         setFeedback('尚未确认是否收到。先查远端记录，再用原消息 ID 重试。');
       } else {
@@ -1167,7 +1177,7 @@ function PeerComposer({ state, machine, goal, store, down, onSent }: {
   return <form className="ct-composer" onSubmit={e => { e.preventDefault(); void send(); }}>
     {feedback && <p role="status">{feedback}</p>}
     {!feedback && pending && <p role="status">有一条消息的送达尚未确认。</p>}
-    <textarea ref={editor} className="ct-textarea" rows={2} aria-label="发给远端 Hoopoe 的消息" placeholder="给 Hoopoe 发消息…"
+    <textarea ref={editor} className="ct-textarea" rows={2} aria-label={task ? '任务反馈' : '发给远端 Hoopoe 的消息'} placeholder={task ? '补充任务要求或证据…' : '给 Hoopoe 发消息…'}
       readOnly={Boolean(pending) || state.profile.frozen} value={draft} onChange={e => { setDraft(e.target.value); store.set(dk, e.target.value); }} />
     {link !== null && <div className="ct-row peer-link">
       <input type="url" aria-label="证据链接" placeholder="https://…" value={link} onChange={e => setLink(e.target.value)}
@@ -1179,7 +1189,12 @@ function PeerComposer({ state, machine, goal, store, down, onSent }: {
       disabled={!!pending || state.profile.frozen} onClick={() => setLink(link === null ? '' : null)}><Paperclip size={14} /></button>
       <button type="button" className="peer-skill" disabled={!!pending || state.profile.frozen}
       aria-label="引用 Skill" onClick={() => { const next = draft + (draft && !draft.endsWith(' ') ? ' $' : '$'); append(next); }}><Sparkles size={14} /> Skill</button>
-      <small className="ct-grow">发给 Hoopoe · 远端审批在所属机器处理</small>
+      <small className="ct-grow">{task ? '发到任务' : '发给 Hoopoe · 远端审批在所属机器处理'}</small>
+      {(repair || pending?.candidate || candidate) && <button type="button" className="ct-button"
+        aria-pressed={Boolean(repair || pending?.kind === 'repair')} disabled={Boolean(pending) || state.profile.frozen}
+        onClick={() => setRepair(repair ? null : candidate)}>
+        {repair || pending?.candidate ? '返修 ' + (repair?.candidate ?? pending?.candidate)?.slice(0, 12) : '请求返修'}
+      </button>}
       <button type="submit" className="ct-send" aria-label={pending ? '用原消息 ID 重试' : '发送到远端'} disabled={sending || down || !draft.trim() || state.profile.frozen}><ArrowUp size={16} /></button></div>
   </form>;
 }

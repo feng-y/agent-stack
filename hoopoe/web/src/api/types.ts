@@ -54,6 +54,7 @@ export interface MessageDto {
   threadId: string | null;
   source: string | null;
   relation: string | null; // e.g. chief-wake:<wake id> on the Chief's native reply to that wake
+  feedbackReceipt?: PostMessageResult;
   deliveryTodoIds: string[]; // reviewed Todos whose verdict this Chief wake settled
 }
 
@@ -338,6 +339,7 @@ export interface RuntimeDto {
 export interface ThreadDto {
   runtimeBindings?: Record<string,RuntimeBindingDto>;
   pipeline?: PipelineDto | null;
+  feedbackCandidate?: { action: string; candidate: string } | null;
   supervision?: {
     state: 'unregistered' | 'watching' | 'waiting' | 'paused' | 'ended';
     lastCheckedAt?: Epoch;
@@ -440,15 +442,27 @@ export interface TodoDetailDto {
 }
 
 export interface PostMessageInput {
-  recipient: '@chief';
+  recipient: '@chief' | '@task';
+  kind?: 'note' | 'repair';
+  action?: string;
+  candidate?: string;
+  evidence?: string;
   body: string;
   messageId: string; // 32 lowercase hex, chosen by the client before the first attempt
 }
 
 export interface PostMessageResult {
   messageId: string;
-  state: string; // queued | processed | delivered | replied | prepared | unknown
+  state: string;
   target: string;
+  todoId?: string;
+  profileId?: string;
+  acceptedAt?: Epoch;
+  dispatch?: string;
+  inputReceipt?: { nativeTurnId: string };
+  verification?: string;
+  verificationStage?: 'local-review' | 'review';
+  candidate?: string;
 }
 
 export interface AnswerDecisionInput {

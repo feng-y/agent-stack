@@ -203,7 +203,9 @@ def local_call(catalog, op, args):
         else:
             fields = {"state": {"goal"}, "agent": {"goal", "agent"}, "message": {"goal", "profile", "messageId", "body"},
                       "runtime-select":{"goal","profile","role","choice","model","expect"},"task-start":{"goal","profile"}}
-            if not isinstance(op, str) or op not in fields or set(args) != fields[op] or not all(isinstance(x,str) and (x or k in ("model","expect")) for k,x in args.items()):
+            optional = (web.MESSAGE_OPTIONS.keys() - {"profile"} | {"recipient"}) if op == "message" else set()
+            if (not isinstance(op,str) or op not in fields or not fields[op] <= set(args) <= fields[op] | optional
+                    or not all(isinstance(x,str) and (x or k in optional or k in ("model","expect")) for k,x in args.items())):
                 return fail(400, "invalid arguments")
             root = web.goal_root(catalog, args["goal"])
             if not (root / "chief.db").is_file():
@@ -235,7 +237,7 @@ def local_call(catalog, op, args):
                     if len(args["body"]) > web.MAX_TEXT:
                         return fail(400, "message too long")
                     group.human_only(store)
-                    data = web.post_message(store, {"recipient": "@chief", "body": args["body"], "messageId": args["messageId"]})
+                    data = web.post_message(store, {"recipient":"@chief", **{k:v for k,v in args.items() if k != "goal"}})
                 else:
                     store.db.execute("BEGIN")
                     data = web.get_state(store, "") if op == "state" else web.get_agent(store, args["agent"])

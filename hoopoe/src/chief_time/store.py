@@ -1498,7 +1498,7 @@ class Store:
         # Paused/manual/terminal tasks remain visible but do not trigger
         # autonomous work; pending events can be handled after resume.
         return [e for e in self.rows("SELECT i.* FROM inbox i LEFT JOIN todos t ON t.id=i.todo_id"
-                         " WHERE i.settled=0 AND i.wake_id IS NULL ORDER BY COALESCE(t.priority,0) DESC,i.created,i.id")
+                         " WHERE i.settled=0 AND i.wake_id IS NULL AND i.kind<>'task.feedback' ORDER BY COALESCE(t.priority,0) DESC,i.created,i.id")
                 if e["todo_id"] is None or e["kind"] in control_kinds or self.ready(self.todo(e["todo_id"])) or
                    (e["kind"]=="worker.post" and self.todo(e["todo_id"])["mode"]=="auto"
                     and self.todo(e["todo_id"])["status"] not in ("completed","cancelled")
@@ -1803,6 +1803,8 @@ class Store:
         if not body.strip():raise Conflict("message is empty")
         mid=message_id or uuid.uuid4().hex
         with self.tx():
+            if self.row("SELECT 1 FROM inbox WHERE id=?",("task-feedback:"+mid,)):
+                raise Conflict("message id belongs to Task Feedback")
             if self.row("SELECT id FROM actions WHERE id=?",(mid,)):
                 raise Conflict("message id belongs to a Worker instruction")
             old=self.row("SELECT body FROM group_inputs WHERE id=?",(mid,))
@@ -1824,6 +1826,8 @@ class Store:
             w=self.row("SELECT binding,worker_id,native_session FROM workers WHERE todo_id=? AND address=?",(todo_id,binding["address"]))
             if not w or decode(w["binding"])!=binding:raise Conflict("Worker binding changed")
             if message_id:
+                if self.row("SELECT 1 FROM inbox WHERE id=?",("task-feedback:"+message_id,)):
+                    raise Conflict("message id belongs to Task Feedback")
                 if self.row("SELECT id FROM group_inputs WHERE id=?",(message_id,)):
                     raise Conflict("message id belongs to a Chief instruction")
                 previous=self.row("SELECT * FROM actions WHERE id=?",(message_id,))

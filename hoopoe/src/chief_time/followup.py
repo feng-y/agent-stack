@@ -10,7 +10,7 @@ import signal
 import subprocess
 import sys
 
-from . import caster_observed, delivery, dispatch_receipts, handoff, native_execution, native_pipeline, pipeline, pipeline_observed
+from . import caster_observed, delivery, dispatch_receipts, handoff, native_execution, native_pipeline, pipeline, pipeline_observed, task_feedback
 from .resources import skill_path
 from .store import Conflict, decode, encode, now
 
@@ -32,15 +32,27 @@ def target(s, todo):
     if not plan and not mr and bound.get("ownerTodoId") != todo:
         return None
     checkpoint = plan.get("checkpoint",{}) if plan else {}
-    fast = (plan and checkpoint.get("state") not in ("verified","blocked")
-            and (checkpoint.get("state") != "awaiting_forge_review" or mr or plan["config"].get("open_mr")))
+    fast = plan and (task_feedback.has_repair(s,todo) or (
+        checkpoint.get("state") not in ("verified","blocked")
+        and (checkpoint.get("state") != "awaiting_forge_review" or mr or plan["config"].get("open_mr"))))
     return {"todo":todo,"intervalMs":3000 if fast else 60000,"plan":plan,"mr":mr}
 
 
 def targets(s):
-    return [{"todo":value["todo"],"intervalMs":value["intervalMs"]}
-            for row in s.rows("SELECT id FROM todos WHERE mode='auto' AND status NOT IN ('completed','cancelled')")
-            if (value := target(s,row["id"]))]
+    p = s.profile()
+    if p["transfer_id"]:
+        return []
+    pending = {r["todo_id"] for r in s.rows(
+        "SELECT DISTINCT todo_id FROM inbox WHERE kind=? AND settled=0 AND json_extract(payload,'$.profile')=?",
+        (task_feedback.KIND,p["id"]))}
+    result = []
+    for row in s.rows("SELECT id FROM todos WHERE status NOT IN ('completed','cancelled')"):
+        todo = row["id"]
+        work = target(s,todo)
+        feedback = todo in pending and not s.transferred_out(todo)
+        if work or feedback:
+            result.append({"todo":todo,"intervalMs":3000 if feedback else work["intervalMs"]})
+    return result
 
 
 def projection(s,todo):
@@ -104,18 +116,20 @@ def _reconcile(s, profile, todo, event, next_due):
     recorded = s.row("SELECT payload FROM inbox WHERE id=? AND todo_id=?",(ident,todo))
     if recorded:
         return decode(recorded["payload"])
+    routed = task_feedback.route(s,profile,todo)
     work = target(s,todo)
     if not work:
-        raise Conflict("follow-up is no longer active")
+        return {"state":"inbox_only","routed":routed}
     reason, advanced, step = None, [], None
     readbacks = {}
     attempt = next(iter(dispatch_receipts.project(s,todo)),None)
     report = (attempt or {}).get("report") or {}
     candidate = report.get("candidate")
     transport = delivery.Transport()
+    repairing = work["plan"] and task_feedback.has_repair(s,todo)
     if work["mr"]:
         try:
-            if s.profile()["mode"] == "auto":
+            if s.profile()["mode"] == "auto" and not repairing:
                 observed = delivery.reconcile(s,transport,todo)
                 advanced = observed.get("advanced",[])
             else:
@@ -127,7 +141,7 @@ def _reconcile(s, profile, todo, event, next_due):
                 reason = forge.get("reason") or "MR readback is unconfirmed"
             elif forge["status"] != "opened":
                 reason = "bound MR is " + forge["status"]
-            if forge.get("confirmed") and target(s,todo) and s.profile()["mode"] == "auto":
+            if forge.get("confirmed") and not repairing and target(s,todo) and s.profile()["mode"] == "auto":
                 action = s.row("SELECT id FROM actions WHERE todo_id=? AND kind='merge' AND state='unknown'",(todo,))
                 if action:
                     merge = delivery.reconcile_merge(s,transport,action["id"])
@@ -167,6 +181,7 @@ def _reconcile(s, profile, todo, event, next_due):
                   else "awaiting durable evidence for the current Pipeline stage")
     result = {"state":"waiting" if reason else "watching","lastCheckedAt":now(),"nextCheckAt":next_due,
               "event":event,"candidate":candidate,"advanced":advanced,"reason":reason,
+              **({"feedbackRouted":routed} if routed else {}),
               **({"readbacks":readbacks} if readbacks else {}),
               **({"dispatch":attempt["id"]} if attempt else {}),
               **({k:step[k] for k in ("stage","turn","receipt") if k in step} if step else {})}

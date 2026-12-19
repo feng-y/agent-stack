@@ -21,6 +21,9 @@ const LABELS: Record<string, string> = {
   working: '执行中', done: '已完成本轮', idle: '就绪', error: '错误', unavailable: '不可达', identity_changed: '等待关联',
   unobserved: '未观测', received: '已入箱', recorded: '已记录（观测）', submitted: '已交执行', processing: '处理中', waiting: '等待答复', not_dispatched: '未派发', queued: '排队', processed: '已处理', delivered: '已送达', replied: '已回复', unknown: '待核对',
   absent: '未送达', prepared: '待发送', unbound: '未启动', started: '已启动', running: '运行中', failed: '失败',
+  feedback_no_route: '已入账 · 暂无执行入口', feedback_stale: '原候选或阶段已变更',
+  feedback_waiting: '已入账 · 等待当前阶段安全点', feedback_repair_queued: '返修待派发', feedback_dispatch_pending: '等待接手回执',
+  feedback_input_received: '已接手', feedback_verified: '新候选已验证',
   waiting_for_native_readiness: '等待原生就绪', not_queued: '未入队',
 };
 export const label = (value: string) => LABELS[value] ?? value;

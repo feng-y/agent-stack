@@ -428,6 +428,8 @@ def parser():
     p=cmd("group");p.add_argument("--limit",type=int,default=120);p.add_argument("--todo");p.add_argument("--thread");p.add_argument("--include-patrol",action="store_true")
     cmd("group-sync");cmd("group-members");cmd("group-message","id")
     p=cmd("say","mention","message");p.add_argument("--message-id")
+    p.add_argument("--profile");p.add_argument("--kind",choices=("note","repair"))
+    for field in ("action","candidate","evidence"):p.add_argument("--"+field)
     p=cmd("ui-state");p.add_argument("--limit",type=int,default=80);p.add_argument("--todo");p.add_argument("--thread");p.add_argument("--include-patrol",action="store_true")
     cmd("chat")
     p=cmd("post","mention","message");p.add_argument("--kind",choices=["progress","help","decision","complete","review"],default="progress");p.add_argument("--message-id");p.add_argument("--reply-to");p.add_argument("--candidate")
@@ -832,7 +834,9 @@ def main():
             record=s.row("SELECT * FROM group_native WHERE id=?",(mid,))
             if not record:raise Conflict("unknown captured native message")
             out(record)
-        elif c=="say":out(group_chat.say(s,h,a.mention,a.message,a.message_id))
+        elif c=="say":
+            opts={k:getattr(a,k) for k in ("profile","kind","action","candidate","evidence") if getattr(a,k) is not None}
+            out(group_chat.say(s,h,a.mention,a.message,a.message_id,**opts))
         elif c=="post":
             if a.mention!="@chief":raise Conflict("Worker posts target @chief")
             out(group_chat.post(s,h,a.message,a.kind,a.message_id,a.reply_to,a.candidate));return 0

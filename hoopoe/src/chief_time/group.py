@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import time
 import fcntl
+import uuid
 
 from .store import Conflict, now, encode, decode, QUIET_PATROL_WAKES
 from .bridge import HCError
@@ -170,15 +171,24 @@ def deliver_replies(s,h):
     return count
 
 
-def say(s,h,mention,body,message_id=None):
+def say(s,h,mention,body,message_id=None,**feedback):
     human_only(s)
     if message_id and not re.fullmatch(r"[0-9a-f]{32}",message_id):
         raise Conflict("message id must be 32 lowercase hex characters")
-    m=resolve(s,mention)
+    explicit_task = mention == "@task"
+    m = None if explicit_task else resolve(s,mention)
     if m is None:
+        from . import task_feedback
+        if todo := task_feedback.owner(s):
+            result = task_feedback.accept(s,todo,body,message_id or uuid.uuid4().hex,**feedback)
+            return {**result,"message_id":result["messageId"]}
+        if feedback or explicit_task:
+            raise Conflict("Task Feedback requires a bound Pipeline")
         mid=s.group_input(body,message_id)
         event=s.row("SELECT settled FROM inbox WHERE id=?",("group:"+mid,))
         return {"message_id":mid,"state":"processed" if event and event["settled"] else "queued","target":"Chief","mode":s.profile()["mode"]}
+    if feedback:
+        raise Conflict("use @chief for Task Feedback")
     aid=s.queue_human_send(m["todo_id"],m["binding"],s.todo(m["todo_id"])["revision"],body,message_id)
     a=s.row("SELECT state,target FROM actions WHERE id=?",(aid,))
     reply=s.row("SELECT id FROM group_native WHERE relation=? AND kind='native_reply' LIMIT 1",("chief-msg:"+aid,))
@@ -503,6 +513,9 @@ def timeline(s,limit=120,todo=None,thread=None,include_patrol=False):
         native_rows=s.rows("SELECT * FROM group_native WHERE 1=1"+visible_native+" ORDER BY created DESC LIMIT ?",(limit,))
         outbox_rows=s.rows("SELECT * FROM outbox ORDER BY created DESC LIMIT ?",(limit,))
         input_rows=s.rows("SELECT * FROM group_inputs ORDER BY created DESC LIMIT ?",(limit,))
+    if not thread:
+        from . import task_feedback
+        rows.extend(task_feedback.timeline(s,todo,limit))
     for r in input_rows:
         event=s.row("SELECT settled,wake_id FROM inbox WHERE id=?",("group:"+r["id"],))
         rows.append({"id":"input:"+r["id"],"kind":"human_input","speaker":"Human","target":"Chief","body":r["body"],"created":r["created"],"state":"processed" if event and event["settled"] else "queued",
