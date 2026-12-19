@@ -68,8 +68,15 @@ export function agentUpdate(state: StateDto, agent: AgentDto) {
   const fact = state.thread.managementFacts.filter(f => f.agentId === agent.id && f.result.trim())
     .sort((a,b)=>b.at-a.at)[0];
   const receipt = agent.lastReceipt;
-  if (fact && (!receipt || fact.at >= receipt.updated)) return { text: line(fact.result), at: fact.at };
-  return { text: line(agent.currentWorkItem?.title), at: receipt?.updated ?? fact?.at ?? null };
+  const latest = fact && (!receipt || fact.at >= receipt.updated) ? fact : undefined;
+  const native = agent.nativeStatus;
+  const hc = agent.routeState !== 'bound' ? '未绑定'
+    : native === 'identity_changed' ? '身份已变更'
+    : ['finished','ended'].includes(native) ? '已退出'
+    : ['unavailable','missing'].includes(native) ? '不可达'
+    : ['working','done','idle','waiting'].includes(native) ? '上次可达' : '连通性未确认';
+  const turn = agent.routeState === 'bound' && ['working','done','idle','waiting','error'].includes(native) ? native : 'unobserved';
+  return { hc, turn, receipt, text: line(latest ? latest.result : agent.currentWorkItem?.title), at: latest?.at ?? null };
 }
 
 // The decision envelope belongs to the core, not to the authored message.
@@ -115,12 +122,13 @@ function decisionSummary(question: string) {
 export function taskBrief(state: StateDto) {
   const { thread } = state;
   const decision = [...thread.asks].sort((a,b) => b.created-a.created)[0];
-  const phase = [...thread.phases].sort((a,b)=>a.ordinal-b.ordinal)
+  const { current: delivery, next } = pipelineFocus(thread.pipeline);
+  const phase = thread.pipeline ? delivery ?? next : [...thread.phases].sort((a,b)=>a.ordinal-b.ordinal)
     .find(p => ['active','reviewing','blocked'].includes(p.status));
   const open = state.todos.filter(t=>t.status !== 'completed' && t.status !== 'cancelled' && t.mode !== 'paused');
   const liveContour = open.find(t=>t.goal === thread.progress?.currentGoal && t.status === thread.progress.currentStatus);
   const current = (decision && state.todos.find(t=>t.id === decision.todoId)) ||
-    liveContour || open.find(t=>t.status==='blocked') || open.find(t=>t.status==='active') ||
+    open.find(t=>t.id === (delivery ?? next)?.todoId) || liveContour || open.find(t=>t.status==='blocked') || open.find(t=>t.status==='active') ||
     open.find(t=>t.status==='reviewing') || open.find(t=>t.status==='pending');
   const review = current?.latestReview?.current ? current.latestReview : null;
   const assigned = state.thread.agents.filter(a=>a.todoId === current?.id && ['active','pending'].includes(a.group));
@@ -128,7 +136,6 @@ export function taskBrief(state: StateDto) {
   const onPoint = assigned.filter(a=>a.currentWorkItem?.status === 'active' &&
     a.currentWorkItem.nextStep.trim() && a.currentWorkItem.nextStep === current?.nextAction);
   const owner = decision ? '你' : reviewer?.address || (onPoint.length === 1 ? onPoint[0]!.address : '');
-  const delivery = pipelineFocus(thread.pipeline).current;
   const workers = state.thread.agents.filter(a => a.todoId === current?.id && a.routeState === 'bound');
   const awaitingDevelopmentReview = delivery?.id === 'development' && delivery.status === 'active'
     && delivery.todoId === current?.id && !delivery.receipt && workers.length > 0
@@ -178,21 +185,10 @@ export function channelTasks(tasks: ListedTask[], channel: string | null) {
 
 type Stage = PipelineDto['stages'][number];
 
-/** Times are Core stage records. A stage written once as completed has no separate start. */
-export function stageTimes(stage: Stage, current: boolean) {
-  const { created, updated } = stage;
-  if (stage.status === 'completed' && updated) {
-    const start = created && created < updated ? created : null;
-    return { start, end: updated, seconds: start ? updated - start : null };
-  }
-  if (current || stage.status !== 'pending') return { start: created ?? null, end: null, seconds: null };
-  return { start: null, end: null, seconds: null };
-}
-
-export function duration(seconds: number | null) {
-  if (seconds === null) return '';
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes} 分钟`;
-  const hours = Math.floor(minutes / 60);
-  return hours < 48 ? `${hours} 小时 ${minutes % 60} 分钟` : `${Math.floor(hours / 24)} 天 ${hours % 24} 小时`;
+/** A phase row can be created pending, reopened, or updated to replace evidence. */
+export function stageTimes(stage: Stage) {
+  return {
+    recordedAt: stage.status === 'pending' ? null : stage.updated,
+    observedAt: stage.observed?.updated ?? null,
+  };
 }

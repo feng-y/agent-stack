@@ -8,7 +8,7 @@ import { peers } from '../api/http.ts';
 import type { AgentDetailDto, ChannelDto, StateDto, ThreadSummary } from '../api/types.ts';
 import { Markdown } from '../components/Markdown.tsx';
 import { ChatMessage } from '../features/chat/ChatMessage.tsx';
-import { assignmentSections, agentRuntimeName, agentUpdate, channelTasks, decisionText, duration, excerpt, goalName, pipelineFocus, stageTimes, taskBrief, taskBuckets, UNOWNED, workbenchChat } from './workbench.ts';
+import { assignmentSections, agentRuntimeName, agentUpdate, channelTasks, decisionText, excerpt, goalName, pipelineFocus, stageTimes, taskBrief, taskBuckets, UNOWNED, workbenchChat } from './workbench.ts';
 import { formatClock, label } from '../components/ui.tsx';
 import { workStatusText } from '../components/coreText.ts';
 import { deliver, draftKey, newMessageId, pendingKey, readPending } from '../module/send.ts';
@@ -802,7 +802,7 @@ function FixedTaskProgress({ state, goal, deepLink, machine, opened, close, fold
           {p.observed && <small title={`${p.observed.candidate} · ${p.observed.run || p.observed.source}`}>
             实际进度 · {({created:'已创建发布单',merged:'已合入',opened:'MR 已开启',closed:'MR 已关闭',building:'构建中',deploying:'部署中',live:'已上线',deployed:'已部署',evaluating:'评估中',passed:'评估通过',failed:'失败',blocked:'阻塞','missing-merge-sha':'缺少合入 SHA','wrong-target':'目标分支不符',unknown:'待核对'} as Record<string,string>)[p.observed.status] || p.observed.status}
           </small>}
-          <StageTimes stage={p} current={p.id === active?.id}/>
+          <StageTimes stage={p}/>
           {p.id === active?.id && <div className="peer-current-stage">
             <strong>当前阶段 · {p.title}</strong><p>{p.acceptance}</p>
             {waiting && <p>等待原因：{waiting}</p>}
@@ -887,12 +887,12 @@ function FixedTaskProgress({ state, goal, deepLink, machine, opened, close, fold
   </aside>;
 }
 
-function StageTimes({ stage, current }: { stage: NonNullable<StateDto['thread']['pipeline']>['stages'][number]; current: boolean }) {
-  const t = stageTimes(stage, current);
-  if (!t.start && !t.end) return current ? <small className="peer-stage-times">开始时间未记录</small> : null;
-  return <small className="peer-stage-times">
-    {t.end ? <>开始 {date(t.start) || '未记录'} · 结束 {date(t.end)}{t.seconds !== null && <> · 用时 {duration(t.seconds)}</>}</> : <>开始 {date(t.start)}</>}
-  </small>;
+function StageTimes({ stage }: { stage: NonNullable<StateDto['thread']['pipeline']>['stages'][number] }) {
+  const { recordedAt, observedAt } = stageTimes(stage);
+  return <>
+    {recordedAt ? <small className="peer-stage-times">阶段记录 {date(recordedAt)}</small> : null}
+    {observedAt ? <small className="peer-stage-times">外部观测 {date(observedAt)}</small> : null}
+  </>;
 }
 
 function PeerThread({ machine, goal, channel, onChannel, title, deepLink, draftStore, mobile, closeMobile, folded, toggleFold }: {
@@ -977,11 +977,11 @@ function PeerThread({ machine, goal, channel, onChannel, title, deepLink, draftS
         <h3 title={group.name}>{excerpt(group.name,64)}</h3>
         {group.agents.map(a => {
           const update = agentUpdate(state, a);
-          const status = a.nativeStatus === 'missing' ? '未连接' : a.nativeStatus === 'finished' ? '本轮结束' : a.nativeStatus === 'idle' ? '空闲' : label(a.nativeStatus);
           return <div className="peer-agent" key={a.id}>
             <button type="button" className="peer-agent-head" aria-expanded={shownAgent === a.id} onClick={() => selectAgent(shownAgent === a.id ? null : a.id)}>
-              <span className="peer-agent-identity"><code>{nativeId(machine, a.address) || '未记录 hc ID'}</code><span className="peer-agent-state" data-native={a.nativeStatus}>{status}</span></span>
-              <small>{agentRuntimeName(a.runtime)}</small>
+              <span className="peer-agent-identity"><code>{nativeId(machine, a.address) || '未记录 HC ID'}</code><span className="peer-agent-state">HC · {update.hc}</span></span>
+              <small>{agentRuntimeName(a.runtime)} · {update.turn === 'idle' ? '空闲' : label(update.turn)}</small>
+              {update.receipt && <small>Action 回执 · {label(update.receipt.state)} · {date(update.receipt.updated)}</small>}
               {update.text && <span className="peer-agent-note">{update.text}</span>}
               {update.at && <small className="peer-agent-time">{date(update.at)}</small>}
             </button>
