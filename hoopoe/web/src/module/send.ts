@@ -35,7 +35,7 @@ export function readPending(store: DraftStore, key: string): PostMessageInput | 
 }
 
 // Persists the exact payload before the first attempt so a lost response is retried with the same id.
-export async function deliver(api: ChiefApi, store: DraftStore, key: string, pending: PostMessageInput): Promise<SendOutcome> {
+export async function deliver(api: Pick<ChiefApi, "postMessage">, store: DraftStore, key: string, pending: PostMessageInput): Promise<SendOutcome> {
   store.set(key, JSON.stringify(pending));
   try {
     const result = await api.postMessage(pending);

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Chief Time: explicit mode activation, durable control state and local view."""
 import argparse
+from contextlib import closing
 import fcntl
 import json
 import os
@@ -93,6 +94,13 @@ def reconcile_launches(s,h):
             if now()-a["updated"]>120:
                 s.event("launch-unready:"+a["id"],a["todo_id"],"worker.launch_inspect",{"action":a["id"],"address":address,"reason":"still unready; inspect actual terminal"})
             continue
+        from .store import native_key
+        expected=(decode(a["intent"]) or {}).get("expected_native_session")
+        if expected and native_key(b.get("session"))!=expected:
+            try:marker=(h.session_directory(machine) or {}).get(address,{})
+            except HCError:marker={}
+            if marker.get("native_session")==expected and marker.get("app")==b.get("app") and marker.get("cwd")==t.get("cwd"):
+                b={**b,"session":expected}
         try:s.associate_launch(a["id"],b,t["cwd"],native_status=(t.get("status") or {}).get("state"))
         except Conflict as e:
             s.event("launch-bind-conflict:"+a["id"],a["todo_id"],"worker.launch_inspect",{"action":a["id"],"reason":str(e)})
@@ -328,7 +336,7 @@ def driver(s,h,interval):
 
 
 def parser():
-    ap=argparse.ArgumentParser(description=__doc__)
+    ap=argparse.ArgumentParser(prog="hoopoe-cli",description=__doc__)
     ap.add_argument("--version",action="version",version=__version__)
     scope=ap.add_mutually_exclusive_group()
     scope.add_argument("--root")
@@ -342,9 +350,11 @@ def parser():
     p.add_argument("--auto",action="store_true");p.add_argument("--replace",action="store_true")
     p=cmd("mode","mode"); p.add_argument("--generation",type=int)
     cmd("status");cmd("page");cmd("brief");cmd("inspect","id")
-    cmd("goals");cmd("pi-extension-path")
+    cmd("goals");cmd("pi-extension-path");cmd("core-peer");cmd("core-peer-id")
+    p=cmd("open-web");p.add_argument("--start-file",type=Path)
     p=cmd("serve");p.add_argument("--port",type=int,default=8765)
     p.add_argument("--host",default="127.0.0.1")
+    p.add_argument("--start-file",type=Path,help="write the private bootstrap link here instead of logging it")
     p=cmd("handoff","file");p.add_argument("--chief-argv-json");p.add_argument("--herdr-space");p.add_argument("--herdr-tab")
     p=cmd("transfer-todo","todo");p.add_argument("--to",required=True);p.add_argument("--request",required=True)
     p.add_argument("--revision",type=int,required=True);p.add_argument("--authorization",required=True)
@@ -376,6 +386,15 @@ def parser():
     p=cmd("ack");p.add_argument("ids",nargs="+")
     cmd("profile-add","name","argv_json")
     cmd("profiles")
+    p=cmd("runtime-register","name","kind","executable");p.add_argument("--args-json",default="[]")
+    cmd("runtimes")
+    cmd("runtime-pin","role","ref")
+    cmd("runtime-bindings")
+    cmd("runtime-choices")
+    p=cmd("magpie-connect");p.add_argument("--port",type=int,default=3425);p.add_argument("--key-file")
+    p=cmd("runtime-select","role","choice");p.add_argument("--model",default="");p.add_argument("--expect",default="")
+
+
     p=cmd("topic-add","id","goal");p.add_argument("--brief",default="");p.add_argument("--generation",type=int)
     p=cmd("topic-update","id");p.add_argument("--brief");p.add_argument("--goal");p.add_argument("--generation",type=int)
     p=cmd("topic-show","id");p.add_argument("--advance",action="store_true")
@@ -409,8 +428,8 @@ def parser():
     p=cmd("worktrees");p.add_argument("--todo")
     for name,args in (("worktree-create",("id","repo","commit","name")),("worktree-cleanup",("path","ref"))):
         p=cmd(name,*args);p.add_argument("--generation",type=int);p.add_argument("--revision",type=int);p.add_argument("--wake")
-    p=cmd("recover-plan","member");p.add_argument("--profile",required=True)
-    p=cmd("recover-worker","member");p.add_argument("--profile",required=True);p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake",required=True)
+    p=cmd("recover-plan","member");p.add_argument("--profile")
+    p=cmd("recover-worker","member");p.add_argument("--profile");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake",required=True)
     p=cmd("delivery-target","id","host","project","mr");p.add_argument("--check",action="append",required=True)
     p=cmd("review-open","id","reviewer");p.add_argument("--generation",type=int,required=True);p.add_argument("--wake",required=True)
     p=cmd("review-status","id");p.add_argument("--refresh",action="store_true")
@@ -431,6 +450,9 @@ def parser():
     cmd("rook-sync");cmd("rook-intents");cmd("rook-reconcile","action")
     p=cmd("ask","id","question");p.add_argument("--basis",required=True);p.add_argument("--option",action="append",default=[],help="answer button label; the user can always reply otherwise");p.add_argument("--kind",choices=("product","merge","scope","retire"),help="decision kind; merge is voided only by a candidate change");p.add_argument("--agent",help="bound worker_id that owns this Ask; omit for Thread-level");p.add_argument("--candidate");p.add_argument("--checklist",action="append",default=[]);p.add_argument("--report-ref");p.add_argument("--ask-key");p.add_argument("--revision",type=int,required=True);p.add_argument("--generation",type=int,required=True)
     p=cmd("answer","id","decision_id","answer");p.add_argument("--revision",type=int,required=True)
+    p=cmd("pipeline-bind","id","template")
+    cmd("pipeline-receipt","id","stage","file")
+    p=cmd("pipeline-set","id","stage");p.add_argument("--status",choices=["pending","active","reviewing","completed","blocked"],required=True);p.add_argument("--evidence",action="append",default=[]);p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True)
     p=cmd("phase-set","id","phase_key","title");p.add_argument("--status",choices=["pending","active","reviewing","completed","blocked"],required=True);p.add_argument("--ordinal",type=int,default=0);p.add_argument("--acceptance",default="");p.add_argument("--evidence",action="append",default=[]);p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int)
     p=cmd("work-item-set","id","agent","item_key","title");p.add_argument("--status",choices=["pending","active","reviewing","accepted","blocked"],required=True);p.add_argument("--ordinal",type=int,default=0);p.add_argument("--next-step",default="");p.add_argument("--evidence",action="append",default=[]);p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int)
     p=cmd("fact-record","id","fact_key","kind","title");p.add_argument("--reason",required=True);p.add_argument("--action",required=True);p.add_argument("--result",required=True);p.add_argument("--next-step",default="");p.add_argument("--agent");p.add_argument("--source-kind",choices=["action","review","decision","message","worker"],required=True);p.add_argument("--source-id",required=True);p.add_argument("--ref",action="append",default=[],help="kind:id, e.g. artifact:<stable id> or review:<id>");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int)
@@ -447,7 +469,7 @@ def parser():
     p=cmd("reconcile-wake","wake","evidence");p.add_argument("--not-delivered",action="store_true",required=True)
     p=cmd("send","id","address","message");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake");p.add_argument("--intent-ref")
     p=cmd("launch","id");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake");p.add_argument("--cwd",required=True);p.add_argument("--on");p.add_argument("--intent-ref")
-    group=p.add_mutually_exclusive_group(required=True);group.add_argument("--argv-json");group.add_argument("--profile")
+    group=p.add_mutually_exclusive_group(required=True);group.add_argument("--argv-json");group.add_argument("--profile");group.add_argument("--runtime-role");group.add_argument("--development-bot",action="store_true")
     p=cmd("reconcile-action","action","state","evidence")
     p=cmd("resolve-effect");p.add_argument("--todo",required=True);p.add_argument("--operation",required=True)
     p.add_argument("--outcome",choices=["confirmed","absent"],required=True);p.add_argument("--evidence",required=True)
@@ -486,11 +508,68 @@ def main():
             print('Bot conversations use the shared local registry, not a Goal profile',file=sys.stderr);return 2
         from .bot_cli import run_bot
         return run_bot(a.bot_args,STATE/"bots")
+    if c in ("runtime-register", "runtimes", "runtime-pin", "runtime-bindings", "runtime-choices", "magpie-connect", "runtime-select"):
+        from . import runtime_catalog, execution_choices
+        try:
+            if a.root is not None or (c in ("runtimes","runtime-register","runtime-choices","magpie-connect") and a.goal_profile is not None):
+                raise Conflict("Runtime registry uses the owning Core's named Goal catalog")
+            if c=="runtimes":
+                out(runtime_catalog.list_runtimes(CATALOG))
+            elif c=="runtime-choices":
+                out(execution_choices.discover(CATALOG))
+            elif c=="magpie-connect":
+                if os.environ.get("HC_TERMINAL_ID"):
+                    raise Conflict("configure Magpie from a separate operator shell")
+                out(execution_choices.configure_gateway(CATALOG,a.port,a.key_file))
+            elif c=="runtime-register":
+                if os.environ.get("HC_TERMINAL_ID"):
+                    raise Conflict("register Runtimes from a separate operator shell")
+                out(runtime_catalog.register(CATALOG,a.name,a.kind,a.executable,json.loads(a.args_json)))
+            else:
+                if not a.goal_profile:
+                    raise Conflict("select the Task with --goal")
+                if not valid_goal_name(a.goal_profile):
+                    raise Conflict("invalid Goal name")
+                root=(CATALOG/a.goal_profile).resolve()
+                if not root.is_relative_to(CATALOG.resolve()):
+                    raise Conflict("Goal leaves the owning Core catalog")
+                if not (root/"chief.db").is_file():
+                    raise Conflict("unknown Goal")
+                if c in ("runtime-pin","runtime-select"):
+                    with closing(Store(root)) as s:
+                        group_chat.human_only(s)
+                    if c=="runtime-select":
+                        ref=execution_choices.ensure_choice(CATALOG,a.choice,a.model)
+                        out(runtime_catalog.pin(root,a.role,ref,a.expect or None,enforce_expected=True))
+                    else:
+                        out(runtime_catalog.pin(root,a.role,a.ref))
+                else:
+                    out(runtime_catalog.bindings(root))
+            return 0
+        except (Conflict,ValueError,OSError) as e:
+            print(str(e),file=sys.stderr)
+            return 2
+    if c in ("core-peer", "core-peer-id"):
+        from . import core_peer
+        if a.root is not None or a.goal_profile is not None:
+            print("core-peer uses the named Goal catalog", file=sys.stderr)
+            return 2
+        if c == "core-peer":
+            return core_peer.stdio(CATALOG)
+        print(core_peer.identity(CATALOG, create=True))
+        return 0
+    if c=="open-web":
+        from .web_open import open_local
+        try:
+            return open_local(a.start_file)
+        except (ValueError, OSError) as e:
+            print("hoopoe-core open: %s" % e,file=sys.stderr)
+            return 2
     if c=="serve":
         from .web_api import serve
         if a.root is not None or a.goal_profile is not None:
             print("serve uses the named Goal catalog (CHIEF_TIME_CATALOG or XDG_STATE_HOME)",file=sys.stderr);return 2
-        return serve(CATALOG,a.host,a.port)
+        return serve(CATALOG,a.host,a.port,start_file=a.start_file)
     if c in ("handoff","thread-status"):
         from . import handoff
         if a.root is not None or a.goal_profile is not None:
@@ -564,7 +643,12 @@ def main():
         if c=="start":
             group_chat.human_only(s)
             if a.engine=="superagent":out(deployment.start_superagent(s,h))
-            else:out(deployment.start(s,h,a.terminal,a.profile,a.cwd,not a.manual,a.replace,a.pi_ref))
+            else:
+                from .runtime_catalog import bindings
+                selected=a.profile
+                if not a.terminal and not selected and "chief" in bindings(s.root):
+                    selected="runtime:chief"
+                out(deployment.start(s,h,a.terminal,selected,a.cwd,not a.manual,a.replace,a.pi_ref))
             page(s);return 0
         if c=="stop":
             from . import handoff
@@ -696,8 +780,36 @@ def main():
                                              agent_id=a.agent,candidate=a.candidate,checklist=a.checklist,
                                              report_ref=a.report_ref,ask_key=a.ask_key))
         elif c=="answer":out(s.answer(a.id,a.revision,a.decision_id,a.answer))
+        elif c=="pipeline-bind":
+            from . import handoff as pipeline_handoff, pipeline
+            s.todo(a.id)
+            with pipeline_handoff.catalog_lock(s.root.parent):
+                m=pipeline_handoff.meta(s.root)
+                existing=m.get("pipeline")
+                bound=pipeline.bind(a.template,a.id)
+                if existing and existing != bound:
+                    raise Conflict("Task already has a pinned Pipeline")
+                if existing is None:
+                    pipeline_handoff.atomic_json(s.root / pipeline_handoff.META,{**m,"pipeline":bound})
+                out(bound)
+        elif c=="pipeline-receipt":
+            from . import handoff as proof_handoff, pipeline_proofs
+            group_chat.human_only(s)
+            with open(a.file,encoding="utf-8") as proof_file:
+                raw=proof_file.read(16385)
+            if len(raw)>16384:
+                raise Conflict("pipeline receipt file exceeds size limit")
+            with proof_handoff.catalog_lock(s.root.parent):
+                out(pipeline_proofs.attest(s,proof_handoff.meta(s.root).get("pipeline"),a.id,a.stage,json.loads(raw)))
+        elif c=="pipeline-set":
+            from . import handoff as pipeline_handoff, pipeline
+            actor(s,h,a.generation)
+            with pipeline_handoff.catalog_lock(s.root.parent):
+                out(pipeline.record(s,pipeline_handoff.meta(s.root).get("pipeline"),a.id,a.stage,a.status,a.evidence,a.generation,a.revision))
         elif c=="phase-set":
             actor(s,h,a.generation)
+            if a.phase_key.startswith("delivery/"):
+                raise Conflict("use pipeline-set for bound delivery stages")
             out(s.upsert_phase(a.id,a.phase_key,a.title,a.ordinal,a.status,a.acceptance,a.evidence,
                                generation=a.generation,expected_revision=a.revision))
         elif c=="work-item-set":
@@ -881,14 +993,18 @@ def main():
         elif c in ("send","launch","recover-worker"):
             identity.reconcile(s,h)
             actor(s,h,a.generation)
-            recovering=None
+            recovering=None;recovery_launch=None
             if c=="recover-worker":
                 from . import lifecycle
                 plan=lifecycle.recovery_plan(s,h,a.member,a.profile)
                 if not plan["launch"]:raise Conflict("recovery is not proven safe: "+encode(plan["steps"]))
                 recovering={"recover_worker":a.member,"previous_binding":plan["previous_binding"]}
+                recovery_launch=plan["launch"]
+                if recovery_launch.get("runtime"):
+                    recovering.update(runtime=recovery_launch["runtime"],expected_native_session=recovery_launch["expected_native_session"])
+                if recovery_launch.get("bot"):recovering["bot"]=recovery_launch["bot"]
                 a.id=plan["todo_id"];a.cwd=plan["launch"]["cwd"];a.on=plan["launch"]["machine"]
-                a.intent_ref=plan["launch"]["intent_ref"];a.argv_json=None
+                a.intent_ref=plan["launch"]["intent_ref"];a.argv_json=None;a.runtime_role=None
                 c="launch"
             if c=="send":
                 m=group_chat.resolve(s,a.address,automatic=True)
@@ -897,12 +1013,28 @@ def main():
                 t=h.checked(target)
                 if not identity.labels_match(t.get("labels") or {},s.profile()["id"],{"role":"worker","member_id":m["member_id"],"todo_id":m["todo_id"]}):
                     raise Conflict("Worker ownership is not verified")
-                intent={"message":a.message}
+                from .development_bot import instruction
+                intent={"message":instruction(s,a.id,m["member_id"],a.message)}
             else:
-                argv=s.launch_profile(a.profile) if a.profile else json.loads(a.argv_json)
+                pinned=None
+                use_bot=getattr(a,"development_bot",False) or getattr(a,"runtime_role",None)=="development"
+                if use_bot:a.runtime_role="development"
+                if recovery_launch:
+                    argv=recovery_launch["argv"]
+                elif getattr(a,"runtime_role",None):
+                    if a.on:
+                        raise Conflict("launch a managed Runtime from its owning Core, not with --on")
+                    from . import runtime_catalog
+                    pinned=runtime_catalog.select(s.root,a.runtime_role)
+                    argv=pinned["argv"]
+                    if use_bot:
+                        from .development_bot import bootstrap
+                        argv=bootstrap(pinned)
+                else:
+                    argv=s.launch_profile(a.profile) if a.profile else json.loads(a.argv_json)
                 if not isinstance(argv,list) or not argv or any(not isinstance(v,str) for v in argv):
                     raise Conflict("argv must be a nonempty string array")
-                if not a.profile and Path(argv[0]).name not in ("claude","codex","pi"):
+                if not a.profile and not pinned and not recovery_launch and Path(argv[0]).name not in ("claude","codex","pi"):
                     raise Conflict("use a human-configured launch profile for runtime wrappers")
                 if Path(argv[0]).name=="codex" and "--no-daemon" not in argv:
                     raise Conflict("Codex must use --no-daemon inside hc")
@@ -910,6 +1042,10 @@ def main():
                 target={"cwd":a.cwd,"machine":a.on}
                 intent={"argv":argv}
                 if a.profile:intent["profile"]=a.profile
+                if pinned:intent["runtime"]={"role":a.runtime_role,**{k:v for k,v in pinned.items() if k!="argv"}}
+                if use_bot and not recovery_launch:
+                    from .development_bot import snapshot
+                    intent["bot"]=snapshot()
                 if recovering:intent.update(recovering)
             if a.intent_ref:intent["intent_ref"]=a.intent_ref
             live_rook(s,h,a.id)
@@ -920,6 +1056,9 @@ def main():
                     previous=recovering["previous_binding"]
                     if h.core(previous["address"])!=previous["core"] or h.observe(previous).get("status") not in ("finished","missing"):
                         raise Conflict("recovery evidence changed before launch admission")
+                    expected=recovering.get("expected_native_session")
+                    if expected and any(r.get("native_session")==expected for r in h.session_directory(a.on).values()):
+                        raise Conflict("native session is already present; reconcile instead of launching")
                 admitted=s.begin_action(key,a.generation)
                 target=admitted["target"]
             except (Conflict,HCError):
@@ -927,7 +1066,7 @@ def main():
                 raise
             try:
                 if c=="send":
-                    r=h.send(target,group_chat.marked(a.message,"chief-msg",key))
+                    r=h.send(target,group_chat.marked(admitted["intent"]["message"],"chief-msg",key))
                 else:
                     r=h.launch(a.id,key,a.cwd,argv,a.on,s.profile()["id"])
                 # A successful hc receipt establishes the dispatch operation,

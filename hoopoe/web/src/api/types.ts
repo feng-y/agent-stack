@@ -14,6 +14,7 @@ export interface Served {
 }
 
 export interface ProfileDto {
+  bindingPresent?: boolean;
   id: string;
   mode: ChiefMode;
   health: string;
@@ -137,6 +138,20 @@ export interface AskDto {
   checklist: string[]; // structured gate items; absent on legacy rows
   reportRef: string | null; // artifact id of the report the Ask rests on
   reportVersionId: string | null; // the version bound when the Ask was written; null if not recorded
+}
+
+export interface PipelineDto {
+  id: string;
+  name: string;
+  currentId: string | null;
+  stages: Array<Omit<PhaseDto,'status'> & {
+    status: PhaseDto['status'] | 'unverified';
+    todoId: string | null;
+    updated: Epoch | null;
+    receipt?: { source: 'operator-readback' | 'core-review' | 'core-merge';
+      candidate: string; ref: string; merge_commit?: string; environment?: string;
+      upload_id?: string; evaluation_id?: string; deployment_id?: string };
+  }>;
 }
 
 export interface WorkItemDto {
@@ -282,7 +297,40 @@ export interface ManagementActionDto {
   created: Epoch;
 }
 
+export type ExecutionSource = 'native' | 'magpie' | 'custom';
+export interface RuntimeBindingDto {
+  ref: string; kind: RuntimeDto['kind']; source?: ExecutionSource; model?: string | null;
+}
+export interface RuntimeChoicesDto {
+  defaults?: Partial<Record<"chief" | "development", RuntimeBindingDto>>;
+  /** From the selected Core. Older peers may not yet return this public snapshot. */
+  magpieProvider?: { endpoint: string; state: 'ready' | 'unavailable' | 'unconfigured'; port?: number; configuredPort?: number; credentialed?: boolean; models: {id:string;label:string}[]; error: string | null };
+
+  choices: {
+    id: string; name: string; kind: RuntimeDto['kind']; source: ExecutionSource; ready: boolean;
+    models: {id: string; label: string}[];
+    modelPolicy: 'optional' | 'required' | 'hidden';
+    reason: string | null;
+  }[];
+  magpie: boolean;
+  nativeStartup: 'not-tested';
+}
+export interface RuntimeDto {
+  name: string;
+  ref: string;
+  version: string;
+  kind: 'claude-code' | 'codex' | 'pi';
+  registeredAt: Epoch;
+  entryStatus: 'entry-verified' | 'missing' | 'changed';
+  nativeStartup: 'not-tested';
+}
+
 export interface ThreadDto {
+  runtimeBindings?: Record<string,RuntimeBindingDto>;
+  pipeline?: PipelineDto | null;
+  createdAt?: Epoch | null; // recorded handoff time; do not infer from updated
+  deliveryDueAt?: Epoch | null;
+  deliveredAt?: Epoch | null;
   project: string | null;
   title: string | null;
   source: string | null;
@@ -371,6 +419,7 @@ export interface TodoDetailDto {
   members: MemberDto[];
   timers: { id: string; due: Epoch }[];
   memory: MemoryDto[];
+  decisionMemory?: { authority: 'none'; notes: (MemoryDto & { truncated: 0 | 1 })[] };
   worktrees: { path: string; branch: string; state: string }[];
 }
 
@@ -432,6 +481,7 @@ export interface ChiefStart {
 }
 
 export type ThreadSummary = { thread: string; unavailable: true } | {
+  pipeline?: Pick<PipelineDto, "id" | "name"> | null;
   thread: string;
   unavailable?: false;
   project: string;

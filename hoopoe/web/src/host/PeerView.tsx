@@ -1,0 +1,874 @@
+
+import { useEffect, useRef, useState } from 'react';
+import { ArrowUp, ChevronLeft, ChevronRight, Menu, Paperclip, Settings, Sparkles, X } from 'lucide-react';
+import { agentGroups, deliveryReport } from './report.ts';
+import { peers } from '../api/http.ts';
+import type { AgentDetailDto, StateDto, ThreadSummary } from '../api/types.ts';
+import { Markdown } from '../components/Markdown.tsx';
+import { ChatMessage } from '../features/chat/ChatMessage.tsx';
+import { assignmentSections, agentRuntimeName, agentUpdate, decisionText, excerpt, goalName, pipelineFocus, taskBrief, taskBuckets, workbenchChat } from './workbench.ts';
+import { formatClock, label } from '../components/ui.tsx';
+import { workStatusText } from '../components/coreText.ts';
+import { deliver, draftKey, newMessageId, pendingKey, readPending } from '../module/send.ts';
+import type { DraftStore } from '../module/index.ts';
+
+// Read-only observation keeps the last snapshot on disconnect. No automatic mutation retry.
+function useRead<T>(load: (signal: AbortSignal) => Promise<T>, refresh = 0, interval = 8000) {
+  const [data, setData] = useState<T>();
+  const [down, setDown] = useState(false);
+  useEffect(() => {
+    const ctl = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      try {
+        const value = await load(ctl.signal);
+        if (!ctl.signal.aborted) { setData(value); setDown(false); }
+      } catch {
+        if (!ctl.signal.aborted) setDown(true);
+      }
+      if (!ctl.signal.aborted) timer = setTimeout(poll, interval);
+    }
+    void poll();
+    return () => { ctl.abort(); clearTimeout(timer); };
+  }, [load, refresh, interval]);
+  return { data, down };
+}
+
+function PeerHealth({ id }: { id: string }) {
+  const [read] = useState(() => (signal: AbortSignal) => peers.status(id, signal));
+  const { data, down } = useRead(read, 0, 15000);
+  return <small>{down ? '暂不可用' : data ? `已连接 · v${data.version}` : '正在检查…'}</small>;
+}
+
+type WorkbenchSettings = {
+  catalogFolded: boolean; progressFolded: boolean;
+  toggle: (panel: 'catalog' | 'progress') => void;
+};
+
+function useFolded() {
+  const [folded, setFolded] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('hoopoe.workbench.layout.v3') ?? '{}');
+      return { catalog: saved?.catalog === true, progress: saved?.progress === true };
+    } catch { return { catalog: false, progress: false }; }
+  });
+  const toggle = (panel: 'catalog' | 'progress') => setFolded(old => ({...old,[panel]:!old[panel]}));
+  useEffect(() => {
+    try { localStorage.setItem('hoopoe.workbench.layout.v3',JSON.stringify(folded)); } catch { /* storage optional */ }
+  },[folded]);
+  return { ...folded, toggle };
+}
+
+function FoldControl({ folded, name, toggle }: { folded: boolean; name: string; toggle: () => void }) {
+  return <button type="button" className="peer-fold-control" aria-label={(folded ? '展开' : '折叠')+name}
+    aria-expanded={!folded} onClick={toggle}>{folded ? <ChevronRight size={15}/> : <ChevronLeft size={15}/>}</button>;
+}
+
+function WorkspaceSwitch({ machine, onSelect }: {machine:string;onSelect:(id:string)=>void}) {
+  const dialog=useRef<HTMLDialogElement>(null);
+  const [open,setOpen]=useState(false);
+  const [read]=useState(()=>peers.list);
+  const {data}=useRead(read,0,15000);
+  const name=data?.find(x=>x.key===machine)?.label || (machine==='local'?'本机':machine);
+  return <>
+    <button type="button" className="host-nav peer-workspace-switch" aria-haspopup="dialog"
+      onClick={()=>{dialog.current?.showModal();setOpen(true);}}>
+      <span>工作区</span> <b>{name}</b>
+    </button>
+    <dialog ref={dialog} className="host-machines" onClose={()=>setOpen(false)} aria-labelledby="workspace-title">
+      <div className="ct-row"><h2 className="ct-grow" id="workspace-title">切换工作区</h2>
+        <button type="button" className="ct-icon-button" onClick={()=>dialog.current?.close()} aria-label="关闭工作区"><X size={16}/></button></div>
+      <p className="peer-muted">每个工作区连到一台 Core，有各自的任务和执行配置。</p>
+      {open && <MachineList machine={machine} onSelect={id=>{dialog.current?.close();onSelect(id);}}/>}
+    </dialog>
+  </>;
+}
+
+export function MachineSettings({ machine, onSelect, workbench }: { machine: string; onSelect: (id: string) => void; workbench?: WorkbenchSettings }) {
+  const settings = useRef<HTMLDialogElement>(null);
+  const [open, setOpen] = useState(false);
+  const [tab,setTab] = useState<"models"|"defaults"|"layout">("models");
+  const [read] = useState(() => peers.list);
+  const {data: machines} = useRead(read,0,15000);
+  const machineLabel = machines?.find(x=>x.key===machine)?.label || (machine==='local'?'本机':machine);
+  return <>
+    <button type="button" className="host-nav" onClick={()=>{setTab('models');settings.current?.showModal();setOpen(true);}}>
+      <span className="host-nav-label"><Settings size={16} aria-hidden /> {workbench ? '设置' : '设置 · 机器'}</span></button>
+    <dialog ref={settings} className="host-machines" onClose={() => setOpen(false)} aria-labelledby="machine-title">
+      <div className="ct-row"><h2 className="ct-grow" id="machine-title">{workbench ? '设置' : '机器'}</h2>
+        <button type="button" className="ct-icon-button" onClick={() => settings.current?.close()} aria-label="关闭设置"><X size={16} /></button></div>
+      {open && workbench && <div className="peer-settings-body">
+        <nav className="peer-settings-nav" aria-label="设置分类">
+          <button type="button" aria-pressed={tab==='models'} onClick={()=>setTab('models')}>模型</button>
+          <button type="button" aria-pressed={tab==='defaults'} onClick={()=>setTab('defaults')}>默认执行</button>
+          <button type="button" aria-pressed={tab==='layout'} onClick={()=>setTab('layout')}>界面</button>
+        </nav>
+        {tab==='models' && <RuntimeInventory key={machine} machine={machine} label={machineLabel}/>}
+        {tab==='defaults' && <RuntimeDefaults key={machine} machine={machine} label={machineLabel}/>}
+        {tab==='layout' && <section aria-label="界面布局"><h3>界面布局</h3>
+          <label>显示任务列表 <input type="checkbox" checked={!workbench.catalogFolded} onChange={() => workbench.toggle('catalog')}/></label>
+          <label>显示任务进展 <input type="checkbox" checked={!workbench.progressFolded} onChange={() => workbench.toggle('progress')}/></label>
+        </section>}
+      </div>}
+      {open && !workbench && <MachineList machine={machine} onSelect={id=>{settings.current?.close();onSelect(id);}}/>}
+    </dialog>
+  </>;
+}
+
+const RUNTIME_GROUPS = [['native','原生'],['magpie','Magpie'],['custom','自定义']] as const;
+const RUNTIME_ROLES = [['chief','主控'],['development','开发'],['review','Review'],['multica','回测']] as const;
+
+function MagpieEditor({machine,port,expect,credentialed,disabled,onSave,onCancel}: {
+  machine:string;port:number;expect:number;credentialed:boolean;disabled:boolean;onSave:(count:number)=>void;onCancel:()=>void;
+}) {
+  const [draft,setDraft]=useState(String(port));
+  const [checked,setChecked]=useState<{port:number;count:number}|null>(null);
+  const [feedback,setFeedback]=useState('');
+  const [busy,setBusy]=useState(false);
+  const locked=useRef(false);
+  const value=Number(draft);
+  const valid=/^[0-9]{1,5}$/.test(draft) && value>=1 && value<=65535;
+  async function submit(action:'probe'|'save') {
+    if(locked.current || disabled || !valid || (action==='save' && checked?.port!==value)) return;
+    locked.current=true;setBusy(true);setFeedback('');
+    if(action==='probe') setChecked(null);
+    try {
+      const r=await peers.editMagpie(machine,{action,port:value,expect});
+      if(r.port!==value || typeof r.modelCount!=='number' || r.saved!==(action==='save')) throw Error('没有收到可核对的配置回执。');
+      if(r.saved) onSave(r.modelCount);
+      else setChecked({port:value,count:r.modelCount});
+    } catch(e) {
+      setChecked(null);
+      setFeedback(e instanceof Error?e.message:'结果未确认，请刷新当前 Core 后核对。');
+    } finally {locked.current=false;setBusy(false);}
+  }
+  return <form className="peer-magpie-editor" onSubmit={e=>{e.preventDefault(); void submit('save');}}>
+    <label>Magpie 端口 <div><code>127.0.0.1:</code><input type="number" min={1} max={65535} step={1}
+      aria-label="Magpie 端口" value={draft} readOnly={credentialed} disabled={busy} onChange={e=>{setDraft(e.target.value);setChecked(null);setFeedback('');}}/></div></label>
+    {credentialed && <p>沿用这台 Core 已配置的凭据。要更改端口或凭据，请在这台机器上使用 CLI。</p>}
+    <div className="peer-provider-actions">
+      <button type="button" className="ct-button" disabled={busy || disabled || !valid} onClick={()=>void submit('probe')}>检查模型目录</button>
+      <button type="submit" className="ct-button" disabled={busy || disabled || !valid || checked?.port!==value}>保存</button>
+      <button type="button" className="ct-button" disabled={busy} onClick={onCancel}>取消</button>
+    </div>
+    {busy && <p role="status">正在联系当前 Core…</p>}
+    {checked && <p role="status">检查通过，读到 {checked.count} 个模型。尚未保存。</p>}
+    {feedback && <p role="status">{feedback}</p>}
+  </form>;
+}
+
+function RuntimeDefaults({machine,label}:{machine:string;label:string}) {
+  const [load]=useState(()=>(signal:AbortSignal)=>peers.choices(machine,signal));
+  const [version,reload]=useState(0);
+  const {data,down}=useRead(load,version);
+  const [role,setRole]=useState<'chief'|'development'>('chief');
+  const [choice,pick]=useState('');
+  const [model,pickModel]=useState('');
+  const [feedback,notice]=useState('');
+  const [busy,setBusy]=useState(false);
+  const lock=useRef(false);
+  const saved=data?.defaults?.[role];
+  const configured=data?.defaults!==undefined;
+  const entry=data?.choices.find(x=>x.id===choice);
+  const valid=Boolean(entry?.ready && (entry.modelPolicy!=='required'||model)
+    && (!model || entry.models.some(x=>x.id===model)));
+  const persist=async (clear=false)=>{
+    if(lock.current||down||!configured||(clear?!saved:!valid)) return;
+    lock.current=true;setBusy(true);notice('');
+    try {
+      const r=await peers.setRuntimeDefault(machine,{role,choice:clear?'':choice,model:clear?'':model,expect:saved?.ref||''});
+      if(!r || (clear ? Boolean(r[role]) : !r[role])) throw Error('没有收到可核对的默认入口回执。');
+      notice(clear?'已清除，新任务不会自动绑定此角色。':'已保存，新建任务会自动使用此默认值。');
+      pick('');pickModel('');
+    } catch(e) {notice(e instanceof Error?e.message:'未确认保存，请刷新后再试。');}
+    finally {lock.current=false;setBusy(false);reload(x=>x+1);}
+  };
+  return <section className="peer-runtime-picker" aria-label="工作区默认执行">
+    <h3>默认执行 · {label}</h3>
+    <p>仅作用于这台 Core 上新建的任务。不修改已有绑定，也不会自动启动 Agent。</p>
+    {down ? <p role="status">当前 Core 暂不可用。</p> :
+      !data ? <p role="status">正在读取…</p> :
+      !configured ? <p>该 Core 还不支持工作区默认入口。</p> :
+      <form onSubmit={e=>{e.preventDefault();void persist();}}>
+        <label>角色<select aria-label="默认角色" disabled={busy} value={role} onChange={e=>{setRole(e.target.value as typeof role);pick('');pickModel('');notice('');}}>
+          <option value="chief">主控</option><option value="development">开发</option>
+        </select></label>
+        <p>当前默认：{saved ? (saved.source==='custom' ? saved.ref.split('@')[0] : (saved.kind==='codex'?'Codex':'Claude Code')+' · '+(saved.source==='magpie'?'Magpie':'原生'))+(saved.model?' · '+saved.model:'') : '未设置'}</p>
+        <label>执行入口<select aria-label="默认执行入口" disabled={busy} value={choice} onChange={e=>{pick(e.target.value);pickModel('');notice('');}}>
+          <option value="">选择入口…</option>
+          {RUNTIME_GROUPS.map(([group,name])=><optgroup key={group} label={name}>
+            {data.choices.filter(c=>c.source===group).map(c=><option key={c.id} value={c.id} disabled={!c.ready}>{c.name}</option>)}
+          </optgroup>)}
+        </select></label>
+        {entry && entry.modelPolicy!=='hidden' && <label>模型<select aria-label="默认模型" disabled={busy} value={model} onChange={e=>pickModel(e.target.value)}>
+          <option value="">{entry.modelPolicy==='optional'?'沿用原生默认':'选择模型…'}</option>
+          {entry.models.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}
+        </select></label>}
+        {entry?.modelPolicy==='hidden' && <p>使用自定义入口自己的模型和 Provider。</p>}
+        <div className="peer-provider-actions">
+          <button type="submit" className="ct-button" disabled={busy || !valid}>保存默认</button>
+          {saved && <button type="button" className="ct-button" disabled={busy} onClick={()=>void persist(true)}>清除默认</button>}
+        </div>
+      </form>}
+    {feedback && <p role="status">{feedback}</p>}
+  </section>;
+}
+
+function RuntimeInventory({ machine, label }: { machine: string; label: string }) {
+  const [load] = useState(() => (signal: AbortSignal) => peers.choices(machine,signal));
+  const [version,reload]=useState(0);
+  const [connecting,setConnecting]=useState(false);
+  const [status,setStatus]=useState('');
+  const [editing,setEditing]=useState<{port:number;expect:number;credentialed:boolean}|null>(null);
+  const {data,down} = useRead(load,version,15000);
+  const provider=data?.magpieProvider;
+  const available = data?.choices.filter(c=>c.source==='magpie' && c.ready) ?? [];
+  const models = provider?.models ?? [...new Map(available.flatMap(c=>c.models).map(m=>[m.id,m])).values()];
+  const providerState = provider?.state ?? (data?.magpie ? available.length ? 'ready' : 'unavailable' : 'unconfigured');
+  const providerLabel = down ? '状态未确认' : !data ? '检查中' : providerState==='ready' ? '模型目录可读' :
+    providerState==='unavailable' ? '连接异常' : '未连接';
+  return <section className="peer-runtime-inventory" aria-label="模型与 Provider">
+    <div className="peer-provider-heading"><h3>模型与 Provider</h3><small>当前工作区：{label}</small></div>
+    <article className="peer-provider-card" aria-label="Magpie Provider">
+      <div className="peer-provider-heading"><b>Magpie</b><span className="peer-status" data-state={!down && providerState==='ready'?'active':'waiting'}>{providerLabel}</span></div>
+      {provider?.endpoint && <code>{provider.endpoint}</code>}
+      <p>{down ? '当前无法读取这个 Core。不会用另一台机器的配置替代。'
+        : providerState==='ready' ? `已读到 ${models.length} 个模型，实际模型调用仍需单独验证。`
+        : providerState==='unavailable' ? '配置已保留；请检查这个 Core 上的网关或凭据，再刷新。'
+        : '连接此 Core 的本机 Magpie 后，就可以在任务里选模型。'}</p>
+      {provider?.error && !down && <small role="status">{provider.error}</small>}
+      <div className="peer-provider-actions">
+        {!editing && provider?.configuredPort!==undefined && <button type="button" className="ct-button" disabled={down || !provider.port} onClick={()=>{
+          setStatus('');setEditing({port:provider.port!,expect:provider.configuredPort!,credentialed:!!provider.credentialed});
+        }}>{data?.magpie?'编辑连接':'配置 Magpie'}</button>}
+        {!editing && data && !data.magpie && provider?.configuredPort===undefined && <button type="button" className="ct-button" disabled={connecting || down} onClick={async()=>{
+          setConnecting(true);
+          try {
+            const result=await peers.connectMagpie(machine);
+            setStatus(result?.configured ? '已保存连接，正在重新读取模型目录。' : '尚未确认连接。');
+          } catch (e) {
+            setStatus(e instanceof Error ? e.message : '无法连接此 Core 的 Magpie。');
+          } finally { setConnecting(false);reload(v=>v+1); }
+        }}>{connecting?'连接中…':'连接此 Core 的 Magpie'}</button>}
+        <button type="button" className="ct-button" disabled={connecting} onClick={()=>{setEditing(null);setStatus('');reload(v=>v+1);}}>刷新模型目录</button>
+      </div>
+      {editing && <MagpieEditor machine={machine} {...editing} disabled={down}
+        onCancel={()=>setEditing(null)} onSave={count=>{setEditing(null);setStatus(`已保存到 ${label}，读到 ${count} 个模型。`);reload(v=>v+1);}}/>}
+      {status && <p role="status">{status}</p>}
+      {!down && models.length > 0 && <details className="peer-provider-models"><summary>查看模型 · {models.length}</summary>
+        <ul>{models.map(m=><li key={m.id}>{m.label}</li>)}</ul></details>}
+    </article>
+    <article className="peer-provider-card" aria-label="原生账户">
+      <b>原生账户</b><p>沿用这个 Core 上的 Codex 和 Claude Code。找到 CLI 不代表已登录。</p>
+      <ul>{data?.choices.filter(c=>c.source==='native').map(c=><li key={c.id}><b>{c.name}</b> · {c.ready?'找到 CLI':'未找到 CLI'}</li>)}</ul>
+    </article>
+    <article className="peer-provider-card" aria-label="自定义执行入口">
+      <b>自定义执行入口</b><p>iscc、mscc 等沿用自己的模型和凭据，这里不修改。</p>
+      {data?.choices.some(c=>c.source==='custom')
+        ? <ul>{data.choices.filter(c=>c.source==='custom').map(c=><li key={c.id}><b>{c.name}</b> · {c.ready?'入口存在':c.reason}</li>)}</ul>
+        : data && <small>此 Core 暂无已登记的自定义入口。</small>}
+    </article>
+  </section>;
+}
+
+function RuntimePicker({ machine, goal, state, changed, initialRole }: {machine:string;goal:string;state:StateDto;changed:()=>void;initialRole:string}) {
+  const dialog=useRef<HTMLDialogElement>(null);
+  const [open,setOpen]=useState(false);
+  return <>
+    <button type="button" className="peer-runtime-open" onClick={()=>{setOpen(true);dialog.current?.showModal();}} aria-haspopup="dialog">选择执行入口</button>
+    <dialog ref={dialog} className="peer-progress-dialog peer-runtime-picker" aria-labelledby="runtime-picker-title" onClose={()=>setOpen(false)}>
+      <div className="peer-dialog-head"><h2 id="runtime-picker-title">选择执行入口</h2>
+      <button type="button" className="ct-icon-button" aria-label="关闭执行入口" onClick={()=>dialog.current?.close()}><X size={16}/></button></div>
+      {open && <RuntimePickerFields machine={machine} goal={goal} state={state} changed={changed} initialRole={initialRole}/>}
+    </dialog>
+  </>;
+}
+
+function RuntimePickerFields({machine,goal,state,changed,initialRole}:{machine:string;goal:string;state:StateDto;changed:()=>void;initialRole:string}) {
+  const [load]=useState(()=>(signal:AbortSignal)=>peers.choices(machine,signal));
+  const {data,down}=useRead(load);
+  const [role,setRole]=useState(initialRole);
+  const [chosen,pick]=useState('');
+  const [model,setModel]=useState('');
+  const [feedback,report]=useState('');
+  const [saving,setSaving]=useState(false);
+  const locked=useRef(false);
+  const c=data?.choices.find(c=>c.id===chosen);
+  const valid=Boolean(c?.ready && (c.modelPolicy!=='required' || model) &&
+    (!model || c.models.some(item=>item.id===model)));
+  return <form onSubmit={async e=>{
+    e.preventDefault();
+    if (!c || !valid || down || state.profile.frozen || locked.current) return;
+    locked.current=true;setSaving(true);
+    try {
+      const result=await peers.selectRuntime(machine,goal,{profile:state.served.profileId,role,choice:c.id,
+        model:c.modelPolicy==='hidden'?'':model,expect:state.thread.runtimeBindings?.[role]?.ref||''});
+      if (!result?.ref) throw Error('missing Runtime receipt');
+      report(`已绑定 ${c.name}${result.model ? ' · '+result.model : ''}。不会改正在运行的会话。`);
+      changed();
+    } catch (e) {
+      report(e instanceof Error ? e.message : '未确认绑定，请刷新任务后核对。');
+      changed();
+    } finally { locked.current=false;setSaving(false); }
+  }}>
+    <p className="peer-muted">执行机器：{machine==='local'?'本机':machine}</p>
+    {down && <p role="status">执行 Core 暂不可用，不沿用旧列表派发。</p>}
+    <label>任务角色<select value={role} onChange={e=>{setRole(e.target.value);report('');}}>
+      {RUNTIME_ROLES.map(([id,name])=><option key={id} value={id}>{name}</option>)}
+    </select></label>
+    <label>入口<select value={chosen} onChange={e=>{pick(e.target.value);setModel('');report('');}}>
+      <option value="">选择入口…</option>
+      {RUNTIME_GROUPS.map(([group,label])=><optgroup key={group} label={label}>
+        {data?.choices.filter(c=>c.source===group).map(c=><option key={c.id} value={c.id} disabled={!c.ready}>
+          {c.name}{c.ready?'':' · '+c.reason}
+        </option>)}
+      </optgroup>)}
+    </select></label>
+    {c && c.modelPolicy!=='hidden' && <label>模型<select value={model} onChange={e=>setModel(e.target.value)}>
+      <option value="">{c.modelPolicy==='optional'?'沿用原生默认':'选择 Magpie 模型…'}</option>
+      {c.models.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}
+    </select></label>}
+    {c?.modelPolicy==='hidden' && <p className="peer-muted">模型由此入口自己管理。</p>}
+    {c?.source==='native' && !c.models.length && <p className="peer-muted">没有本机模型列表，仍可沿用原生默认。</p>}
+    {feedback && <p role="status">{feedback}</p>}
+    <button type="submit" className="ct-button" disabled={!valid || down || saving || state.profile.frozen}>绑定到任务</button>
+  </form>;
+}
+
+function MachineList({ machine, onSelect }: { machine: string; onSelect: (id: string) => void }) {
+  const [read] = useState(() => peers.list);
+  const { data, down } = useRead(read);
+  const list = data ?? [{ key: 'local', label: '本机', local: true }];
+  return <>
+    {down && <p role="status">本机 Core 未返回机器列表，仍可打开本机任务。</p>}
+    {list.map(m => <button type="button" className="host-machine-row" key={m.key} onClick={() => onSelect(m.key)} aria-current={machine === m.key ? 'true' : undefined}>
+      <b>{m.label}</b>{m.local ? <small>当前工作台</small> : <PeerHealth id={m.key} />}
+    </button>)}
+    <p className="host-small">机器使用本机 Core 的 SSH 配置。添加、改名和移除由本机 Core CLI 管理。</p>
+  </>;
+}
+
+
+const DATE = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const date = (value?: number | null) => value && Number.isFinite(value) ? DATE.format(value * 1000) : '';
+const nativeId = (machine: string, address: string) => /^t[0-9a-z]+$/i.test(address) ? machine + '/' + address : address;
+const phaseLabels: Record<string, string> = { unverified: '待核验', pending: '未开始', active: '进行中', reviewing: '评审中', completed: '已完成', blocked: '阻塞' };
+
+const EMPTY_TASK={title:'',project:'',goal:'',acceptance:'',pipeline:'standard-delivery@1',scope:'observe'};
+type TaskForm=typeof EMPTY_TASK;
+
+function TaskCreator({machine,store,created}:{machine:string;store:DraftStore;created:(id:string)=>void}) {
+  const dialog=useRef<HTMLDialogElement>(null);
+  const key=`hoopoe.newTask:${machine}`;
+  const [queued,setQueued]=useState<{requestId:string;form:TaskForm}|null>(()=>{
+    try {return JSON.parse(store.get(key)||'null');} catch {return null;}
+  });
+  const [data,setData]=useState<TaskForm>(()=>queued?.form || EMPTY_TASK);
+  const [sending,setSending]=useState(false);
+  const [feedback,setFeedback]=useState('');
+  const locked=useRef(false);
+  const fields=[['title','任务名'],['project','项目'],['goal','交付目标'],['acceptance','验收条件']] as const;
+  return <>
+    <button type="button" className="peer-create-task" aria-haspopup="dialog" onClick={()=>dialog.current?.showModal()}>新建</button>
+    <dialog ref={dialog} className="peer-progress-dialog peer-runtime-picker" aria-labelledby="create-task-title">
+      <div className="peer-dialog-head"><h2 id="create-task-title">新建任务</h2>
+        <button type="button" className="ct-icon-button" aria-label="关闭新建任务" onClick={()=>dialog.current?.close()}><X size={16}/></button></div>
+      <form onSubmit={async e=>{
+        e.preventDefault();
+        if (locked.current) return;
+        locked.current=true;setSending(true);
+        const request=queued ?? {requestId:newMessageId(),form:data};
+        try {
+          store.set(key,JSON.stringify(request));setQueued(request);
+          const result=await peers.createTask(machine,{requestId:request.requestId,...request.form});
+          if (!result?.thread) throw Error('未收到任务编号，不能确认创建结果');
+          store.remove(key);setQueued(null);setData(EMPTY_TASK);setFeedback('');dialog.current?.close();created(result.thread);
+        } catch(e) {
+          reportCreateError(e);
+        } finally { locked.current=false;setSending(false); }
+      }}>
+        <p className="peer-muted">所属 Core：{machine==='local'?'本机':machine}。创建不会启动 Agent。</p>
+        {fields.map(([name,label])=><label key={name}>{label}
+          <input required disabled={!!queued} value={data[name]} maxLength={name==='project'?80:name==='title'?200:2000}
+            onChange={e=>setData({...data,[name]:e.target.value})}/></label>)}
+        <label>交付 Pipeline<select disabled={!!queued} value={data.pipeline} onChange={e=>setData({...data,pipeline:e.target.value})}>
+          <option value="standard-delivery@1">通用交付</option><option value="rook-delivery@1">Rook 研发交付</option>
+        </select></label>
+        <label>范围<select disabled={!!queued} value={data.scope} onChange={e=>setData({...data,scope:e.target.value})}>
+          <option value="observe">仅登记，不授予执行权限</option>
+          <option value="develop">允许独立 worktree、派发和交互，不含合入或上线</option>
+        </select></label>
+        {feedback && <p role="status">{feedback}</p>}
+        <button type="submit" className="ct-button" disabled={sending}>{queued?'核对或用原编号重试':'创建任务（不启动）'}</button>
+      </form>
+    </dialog>
+  </>;
+  function reportCreateError(e:unknown) {
+    if (e && typeof e==='object' && 'code' in e && e.code==='invalid') {
+      store.remove(key);setQueued(null);
+    }
+    setFeedback(e instanceof Error?e.message:'未确认创建结果，请用同一任务编号核对。');
+  }
+}
+
+function StartTask({machine,goal,state,refresh}:{machine:string;goal:string;state:StateDto;refresh:()=>void}) {
+  const [feedback,setFeedback]=useState('');
+  const [sending,setSending]=useState(false);
+  const locked=useRef(false);
+  if (state.profile.frozen || (state.profile.bindingPresent && state.profile.mode!=='stopped') || state.thread.workStatus==='completed') return null;
+  const configured=Boolean(state.thread.runtimeBindings?.chief || state.profile.bindingPresent);
+  return <div className="peer-start-task">
+    <button type="button" className="peer-runtime-open" disabled={!configured || sending} onClick={async()=>{
+      if (locked.current) return;
+      locked.current=true;setSending(true);
+      try {
+        const r=await peers.startTask(machine,goal,state.served.profileId);
+        setFeedback(r?.state==='started' || r?.state==='running' ? '已读到主控启动回执。' : r?.reason || '启动尚未确认。请先查当前状态。');
+      } catch(e){setFeedback(e instanceof Error?e.message:'启动结果未确认，先核对，勿重复派发。');}
+      finally {locked.current=false;setSending(false);refresh();}
+    }}>{state.profile.bindingPresent?'恢复 Hoopoe':'启动 Hoopoe'}</button>
+    {!configured && <small>先为主控选入口</small>}
+    {feedback && <p role="status">{feedback}</p>}
+  </div>;
+}
+
+export function PeerView({ machine, goal, onOpen, onMachine, draftStore }: {
+  machine: string; goal: string | null; onOpen: (goal: string | null) => void; onMachine: (machine: string) => void; draftStore: DraftStore;
+}) {
+  const [read] = useState(() => (signal: AbortSignal) => peers.goals(machine, signal));
+  const [reloadTasks, refreshTasks] = useState(0);
+  const { data, down } = useRead(read, reloadTasks, 15000);
+  const [tab, setTab] = useState<'all' | 'attention' | 'active' | 'history'>('all');
+  const [mobile, showMobile] = useState<'tasks' | 'progress' | 'agents' | null>(null);
+  const folded = useFolded();
+  const toggleMobile = (panel: 'tasks' | 'progress' | 'agents') => showMobile(old => old === panel ? null : panel);
+  const tasks = (data ?? []).filter((t): t is Exclude<ThreadSummary, {unavailable: true}> => !t.unavailable);
+  const buckets = taskBuckets(tasks);
+  const selected = goal ? tasks.find(t => t.thread === goal) :
+    buckets.attention[0] ?? buckets.active[0] ?? tasks.find(t=>!buckets.history.includes(t)) ?? tasks[0];
+  const visible = buckets[tab];
+  const selectedId = goal || selected?.thread;
+  return <div data-chief-time="" className="ct-root peer-root peer-v3" data-fold-catalog={folded.catalog || undefined} data-fold-progress={folded.progress || undefined}>
+    <header className="peer-topbar">
+      <div className="peer-brandline"><div className="peer-brand"><strong>H</strong> Hoopoe</div>
+        <WorkspaceSwitch machine={machine} onSelect={id=>{showMobile(null);onMachine(id);}}/></div>
+      <div className="peer-top-actions">
+        <button type="button" className="peer-mobile-toggle" onClick={() => toggleMobile('tasks')} aria-expanded={mobile === 'tasks'}><Menu size={16} /> 任务</button>
+        <button type="button" className="peer-mobile-toggle" onClick={() => toggleMobile('progress')} aria-expanded={mobile === 'progress'}>进展</button>
+        <button type="button" className="peer-mobile-toggle" onClick={() => toggleMobile('agents')} aria-expanded={mobile === 'agents'}>Agent</button>
+        <MachineSettings machine={machine} onSelect={id => { showMobile(null); onMachine(id); }}
+          workbench={{catalogFolded:folded.catalog,progressFolded:folded.progress,toggle:folded.toggle}} />
+      </div>
+    </header>
+    <section className="peer-tasks" data-mobile-open={mobile === 'tasks' || undefined} aria-label="远端任务">
+      <FoldControl folded={folded.catalog} name="任务列表" toggle={() => folded.toggle('catalog')}/>
+      <span className="peer-fold-name" aria-hidden="true">任务</span>
+      <button type="button" className="peer-mobile-toggle peer-mobile-close" onClick={() => showMobile(null)} aria-label="关闭任务列表"><X size={15}/></button>
+      <div className="peer-side-head"><h2>我的任务</h2><span className="peer-catalog-tools"><small>{tasks.length} 项</small>
+        <TaskCreator machine={machine} store={draftStore} created={id=>{setTab('all');refreshTasks(v=>v+1);onOpen(id);showMobile(null);}}/></span></div>
+      <div className="peer-filters" aria-label="任务分类">
+        {([['all','全部'],['attention','待我决定'],['active','进行中'],['history','历史']] as const)
+          .map(([id, name]) => <button type="button" key={id} aria-label={name + ' ' + buckets[id].length + ' 项'} aria-pressed={tab === id} onClick={() => setTab(id)}>{name}{buckets[id].length ? <small>{buckets[id].length}</small> : null}</button>)}
+      </div>
+      <div className="peer-task-list">
+        {down && <p role="status">列表暂不可用{data ? '，显示上次读取的结果' : ''}。</p>}
+        {visible.map(t => <button type="button" className="peer-task" key={t.thread}
+          aria-current={selectedId === t.thread ? 'true' : undefined} onClick={() => { onOpen(t.thread); showMobile(null); }}>
+          <b>{goalName(t.thread, t.title, t.goal)}</b><small>{t.counts.asks ? '待你决定' : workStatusText(t.workStatus)}{date(t.updated) ? ` · ${date(t.updated)}` : ''}{t.counts.asks ? ` · ${t.counts.asks} 待决策` : ''}</small>
+        </button>)}
+        {!down && !visible.length && <p className="peer-muted">{data ? '暂无这一类任务' : '正在读取…'}</p>}
+        {data?.some(t => t.unavailable) && <p className="peer-muted">{data.filter(t => t.unavailable).length} 个任务暂不可读</p>}
+      </div>
+    </section>
+    {selectedId ? <PeerThread key={JSON.stringify([machine, selectedId])} machine={machine} goal={selectedId}
+      title={selected && goalName(selected.thread, selected.title, selected.goal)} deepLink={goal ? undefined : `?machine=${encodeURIComponent(machine)}&thread=${encodeURIComponent(selectedId)}`} draftStore={draftStore} mobile={mobile} closeMobile={() => showMobile(null)}
+      folded={folded.progress} toggleFold={() => folded.toggle('progress')} /> :
+      <main className="ct-main peer-empty"><h2>{data ? '没有可显示的任务' : '正在连接任务目录'}</h2><p>任务详情会显示当前阶段、对话、交付证据和执行 Agent。</p></main>}
+  </div>;
+}
+
+
+function ReportEvidence({ state }: { state: StateDto }) {
+  const { evidence, tests } = deliveryReport(state);
+  if (!evidence.length && !tests.length) return null;
+  const show = (list: typeof evidence) => <ul className="peer-evidence-list">{list.map(ref => <li key={ref.key}>
+    {ref.href ? <a href={ref.href} target="_blank" rel="noopener noreferrer">{ref.title}</a> :
+      <details><summary>{ref.title}{ref.context ? ` · ${ref.context}` : ''}</summary><code>{ref.value}</code></details>}
+    {ref.href && ref.context && <small>{ref.context}</small>}
+  </li>)}</ul>;
+  return <section className="peer-report-section" aria-label="交付证据">
+    <h2>证据 <span>{evidence.length || tests.length}</span></h2>
+    {show(evidence.slice(0, 3))}
+    {evidence.length > 3 && <details className="peer-fold"><summary>其余 {evidence.length - 3} 条</summary>{show(evidence.slice(3))}</details>}
+    {tests.map(({ task, result }) => <details className="peer-fold" key={result.id}>
+      <summary>{task.goal} · 评审{result.state === 'passed' ? '通过' : result.state === 'failed' ? '未通过' : '待确认'}{result.headSha ? ` · ${result.headSha.slice(0, 10)}` : ''}</summary>
+      {[['怎么测',result.method],['结果',result.result],['没覆盖',result.omissions]].map(([title,body])=>body && <div key={title}><b>{title}</b><Markdown text={body}/></div>)}
+    </details>)}
+  </section>;
+}
+
+function TaskReport({ state, goal, deepLink }: { state: StateDto; goal: string; deepLink?: string }) {
+  const { thread } = state;
+  const r = deliveryReport(state);
+  const ask = r.asks[0];
+  const latest = r.lastChief;
+  const raw = latest?.body.trim() || '';
+  const first = raw.split(/\n\s*\n/)[0]?.trim() || '';
+  // Only display a real paragraph verbatim. Do not turn an arbitrary log excerpt into a new conclusion.
+  const preview = first.length > 12 && first.length <= 240 && !first.startsWith('```') ? first : '';
+  const full = preview && raw !== preview ? raw.slice(first.length).trim() : preview ? '' : raw;
+  const phases = [...(thread.pipeline?.stages || thread.phases)].sort((a,b)=>a.ordinal-b.ordinal);
+  const phaseHeading = thread.pipeline ? '流水线' : '历史检查清单';
+  const milestones = thread.managementFacts.filter(f=>f.kind==='milestone').sort((a,b)=>b.at-a.at);
+  const launch = state.management.filter(a=>['dispatch','review','merge'].includes(a.kind) && ['confirmed','passed','failed'].includes(a.state));
+  const times = [['接管时间',r.times[0]], ['约定交付',r.times[1]], ['实际交付',r.times[2]]] as const;
+  const question = state.thread.asks.length > 0;
+  const next = question ? '待你给出正式决定' : taskBrief(state).action;
+  return <article className="peer-report" aria-label="Hoopoe 进展汇报">
+    <header className="peer-report-header">
+      <div className="peer-breadcrumb">{thread.project && !thread.project.startsWith('/') ? thread.project : 'Hoopoe'} / 任务对话</div>
+      <div className="peer-title-row"><h1>{goalName(goal, thread.title, thread.goal)}</h1><span className="peer-status" data-state={thread.workStatus}>{r.status}</span></div>
+      <p className="peer-report-by">{deepLink ? <a href={deepLink}>{goal}</a> : goal}{date(thread.updated) && <time dateTime={new Date(thread.updated*1000).toISOString()}>任务状态记录于 {date(thread.updated)} · 北京时间</time>}</p>
+      <dl className="peer-metrics" data-known={r.times.some(Boolean) || undefined}>{times.map(([key,value])=><div key={key}><dt>{key}</dt><dd>{date(value) || '未记录'}</dd></div>)}</dl>
+      {phases.length ? <ol className="peer-phases" aria-label={phaseHeading}>{phases.map(p=><li key={p.id} data-state={p.status}><b>{p.title}{p.status==='completed' ? ' ✓' : ''}</b><small>{phaseLabels[p.status] || p.status}</small></li>)}</ol>
+        : <p className="peer-report-gap">未记录流水线阶段。</p>}
+      <p className="peer-report-next-line"><b>下一步</b> {next}</p>
+    </header>
+    <p className="peer-report-speaker"><b>Hoopoe</b>{latest && date(latest.created) ? <time>{date(latest.created)}</time> : null}</p>
+    <p className="peer-lead"><strong>{r.status}。</strong>{thread.progress.total > 0 && <span> {thread.progress.total} 项里，{r.completion.length} 项标记完成。</span>}
+      {r.current?.status === 'blocked' && !ask && <span> 当前卡在「{r.current.goal}」。</span>}</p>
+    {ask && <section className="peer-report-next" aria-label="需要你确认">
+      <h2>现在需要你确认{r.asks.length > 1 ? `（${r.asks.length} 件事）` : ''}</h2>
+      {r.asks.map(a => <details key={a.id} open={a.question.length <= 120 || undefined}>
+        <summary>{a.question.length > 120 ? a.question.slice(0, 108) + '…' : a.question}</summary>
+        {a.question.length > 120 && <Markdown text={a.question}/>}
+        {a.basis && <Markdown text={a.basis}/>}
+      </details>)}
+      <p>这里能查看问题；正式决定仍在任务所属机器处理。</p>
+    </section>}
+    {latest && <section className="peer-report-section">
+      <h2>已记录的交付结论 <time dateTime={new Date(latest.created * 1000).toISOString()}>{date(latest.created)}</time></h2>
+      {preview && <Markdown text={preview}/>}
+      {full && <details className="peer-fold"><summary>查看完整汇报</summary><Markdown text={full}/></details>}
+    </section>}
+    <section className="peer-report-section">
+      <h2>实现了什么</h2>
+      {!r.completion.length && <p className="peer-report-gap">还没有标记完成的工作项。</p>}
+      {r.completion.length > 0 && <>
+      <ul>{r.completion.slice(0,3).map(t => <li key={t.id}>{t.goal}</li>)}</ul>
+      {r.completion.length > 3 && <details className="peer-fold"><summary>其余 {r.completion.length - 3} 项</summary><ul>{r.completion.slice(3).map(t=><li key={t.id}>{t.goal}</li>)}</ul></details>}
+      </>}
+    </section>
+    <section className="peer-report-section" aria-label="测试了什么">
+      <h2>测试了什么</h2>
+      {r.tests.length ? r.tests.map(({ task,result })=><div key={result.id} className="peer-test">
+        <b>{task.goal}{result.headSha ? ` · ${result.headSha.slice(0,10)}` : ''}</b>
+        {result.method && <Markdown text={result.method}/>}
+        {result.result ? <Markdown text={result.result}/> : <p>尚未记录测试结果。</p>}
+        {result.omissions && <div><strong>未覆盖</strong><Markdown text={result.omissions}/></div>}
+      </div>) : <p className="peer-report-gap">未记录结构化测试范围和结果。可以查看下方已有回测报告，不能据此推断已验收。</p>}
+    </section>
+    {!!thread.pipeline?.stages.some(stage=>stage.receipt) && <section className="peer-report-section" aria-label="阶段回执">
+      <h2>阶段回执</h2>
+      {thread.pipeline.stages.filter(stage=>stage.receipt).map(stage=><details key={stage.id} className="peer-fold">
+        <summary>{stage.title} · {stage.receipt!.source==='operator-readback'?'人工核验':'Core 回执'} · {stage.receipt!.candidate.slice(0,10)}</summary>
+        <p>候选：<code>{stage.receipt!.candidate}</code></p>
+        {stage.receipt!.merge_commit && <p>合入版本：<code>{stage.receipt!.merge_commit}</code></p>}
+        {stage.receipt!.environment && <p>环境：{stage.receipt!.environment}</p>}
+        {stage.receipt!.evaluation_id && <p>评估：{stage.receipt!.evaluation_id}</p>}
+        {stage.receipt!.deployment_id && <p>部署：{stage.receipt!.deployment_id}</p>}
+      </details>)}
+    </section>}
+    <ReportEvidence state={state} />
+    {(milestones.length || launch.length) ? <section className="peer-report-section" aria-label="重要进展">
+      <h2>重要进展</h2>
+      <ol className="peer-milestones">
+      {milestones.length ? milestones.slice(0,3).map(f=><li key={f.id}><time>{date(f.at)}</time> <b>{f.title}</b>
+        {f.result && <p>{f.result}</p>}</li>) : launch.slice(0,3).map(a=><li key={a.id}><time>{date(a.created)}</time> {a.kind==='dispatch' ? '派发' : a.kind==='review' ? '评审' : '合入操作'} · {label(a.state)}</li>)}
+      </ol>
+    </section> : null}
+  </article>;
+}
+
+
+
+function FixedTaskProgress({ state, goal, deepLink, machine, opened, close, folded, toggle, refresh }: {
+  state: StateDto; goal: string; deepLink?: string; machine: string; opened: boolean; close: () => void; folded: boolean; toggle: () => void; refresh: () => void;
+}) {
+  const { thread } = state;
+  const r = deliveryReport(state);
+  const brief = taskBrief(state);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const decisionDialog = useRef<HTMLDialogElement>(null);
+  const times = [['接管时间',r.times[0]], ['约定交付',r.times[1]], ['实际交付',r.times[2]]] as const;
+  const phases = thread.pipeline?.stages ?? [];
+  const { current: active, next } = pipelineFocus(thread.pipeline);
+  const notStarted = state.profile.mode === 'stopped' && !state.profile.bindingPresent && Boolean(next?.ordinal === 0) && thread.workStatus === 'waiting';
+  const needsChiefRuntime = !thread.runtimeBindings?.chief && !state.profile.bindingPresent;
+  const activeArtifacts = new Set(active?.evidence.map(ref=>ref.replace(/^artifact:/,'')) ?? []);
+  const exactEvidence = thread.artifacts.filter(a=>a.versionId && activeArtifacts.has(a.versionId));
+  const rookIds = [...new Set(state.todos.flatMap(t => t.rook?.task ? [t.rook.task] : []))];
+  const displayId = rookIds.length === 1 ? rookIds[0] : null;
+  const taskStatus = brief.decision?.kind === 'merge' ? '等你确认合入' : brief.decision ? r.status : notStarted ? '未启动' : r.status;
+  const owner = brief.owner === '你' ? '你' : brief.owner ? nativeId(machine,brief.owner) || brief.owner : '未记录责任人';
+  const review = brief.review;
+  const proof = brief.evidence?.title || (review ? '独立验收：'+(review.state === 'passed' ? '通过' : review.state === 'failed' ? '未通过' : '未完成')+(review.sha ? ' · '+review.sha.slice(0,10) : '') : null);
+  return <aside className="peer-fixed-progress peer-progress-rail" aria-label="任务进展" data-mobile-open={opened || undefined}>
+    <FoldControl folded={folded} name="任务进展" toggle={toggle}/>
+    <span className="peer-fold-name" aria-hidden="true">进展</span>
+    <button type="button" className="peer-mobile-toggle peer-mobile-close" aria-label="关闭任务进展" onClick={close}><X size={15}/></button>
+    <div className="peer-progress-bar">
+      <div className="peer-progress-name">
+        <div className="peer-breadcrumb">交付 · {machine}</div>
+        <div className="peer-title-row"><h2>任务进展</h2><span className="peer-status" data-state={thread.workStatus}>{taskStatus}</span></div>
+      </div>
+      <div className="peer-progress-actions">
+        <button type="button" onClick={() => dialog.current?.showModal()} aria-haspopup="dialog">进展与证据</button>
+      </div>
+    </div>
+    <section className="peer-delivery-overview" aria-label="交付摘要">
+      <h3>{brief.progress?.result || thread.workStatus === 'completed' ? '交付摘要' : '交付目标'}</h3>
+      <p>{brief.progress?.result ? excerpt(brief.progress.result,115)
+        : thread.goal && thread.goal !== goalName(goal,thread.title,thread.goal) ? excerpt(thread.goal,115)
+        : thread.workStatus === 'completed' ? '任务已标完成。' : '尚未记录交付摘要。'}</p>
+    </section>
+    <div className="peer-progress-facts">
+      {displayId && <span title={goal}>{displayId}</span>}
+      <details className="peer-task-id"><summary>任务标识</summary>{deepLink ? <a href={deepLink}>{goal}</a> : <code>{goal}</code>}</details>
+      {date(thread.updated) && <time dateTime={new Date(thread.updated * 1000).toISOString()}>最后记录 {date(thread.updated)} · 北京时间</time>}
+    </div>
+    <section className="peer-tracking-pipeline" aria-label="任务流水线">
+      {phases.length
+        ? <><h3>交付 Pipeline <small>{thread.pipeline?.name}</small></h3><ol aria-label="流水线">{phases.map(p=><li key={p.id} data-state={p.status} aria-current={p.id === active?.id ? 'step' : undefined} data-next={p.id === next?.id || undefined}>
+          <div className="peer-stage-label"><span title={p.title}>{p.title}</span><small>{p.id === active?.id ? '当前 · ' : p.id === next?.id ? '下一阶段 · ' : ''}{p.status === 'unverified' ? '待核对' : phaseLabels[p.status] || p.status}</small></div>
+          {p.id === active?.id && <div className="peer-current-stage">
+            <strong>当前阶段 · {p.title}</strong><p>{p.acceptance}</p>
+            <p>{exactEvidence.length ? <button type="button" onClick={()=>dialog.current?.showModal()}>查看 {exactEvidence.length} 条阶段证据</button> : '当前阶段未记录已核验证据'}</p>
+            {p.todoId && p.todoId === brief.decision?.todoId
+              ? <button type="button" onClick={()=>decisionDialog.current?.showModal()}>{brief.action} ↗</button>
+              : <p>{p.todoId && p.todoId === brief.currentTodoId ? excerpt(brief.action,118) : '阶段下一步未记录'}</p>}
+          </div>}
+        </li>)}</ol></>
+        : <p>未绑定 Pipeline。{thread.phases.length ? '原工作清单保留在「进展与证据」。' : ''}</p>}
+    </section>
+    <dl className="peer-tracking-times">
+      {times.map(([name,time])=><div key={name}><dt>{name}</dt><dd>{date(time) || '未记录'}</dd></div>)}
+    </dl>
+    <div className="peer-tracking-next">
+      <b>任务下一步</b>
+      {brief.decision
+        ? <button className="peer-decision-open" type="button" aria-haspopup="dialog" onClick={()=>decisionDialog.current?.showModal()}>{brief.action} <span aria-hidden="true">↗</span></button>
+        : <span title={brief.action}>{!notStarted && thread.workStatus !== 'completed' && <small>{owner}：</small>}{notStarted ? (needsChiefRuntime ? '选择主控执行入口，再启动 Hoopoe。' : '启动 Hoopoe 后进入开发。') : excerpt(brief.action,118)}</span>}
+    </div>
+    <div className="peer-delivery-record">
+      {proof
+        ? <button type="button" onClick={()=>dialog.current?.showModal()} title={proof}><b>依据</b> {excerpt(proof,74)}</button>
+        : brief.progress ? <button type="button" onClick={()=>dialog.current?.showModal()} title={brief.progress.title}><b>最近进展</b> {excerpt(brief.progress.title,74)}</button> : null}
+      {brief.decision && brief.decision.basis && !proof && <button type="button" onClick={()=>decisionDialog.current?.showModal()}><b>依据</b> 查看原决策记录</button>}
+    </div>
+    <section className="peer-execution-controls" aria-label="执行设置">
+      <h3>执行设置</h3>
+    <RuntimePicker key={state.served.profileId} machine={machine} goal={goal} state={state} changed={refresh} initialRole={needsChiefRuntime ? 'chief' : 'development'}/>
+    <StartTask key={state.served.profileId+'-start'} machine={machine} goal={goal} state={state} refresh={refresh}/>
+    {Boolean(Object.keys(thread.runtimeBindings ?? {}).length) && <details className="peer-task-runtime">
+      <summary>Task Runtime 绑定</summary>
+      <ul>{Object.entries(thread.runtimeBindings ?? {}).map(([role,b])=><li key={role}><small>{role}</small><code>{b.ref}{b.model ? ` · ${b.model}` : ''}</code></li>)}</ul>
+    </details>}
+    </section>
+    <dialog ref={dialog} className="peer-progress-dialog" aria-labelledby="progress-details-title">
+      <div className="peer-dialog-head"><h2 id="progress-details-title">任务进展详情</h2><button type="button" className="ct-icon-button" aria-label="关闭进展详情" onClick={()=>dialog.current?.close()}><X size={18}/></button></div>
+      <TaskReport state={state} goal={goal} deepLink={deepLink}/>
+    </dialog>
+    <dialog ref={decisionDialog} className="peer-progress-dialog" aria-labelledby="peer-decision-title">
+      <div className="peer-dialog-head"><h2 id="peer-decision-title">待你决定</h2><button type="button" className="ct-icon-button" aria-label="关闭待决事项" onClick={()=>decisionDialog.current?.close()}><X size={18}/></button></div>
+      <div className="peer-decision-details">{r.asks.map(a=><section key={a.id}>
+        <p className="peer-muted">{date(a.created)} · {a.candidate ? '候选 '+a.candidate+' · ' : ''}原始记录，未重新核验</p>
+        <Markdown text={decisionText(a.question)}/>
+        {a.basis && <details><summary>查看依据</summary><Markdown text={decisionText(a.basis)}/></details>}
+      </section>)}
+      <p className="peer-muted">正式决定仍在任务所属机器处理。</p></div>
+    </dialog>
+  </aside>;
+}
+
+function PeerThread({ machine, goal, title, deepLink, draftStore, mobile, closeMobile, folded, toggleFold }: {
+  machine: string; goal: string; title?: string; deepLink?: string; draftStore: DraftStore;
+  mobile: 'tasks' | 'progress' | 'agents' | null; closeMobile: () => void; folded: boolean; toggleFold: () => void;
+}) {
+  const [read] = useState(() => (signal: AbortSignal) => peers.state(machine, goal, signal));
+  const [refresh, reload] = useState(0);
+  const { data: state, down } = useRead(read, refresh);
+  const [agent, selectAgent] = useState<string | null>();
+  const log = useRef<HTMLDivElement>(null);
+  const [fullHistory, showHistory] = useState(false);
+  const [sent, rememberSent] = useState<ReadonlySet<string>>(() => new Set());
+  const chat = state ? workbenchChat(state, sent) : null;
+  const supervisory = chat?.featured.filter(row => row.kind !== 'ask' && !(row.kind === 'user' && row.m.id.startsWith('outbox:answer:'))) ?? [];
+  const items = fullHistory ? chat?.history ?? [] : supervisory;
+  const hidden = (chat?.history.length ?? 0) - supervisory.length;
+  const groups = agentGroups(state?.thread.agents ?? []);
+  const shownAgent = agent;
+  const last = items.at(-1)?.m.id;
+  const atBottom = useRef(true);
+  const follow = useRef(false);
+  useEffect(() => {
+    const el = log.current;
+    if (!el || !atBottom.current || !last) return;
+    if (follow.current || fullHistory) el.scrollTop = el.scrollHeight;
+    else {
+      const tail = el.querySelector('article:last-of-type') as HTMLElement | null;
+      if (tail) el.scrollTop += tail.getBoundingClientRect().top - el.getBoundingClientRect().top - 8;
+    }
+  }, [last, fullHistory]);
+  return <>
+    {state
+      ? <FixedTaskProgress state={state} goal={goal} deepLink={deepLink} machine={machine}
+         opened={mobile==='progress'} close={closeMobile} folded={folded} toggle={toggleFold} refresh={()=>reload(x=>x+1)} />
+      : <aside className="peer-progress-rail" aria-label="任务进展" data-mobile-open={mobile==='progress' || undefined}>
+        <button type="button" className="peer-mobile-toggle peer-mobile-close" onClick={closeMobile} aria-label="关闭任务进展"><X size={15}/></button>
+        <p className="peer-muted">{down ? '任务进展暂不可用。' : '正在读取任务…'}</p>
+      </aside>}
+    <main className="ct-main peer-thread">
+      {down && <p className="peer-offline" role="status">远端暂不可用{state ? '，下方为上次读取的状态' : ''}。<button className="ct-button" type="button" onClick={() => reload(x => x + 1)}>重试</button></p>}
+      {state ? <>
+        <header className="peer-chat-heading"><h1>{goalName(goal,state.thread.title,state.thread.goal)}</h1><small>监管对话</small></header>
+        <div className="ct-chat peer-chat" aria-label="Hoopoe 对话">
+          {(fullHistory || hidden > 0) && <div className="peer-chat-bar">
+            <span>{fullHistory ? '近期对话记录' : ''}</span>
+            {(fullHistory || Boolean(hidden)) && <button type="button" aria-pressed={fullHistory}
+              onClick={() => { atBottom.current = true; follow.current = false; showHistory(!fullHistory); }}>
+              {fullHistory ? '返回监管对话' : `查看对话记录 · ${hidden}`}
+            </button>}
+          </div>}
+          <div className="ct-scroll peer-log" role="log" aria-label="监管与关键进展" tabIndex={0} ref={log} onScroll={() => {
+            const el = log.current;
+            if (el) atBottom.current = el.scrollHeight - el.clientHeight - el.scrollTop < 72;
+          }}>
+            <section className="peer-conversation">
+              {!items.length && <div className="peer-conversation-empty"><strong>还没有监管消息</strong><p>{state.profile.mode === 'stopped' ? 'Hoopoe 尚未运行。可以先补充要求，消息会记录在任务中。' : '可以在这里追问、补充要求或纠偏。'}</p></div>}
+              {items.map(({ kind, m }) => <ChatMessage key={m.id} own={kind === 'user'} body={kind === 'ask' ? decisionText(m.body) : m.body}
+                timestamp={new Date(m.created * 1000).toISOString()} clock={date(m.created) || formatClock(m.created)}
+                tags={kind === 'ask' ? <span className="ct-chip">决策记录</span> : kind === 'user' && m.state ? <span className="ct-chip">{label(m.state)}</span> : undefined} />)}
+            </section>
+          </div>
+          <PeerComposer key={state.served.profileId} state={state} machine={machine} goal={goal} store={draftStore} down={down} onSent={id => { rememberSent(previous => new Set([...previous, `input:${id}`])); atBottom.current = true; follow.current = true; reload(x => x + 1); }} />
+        </div>
+      </> : <div className="peer-empty"><h2>{title || goal}</h2><p>{down ? '目前无法读取该任务。' : '正在读取任务…'}</p></div>}
+    </main>
+    <aside className="peer-agents" data-mobile-open={mobile === 'agents' || undefined} aria-label="远端 Agent 状态">
+      <div className="peer-side-head peer-agents-title"><h2>Agent 分工</h2><small>{state ? groups.live.length + ' 个当前分工' : '—'}</small>
+        <button type="button" className="peer-mobile-toggle" aria-label="关闭执行 Agent" onClick={closeMobile}><X size={16} /></button></div>
+      {state && !groups.live.length && <div className="peer-agents-empty"><strong>当前没有执行中的 Agent</strong><p>派发后，这里会显示分工、HC ID 和回执。</p></div>}
+      {state && assignmentSections(state, groups.live).map(group => <section className="peer-assignment" key={group.key}>
+        <h3 title={group.name}>{excerpt(group.name,64)}</h3>
+        {group.agents.map(a => {
+          const update = agentUpdate(state, a);
+          const status = a.nativeStatus === 'missing' ? '未连接' : a.nativeStatus === 'finished' ? '本轮结束' : a.nativeStatus === 'idle' ? '空闲' : label(a.nativeStatus);
+          return <div className="peer-agent" key={a.id}>
+            <button type="button" className="peer-agent-head" aria-expanded={shownAgent === a.id} onClick={() => selectAgent(shownAgent === a.id ? null : a.id)}>
+              <span className="peer-agent-identity"><code>{nativeId(machine, a.address) || '未记录 hc ID'}</code><span className="peer-agent-state" data-native={a.nativeStatus}>{status}</span></span>
+              <small>{agentRuntimeName(a.runtime)}</small>
+              {update.text && <span className="peer-agent-note">{update.text}</span>}
+              {update.at && <small className="peer-agent-time">{date(update.at)}</small>}
+            </button>
+            {shownAgent === a.id && <PeerAgent key={a.id} machine={machine} goal={goal} agent={a.id} state={state} />}
+          </div>;
+        })}
+      </section>)}
+      {state && groups.history.length > 0 && <details className="peer-fold peer-agent-history"><summary>历史与退役 · {groups.history.length}</summary>
+        {groups.history.map(a=><div className="peer-agent" key={a.id}>
+          <button type="button" className="peer-agent-head" aria-expanded={shownAgent===a.id} onClick={()=>selectAgent(shownAgent===a.id ? null : a.id)}>
+          <code>{nativeId(machine,a.address) || a.handle}</code><small>{a.group==='ended' ? '已结束' : '退役中'}{date(a.updated) ? ` · ${date(a.updated)}` : ''}</small></button>
+          {shownAgent===a.id && <PeerAgent key={a.id} machine={machine} goal={goal} agent={a.id} state={state}/>}
+        </div>)}
+      </details>}
+      {state && (groups.live.length > 0 || groups.history.length > 0) && <p className="peer-muted">Agent 已结束，不等于任务已验收。</p>}
+    </aside>
+  </>;
+}
+
+function PeerAgent({ machine, goal, agent, state }: { machine: string; goal: string; agent: string; state: StateDto }) {
+  const [read] = useState(() => (signal: AbortSignal) => peers.agent(machine, goal, agent, signal));
+  const { data, down } = useRead<AgentDetailDto>(read);
+  const facts = state.thread.managementFacts.filter(f => f.agentId === agent);
+  const actions = state.management.filter(a => a.workerId === agent);
+  return <div className="peer-agent-detail">
+    {down && <p role="status">详情暂不可用。</p>}
+    {data && <><b>{nativeId(machine, data.agent.address) || data.agent.handle}</b>{data.agent.goal && <p>{data.agent.goal}</p>}
+      {data.agent.conclusion && <p>{data.agent.conclusion}</p>}
+      {data.agent.nextStep || data.agent.nextAction ? <p>下一步：{data.agent.nextStep || data.agent.nextAction}</p> : null}</>}
+    <strong>Hoopoe 监管记录</strong>
+    {facts.length || actions.length ? <ol className="peer-agent-events">
+      {facts.slice(0, 8).map(f => <li key={f.id}><time>{date(f.at)}</time> <b>{f.title}</b><p>{[f.action, f.result, f.nextStep].filter(Boolean).join(' · ')}</p></li>)}
+      {!facts.length && actions.slice(0, 8).map(a => <li key={a.id}><time>{date(a.created)}</time> {label(a.kind)} · {label(a.state)}</li>)}
+    </ol> : <p>暂无监管记录</p>}
+  </div>;
+}
+
+
+function PeerComposer({ state, machine, goal, store, down, onSent }: {
+  state: StateDto; machine: string; goal: string; store: DraftStore; down: boolean; onSent: (id: string) => void;
+}) {
+  const scope = JSON.stringify([machine, goal, state.served.profileId]);
+  const dk = draftKey(scope, '@chief'), pk = pendingKey(scope, '@chief');
+  const [pending, setPending] = useState(() => readPending(store, pk));
+  const [draft, setDraft] = useState(() => pending?.body || store.get(dk) || '');
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const [link, setLink] = useState<string | null>(null);
+  const append = (value: string) => { setDraft(value); store.set(dk, value); editor.current?.focus(); };
+  function addLink() {
+    const input = link?.trim() || '';
+    try {
+      const url = new URL(input);
+      if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw Error();
+      append(draft + (draft ? '\n\n' : '') + '证据：' + url.href);
+      setLink(null);
+    } catch { setFeedback('请填写不带凭据的完整 HTTP/HTTPS 链接。'); }
+  }
+  const [feedback, setFeedback] = useState('');
+  const busy = useRef(false);
+  const [sending, setSending] = useState(false);
+  const observed = pending && state.messages.some(m => m.id === `input:${pending.messageId}`);
+  useEffect(() => {
+    if (!observed || busy.current) return;
+    store.remove(pk); store.remove(dk); setPending(null); setDraft('');
+    setFeedback('已在远端记录中确认收到。');
+  }, [observed, store, pk, dk, sending]);
+  async function send() {
+    if (busy.current || !draft.trim() || down || state.profile.frozen) return;
+    busy.current = true; setSending(true);
+    const input = pending ?? { recipient: '@chief' as const, body: draft.trim(), messageId: newMessageId() };
+    setPending(input);
+    try {
+      const result = await deliver({ postMessage: payload => peers.message(machine, goal, state.served.profileId, payload) }, store, pk, input);
+      if (result.kind === 'sent') {
+        setPending(null); setDraft(''); store.remove(dk);
+        setFeedback(`远端已记录：${label(result.state)}。这不是 Agent 回复。`);
+      } else if (result.kind === 'unknown') {
+        setFeedback('尚未确认是否收到。先查远端记录，再用原消息 ID 重试。');
+      } else {
+        setPending(null);
+        setFeedback(`发送未完成（${result.kind === 'conflict' ? '状态冲突' : '远端拒绝'}）。`);
+      }
+      onSent(input.messageId);
+    } finally { busy.current = false; setSending(false); }
+  }
+  return <form className="ct-composer" onSubmit={e => { e.preventDefault(); void send(); }}>
+    {feedback && <p role="status">{feedback}</p>}
+    {!feedback && pending && <p role="status">有一条消息的送达尚未确认。</p>}
+    <textarea ref={editor} className="ct-textarea" rows={2} aria-label="发给远端 Hoopoe 的消息" placeholder="给 Hoopoe 发消息…"
+      readOnly={Boolean(pending) || state.profile.frozen} value={draft} onChange={e => { setDraft(e.target.value); store.set(dk, e.target.value); }} />
+    {link !== null && <div className="ct-row peer-link">
+      <input type="url" aria-label="证据链接" placeholder="https://…" value={link} onChange={e => setLink(e.target.value)}
+        onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addLink(); } if (e.key === 'Escape') setLink(null); }} />
+      <button type="button" className="ct-button" onClick={addLink}>添加</button>
+      <button type="button" className="ct-icon-button" aria-label="关闭链接输入" onClick={() => setLink(null)}><X size={14} /></button>
+    </div>}
+    <div className="ct-row"><button type="button" className="peer-skill" aria-label="添加证据链接"
+      disabled={!!pending || state.profile.frozen} onClick={() => setLink(link === null ? '' : null)}><Paperclip size={14} /></button>
+      <button type="button" className="peer-skill" disabled={!!pending || state.profile.frozen}
+      aria-label="引用 Skill" onClick={() => { const next = draft + (draft && !draft.endsWith(' ') ? ' $' : '$'); append(next); }}><Sparkles size={14} /> Skill</button>
+      <small className="ct-grow">发给 Hoopoe · 远端审批在所属机器处理</small>
+      <button type="submit" className="ct-send" aria-label={pending ? '用原消息 ID 重试' : '发送到远端'} disabled={sending || down || !draft.trim() || state.profile.frozen}><ArrowUp size={16} /></button></div>
+  </form>;
+}

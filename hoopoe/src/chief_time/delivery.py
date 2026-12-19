@@ -438,6 +438,8 @@ def merge(s, transport, generation, todo_id, wake_id=None, expected=None):
     try:
         latest=_remote_mr(transport,tgt)
         current=s.todo(todo_id)
+        from .pipeline import guard_merge
+        guard_merge(s,todo_id,intent)
         valid=(s.profile()["generation"]==generation and s.profile()["mode"]=="auto"
                and current["revision"]==t["revision"] and s.ready(current)
                and "merge" in current["authority"] and _target_ref(s,todo_id)==encode(tgt)

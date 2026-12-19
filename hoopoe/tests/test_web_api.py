@@ -74,6 +74,33 @@ class WebApiTest(unittest.TestCase):
             s.create_todo("work", text, "test output", [], auto=True)
         return root
 
+    def test_task_decision_memory_matches_brief_without_leaking_bodies(self):
+        root = self.create("main")
+        self.create("other")
+        with closing(Store(root)) as s:
+            s.note("one-owner", "preference", "global", "Prefer one owner", "operator example")
+            s.note("limit", "preference", "work", "Stop after tests", "task boundary example")
+            s.note("unrelated", "lesson", "different-task", "Not this task", "other task")
+            s.note("retired", "lesson", "work", "Outdated", "old example")
+            s.retire_note("retired")
+        endpoint = "goals/main/todos/work"
+        self.assertEqual(self.request(endpoint)[0], 401)
+        self.login()
+        status, result, _ = self.request(endpoint)
+        self.assertEqual(status, 200)
+        memory = result["decisionMemory"]
+        self.assertEqual(memory["authority"], "none")
+        with closing(Store(root)) as s:
+            brief_notes = web_api.inspect_todo(s, "work", include_learning=True)["learning"]["notes"]
+        self.assertEqual(
+            [n["id"] for n in memory["notes"]],
+            [n["id"] for n in brief_notes],
+        )
+        self.assertEqual({n["id"] for n in memory["notes"]}, {"one-owner", "limit"})
+        self.assertTrue(all("body" not in n for n in memory["notes"]))
+        self.assertEqual(self.request("goals/other/todos/work")[1]["decisionMemory"]["notes"], [])
+        self.assertEqual(self.request("goals/main/memory/limit")[1]["body"], "Stop after tests")
+
     def test_auth_and_origin_guards_leave_catalog_untouched(self):
         self.assertEqual(self.request("goals")[0], 401)
         self.assertEqual(self.request("session", {"capability": "bad"})[0], 401)
@@ -89,6 +116,24 @@ class WebApiTest(unittest.TestCase):
         with patch.dict(os.environ, {"HC_TERMINAL_ID": "t-test"}):
             with self.assertRaises(web_api.StartupError):
                 web_api.make_server(self.catalog)
+
+    def test_peer_routes_keep_existing_auth_and_unknown_receipts(self):
+        from chief_time import core_bridge
+        root = "machines/linux/goals/goal"
+        body = {"profile": "pinned", "messageId": "9" * 32, "body": "test message"}
+        with patch.object(core_bridge, "run", return_value={"status": 502, "error": "unknown"}) as runner:
+            self.assertEqual(self.request("machines")[0], 401)
+            self.login()
+            self.assertEqual(self.request(root + "/messages", body, origin="https://not-local.test")[0], 403)
+            runner.assert_not_called()
+            status, payload, _ = self.request(root + "/messages", body)
+            self.assertEqual((status, payload["error"]["code"]), (502, "unknown"))
+            runner.assert_called_once_with("call", "linux", "message", body={"goal": "goal", **body})
+        with patch.object(core_bridge, "run", return_value=[{"key": "linux", "label": "Linux"}]):
+            status, payload, _ = self.request("machines")
+            self.assertEqual(status, 200)
+            self.assertEqual([p["key"] for p in payload], ["local", "linux"])
+        self.assertEqual(self.request(root + "/decisions", body)[0], 404)
 
     def test_push_routes_use_existing_auth_and_server_event_source(self):
         from unittest.mock import Mock
@@ -394,6 +439,9 @@ class WebApiTest(unittest.TestCase):
             s.upsert_phase("work", "delivery", "交付", 0, "active", "验收通过", ["phase evidence"], generation=g)
             s.upsert_work_item("work", a, "one", "A one", 0, "active", "next A", generation=g)
             s.upsert_work_item("work", b, "one", "B one", 0, "active", "next B", generation=g)
+            s.db.execute("INSERT INTO actions(id,todo_id,worker_id,generation,revision,kind,target,state,sender,intent,created,updated)"
+                         " VALUES('only-a','work',?,?,1,'send',?,'confirmed','chief',?,1,1)",
+                         (a, g, encode({"address": "t-a"}), encode({"message": "evidence for A only"})))
             report = root / "report.md"
             report.write_text("# report v1")
             pinned = s.pin_artifact("work", path=str(report), title="复核报告",
@@ -415,6 +463,8 @@ class WebApiTest(unittest.TestCase):
         self.assertEqual("next A", agents[a]["nextStep"])
         self.assertEqual([("A one", "active")], [(x["title"], x["status"]) for x in agents[a]["checklist"]])
         self.assertEqual("B one", agents[b]["currentWorkItem"]["title"])
+        self.assertEqual("only-a", agents[a]["lastReceipt"]["id"])
+        self.assertIsNone(agents[b]["lastReceipt"])
         self.assertEqual([fact["id"]], [x["id"] for x in state["thread"]["managementFacts"]])
         self.assertEqual([{"kind": "worker", "id": a, "label": a, "versionId": None},
                           {"kind": "artifact", "id": pinned["id"], "label": pinned["id"],
