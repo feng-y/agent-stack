@@ -502,3 +502,12 @@ body { min-width: 320px; }
   border-radius:6px; background:var(--peer-bg); color:var(--peer-text); font:inherit;
 }
 .peer-settings-content .peer-provider-card { background:none; border:0; border-bottom:1px solid var(--peer-line); border-radius:0; padding:8px 0; }
+
+.peer-project-index { padding: 0 clamp(15px,3vw,36px) 16px; }
+.peer-project-index-title { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+.peer-project-index-title h2 { margin: 0; font-size: 15px; }
+.peer-project-index ul { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr)); gap:8px; margin:8px 0 0; padding:0; list-style:none; }
+.peer-project-index li > button { display:flex; width:100%; align-items:center; justify-content:space-between; text-align:start; gap:8px; padding:11px 13px; border:1px solid var(--peer-line); border-radius:10px; background:transparent; color:inherit; cursor:pointer; }
+.peer-project-index li > button:hover { background:var(--peer-soft); }
+.peer-project-index li > button b { overflow-wrap:anywhere; }
+.peer-project-index li > button small { display:block; margin-top:4px; color:var(--peer-muted); }

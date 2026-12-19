@@ -41,10 +41,12 @@ export function PipelineSettings({ machine }: { machine: string }) {
   </section>;
 }
 
-export function BotSettings({ machine }: { machine: string }) {
+export function BotSettings({ machine, onRuntimeSettings }: { machine: string; onRuntimeSettings: () => void }) {
   const [scope, pick] = useState<'soul' | 'memory'>('soul');
   return <section className="peer-runtime-picker" aria-label="开发 Bot 和 Memory">
     <h3>开发 Bot 和 Memory</h3>
+    <p>Bot 定义职责、指令和记忆。执行入口由此工作区管理，可直接使用原生 Claude Code 或 Codex，不必先连接 Magpie。</p>
+    <button type="button" className="ct-button" onClick={onRuntimeSettings}>配置 Runtime 与模型</button>
     <label>编辑范围 <select value={scope} onChange={e => pick(e.target.value === 'memory' ? 'memory' : 'soul')}>
       <option value="soul">Bot 模板 · SOUL.md</option>
       <option value="memory">Bot 共用 Memory · MEMORY.md</option>

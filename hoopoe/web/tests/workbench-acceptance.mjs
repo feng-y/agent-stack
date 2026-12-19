@@ -33,8 +33,10 @@ try {
   await shot('01-empty-workspace');
 
   await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('button', { name: 'Bot 与记忆', exact: true }).click();
+  await page.getByRole('region', { name: '开发 Bot 和 Memory' }).getByText('不必先连接 Magpie', {exact:false}).waitFor();
   const readingChoices = response('runtime-choices');
-  await page.getByRole('button', { name: '模型与默认执行', exact: true }).click();
+  await page.getByRole('button', { name: '配置 Runtime 与模型', exact: true }).click();
   const choices = await read(readingChoices);
   const provider = page.getByLabel('Magpie Provider');
   await provider.getByText('模型目录可读').waitFor();
@@ -60,6 +62,11 @@ try {
   await page.getByRole('button', { name: '关联', exact: true }).click();
   assert.deepEqual(await read(linking), { name: 'fixture', repo, worktreeRoot: worktrees });
   await page.getByText('#fixture 还没有任务').waitFor();
+  await page.getByRole('button', { name: '全部任务', exact: true }).click();
+  const projectIndex = page.getByRole('region', { name: '工作区项目' });
+  await projectIndex.getByRole('button', { name: '#fixture 暂无任务' }).click();
+  await page.getByRole('heading', { name: '#fixture', exact: true }).waitFor();
+
   await shot('03-empty-channel');
 
   const createButton = page.getByRole('button', { name: '交办任务', exact: true });

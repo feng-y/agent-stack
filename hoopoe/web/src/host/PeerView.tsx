@@ -92,10 +92,10 @@ export function MachineSettings({ machine, onSelect }: { machine: string; onSele
   </>;
 }
 
-function SettingsPage({ machine, route, channel, info, loading, down, preferred, onPrefer, onSelect, onLinked, onRetry }: {
+function SettingsPage({ machine, route, channel, info, loading, down, preferred, onPrefer, onSelect, onLinked, onRetry, onExecutionSettings }: {
   machine: string; route: SettingsRoute; channel: string | null; info?: ChannelDto; loading: boolean; down: boolean;
   preferred: string; onPrefer: (id: string) => boolean; onSelect: (route: SettingsRoute | null) => void;
-  onLinked: (entry: ChannelDto) => void; onRetry: () => void;
+  onLinked: (entry: ChannelDto) => void; onRetry: () => void; onExecutionSettings: () => void;
 }) {
   const [read] = useState(() => peers.list);
   const [check, recheck] = useState(0);
@@ -140,7 +140,7 @@ function SettingsPage({ machine, route, channel, info, loading, down, preferred,
         </section>}
         {route === 'execution' && <ExecutionSettings machine={machine} label={label}/>}
         {route === 'pipeline' && <PipelineSettings machine={machine}/>}
-        {route === 'bot' && <BotSettings machine={machine}/>}
+        {route === 'bot' && <BotSettings machine={machine} onRuntimeSettings={onExecutionSettings}/>}
         {project && <>
           {down ? <p role="status">项目目录暂不可读。 <button type="button" className="ct-button" onClick={onRetry}>重试</button></p>
             : loading ? <p role="status">正在读取项目目录…</p> : !info && <p>这台 Core 没有登记此项目。</p>}
@@ -652,7 +652,7 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
   }}>
     {settings ? <SettingsPage key={JSON.stringify([machine, settings === 'project' ? current : null])} machine={machine}
       route={settings} channel={current} info={info} down={channels.down} loading={channels.data === undefined}
-      preferred={preferred} onPrefer={preferMachine} onSelect={openSettings} onLinked={recordChannel} onRetry={retry}/> : <>
+      preferred={preferred} onPrefer={preferMachine} onSelect={openSettings} onLinked={recordChannel} onExecutionSettings={() => openSettings('execution')} onRetry={retry}/> : <>
     <header className="peer-bar">
       <button ref={sidebarToggle} type="button" className="peer-ctl" aria-label={sidebarOpen ? '折叠侧栏' : '展开侧栏'}
         aria-expanded={sidebarOpen} aria-controls="peer-workspace-sidebar"
@@ -727,6 +727,7 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
       title={selected && goalName(selected.thread, selected.title, selected.goal)} draftStore={draftStore} contextOpen={contextOpen} panelOpen={panelOpen}
       reportDialog={reportDialog} onReportReady={setHasState} onClosePanels={closePanels} onConfigure={() => openSettings('execution')}/> :
       <ChannelPage key={current ?? ''} machine={machine} channel={current} info={info} panelOpen={panelOpen}
+        projects={channels.data ?? []} onProject={pick}
         tasks={channelTasks(tasks, current)} loading={!data || !channels.data} down={down || channels.down}
         unauthenticated={error === 'unauthenticated' || channels.error === 'unauthenticated'} store={draftStore}
         emptyWorkspace={current === null && channels.data?.length === 0} onLink={openLink} onRetry={retry}
@@ -738,9 +739,10 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
   </div>;
 }
 
-function ChannelPage({ machine, channel, info, tasks, loading, down, unauthenticated, emptyWorkspace, onLink, onRetry, onSettings, store, onOpen, created, panelOpen }: {
+function ChannelPage({ machine, channel, info, tasks, loading, down, unauthenticated, emptyWorkspace, onLink, onRetry, onSettings, store, onOpen, created, panelOpen, projects, onProject }: {
   machine: string; channel: string | null; info?: ChannelDto; tasks: Exclude<ThreadSummary, {unavailable: true}>[]; panelOpen: boolean;
   loading: boolean; down: boolean; unauthenticated: boolean; emptyWorkspace: boolean;
+  projects: ChannelDto[]; onProject: (id: string) => void;
   onLink: () => void; onRetry: () => void; onSettings: () => void; store: DraftStore; onOpen: (id: string) => void; created: (id: string) => void;
 }) {
   const [tab, setTab] = useState<'all' | 'attention' | 'active' | 'blocked' | 'history'>('all');
@@ -760,6 +762,22 @@ function ChannelPage({ machine, channel, info, tasks, loading, down, unauthentic
         <TaskCreator machine={machine} channel={info.name} disabled={down || loading} store={store} created={created}/>
       </div>}
     </header>
+    {channel === null && projects.length > 0 && <section className="peer-project-index" aria-label="工作区项目">
+      <div className="peer-project-index-title"><h2>项目</h2>
+        <button type="button" className="ct-button" disabled={down || loading} onClick={onLink}>关联已有项目</button>
+      </div>
+      <ul>{projects.map(project => {
+        const members = channelTasks(tasks, project.name);
+        const counts = taskBuckets(members);
+        const summary = down ? '状态待确认' : loading ? '正在读取任务…' :
+          members.length ? [counts.active.length ? counts.active.length + ' 项推进中' : '',
+            counts.attention.length ? counts.attention.length + ' 项待决定' : '',
+            members.length + ' 项任务'].filter(Boolean).join(' · ') : '暂无任务';
+        return <li key={project.name}><button type="button" onClick={() => onProject(project.name)}>
+          <span><b>#{project.name}</b><small>{summary}</small></span><ChevronRight size={15} aria-hidden="true"/>
+        </button></li>;
+      })}</ul>
+    </section>}
     {tasks.length > 0 && <div className="peer-filters" aria-label="任务分类">
       {([['all','全部'],['attention','待我决定'],['active','正在推进'],['blocked','卡住'],['history','历史']] as const)
         .map(([id, name]) => <button type="button" key={id} aria-label={name + ' ' + (id === 'blocked' ? blocked : buckets[id]).length + ' 项'} aria-pressed={tab === id} onClick={() => setTab(id)}>{name}{(id === 'blocked' ? blocked : buckets[id]).length ? <small>{(id === 'blocked' ? blocked : buckets[id]).length}</small> : null}</button>)}
