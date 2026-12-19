@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { chromium } from 'playwright-core';
+import { WORKBENCH_PANELS } from '../src/host/workbenchLayout.ts';
 
 const launch = (await text(process.stdin)).trim();
 const [worktreeRoot, port, existingTask] = process.argv.slice(2);
@@ -248,7 +249,9 @@ try {
 
   const twoFrames = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const box = selector => page.locator(selector).boundingBox();
-  for (const [width, height, left, right] of [[1512, 945, 216, 236], [2560, 1440, 256, 304]]) {
+  const {navigation:navPanel,details:detailsPanel}=WORKBENCH_PANELS;
+  for (const [width, height] of [[1512, 945], [2560, 1440]]) {
+    const left=navPanel.initial,right=detailsPanel.initial;
     await page.setViewportSize({width, height});
     await twoFrames();
     const header = await box('header.peer-bar');
