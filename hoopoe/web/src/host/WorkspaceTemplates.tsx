@@ -58,7 +58,7 @@ export function BotSettings({ machine, onRuntimeSettings }: { machine: string; o
   const [scope, pick] = useState<'soul' | 'memory'>('soul');
   return <section className="peer-runtime-picker" aria-label="开发 Bot 和 Memory">
     <h3>开发 Bot</h3>
-    <p>Bot 定义开发职责，Runtime 决定由 Claude Code 还是 Codex 执行。启用 Bot 不会更改默认 Runtime。</p>
+    <p>Bot 定义开发职责，Runtime 决定由 Claude Code 还是 Codex 执行，不必先连接 Magpie。启用 Bot 不会更改默认 Runtime。</p>
     <button type="button" className="ct-button" onClick={onRuntimeSettings}>配置 Runtime 与模型</button>
     <BotLifecycleSettings key={machine} machine={machine}/>
     <h4>默认开发 Bot 的职责与 Memory</h4>
