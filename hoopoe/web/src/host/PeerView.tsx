@@ -4,7 +4,7 @@ import { NativeInteraction } from './NativeInteraction.tsx';
 import type { DirectRuntimeState } from '../api/http.js';
 
 import { useEffect, useId, useRef, useState, type RefObject } from 'react';
-import { Bot, ChevronRight, MessageSquare, PanelLeft, PanelRight, Pin, Plus, Search, Settings, X } from 'lucide-react';
+import { ChevronRight, MessageSquare, PanelLeft, PanelRight, Pin, Plus, Search, Settings, X } from 'lucide-react';
 import { agentGroups, deliveryReport, evidenceLink } from './report.ts';
 import { peers } from '../api/http.ts';
 import { useRead } from './useRead.ts';
@@ -48,7 +48,7 @@ function useFolded() {
   return { ...folded, toggle };
 }
 
-function WorkspaceSwitch({ machine, onSelect, onManage }: { machine: string; onSelect: (id: string) => void; onManage: () => void }) {
+function WorkspaceSwitch({ machine, onSelect }: { machine: string; onSelect: (id: string) => void }) {
   const [read] = useState(() => peers.list);
   const { data, down } = useRead(read, 0, 15000);
   const owner = data?.find(entry => entry.key === machine);
@@ -62,10 +62,8 @@ function WorkspaceSwitch({ machine, onSelect, onManage }: { machine: string; onS
     </label>
     <div className="peer-workspace-health">
       <span title={host}>工作区 · <PeerHealth key={machine} id={machine}/></span>
-      <button className="peer-plain" type="button" onClick={onManage}>工作区设置 ↗</button>
       {down && <small role="status">已登记工作区暂不可读</small>}
     </div>
-    <button className="peer-plain peer-new-workspace" type="button" onClick={onManage}><Plus size={14} aria-hidden="true"/> 新增工作区</button>
   </div>;
 }
 
@@ -769,7 +767,7 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
     </header>
     <div className="peer-body" data-fold-catalog={!sidebarOpen || undefined} data-fold-context={!goal || !contextOpen || undefined}>
     <nav id="peer-workspace-sidebar" className="peer-tasks" data-mobile-open={sidebarOpen || undefined} aria-label="项目与任务">
-      <WorkspaceSwitch machine={machine} onSelect={selectWorkspace} onManage={() => openSettings('workspace')}/>
+      <WorkspaceSwitch machine={machine} onSelect={selectWorkspace}/>
       <section className="peer-workspace-overview" aria-label="工作区任务概览">
         <div><small>任务概览</small><button type="button" className="peer-plain"
           aria-current={!goal&&current===null&&workspaceTab==='all'?'page':undefined}
@@ -828,9 +826,6 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
           onClick={()=>focusWorkspace('history')}>历史任务</button>}
       </div>
       <footer className="peer-sidebar-settings" aria-label="设置入口">
-        <button type="button" className="peer-sidebar-setting" onClick={() => openSettings('bot')}>
-          <Bot size={15} aria-hidden="true"/> Bot 与记忆
-        </button>
         <button type="button" className="peer-sidebar-setting" onClick={() => openSettings('workspace')}>
           <Settings size={15} aria-hidden="true"/> 设置
         </button>

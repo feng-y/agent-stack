@@ -212,7 +212,9 @@ try {
     }
   });
   assert.equal(await sidebar().getByText('本机操作者', { exact: true }).count(),0);
-  await sidebar().getByRole('button', { name: 'Bot 与记忆', exact: true }).waitFor();
+  assert.equal(await sidebar().getByRole('button', { name: 'Bot 与记忆', exact: true }).count(), 0);
+  assert.equal(await sidebar().getByRole('button', { name: /工作区设置|新增工作区/ }).count(), 0);
+  assert.equal(await sidebar().locator('footer button').count(), 1);
   await sidebar().getByRole('button', { name: '设置', exact: true }).waitFor();
   const folder = name => sidebar().getByRole('button', { name, exact: true });
   await folder('other').click();
