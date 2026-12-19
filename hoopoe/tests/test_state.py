@@ -225,6 +225,38 @@ class ChiefStateTests(unittest.TestCase):
         self.assertEqual("uncertain",self.s.open_wake()["state"])
         tick(self.s,h);self.assertEqual(1,h.sends)
 
+    def test_bound_dispatch_timer_defers_boundedly_or_yields_to_candidate(self):
+        from unittest.mock import patch
+        from chief_time import dispatch_receipts
+        view={"id":"attempt-a","state":"input_received","input":{"action":"sent"},
+              "report":None,"workerId":"worker-a"}
+        with patch.object(dispatch_receipts,"project",return_value=[view]):
+            with self.assertRaises(Conflict):
+                self.s.timer("invalid","a",100,{"awaitDispatch":"wrong"})
+            self.s.timer("fallback","a",100,{"awaitDispatch":"attempt-a"})
+            self.assertEqual(self.s.fire_timers(100,live_workers={"worker-a"}),0)
+            self.assertEqual(self.s.next_timer_due(),160)
+            self.assertEqual(self.s.fire_timers(160,live_workers={"worker-a"}),0)
+            self.assertEqual(self.s.fire_timers(220,live_workers={"worker-a"}),1)
+            self.assertIsNotNone(self.s.row("SELECT id FROM inbox WHERE id='timer:fallback'"))
+            self.s.timer("after-result","a",300,{"awaitDispatch":"attempt-a"})
+            self.s.event("candidate","a","worker.candidate_reported",{"dispatch":"attempt-a"})
+            view["report"]={"candidate":"abc"}
+            self.assertEqual(self.s.fire_timers(300,live_workers={"worker-a"}),0)
+            self.assertEqual(self.s.row("SELECT settled FROM inbox WHERE id='candidate'")["settled"],0)
+            self.assertEqual(self.s.row("SELECT cancelled FROM timers WHERE id='after-result'")["cancelled"],1)
+
+    def test_dispatch_timer_without_a_fresh_working_observation_still_fires(self):
+        from unittest.mock import patch
+        from chief_time import dispatch_receipts
+        view={"id":"attempt-a","state":"input_received","input":{"action":"sent"},
+              "report":None,"workerId":"worker-a"}
+        with patch.object(dispatch_receipts,"project",return_value=[view]):
+            self.s.timer("ordinary","a",100,{"reason":"independent deadline"})
+            self.s.timer("typed","a",100,{"awaitDispatch":"attempt-a"})
+            self.assertEqual(self.s.fire_timers(100,live_workers={"another-worker"}),2)
+            self.assertEqual(len(self.s.rows("SELECT id FROM inbox WHERE kind='timer.due'")),2)
+
     def test_candidate_waiting_behind_claimed_wake_is_visible_and_released_once(self):
         from unittest.mock import patch
         from chief_time import web_api

@@ -1439,18 +1439,47 @@ class Store:
         with self.tx():
             if todo_id and self.todo(todo_id)["status"] in ("completed","cancelled"):
                 raise Conflict("cannot schedule terminal todo")
+            if isinstance(payload,dict) and "awaitDispatch" in payload:
+                from . import dispatch_receipts
+                if timer_id=="rook.poll" or not todo_id:
+                    raise Conflict("a Dispatch timer needs a Todo and an ordinary timer ID")
+                current=next(iter(dispatch_receipts.project(self,todo_id)),None)
+                if not current or current["id"]!=payload["awaitDispatch"] or not current["input"]:
+                    raise Conflict("a Dispatch timer must name the current accepted Dispatch")
+                payload={**payload,"dispatchDeferrals":0}
             if self.row("SELECT id FROM timers WHERE id=?", (timer_id,)):
                 raise Conflict("timer id already used")
             self.db.execute("INSERT INTO timers(id,todo_id,due,payload) VALUES(?,?,?,?)",
                             (timer_id,todo_id,due,encode(payload)))
 
-    def fire_timers(self, stamp=None):
+    def fire_timers(self, stamp=None, *, live_workers=()):
+        from . import dispatch_receipts
+        stamp=now() if stamp is None else stamp
+        fired=0
         with self.tx():
-            rs=self.rows("SELECT * FROM timers WHERE fired=0 AND cancelled=0 AND id NOT IN ('survey.watch','rook.poll') AND due<=?",(now() if stamp is None else stamp,))
+            rs=self.rows("SELECT * FROM timers WHERE fired=0 AND cancelled=0 AND id NOT IN ('survey.watch','rook.poll') AND due<=?",(stamp,))
             for r in rs:
-                self._event("timer:"+r["id"],r["todo_id"],"timer.due",decode(r["payload"]))
+                payload=decode(r["payload"])
+                dispatch=payload.get("awaitDispatch") if isinstance(payload,dict) else None
+                if dispatch:
+                    current=next(iter(dispatch_receipts.project(self,r["todo_id"])),None)
+                    if current and current["input"] and (current["id"]!=dispatch or current["report"]):
+                        # A newer attempt or its exact durable report makes this
+                        # timer obsolete. Do not acknowledge the report itself.
+                        self.db.execute("UPDATE timers SET cancelled=1 WHERE id=?",(r["id"],))
+                        continue
+                    if (current and current["id"]==dispatch and current["state"]=="input_received" and current["workerId"] in live_workers
+                            and payload.get("dispatchDeferrals",0)<2):
+                        # The same driver pass verified a live, working Worker.
+                        # Recheck twice, then let the normal patrol inspect it.
+                        payload["dispatchDeferrals"]=payload.get("dispatchDeferrals",0)+1
+                        self.db.execute("UPDATE timers SET due=?,payload=? WHERE id=?",
+                                        (stamp+60,encode(payload),r["id"]))
+                        continue
+                self._event("timer:"+r["id"],r["todo_id"],"timer.due",payload)
                 self.db.execute("UPDATE timers SET fired=1 WHERE id=?",(r["id"],))
-        return len(rs)
+                fired+=1
+        return fired
 
     def next_timer_due(self):
         return self.row("SELECT MIN(due) AS due FROM timers WHERE fired=0 AND cancelled=0")["due"]
