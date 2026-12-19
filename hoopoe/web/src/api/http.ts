@@ -82,7 +82,19 @@ export interface TaskOptionsDto {
   pipelines: { id: string; name: string; stages: { id: string; title: string; acceptance: string }[] }[];
   defaultPipeline: string;
   developmentBot: { id: string; name: string; version: string } | null;
+  developmentBotVersions?: { id: string; name: string }[];
 }
+export interface BotDefinitionDto { name: string; job: string }
+export interface BotTemplateDto {
+  slug: string;
+  revision: number;
+  draft: BotDefinitionDto | null;
+  versions: (BotDefinitionDto & { id: string; state: 'published' | 'retired' })[];
+}
+export type BotTemplateMutation =
+  | { action: 'draft'; slug: string; expect: number; definition: BotDefinitionDto }
+  | { action: 'publish'; slug: string; expect: number }
+  | { action: 'retire'; slug: string; expect: number; version: number };
 export type BotField = 'soul' | 'memory' | 'project';
 export interface BotTextDto { text: string; version: string }
 export interface BotSettingsDto {
@@ -141,11 +153,15 @@ export const peers = {
     machineCall<PipelineTemplateEntry>(`${machinePath(key)}/pipeline-templates`, request),
   setPipelineDefault: (key: string, template: string, expect: string) =>
     machineCall<{ defaultPipeline: string }>(`${machinePath(key)}/pipeline-default`, { template, expect }),
+  botTemplates: (key: string, signal?: AbortSignal) =>
+    machineCall<{templates:BotTemplateDto[]}>(`${machinePath(key)}/bot-templates`, undefined, signal),
+  mutateBotTemplate: (key: string, request: BotTemplateMutation) =>
+    machineCall<BotTemplateDto>(`${machinePath(key)}/bot-templates`, request),
   botSettings: (key: string, channel: string, signal?: AbortSignal) =>
     machineCall<BotSettingsDto>(botPath(key, channel), undefined, signal),
   saveBotSetting: (key: string, channel: string, field: BotField, text: string, expect: string) =>
     machineCall<BotTextDto>(botPath(key, channel), { field, text, expect }),
-  createTask: (key: string, data: {requestId:string;title:string;project:string;goal:string;acceptance:string;pipeline:string;scope:string;channel:string}) =>
+  createTask: (key: string, data: {requestId:string;title:string;project:string;goal:string;acceptance:string;pipeline:string;scope:string;channel:string;bot?:string}) =>
     machineCall<{thread:string; title:string; started:false}>(`${machinePath(key)}/tasks`,data),
   startTask: (key: string, goal: string, profile: string) =>
     machineCall<{state:string;reason?:string}>(`${peerGoal(key,goal)}/start-chief`,{profile}),
