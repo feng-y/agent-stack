@@ -35,7 +35,9 @@ try {
     const [repo, trees] = args.slice(1);
     const workspace = sidebar.getByRole('combobox', { name: '工作区', exact: true });
     await workspace.selectOption('fixture-host');
-    await sidebar.getByText(/^已连接 · v/).waitFor();
+    const connected = sidebar.getByText('已连接', { exact: true });
+    await connected.waitFor();
+    assert.match(await connected.getAttribute('title'), /^Core v\S+/);
     await page.getByText('此工作区还没有 Channel', { exact: true }).waitFor();
     assert.equal(new URL(page.url()).searchParams.get('machine'), 'fixture-host');
     await shot('workflow-01-first-visit');

@@ -27,8 +27,10 @@ class TaskFeedbackTest(unittest.TestCase):
 
     def browser(self,launch,*args):
         path = Path(__file__).resolve().parents[1]/"web/tests/task-feedback-acceptance.mjs"
-        return subprocess.run(["node", str(path), *args],input=launch,text=True,check=True,
-                              capture_output=True,timeout=30).stdout
+        completed = subprocess.run(["node", str(path), *args], input=launch, text=True,
+                                   capture_output=True, timeout=30)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        return completed.stdout
 
     def test_unbound_task_intake_and_scope(self):
         with TemporaryDirectory() as d:
@@ -197,7 +199,7 @@ class TaskFeedbackTest(unittest.TestCase):
                     self.assertEqual([v["status"] for v in read()["thread"]["pipeline"]["stages"]],
                                      ["completed","completed","pending"])
                     if os.environ.get("HOOPOE_TEST_BROWSER"):
-                        self.browser(launch,"--verified")
+                        self.browser(launch, "--verified", proven["candidate"])
                 dispatches = [json.loads(line) for line in (path/"runtime.log").read_text().splitlines()]
                 self.assertEqual([r["role"] for r in dispatches],["development","review","repair","review"])
                 self.assertNotIn(NOTE,dispatches[0]["prompt"])

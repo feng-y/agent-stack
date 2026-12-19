@@ -14,8 +14,12 @@ try {
   await page.goto(new URL('/?machine=local&thread=task', launch).href);
   const conversation = page.getByRole('log', { name: '监管与关键进展' });
   if (process.argv.includes('--verified')) {
-    await conversation.getByText('新候选已验证', { exact: true }).waitFor();
-    assert.match(await conversation.locator('code').last().textContent(), /^[a-f0-9]{40}$/);
+    const candidate = process.argv[process.argv.indexOf('--verified') + 1];
+    assert.match(candidate, /^[a-f0-9]{40}$/);
+    const feedback = conversation.getByRole('article', { name: '我的消息' })
+      .filter({ has: page.getByText('Correct the fixture output', { exact: true }) });
+    await feedback.locator('code').getByText(candidate, { exact: true }).waitFor();
+    assert.equal(await feedback.getAttribute('aria-description'), '新候选已验证');
   } else {
     await page.getByRole('textbox', { name: '任务反馈' }).fill('Keep the local check in the acceptance evidence.');
     const posted = page.waitForResponse(
