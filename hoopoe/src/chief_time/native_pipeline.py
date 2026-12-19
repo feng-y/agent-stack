@@ -218,7 +218,7 @@ def _step(s, todo, config, request, transport, socket_path, review_only, backgro
     if repair:
         exact["cwd"]=cwd
     dispatch_data = decode(dispatch["payload"]) if dispatch else {}
-    if dispatch and {k:v for k,v in dispatch_data.items() if k not in ("feedback","inputReceipt")} != exact:
+    if dispatch and {k:v for k,v in dispatch_data.items() if k not in ("feedback","inputReceipt","observation")} != exact:
         raise Conflict("native Pipeline dispatch belongs to a different host or runtime epoch")
     turn = next((v for v in snap["turns"] if v["id"] == turn_id), None)
     if turn and not dispatch:
@@ -256,19 +256,28 @@ def _step(s, todo, config, request, transport, socket_path, review_only, backgro
             if stage is first and repair and repair.get("feedback"):
                 note_ids.append(repair["feedback"])
             s._event(dispatch_id, todo, "pipeline.native_dispatch",
-                     {**exact, **({"feedback":note_ids} if note_ids else {})})
+                     {**exact, "observation":{"stage":stage["id"],"runtime":pick["runtime"],"state":"dispatched","updatedAt":now()},
+                      **({"feedback":note_ids} if note_ids else {})})
             s.db.execute("UPDATE inbox SET settled=1 WHERE id=?", (dispatch_id,))
         request({"op": "submit", "task": runtime_task, "turn": turn_id, "epoch": actual["epoch"], "text": prompt})
         return {"state": "dispatched", "stage": stage["id"], "turn": turn_id}
-    if dispatch_data.get("feedback") and not dispatch_data.get("inputReceipt"):
-        observed = next((e for e in snap.get("events",[]) if e.get("epoch") == actual["epoch"]
-                         and e["event"].get("kind") == "input" and e["event"].get("turnId") == turn_id), None)
-        if observed:
-            with s.tx():
-                got = {"task":runtime_task, "turn":turn_id, "epoch":actual["epoch"],
-                       "nativeTurnId":observed["event"]["nativeTurnId"], "sequence":observed["sequence"]}
-                s.db.execute("UPDATE inbox SET payload=? WHERE id=?",
-                             (encode({**dispatch_data,"inputReceipt":got}),dispatch_id))
+    got = dispatch_data.get("inputReceipt")
+    observed = next((e for e in snap.get("events",[]) if e.get("epoch") == actual["epoch"]
+                     and e["event"].get("kind") == "input" and e["event"].get("turnId") == turn_id), None)
+    if not got and observed:
+        got = {"task":runtime_task, "turn":turn_id, "epoch":actual["epoch"],
+               "nativeTurnId":observed["event"]["nativeTurnId"], "sequence":observed["sequence"]}
+    state = ("unconfirmed" if turn["state"]=="unknown" else
+             "finished" if turn["state"]=="settled" and turn.get("outcome")=="succeeded" else
+             "failed" if turn["state"]=="settled" else
+             "received" if got else "dispatched")
+    observation = {"stage":stage["id"],"runtime":pick["runtime"],"state":state}
+    prior=dispatch_data.get("observation") or {}
+    if any(prior.get(k)!=v for k,v in observation.items()) or got!=dispatch_data.get("inputReceipt"):
+        with s.tx():
+            s.db.execute("UPDATE inbox SET payload=? WHERE id=? AND todo_id=?",
+                         (encode({**dispatch_data, "observation":{**observation,"updatedAt":now()},
+                                  **({"inputReceipt":got} if got else {})}),dispatch_id,todo))
     if turn["state"] == "unknown" or turn.get("outcome") == "failed":
         detail = next((e["event"].get("detail") for e in reversed(snap.get("events", []))
                        if e["event"].get("kind") == "settled" and e["event"].get("turnId") == turn_id), None)

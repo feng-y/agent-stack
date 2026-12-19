@@ -13,7 +13,15 @@ try {
   await page.waitForFunction(() => !location.hash);
   await page.goto(new URL('/?machine=local&thread=task', launch).href);
   const conversation = page.getByRole('log', { name: '监管与关键进展' });
-  if (process.argv.includes('--verified')) {
+  if (process.argv.includes('--received')) {
+    const dispatch = process.argv[process.argv.indexOf('--received')+1];
+    const observation=page.getByRole('region',{name:'运行观察',exact:true});
+    await observation.getByText(/Worker 已接手/).waitFor();
+    await observation.getByText(dispatch,{exact:true}).waitFor();
+    await observation.getByText(/Pipeline/).waitFor();
+    assert.equal(await observation.getByText(/Worker 已结束/).count(),0);
+    console.log('Browser shows exact worker input receipt without calling it task completion.');
+  } else if (process.argv.includes('--verified')) {
     const candidate = process.argv[process.argv.indexOf('--verified') + 1];
     assert.match(candidate, /^[a-f0-9]{40}$/);
     const feedback = conversation.getByRole('article', { name: '我的消息' })

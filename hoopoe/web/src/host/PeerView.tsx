@@ -1072,6 +1072,24 @@ function Supervision({ state }: { state: StateDto }) {
   </section>;
 }
 
+function RuntimeObservation({state,stale}:{state:StateDto;stale:boolean}) {
+  const {thread}=state;
+  const evidence=thread.pipeline?.workerObservation;
+  const stage=pipelineFocus(thread.pipeline).current;
+  const shown=evidence?.stage===stage?.id?evidence:undefined;
+  const mark=shown?({dispatched:'已派发，等待接手回执',received:'Worker 已接手',finished:'Worker 已结束，待阶段验收',
+    failed:'Worker 执行失败',unconfirmed:'原派发结果未确认'}[shown.state]):'当前阶段没有绑定的接手回执';
+  return <section className="peer-runtime-observation" aria-label="运行观察">
+    <h2>运行观察</h2>
+    {stale&&<p role="status">连接中断，仅显示上次读回</p>}
+    <p><b>Pipeline</b> · {stage?.title??'无当前阶段'}</p>
+    {thread.supervision?<Supervision state={state}/>:<p>后台监督 · 未记录</p>}
+    <p><b>Worker</b> · {mark}</p>
+    {shown&&<p className="peer-muted">{agentRuntimeName(shown.runtime==='claude'?'claude-code':shown.runtime)}
+      {' · '}{date(shown.updatedAt)} · <code>{shown.dispatch.slice(-18)}</code></p>}
+  </section>;
+}
+
 function elapsed(start: number, end: number) {
   if (end < start) return '';
   const minutes = Math.floor((end - start) / 60);
@@ -1132,7 +1150,9 @@ function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh, onCo
     : start === 'configure' ? '所属工作区未配置默认主控执行入口。'
     : start === 'waiting' && initial ? '当前 Todo 暂不具备自动推进条件。'
     : canStart ? (start === 'resume' ? '恢复 Hoopoe' : startIssue ? '核对启动' : '启动 Hoopoe')
-    : legacyNotStarted ? (needsChiefRuntime ? '选择主控执行入口' : '启动 Hoopoe') : brief.action;
+    : legacyNotStarted ? (needsChiefRuntime ? '选择主控执行入口' : '启动 Hoopoe')
+    : active?.id==='review' && ['active','reviewing'].includes(active.status) && !active.receipt
+      ? '等待当前阶段的独立 Review 回执' : brief.action;
   return <section className="peer-task-strip" aria-label="任务进展">
     <div className="peer-task-strip-line">
       <strong>{active?.title ?? (next ? `待开始 · ${next.title}` : live ? '交付完成' : '未记录当前阶段')}{stageElapsed && ` · ${stageElapsed}`}</strong>
@@ -1376,13 +1396,13 @@ function PeerThread({ machine, goal, channel, onChannel, title, deepLink, draftS
             className="peer-plain" onClick={() => focusDecision(ask.id)}>{excerpt(decisionText(ask.question), 78)} ↗</button>)
             : <p>现在没有需要你处理的事项。</p>}
         </section>
+        <RuntimeObservation state={state} stale={down}/>
         <section aria-label="近期进展">
           <h2>近期进展</h2>
           {activity.map(fact => <p key={fact.id}>
             <time dateTime={new Date(fact.at * 1000).toISOString()}>{CLOCK.format(fact.at * 1000)}</time>　{fact.title}
           </p>)}
-          {state.thread.supervision && state.thread.supervision.state !== 'unregistered' && <Supervision state={state}/>}
-          {!activity.length && (!state.thread.supervision || state.thread.supervision.state === 'unregistered') && <p>暂无进展记录</p>}
+          {!activity.length && <p>暂无进展记录</p>}
         </section>
         <section aria-label="产出">
           <h2>产出</h2>
