@@ -34,6 +34,7 @@
     "web-push"
   ],
   "bin": {
-    "hoopoe-push": "./dist/push-cli.js"
+    "hoopoe-push": "./dist/push-cli.js",
+    "hoopoe-core": "./dist/peer-cli.js"
   }
 }
