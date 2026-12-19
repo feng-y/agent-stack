@@ -424,7 +424,9 @@ def parser():
     p=cmd("runtime-register","name","kind","executable");p.add_argument("--args-json",default="[]")
     cmd("runtimes")
     p=cmd("codex-admission");p.add_argument("operation",choices=("approve","revoke","check","launch"))
-    p.add_argument("--checkout",type=Path,required=True);p.add_argument("--runtime",required=True)
+    p.add_argument("--checkout",type=Path);p.add_argument("--runtime",required=True)
+    p.add_argument("--workspace-root",type=Path,action="append",default=[])
+    p.add_argument("--temp-root",type=Path,action="append",default=[])
     cmd("runtime-pin","role","ref")
     cmd("runtime-bindings")
     cmd("runtime-choices")
@@ -569,7 +571,7 @@ def main():
         try:
             if a.root is not None or a.goal_profile is not None:
                 raise Conflict("Codex admission uses the local Workspace's named Goal catalog")
-            result, launch=codex_admission.command(CATALOG,a.operation,a.checkout,a.runtime)
+            result, launch=codex_admission.command(CATALOG,a.operation,a.checkout,a.runtime,a.workspace_root,a.temp_root)
             if launch:
                 argv, env=launch
                 if result["state"]=="hooks_review_required":

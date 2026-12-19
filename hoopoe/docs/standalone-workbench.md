@@ -160,31 +160,40 @@ appears; do not add a management-layer approval switch.
 
 For a direct `hc run`, Dot can run `hoopoe-cli codex-admission launch` inside
 the terminal on the executing host. Use the Workspace's `CHIEF_TIME_CATALOG`,
-the existing `CODEX_HOME`, and the canonical path to an independent Git
-checkout. The owner registers the native binary and approves the exact launch
-scope from a local shell outside hc.
+the existing `CODEX_HOME`, and the canonical working directory. The owner
+registers the native binary and approves the Workspace's code roots once from
+a local shell outside hc.
 
 ```sh
 hoopoe-cli runtime-register dot-codex codex /path/to/codex --args-json '["--no-daemon"]'
-hoopoe-cli codex-admission approve --checkout "$checkout" --runtime "$runtime_ref"
-hoopoe-cli codex-admission check --checkout "$checkout" --runtime "$runtime_ref"
-hc run --keep --label "herdr.space=$space" --label "herdr.tab=$tab" --cwd "$checkout" \
+hoopoe-cli codex-admission approve --workspace-root "$code_root" --runtime "$runtime_ref"
+hoopoe-cli codex-admission check --checkout "$directory" --runtime "$runtime_ref"
+hc run --keep --label "herdr.space=$space" --label "herdr.tab=$tab" --cwd "$directory" \
   env CHIEF_TIME_CATALOG="$CHIEF_TIME_CATALOG" CODEX_HOME="$CODEX_HOME" \
-  /path/to/hoopoe-cli codex-admission launch --checkout "$checkout" --runtime "$runtime_ref"
+  /path/to/hoopoe-cli codex-admission launch --runtime "$runtime_ref"
 ```
 
-Use the `ref` returned by `runtime-register`. Reuse the same approved checkout
-and Runtime on each launch. `revoke` takes the same arguments as `approve` and
-removes the launch approval. The admission record is tied to this Workspace,
-host, checkout, Runtime version and default Codex Profile in this `CODEX_HOME`.
+Use the `ref` returned by `runtime-register`. The policy covers code under the
+approved roots, linked worktrees registered with those repositories, and
+temporary directories under the returned `workspaceTmp`. A task can create
+scratch directories there with `mktemp -d "$workspace_tmp/task.XXXXXX"`.
+The owner can include an existing private scratch root with `--temp-root`.
+The exact host `/tmp` is also available as a working directory and retains its
+normal use for test output. Its other subdirectories need Workspace scope.
 
-`directory_trust_required` means Codex has no exact saved trust for the approved
-checkout. The owner can review the folder scope in the native Codex TUI once,
-then retry the admitted launch. `git_scope_expanded` blocks a linked worktree
-whose Git common directory is outside the checkout. Reuse the approved
-independent checkout in that case. Directory approval leaves Hook trust and
-command approval with Codex. `hooks_review_required` starts the same TUI so the
-owner can review the Hooks there. Unknown Runtime evidence blocks startup.
+The policy is bound to this Workspace, host, Runtime version and default
+Codex Profile in this `CODEX_HOME`. `revoke --runtime "$runtime_ref"` removes
+the policy. Earlier checkout approvals do not grant Workspace scope.
+
+The launcher supplies exact directory trust to the current Codex invocation.
+It preserves saved Codex trust and leaves Hook trust and command approval
+with Codex. `hooks_review_required` starts the TUI for native Hook review.
+`project_settings_require_approval` flags project settings beyond Hook
+definitions and model preferences, project command rules, or redirected
+project settings. The installed Codex TUI cannot load those directories as
+trusted while ignoring those settings. A saved explicit Codex denial also
+blocks admission.
+Workspace admission grants no MR, merge or release authority.
 
 This entry supports the native default Profile with `--no-daemon`. The Codex
 App Server does not accept the TUI's named `--profile`, so named Profiles and
