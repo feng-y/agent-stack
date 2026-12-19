@@ -73,7 +73,7 @@ try {
   await page.getByRole('textbox', { name: 'Bot 共用 Memory', exact: true }).fill(common);
   assert.equal((await read('bot-settings', () => button('保存Bot 共用 Memory').click())).text, common);
   await page.getByLabel('编辑范围').selectOption('project');
-  await page.getByLabel('项目', { exact: true }).selectOption('fixture');
+  await page.getByRole('combobox', { name: '项目', exact: true }).selectOption('fixture');
   await page.getByRole('textbox', { name: '项目 Memory' }).fill(project);
   const memory = await read('channels/fixture/bot-settings', () => button('保存项目 Memory').click());
   assert.equal(memory.text, project);
@@ -100,7 +100,7 @@ try {
   await page.getByLabel('编辑范围').selectOption('memory');
   assert.equal(await page.getByRole('textbox', { name: 'Bot 共用 Memory', exact: true }).inputValue(), common);
   await page.getByLabel('编辑范围').selectOption('project');
-  await page.getByLabel('项目', { exact: true }).selectOption('fixture');
+  await page.getByRole('combobox', { name: '项目', exact: true }).selectOption('fixture');
   assert.equal(await page.getByRole('textbox', { name: '项目 Memory' }).inputValue(), project);
   await shot('settings-03-project-memory-readback');
   await button('关闭设置').click();
