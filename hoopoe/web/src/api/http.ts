@@ -77,15 +77,24 @@ export function createHttpApi(base: string): ChiefApi {
   };
 }
 
-export interface MachineDto { key: string; label: string; local?: boolean }
+export interface MachineDto { key: string; label: string; local?: boolean; ssh?: string; node?: string }
 export interface TaskOptionsDto {
-  pipelines: { id: string; name: string }[];
+  pipelines: { id: string; name: string; stages: { id: string; title: string; acceptance: string }[] }[];
   defaultPipeline: string;
   developmentBot: { id: string; name: string; version: string } | null;
+}
+export type BotField = 'soul' | 'memory' | 'project';
+export interface BotTextDto { text: string; version: string }
+export interface BotSettingsDto {
+  bot: NonNullable<TaskOptionsDto['developmentBot']>;
+  defaultSoul: string;
+  fields: Partial<Record<BotField, BotTextDto>>;
 }
 const machineCall = client(API_BASE);
 const machinePath = (key: string) => `machines/${encodeURIComponent(key)}`;
 const peerGoal = (key: string, goal: string) => `${machinePath(key)}/goals/${encodeURIComponent(goal)}`;
+const botPath = (key: string, channel: string) =>
+  machinePath(key) + (channel ? `/channels/${encodeURIComponent(channel)}` : '') + '/bot-settings';
 export type DirectRuntimeRequest = {id:string; turn:string; kind:'approval'|'input'; actionable:boolean; state:string;
   detail?:string;questions?:Array<{prompt:string;secret?:boolean;options?:string[];multi?:boolean}>};
 export type DirectQueueItem={id:string;body:string;revision:number};
@@ -121,7 +130,14 @@ export const peers = {
     machineCall<{id:string;revision:number;state:string}>(`${peerGoal(key,goal)}/native-runtime-queue`,data),
   channels: (key: string, signal?: AbortSignal) => machineCall<ChannelDto[]>(`${machinePath(key)}/channels`, undefined, signal),
   taskOptions: (key: string, signal?: AbortSignal) => machineCall<TaskOptionsDto>(`${machinePath(key)}/task-options`, undefined, signal),
-  linkChannel: (key: string, data: ChannelDto) => machineCall<ChannelDto>(`${machinePath(key)}/channels`, data),
+  linkChannel: (key: string, data: ChannelDto, expected?: ChannelDto) => machineCall<ChannelDto>(`${machinePath(key)}/channels`,
+    expected ? { ...data, expectRepo: expected.repo, expectWorktreeRoot: expected.worktreeRoot } : data),
+  setPipelineDefault: (key: string, template: string, expect: string) =>
+    machineCall<{ defaultPipeline: string }>(`${machinePath(key)}/pipeline-default`, { template, expect }),
+  botSettings: (key: string, channel: string, signal?: AbortSignal) =>
+    machineCall<BotSettingsDto>(botPath(key, channel), undefined, signal),
+  saveBotSetting: (key: string, channel: string, field: BotField, text: string, expect: string) =>
+    machineCall<BotTextDto>(botPath(key, channel), { field, text, expect }),
   createTask: (key: string, data: {requestId:string;title:string;project:string;goal:string;acceptance:string;pipeline:string;scope:string;channel:string}) =>
     machineCall<{thread:string; title:string; started:false}>(`${machinePath(key)}/tasks`,data),
   startTask: (key: string, goal: string, profile: string) =>

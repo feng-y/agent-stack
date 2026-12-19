@@ -491,7 +491,10 @@ body { min-width: 320px; }
 @media(max-width:520px) { .peer-workspace-switch span { display:none; } .peer-workspace-switch { max-width:min(130px,27vw); } }
 
 .peer-brandline { display:flex; align-items:center; gap:10px; min-width:0; }
-.peer-settings-nav { display:flex; align-items:center; gap:6px; padding:4px 0 8px; }
+.peer-workspace-settings { width:min(40rem, calc(100vw - 2rem)); }
+.peer-settings-nav { display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:4px 0 8px; }
+.peer-bot-text { white-space:pre-wrap; overflow-wrap:anywhere; }
+.peer-workspace-settings textarea { width:100%; min-width:0; }
 .peer-settings-nav button { padding:5px 10px; border:1px solid var(--peer-line); border-radius:6px; color:var(--peer-text); background:var(--peer-bg); cursor:pointer; font:inherit; }
 .peer-settings-nav button[aria-pressed=true] { background:#e8efeb; color:var(--peer-green); }
 @media(max-width:460px) { .peer-brandline { gap:4px; } .peer-v3 .peer-brand {font-size:13px; gap:4px} .peer-v3 .peer-topbar {padding-inline:7px;} }

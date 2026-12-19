@@ -1,12 +1,14 @@
 import { NativeInteraction } from './NativeInteraction.tsx';
 import type { DirectRuntimeState } from '../api/http.js';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { ArrowUp, ChevronLeft, ChevronRight, Menu, Paperclip, Plus, Settings, Sparkles, X } from 'lucide-react';
 import { agentGroups, deliveryReport } from './report.ts';
 import { peers } from '../api/http.ts';
-import { errorCode } from '../api/error.ts';
-import type { AgentDetailDto, ApiErrorCode, ChannelDto, StateDto, ThreadSummary } from '../api/types.ts';
+import { useRead } from './useRead.ts';
+import { BotSettings, PipelineSettings } from './WorkspaceTemplates.tsx';
+import type { MachineDto } from '../api/http.ts';
+import type { AgentDetailDto, ChannelDto, StateDto, ThreadSummary } from '../api/types.ts';
 import { Markdown } from '../components/Markdown.tsx';
 import { ChatMessage } from '../features/chat/ChatMessage.tsx';
 import { assignmentSections, agentRuntimeName, agentUpdate, channelTasks, decisionText, excerpt, goalName, pipelineFocus, stageTimes, taskBrief, taskBuckets, UNOWNED, workbenchChat } from './workbench.ts';
@@ -14,29 +16,6 @@ import { formatClock, label } from '../components/ui.tsx';
 import { workStatusText } from '../components/coreText.ts';
 import { deliver, draftKey, newMessageId, pendingKey, readPending } from '../module/send.ts';
 import type { DraftStore } from '../module/index.ts';
-
-// Read-only observation keeps the last snapshot on disconnect. No automatic mutation retry.
-function useRead<T>(load: (signal: AbortSignal) => Promise<T>, refresh = 0, interval = 8000, enabled = true) {
-  const [data, setData] = useState<T>();
-  const [error, setError] = useState<ApiErrorCode | null>(null);
-  useEffect(() => {
-    if (!enabled) return;
-    const ctl = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    async function poll() {
-      try {
-        const value = await load(ctl.signal);
-        if (!ctl.signal.aborted) { setData(value); setError(null); }
-      } catch (e) {
-        if (!ctl.signal.aborted) setError(errorCode(e));
-      }
-      if (!ctl.signal.aborted) timer = setTimeout(poll, interval);
-    }
-    void poll();
-    return () => { ctl.abort(); clearTimeout(timer); };
-  }, [load, refresh, interval, enabled]);
-  return { data, setData, down: error !== null, error };
-}
 
 function PeerHealth({ id }: { id: string }) {
   const [read] = useState(() => (signal: AbortSignal) => peers.status(id, signal));
@@ -47,7 +26,10 @@ function PeerHealth({ id }: { id: string }) {
 type WorkbenchSettings = {
   catalogFolded: boolean; progressFolded: boolean;
   toggle: (panel: 'catalog' | 'progress') => void;
+  preferred: string; preferMachine: (id: string) => boolean;
+  channels: ChannelDto[]; channelsReady: boolean; onLinked: (entry: ChannelDto) => void;
 };
+export const DEFAULT_WORKSPACE_KEY = 'workbench:default-core';
 
 function useFolded() {
   const [folded, setFolded] = useState(() => {
@@ -91,24 +73,32 @@ function WorkspaceSwitch({ machine, onSelect }: {machine:string;onSelect:(id:str
 export function MachineSettings({ machine, onSelect, workbench }: { machine: string; onSelect: (id: string) => void; workbench?: WorkbenchSettings }) {
   const settings = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
-  const [tab,setTab] = useState<"models"|"defaults"|"layout">("models");
+  const [tab,setTab] = useState<'workspace'|'models'|'defaults'|'pipeline'|'bot'|'layout'>('workspace');
   const [read] = useState(() => peers.list);
-  const {data: machines} = useRead(read,0,15000);
+  const {data: machines, down} = useRead(read,0,15000);
   const machineLabel = machines?.find(x=>x.key===machine)?.label || (machine==='local'?'本机':machine);
   return <>
-    <button type="button" className="host-nav" onClick={()=>{setTab('models');settings.current?.showModal();setOpen(true);}}>
+    <button type="button" className="host-nav" onClick={()=>{setTab('workspace');settings.current?.showModal();setOpen(true);}}>
       <span className="host-nav-label"><Settings size={16} aria-hidden /> {workbench ? '设置' : '设置 · 机器'}</span></button>
-    <dialog ref={settings} className="host-machines" onClose={() => setOpen(false)} aria-labelledby="machine-title">
-      <div className="ct-row"><h2 className="ct-grow" id="machine-title">{workbench ? '设置' : '机器'}</h2>
+    <dialog ref={settings} className={workbench ? 'host-machines peer-workspace-settings' : 'host-machines'}
+      onClose={e => { if (e.target === e.currentTarget) setOpen(false); }} aria-labelledby="machine-title">
+      <div className="ct-row"><h2 className="ct-grow" id="machine-title">{workbench ? `设置 · ${machineLabel}` : '机器'}</h2>
         <button type="button" className="ct-icon-button" onClick={() => settings.current?.close()} aria-label="关闭设置"><X size={16} /></button></div>
       {open && workbench && <div className="peer-settings-body">
         <nav className="peer-settings-nav" aria-label="设置分类">
-          <button type="button" aria-pressed={tab==='models'} onClick={()=>setTab('models')}>模型</button>
+          <button type="button" aria-pressed={tab==='workspace'} onClick={()=>setTab('workspace')}>工作区</button>
+          <button type="button" aria-pressed={tab==='models'} onClick={()=>setTab('models')}>Provider</button>
           <button type="button" aria-pressed={tab==='defaults'} onClick={()=>setTab('defaults')}>默认执行</button>
+          <button type="button" aria-pressed={tab==='pipeline'} onClick={()=>setTab('pipeline')}>Pipeline</button>
+          <button type="button" aria-pressed={tab==='bot'} onClick={()=>setTab('bot')}>Bot 与 Memory</button>
           <button type="button" aria-pressed={tab==='layout'} onClick={()=>setTab('layout')}>界面</button>
         </nav>
+        {tab==='workspace' && <WorkspaceSettings machine={machine} machines={machines} down={down} config={workbench}
+          onUse={id => { if (id !== machine) { settings.current?.close(); onSelect(id); } }}/>}
         {tab==='models' && <RuntimeInventory key={machine} machine={machine} label={machineLabel}/>}
         {tab==='defaults' && <RuntimeDefaults key={machine} machine={machine} label={machineLabel}/>}
+        {tab==='pipeline' && <PipelineSettings key={machine} machine={machine}/>}
+        {tab==='bot' && <BotSettings key={machine} machine={machine} channels={workbench.channels}/>}
         {tab==='layout' && <section aria-label="界面布局"><h3>界面布局</h3>
           <label>显示任务列表 <input type="checkbox" checked={!workbench.catalogFolded} onChange={() => workbench.toggle('catalog')}/></label>
           <label>显示任务进展 <input type="checkbox" checked={!workbench.progressFolded} onChange={() => workbench.toggle('progress')}/></label>
@@ -117,6 +107,52 @@ export function MachineSettings({ machine, onSelect, workbench }: { machine: str
       {open && !workbench && <MachineList machine={machine} onSelect={id=>{settings.current?.close();onSelect(id);}}/>}
     </dialog>
   </>;
+}
+
+function WorkspaceSettings({ machine, machines, down, config, onUse }: {
+  machine: string; machines?: MachineDto[]; down: boolean; config: WorkbenchSettings; onUse: (id: string) => void;
+}) {
+  const [chosen, select] = useState(machine);
+  const [project, setProject] = useState<ChannelDto | 'new'>();
+  const [feedback, setFeedback] = useState('');
+  const dialog = useRef<HTMLDialogElement>(null);
+  const owner = machines?.find(m => m.key === machine);
+  const binding = machines?.find(m => m.key === chosen);
+  const preferred = machines?.find(m => m.key === config.preferred);
+  return <div className="peer-runtime-picker">
+    <section aria-label="Host 与 Core">
+      <h3>Host 与 Core</h3>
+      <p>当前工作区 · {owner?.label || machine} · <PeerHealth id={machine}/></p>
+      {owner?.ssh && <p>Host <code>{owner.ssh}</code> · Core <code>{owner.node}</code></p>}
+      <label>已登记 Host/Core <select value={chosen} disabled={down || !machines} onChange={e => select(e.target.value)}>
+        {!binding && <option value={chosen}>{chosen}</option>}
+        {machines?.map(m => <option key={m.key} value={m.key}>{m.label}{m.ssh ? ` · ${m.ssh}` : ''}</option>)}
+      </select></label>
+      <p>浏览器默认工作区 · {preferred?.label ?? config.preferred}</p>
+      <button type="button" className="ct-button" disabled={down || !binding}
+        onClick={() => {
+          if (!config.preferMachine(chosen)) { setFeedback('浏览器无法保存默认工作区。'); return; }
+          onUse(chosen); setFeedback('已保存默认工作区。');
+        }}>设为默认工作区</button>
+      {feedback && <p role="status">{feedback}</p>}
+      <p className="peer-muted">新 Host 通过 <code>hoopoe-core add</code> 登记。</p>
+    </section>
+    <section aria-label="项目目录">
+      <h3>项目目录</h3>
+      {config.channels.map(c => <div className="peer-provider-card" key={c.name}>
+        <p><b>#{c.name}</b></p>
+        <p>源 repo <code>{c.repo}</code></p>
+        <p>worktree 根目录 <code>{c.worktreeRoot}</code></p>
+        <button type="button" className="ct-button" disabled={!config.channelsReady}
+          onClick={() => setProject(c)}>编辑 #{c.name} 目录</button>
+      </div>)}
+      <button type="button" className="ct-button" disabled={!config.channelsReady}
+        onClick={() => setProject('new')}>关联项目 repo</button>
+      {project && <ChannelLinker key={project === 'new' ? 'new' : project.name} machine={machine}
+        dialog={dialog} disabled={!config.channelsReady} initial={project === 'new' ? undefined : project}
+        onClose={() => setProject(undefined)} linked={config.onLinked}/>}
+    </section>
+  </div>;
 }
 
 const RUNTIME_GROUPS = [['native','原生'],['magpie','Magpie'],['custom','自定义']] as const;
@@ -514,6 +550,7 @@ export function PeerView({ machine, channel, goal, onOpen, onChannel, onMachine,
   const [linked, relink] = useState(0);
   const { data, down, error } = useRead(read, reloadTasks, 15000);
   const channels = useRead(readChannels, linked, 15000);
+  const [preferred, setPreferred] = useState(() => draftStore.get(DEFAULT_WORKSPACE_KEY) ?? 'local');
   const linkDialog = useRef<HTMLDialogElement>(null);
   const retry = () => { refreshTasks(v => v + 1); relink(v => v + 1); };
   const canLink = !down && !channels.down && channels.data !== undefined;
@@ -526,6 +563,15 @@ export function PeerView({ machine, channel, goal, onOpen, onChannel, onMachine,
   const current = selected ? selected.channel ?? UNOWNED : channel;
   const unowned = channelTasks(tasks, UNOWNED);
   const pick = (id: string | null) => { onChannel(id); showMobile(null); };
+  const recordChannel = (entry: ChannelDto) => {
+    channels.setData(old => {
+      const current = old ?? [];
+      return current.some(c => c.name === entry.name)
+        ? current.map(c => c.name === entry.name ? entry : c)
+        : [...current, entry];
+    });
+    relink(v => v + 1);
+  };
   return <div data-chief-time="" className="ct-root peer-root peer-v3" data-fold-catalog={folded.catalog || undefined}
     data-fold-progress={folded.progress || undefined} data-channel-page={!goal || undefined}>
     <header className="peer-topbar">
@@ -536,7 +582,15 @@ export function PeerView({ machine, channel, goal, onOpen, onChannel, onMachine,
         {goal && <button type="button" className="peer-mobile-toggle" onClick={() => toggleMobile('progress')} aria-expanded={mobile === 'progress'}>进展</button>}
         {goal && <button type="button" className="peer-mobile-toggle" onClick={() => toggleMobile('agents')} aria-expanded={mobile === 'agents'}>Agent</button>}
         <MachineSettings machine={machine} onSelect={id => { showMobile(null); onMachine(id); }}
-          workbench={{catalogFolded:folded.catalog,progressFolded:folded.progress,toggle:folded.toggle}} />
+          workbench={{ catalogFolded:folded.catalog,progressFolded:folded.progress,toggle:folded.toggle,
+            preferred, channels:channels.data ?? [], channelsReady:canLink, onLinked:recordChannel,
+            preferMachine:id => {
+              draftStore.set(DEFAULT_WORKSPACE_KEY, id);
+              if (draftStore.get(DEFAULT_WORKSPACE_KEY) !== id) return false;
+              setPreferred(id);
+              return true;
+            },
+          }} />
       </div>
     </header>
     <nav className="peer-tasks" data-mobile-open={mobile === 'tasks' || undefined} aria-label="Channel">
@@ -547,8 +601,7 @@ export function PeerView({ machine, channel, goal, onOpen, onChannel, onMachine,
         <button type="button" className="peer-create-task" aria-haspopup="dialog" aria-label="关联已有 repo 目录"
           title="关联已有 repo 目录" disabled={!canLink} onClick={openLink}><Plus size={14}/></button>
         <ChannelLinker machine={machine} dialog={linkDialog} disabled={!canLink} linked={entry => {
-          channels.setData(current => [...(current ?? []).filter(c => c.name !== entry.name), entry]);
-          relink(v => v + 1);
+          recordChannel(entry);
           pick(entry.name);
         }}/></span></div>
       <div className="peer-task-list">
@@ -624,33 +677,38 @@ function ChannelPage({ machine, channel, info, tasks, loading, down, unauthentic
   </main>;
 }
 
-function ChannelLinker({ machine, dialog, disabled, linked }: {
+function ChannelLinker({ machine, dialog, disabled, linked, initial, onClose }: {
   machine: string; dialog: React.RefObject<HTMLDialogElement | null>; disabled: boolean; linked: (entry: ChannelDto) => void;
+  initial?: ChannelDto; onClose?: () => void;
 }) {
-  const [form, setForm] = useState<ChannelDto>({ name: '', repo: '', worktreeRoot: '' });
+  const [form, setForm] = useState<ChannelDto>(initial ?? { name: '', repo: '', worktreeRoot: '' });
   const [feedback, setFeedback] = useState('');
   const [sending, setSending] = useState(false);
+  const title = useId();
+  const autoOpen = Boolean(onClose);
+  useEffect(() => { if (autoOpen && !dialog.current?.open) dialog.current?.showModal(); }, [autoOpen, dialog]);
   const fields = [['name', 'Channel 名称', 'rook'], ['repo', '源 repo 路径（已有的 Git 顶层目录）', '/abs/path/to/repo'],
     ['worktreeRoot', 'worktree 根目录（已有目录）', '/abs/path/to/worktrees']] as const;
-  return <dialog ref={dialog} className="peer-progress-dialog peer-runtime-picker" aria-labelledby="link-channel-title">
-      <div className="peer-dialog-head"><h2 id="link-channel-title">关联 repo 目录</h2>
+  return <dialog ref={dialog} className="peer-progress-dialog peer-runtime-picker" aria-labelledby={title} onClose={onClose}>
+      <div className="peer-dialog-head"><h2 id={title}>{initial ? `编辑 #${initial.name} 目录` : '关联 repo 目录'}</h2>
         <button type="button" className="ct-icon-button" aria-label="关闭关联 repo" onClick={() => dialog.current?.close()}><X size={16}/></button></div>
       <form onSubmit={async e => {
         e.preventDefault();
         if (sending || disabled) return;
         setSending(true); setFeedback('');
         try {
-          const result = await peers.linkChannel(machine, form);
+          const result = await peers.linkChannel(machine, form, initial);
           if (result?.name !== form.name) throw Error('未收到 Channel 回执，请刷新后核对。');
-          setForm({ name: '', repo: '', worktreeRoot: '' }); dialog.current?.close(); linked(result);
+          linked(result); dialog.current?.close(); setForm({ name: '', repo: '', worktreeRoot: '' });
         } catch (e) { setFeedback(e instanceof Error ? e.message : '未确认关联结果，请刷新后核对。'); }
         finally { setSending(false); }
       }}>
         <p className="peer-muted">所属 Core：{machine === 'local' ? '本机' : machine}。只登记这台机器上已有的目录，不创建 repo 或目录。</p>
         {fields.map(([name, label, hint]) => <label key={name}>{label}
-          <input required value={form[name]} placeholder={hint} onChange={e => setForm({ ...form, [name]: e.target.value })}/></label>)}
+          <input required readOnly={Boolean(initial) && name === 'name'} disabled={sending}
+            value={form[name]} placeholder={hint} onChange={e => setForm({ ...form, [name]: e.target.value })}/></label>)}
         {feedback && <p role="status">{feedback}</p>}
-        <button type="submit" className="ct-button" disabled={sending || disabled}>关联</button>
+        <button type="submit" className="ct-button" disabled={sending || disabled}>{initial ? '保存目录绑定' : '关联'}</button>
       </form>
     </dialog>;
 }
@@ -901,6 +959,7 @@ function FixedTaskProgress({ state, goal, deepLink, machine, down, opened, close
       <summary>Task Runtime 绑定</summary>
       <ul>{Object.entries(thread.runtimeBindings ?? {}).map(([role,b])=><li key={role}><small>{role}</small><code>{b.ref}{b.model ? ` · ${b.model}` : ''}</code></li>)}</ul>
     </details>}
+    {thread.developmentBot && <p>开发 Bot · {thread.developmentBot.name} <code>{thread.developmentBot.version}</code></p>}
     </section>}
     <dialog ref={dialog} className="peer-progress-dialog" aria-labelledby="progress-details-title">
       <div className="peer-dialog-head"><h2 id="progress-details-title">任务进展详情</h2><button type="button" className="ct-icon-button" aria-label="关闭进展详情" onClick={()=>dialog.current?.close()}><X size={18}/></button></div>

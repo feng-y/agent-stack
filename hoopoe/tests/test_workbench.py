@@ -58,3 +58,92 @@ class WorkbenchTest(unittest.TestCase):
             with closing(sqlite3.connect(f"file:{root/'chief.db'}?mode=ro", uri=True)) as db:
                 self.assertEqual(db.execute("SELECT count(*) FROM actions").fetchone(), (0,))
             print("Workbench evidence " + json.dumps({**browser, "actions":0, "authority":[], "worktrees":0}), flush=True)
+
+    @unittest.skipUnless(os.environ.get("HOOPOE_TEST_BROWSER") and os.environ.get("HOOPOE_TEST_CORE"),
+                         "opt-in installed Web acceptance")
+    def test_settings_persist_and_snapshot_on_the_owning_core(self):
+        core = os.environ["HOOPOE_TEST_CORE"]
+        with TemporaryDirectory() as directory, fake_gateway(False) as port:
+            path = Path(directory)
+            local, remote, bin_dir, repo, other, trees, new_trees = [
+                path/name for name in ("local","owner","bin","repo","other","trees","new-trees")]
+            for folder in (local,remote,bin_dir,repo,other,trees,new_trees):
+                folder.mkdir(mode=0o700)
+            for folder in (repo,other):
+                subprocess.run(["git","init","-q",str(folder)],check=True)
+            env = {**os.environ, "CHIEF_TIME_CATALOG":str(local), "HOOPOE_PEERS":str(path/"peers.json"),
+                   "HOOPOE_NATIVE_RUNTIME_SOCKET":str(path/"runtime.sock"), "CHIEF_HC":"/usr/bin/false",
+                   "CODEX_HOME":str(path/"codex"), "CLAUDE_CONFIG_DIR":str(path/"claude"),
+                   "PATH":str(bin_dir)+os.pathsep+os.environ["PATH"]}
+            env.pop("HC_TERMINAL_ID", None)
+            for name in ("claude","codex"):
+                stub = bin_dir/name
+                stub.write_text("#!/bin/sh\nexit 1\n")
+                stub.chmod(0o700)
+            # Only the SSH transport is a fixture. The pinned peer protocol and all
+            # owner reads/writes run through a second catalog and the installed Core.
+            ssh = bin_dir/"ssh"
+            ssh.write_text("#!/usr/bin/python3\nimport os, sys\n"
+                           f"assert sys.argv[-3:] == ['fixture-ssh', {core!r}, 'peer']\n"
+                           f"os.environ['CHIEF_TIME_CATALOG'] = {str(remote)!r}\n"
+                           f"os.execv({core!r}, [{core!r}, 'peer'])\n")
+            ssh.chmod(0o700)
+            owner_env = {**env,"CHIEF_TIME_CATALOG":str(remote)}
+            node = invoke("core-peer-id",env=owner_env,check=True).stdout.strip()
+            subprocess.run([core,"add","fixture-host","Fixture Core","fixture-ssh",node,core],
+                           env=env,check=True,capture_output=True)
+
+            def call(op, args):
+                run = subprocess.run([core,"call","fixture-host",op],env=env,text=True,
+                                     input=json.dumps(args),capture_output=True,check=True,timeout=18)
+                reply = json.loads(run.stdout)
+                self.assertEqual(reply["status"],200,reply)
+                return reply["data"]
+
+            def channel(name, source):
+                return {"name":name,"repo":str(source),"worktreeRoot":str(trees)}
+
+            def create(ident, name):
+                return call("task-create", {"requestId":ident*32,"project":name,"channel":name,"scope":"observe",
+                                            "title":"Control task","goal":"Observe the sample",
+                                            "acceptance":"Record the evidence",
+                                            "pipeline":call("task-options",{})["defaultPipeline"]})["thread"]
+
+            call("channel-link",channel("fixture",repo))
+            call("channel-link",channel("other",other))
+            previous = create("a","fixture")
+            script = Path(__file__).resolve().parents[1]/"web/tests/workspace-settings-acceptance.mjs"
+            with installed_core(env) as (launch, _):
+                run = subprocess.run(["node",str(script),str(new_trees),str(port)],input=launch,text=True,
+                                     timeout=125,capture_output=True)
+                self.assertEqual(run.returncode,0,run.stderr)
+                browser = json.loads(run.stdout)
+            self.assertFalse(list(local.glob("task-*")))
+            self.assertEqual(call("task-options",{})["defaultPipeline"],browser["pipeline"])
+            self.assertNotIn(browser["project"],json.dumps(call("task-options",{})))
+            self.assertEqual(call("channels",{})[0],browser["channel"])
+            task_root = remote/browser["task"]
+            metadata = json.loads((task_root/"thread.json").read_text())
+            self.assertEqual(metadata["channel"],browser["channel"])
+            self.assertEqual(metadata["developmentBot"]["version"],browser["bot"]["version"])
+            for name in ("role","common","project"):
+                self.assertIn(browser[name],metadata["developmentBot"]["job"])
+
+            def inspect(root):
+                return json.loads(invoke("--root", str(root), "inspect", "work", env=owner_env, check=True).stdout)
+
+            actual = inspect(task_root)
+            self.assertEqual(actual["todo"]["authority"],[])
+            self.assertEqual({n["body"] for n in actual["learning"]["notes"]},{browser["common"],browser["project"]})
+            old = inspect(remote/previous)
+            self.assertEqual(old["pipeline"]["id"],"standard-delivery@1")
+            self.assertEqual(old["learning"]["notes"],[])
+            self.assertEqual(json.loads((remote/previous/"thread.json").read_text())["channel"],channel("fixture",repo))
+            other_task = inspect(remote/create("b","other"))
+            self.assertEqual([n["body"] for n in other_task["learning"]["notes"]],[browser["common"]])
+            self.assertFalse((remote/previous/".runtime-bindings.json").exists())
+            with closing(sqlite3.connect(f"file:{task_root/'chief.db'}?mode=ro",uri=True)) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM actions").fetchone(),(0,))
+            print("Workspace settings evidence " + json.dumps({
+                **browser,"actions":0,"previousTaskUnchanged":previous,"peer":node,"projectMemoryIsolated":True,
+            }),flush=True)

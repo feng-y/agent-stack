@@ -8,7 +8,7 @@ import { summaryText, threadName, workStatusText } from '../components/coreText.
 import { ChiefModule, type ChiefTheme, type DraftStore, type ThreadRoute, type ThreadTab } from '../module/index.ts';
 import { draftKey, newMessageId, startKey } from '../module/send.ts';
 import { HerdrViewer } from '../features/agents/HerdrViewer.tsx';
-import { MachineSettings, PeerView } from './PeerView.tsx';
+import { DEFAULT_WORKSPACE_KEY, MachineSettings, PeerView } from './PeerView.tsx';
 import { forWorkspace } from './workbench.ts';
 import { PushControl } from './PushControl.tsx';
 
@@ -37,7 +37,7 @@ const TABS = new Set<ThreadTab>(['chat', 'progress', 'artifacts', 'management'])
 // Group only by the Channel the Core recorded at admission; never by project or path text.
 const channelLabel = (t: Live) => t.channel ? '#' + t.channel : '未归属';
 
-function readPage(): Page {
+function readPage(draftStore: DraftStore): Page {
   const q = new URLSearchParams(location.search);
   const thread = q.get('thread');
   const machine = q.get('machine');
@@ -45,7 +45,7 @@ function readPage(): Page {
   if (q.get('view') === 'herdr') return { view: 'herdr' };
   if (q.get('view') === 'new') return { view: 'new', project: q.get('project') ?? '' };
   if (q.get('view') === 'overview') return { view: 'overview' };
-  if (!thread) return { view: 'peer', machine: 'local', channel: q.get('channel'), goal: null };
+  if (!thread) return { view: 'peer', machine: draftStore.get(DEFAULT_WORKSPACE_KEY) ?? 'local', channel: q.get('channel'), goal: null };
   const tab = q.get('tab') as ThreadTab;
   return { view: 'thread', thread, route: { tab: TABS.has(tab) ? tab : 'chat', agent: q.get('agent'), focus: null, agentsOpen: q.has('agents') ? q.get('agents') === '1' : wide() } };
 }
@@ -73,7 +73,7 @@ export function StandaloneHost() {
   const theme = (new URLSearchParams(location.search).get('theme') ?? 'system') as ChiefTheme;
   const [threads, setThreads] = useState<ThreadSummary[] | null>(null);
   const [error, setError] = useState<ApiErrorCode | null>(null);
-  const [page, setPage] = useState(readPage);
+  const [page, setPage] = useState(() => readPage(draftStore));
   const [live, setLive] = useState<{ thread: string; state: StateDto } | null>(null);
   const [railOpen, setRailOpen] = useState(false);
   const [revision, reload] = useState(0);
@@ -110,10 +110,10 @@ export function StandaloneHost() {
   }, [revision, legacyPage]);
 
   useEffect(() => {
-    const back = () => setPage(readPage());
+    const back = () => setPage(readPage(draftStore));
     addEventListener('popstate', back);
     return () => removeEventListener('popstate', back);
-  }, []);
+  }, [draftStore]);
 
   function go(next: Page, push = true) {
     writePage(next, push && (next.view !== page.view || (next.view === 'thread' && page.view === 'thread' && next.thread !== page.thread) || (next.view === 'peer' && page.view === 'peer' && (next.goal !== page.goal || next.channel !== page.channel || next.machine !== page.machine))));

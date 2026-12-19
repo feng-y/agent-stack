@@ -32,8 +32,9 @@ try {
   assert.equal(await page.getByRole('button', { name: '交办任务', exact: true }).count(), 0);
   await shot('01-empty-workspace');
 
-  const readingChoices = response('runtime-choices');
   await page.getByRole('button', { name: '设置', exact: true }).click();
+  const readingChoices = response('runtime-choices');
+  await page.getByRole('button', { name: 'Provider', exact: true }).click();
   const choices = await read(readingChoices);
   const provider = page.getByRole('article', { name: 'Magpie Provider' });
   await provider.getByText('模型目录可读').waitFor();
