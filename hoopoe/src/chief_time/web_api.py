@@ -518,14 +518,9 @@ def register_workbench_task(catalog, b):
     values={k:b[k].strip() for k in limits}
     if any(not values[k] or len(values[k])>limits[k] for k in limits):
         raise ApiError(400,"invalid","title, project, goal and acceptance are required")
-    channel=None
-    if b.get("channel"):
-        from . import channels
-        channel=channels.find(catalog,b["channel"])
-        if not channel:
-            raise ApiError(400,"invalid","Channel is not linked on this Core")
+    channel_name=b.get("channel","")
     fingerprint=hashlib.sha256(encode({**values,"scope":b["scope"],"pipeline":b["pipeline"],
-                                       **({"channel":channel["name"]} if channel else {})}).encode()).hexdigest()
+                                       **({"channel":channel_name} if channel_name else {})}).encode()).hexdigest()
     name="task-"+b["requestId"]
     with handoff.catalog_lock(catalog):
         root=catalog/name
@@ -533,10 +528,21 @@ def register_workbench_task(catalog, b):
             if handoff.meta(root).get("creationFingerprint")!=fingerprint:
                 raise ApiError(409,"conflict","Task request ID belongs to different content")
         else:
+            from . import channels, development_bot
+            channel=channels.find(catalog,channel_name) if channel_name else None
+            if channel_name and not channel:
+                raise ApiError(400,"invalid","Channel is not linked on this Core")
+            bot,notes=None,[]
+            try:
+                bot,notes=development_bot.task_context(catalog,channel_name)
+            except (Conflict,OSError,UnicodeError):
+                if b["scope"]=="develop":
+                    raise Conflict("development Bot configuration unavailable")
             root=handoff.create(catalog,name,values["project"],values["title"],pipeline_id=b["pipeline"],owner_todo_id="work",
                 initial_todo={"goal":values["goal"],"acceptance":values["acceptance"],
-                              "authority":["worktree","launch","send"] if b["scope"]=="develop" else []},
-                metadata={"summary":values["goal"],"creationFingerprint":fingerprint,**({"channel":channel} if channel else {})})
+                              "authority":["worktree","launch","send"] if b["scope"]=="develop" else [],"notes":notes},
+                metadata={"summary":values["goal"],"creationFingerprint":fingerprint,
+                          **({"channel":channel} if channel else {}), **({"developmentBot":bot} if bot else {})})
     return {"thread":root.name,"title":values["title"],"started":False}
 
 
@@ -670,6 +676,7 @@ def get_state(s, q):
     phases = phase_list(s)
     projected = projection(s)
     work = work_state(s, [s.todo(r["id"]) for r in s.rows("SELECT id FROM todos")], projected["asks"])
+    bot = m.get("developmentBot")
     return {"served": served(s),
             "profile": {"id": p["id"], "mode": p["mode"], "health": p["health"], "generation": p["generation"], "bindingPresent": bool(p["binding"]),
                         "observedAt": p["observed_at"], "frozen": bool(p["transfer_id"])},
@@ -686,6 +693,7 @@ def get_state(s, q):
                        "progress": progress(s), "artifacts": state_artifacts(s, m),
                        "phases": phases, "planState": "recorded" if phases else "none",
                        "pipeline": pipeline.project(s, m.get("pipeline")),
+                       **({"developmentBot": {k:bot[k] for k in ("id","name","version")}} if bot else {}),
                        "feedbackCandidate": task_feedback.current_candidate(s,pipeline_owner) if pipeline_owner else None,
                        "supervision": followup.projection(s,pipeline_owner) if pipeline_owner else None,
                        "runtimeBindings": {role: {k: v[k] for k in ("ref", "kind", "source", "model") if k in v} for role,v in runtime_catalog.bindings(s.root).items()},

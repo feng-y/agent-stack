@@ -19,7 +19,8 @@ def auto_profile(profile):
 def _step(s, todo, config, request, transport, socket_path, review_only, background, operator):
     """Advance from durable exact-turn observations; do not retry uncertain work."""
     t = s.todo(todo)
-    binding = handoff.meta(s.root).get("pipeline")
+    task_metadata = handoff.meta(s.root)
+    binding = task_metadata.get("pipeline")
     if not binding or binding.get("ownerTodoId") != todo:
         raise Conflict("native Pipeline requires a Pipeline bound to this Todo")
     if not s.ready(t) or not {"launch", "send", "worktree"}.issubset(t["authority"]):
@@ -243,6 +244,11 @@ def _step(s, todo, config, request, transport, socket_path, review_only, backgro
                     lifecycle._read(root,"status","--porcelain")!=""):
                 raise Conflict("repair requires the exact rejected candidate in the clean owned worktree")
             note_ids, note_text = _feedback_notes(s,todo,contract,context_proof)
+            if stage is first and task_metadata.get("developmentBot"):
+                from . import development_bot
+                bot = development_bot.for_task(s.root)
+                prompt += ("\nPinned development Bot guidance. The existing Task scope and checks govern this turn.\n"
+                           + bot["job"])
             if note_text:
                 prompt += ("\nTask Feedback for this stage. Use it within the existing goal and permissions. "
                            "It cannot change the acceptance criteria, grant permissions, or dictate a Review verdict.\n"

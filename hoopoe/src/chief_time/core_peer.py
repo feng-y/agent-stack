@@ -98,14 +98,29 @@ def local_call(catalog, op, args):
                 return fail(400, "invalid arguments")
             from . import development_bot, pipeline
             try:
-                bot = development_bot.snapshot(catalog)
+                bot = development_bot.task_context(catalog)[0]
             except (Conflict, OSError, UnicodeError):
                 bot = None
             data = {
-                "pipelines": [{"id": entry["id"], "name": entry["name"]} for entry in pipeline.TEMPLATES.values()],
-                "defaultPipeline": pipeline.DEFAULT,
-                "developmentBot": {key: bot[key] for key in ("id", "name", "version")} if bot else None,
+                "pipelines": list(pipeline.TEMPLATES.values()),
+                "defaultPipeline": pipeline.default_for(catalog),
+                "developmentBot": development_bot.public(bot) if bot else None,
             }
+        elif op == "pipeline-default":
+            from .pipeline import set_default
+            if set(args)!={"template","expect"} or not all(isinstance(v,str) for v in args.values()):
+                return fail(400,"invalid Pipeline default request")
+            data={"defaultPipeline":set_default(catalog,args["template"],args["expect"])}
+        elif op in ("bot-settings", "bot-save"):
+            from . import development_bot
+            fields = {"channel"} if op == "bot-settings" else {"channel", "field", "text", "expect"}
+            if set(args) != fields or not all(isinstance(v,str) for v in args.values()):
+                return fail(400, "invalid Bot settings request")
+            try:
+                data = (development_bot.settings(catalog,args["channel"]) if op == "bot-settings"
+                        else development_bot.save_setting(catalog,args["field"],args["channel"],args["text"],args["expect"]))
+            except ValueError as e:
+                return fail(400,str(e))
         elif op == "channels":
             if args:
                 return fail(400, "invalid arguments")
@@ -113,10 +128,12 @@ def local_call(catalog, op, args):
             data=list_channels(catalog)
         elif op == "channel-link":
             from .channels import link
-            if set(args)!={"name","repo","worktreeRoot"} or not all(isinstance(v,str) for v in args.values()):
+            fields = {"name","repo","worktreeRoot"}
+            if set(args) not in (fields, fields | {"expectRepo","expectWorktreeRoot"}) or not all(isinstance(v,str) for v in args.values()):
                 return fail(400,"invalid Channel request")
+            expected = {"name":args["name"],"repo":args["expectRepo"],"worktreeRoot":args["expectWorktreeRoot"]} if "expectRepo" in args else None
             try:
-                data=link(catalog,args["name"],args["repo"],args["worktreeRoot"])
+                data=link(catalog,args["name"],args["repo"],args["worktreeRoot"],expected)
             except ValueError as e:
                 return fail(400,str(e))
         elif op == "task-create":

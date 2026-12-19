@@ -93,6 +93,24 @@ class ChannelTests(unittest.TestCase):
         self.assertIsNone(summaries["rook-named-thread"]["channel"])
         self.assertEqual(summaries[owned]["stage"], None)
 
+    def test_channel_and_template_settings_require_the_observed_version(self):
+        entry = self.link()["data"]
+        args = {**entry, "worktreeRoot":str(self.trees.parent), "expectRepo":entry["repo"],
+                "expectWorktreeRoot":entry["worktreeRoot"]}
+        change = self.call("channel-link", args)
+        self.assertEqual(change["status"], 200)
+        self.assertEqual(self.call("channel-link", args), change)
+        self.assertEqual(self.call("channel-link", {**args,"worktreeRoot":entry["worktreeRoot"]})["status"],409)
+        default = self.call("task-options", {})["data"]["defaultPipeline"]
+        self.assertEqual(self.call("pipeline-default", {"template":"rook-delivery@1","expect":default})["status"],200)
+        self.assertEqual(self.call("pipeline-default", {"template":default,"expect":default})["status"],409)
+        self.assertEqual(self.call("pipeline-default", {"template":"custom-stages@2","expect":"rook-delivery@1"})["status"],409)
+        setting = self.call("bot-settings", {"channel":"rook"})["data"]["fields"]["project"]
+        change = {"channel":"rook","field":"project","text":"Project notes","expect":setting["version"]}
+        self.assertEqual(self.call("bot-save", change)["status"],200)
+        self.assertEqual(self.call("bot-save", {**change,"text":"Stale write"})["status"],409)
+        self.assertEqual(self.call("bot-save", {**change,"channel":"unknown"})["status"],409)
+
 
 class ChannelHttpTests(unittest.TestCase):
     def setUp(self):

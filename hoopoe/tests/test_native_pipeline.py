@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from chief_time import handoff, native_pipeline, pipeline
+from chief_time import core_peer, handoff, native_pipeline, pipeline
 from chief_time.store import Conflict, Store
 from test_pipeline import DeliveryPipelineTests as Fixtures
 
@@ -42,6 +42,40 @@ class NativePipelineTest(unittest.TestCase):
         path, sha = Fixtures()._worktree(s,d,"work")
         return s, sha, {"worktree": path, "development": {"runtime":"codex"},
                         "review":{"runtime":"claude"}, "checks":[["git","diff","--check"]]}
+
+    def test_native_development_uses_the_pinned_bot_and_review_stays_independent(self):
+        with TemporaryDirectory() as d:
+            catalog = Path(d)/"goals"
+
+            def save(text):
+                settings = core_peer.local_call(catalog,"bot-settings",{"channel":""})["data"]
+                return core_peer.local_call(catalog,"bot-save",{
+                    "channel":"","field":"soul","text":text,"expect":settings["fields"]["soul"]["version"]})
+
+            self.assertEqual(save("Use the pinned fixture role.")["status"],200)
+            created = core_peer.local_call(catalog,"task-create",{
+                "requestId":"e"*32,"title":"Fixture","project":"sample","goal":"Implement",
+                "acceptance":"Check the fixture","pipeline":pipeline.DEFAULT,"scope":"develop"})
+            self.assertEqual(created["status"],200)
+            root = catalog/created["data"]["thread"]
+            self.assertEqual(save("A different role for later tasks.")["status"],200)
+            with closing(Store(root)) as s:
+                path, sha = Fixtures()._worktree(s,d,"work")
+                plan = {"worktree":path,"development":{"runtime":"codex"},
+                        "review":{"runtime":"claude"},"checks":[["git","diff","--check"]]}
+                wire, prompts = Wire(sha), []
+
+                def request(req):
+                    if req["op"]=="submit":
+                        prompts.append(req["text"])
+                    return wire(req)
+
+                for _ in range(3):
+                    native_pipeline.step(s,"work",plan,request)
+                self.assertEqual(len(prompts),2)
+                self.assertIn("Use the pinned fixture role.",prompts[0])
+                self.assertNotIn("A different role for later tasks.",prompts[0])
+                self.assertNotIn("Use the pinned fixture role.",prompts[1])
 
     def test_new_claude_development_binds_auto_to_the_owned_worktree_only(self):
         with TemporaryDirectory() as d:

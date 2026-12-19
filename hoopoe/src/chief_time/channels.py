@@ -35,7 +35,7 @@ def _directory(value, field):
     return str(path.resolve())
 
 
-def link(catalog, name, repo, worktree_root):
+def link(catalog, name, repo, worktree_root, expected=None):
     """Record an existing Git top level; never creates a repository or directory."""
     from .deployment import atomic_json
     from .handoff import catalog_lock
@@ -53,11 +53,15 @@ def link(catalog, name, repo, worktree_root):
         current = list_channels(catalog)
         if entry in current:
             return entry
-        if any(c["name"] == name for c in current):
+        existing = next((c for c in current if c["name"] == name), None)
+        if expected is not None and existing != expected:
+            raise Conflict("Channel binding changed; read it again")
+        if expected is None and existing:
             raise Conflict("Channel " + name + " already links another directory")
-        if any(c["repo"] == repo for c in current):
+        if any(c["repo"] == repo and c["name"] != name for c in current):
             raise Conflict("this repo is already linked as another Channel")
-        if len(current) >= LIMIT:
+        if existing is None and len(current) >= LIMIT:
             raise Conflict("Channel registry is full")
-        atomic_json(Path(catalog) / FILE, [*current, entry])
+        atomic_json(Path(catalog) / FILE, [entry if c["name"] == name else c for c in current]
+                    if existing else [*current, entry])
     return entry
