@@ -8,6 +8,8 @@ import { ChevronRight, MessageSquare, PanelLeft, PanelRight, Pin, Plus, Search, 
 import { agentGroups, deliveryReport, evidenceLink } from './report.ts';
 import { peers } from '../api/http.ts';
 import { useRead } from './useRead.ts';
+import { WorkbenchPanels } from './WorkbenchPanels.tsx';
+import { WORKBENCH_DRAWER_QUERY } from './workbenchLayout.ts';
 import { BotSettings, PipelineSettings, ProjectMemorySettings } from './WorkspaceTemplates.tsx';
 import type { AgentDetailDto, ChannelDto, RuntimeChoicesDto, StateDto, ThreadSummary } from '../api/types.ts';
 import { Markdown } from '../components/Markdown.tsx';
@@ -683,9 +685,9 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
   const sidebarToggle = useRef<HTMLButtonElement>(null);
   const detailsToggle = useRef<HTMLButtonElement>(null);
   const folded = useFolded();
-  const [narrow, setNarrow] = useState(() => matchMedia('(max-width: 940px)').matches);
+  const [narrow, setNarrow] = useState(() => matchMedia(WORKBENCH_DRAWER_QUERY).matches);
   useEffect(() => {
-    const size = matchMedia('(max-width: 940px)');
+    const size = matchMedia(WORKBENCH_DRAWER_QUERY);
     const change = () => {
       setNarrow(size.matches);
       setNarrowPanel(null);
@@ -765,7 +767,10 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
         </button>
       </>}
     </header>
-    <div className="peer-body" data-fold-catalog={!sidebarOpen || undefined} data-fold-context={!goal || !contextOpen || undefined}>
+    <WorkbenchPanels narrow={narrow} navigation={sidebarOpen} details={Boolean(goal) && contextOpen} onFold={panel => {
+      togglePanel(panel);
+      (panel === 'navigation' ? sidebarToggle : detailsToggle).current?.focus();
+    }}>
     <nav id="peer-workspace-sidebar" className="peer-tasks" data-mobile-open={sidebarOpen || undefined} aria-label="项目与任务">
       <WorkspaceSwitch machine={machine} onSelect={selectWorkspace}/>
       <section className="peer-workspace-overview" aria-label="工作区任务概览">
@@ -849,7 +854,7 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
         onSettings={() => openSettings('project')}
         onOpen={id => openTask(id, tasks.find(task => task.thread === id)?.channel ?? null)}
         created={(id, project) => { refreshTasks(v => v + 1); openTask(id, project); }}/>}
-    </div>
+    </WorkbenchPanels>
     </>}
   </div>;
 }
