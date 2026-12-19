@@ -93,6 +93,52 @@ def project(s, todo):
     return views
 
 
+def development_observation(s, todo):
+    """Observe the current managed HC development input; not a stage verdict."""
+    if not todo or s.transferred_out(todo):
+        return None
+    launch = s.row("""
+        SELECT a.id,a.created,a.state,a.association,w.worker_id,w.native_session,
+               w.binding,json_extract(a.intent,'$.runtime.kind') AS runtime
+          FROM actions a LEFT JOIN workers w ON w.todo_id=a.todo_id AND w.worker_id=a.worker_id
+         WHERE a.todo_id=? AND a.kind='launch'
+           AND json_extract(a.intent,'$.dispatch_receipts')=1
+           AND COALESCE(json_extract(a.intent,'$.runtime.role'),'development')='development'
+         ORDER BY a.created DESC,a.rowid DESC LIMIT 1
+    """,(todo,))
+    if not launch or launch["state"]!="confirmed" or launch["association"]!="bound" or not launch["worker_id"]:
+        return None
+    route = s.row("SELECT route_state FROM workers WHERE todo_id=? AND worker_id=?", (todo,launch["worker_id"]))
+    if not route or route["route_state"]!="bound":
+        return None
+    # Retain a stable launch identity while fencing old inputs on the same Worker.
+    send=s.row("""
+        SELECT id,state,updated,target,native_session FROM actions
+         WHERE todo_id=? AND worker_id=? AND kind='send' AND created>=?
+           AND state IN ('prepared','unknown','confirmed')
+         ORDER BY created DESC,rowid DESC LIMIT 1
+    """,(todo,launch["worker_id"],launch["created"]))
+    if not send or send["state"]=="prepared":
+        return None
+    session=launch["native_session"]
+    if decode(send["target"])!=decode(launch["binding"]) and not (session and session==send["native_session"]):
+        return None
+    proof=s.row("SELECT payload,created FROM inbox WHERE id=? AND todo_id=? AND kind='worker.input_received'",
+                ("dispatch-input:"+launch["id"]+":"+send["id"],todo))
+    state,when=("unconfirmed" if send["state"]=="unknown" else "dispatched"),send["updated"]
+    if proof:
+        data=decode(proof["payload"])
+        expected={"dispatch":launch["id"],"action":send["id"],"worker":launch["worker_id"]}
+        if all(data.get(k)==v for k,v in expected.items()) and (not session or data.get("session")==session):
+            state,when="received",proof["created"]
+            report=s.row("SELECT payload,created FROM inbox WHERE id=? AND todo_id=? AND kind='worker.candidate_reported'",
+                         ("dispatch-report:"+launch["id"],todo))
+            if report and all(decode(report["payload"]).get(k)==v for k,v in expected.items()):
+                state,when="candidate_reported",report["created"]
+    return {"source":"hc","stage":"development","runtime":launch["runtime"] or decode(launch["binding"])["app"],
+            "state":state,"updatedAt":when,"dispatch":send["id"]}
+
+
 def require_candidate(s, todo, path, candidate):
     last = next((v for v in project(s, todo) if v["worktree"] == path), None)
     if last and ((last["report"] or {}).get("candidate") != candidate or not last["input"]):

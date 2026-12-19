@@ -48,6 +48,7 @@ class DispatchReceiptTests(unittest.TestCase):
                 s.associate_launch("launch",w,path,native_status="idle")
                 self.assertEqual(status(),"awaiting_input")
                 self.assertEqual(pipeline.project(s,spec)["stages"][0]["status"],"pending")
+                self.assertNotIn("workerObservation",pipeline.project(s,spec))
                 m=next(v for v in group.members(s) if v["address"]=="t-dev")
                 aid="a"*40
                 rev=s.todo("work")["revision"]
@@ -78,6 +79,9 @@ class DispatchReceiptTests(unittest.TestCase):
                 self.assertEqual(len(s.rows("SELECT id FROM inbox WHERE kind='worker.input_received'")),1)
                 self.assertEqual(s.row("SELECT state FROM actions WHERE id=?",(aid,))["state"],"confirmed")
                 self.assertEqual(pipeline.project(s,spec)["stages"][0]["status"],"active")
+                hc=pipeline.project(s,spec)["workerObservation"]
+                self.assertEqual((hc["source"],hc["stage"],hc["state"],hc["dispatch"]),("hc","development","received",aid))
+                self.assertIsNone(dispatch_receipts.development_observation(s,"wrong-task"))
 
                 proof_file=root/"test-result.txt"; proof_file.write_text("Fixture test passed on "+sha)
                 code=s.pin_artifact("work",path=str(proof_file),category="code",generation=gen)["versionId"]
@@ -99,6 +103,7 @@ class DispatchReceiptTests(unittest.TestCase):
                 self.assertEqual([v["status"] for v in p["stages"]],["completed","active","pending","pending","pending"])
                 self.assertEqual(gl.merges(),[])
                 self.assertEqual(p["dispatches"][0]["report"]["candidate"],sha)
+                self.assertNotIn("workerObservation",p)  # Development does not light up Review.
 
     def test_old_worker_report_is_retained_but_cannot_certify_replacement(self):
         with TemporaryDirectory() as d:
@@ -125,3 +130,17 @@ class DispatchReceiptTests(unittest.TestCase):
                     dispatch_receipts.require_candidate(s,"work","/same","a"*40)
                 s.post_worker(current,"new-report","Exact current attempt","complete",current_send,"b"*40)
                 self.assertEqual(dispatch_receipts.require_candidate(s,"work","/same","b"*40),"fresh")
+                self.assertEqual(dispatch_receipts.development_observation(s,"work")["state"],"candidate_reported")
+                # Same logical Worker receives a new instruction. Its earlier
+                # completion proof must not be mistaken for the new instruction.
+                aid="4"*40
+                rev=s.todo("work")["revision"]
+                w=current["binding"]
+                s.prepare_action(g,"work",rev,aid,"send",w,{"message":"revise this candidate"})
+                s.begin_action(aid,g);s.action_result(aid,"confirmed",{"started":True})
+                view=dispatch_receipts.development_observation(s,"work")
+                self.assertEqual((view["dispatch"],view["state"]),(aid,"dispatched"))
+                with s.tx():
+                    self.assertIsNotNone(dispatch_receipts.input_receipt(s,current,aid,current["native_session"],"worker_ack"))
+                view=dispatch_receipts.development_observation(s,"work")
+                self.assertEqual((view["dispatch"],view["state"]),(aid,"received"))
