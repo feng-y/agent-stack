@@ -60,7 +60,7 @@ const checkPin = async (where: typeof rail, v:string) => {
 for (const [step,v] of [['a','va'],['pending',''],['verified','vb'],['reviewed','review-b']] as const) {
   scene=step;
   await page.goto(task);
-  await page.locator(".peer-chat-heading h1").waitFor();
+  await page.locator(".peer-chat-heading > h1").waitFor();
   if (!await rail.isVisible()) await page.locator('[aria-controls="peer-task-context"]').click();
   await rail.waitFor();
   if (!v) {
