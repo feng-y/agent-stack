@@ -33,7 +33,7 @@ await page.route('**/*', async route => {
     const stage = (id:string,sha:string,version:string,status:string) => ({id,title:id === 'review' ? 'Review' : 'Development',todoId:'t',ordinal:id === 'review' ? 1 : 0,status, acceptance:'Proof required',evidence:version ? ['artifact:'+version] : [],receipt:version ? {source:'core-review',ref:'receipt:'+version,candidate:sha}:undefined});
     value.thread.pipeline = {id:'test',name:'Fixture Pipeline',currentId:'review',
       candidateIdentity:{todoId:'t',attemptId:scene,candidate:scene==='a'?a:b,sealed:scene!=='pending'}, stages:[
-        stage('development',dev,dev===a?'va':'vb','completed'), 
+        stage('development',dev,dev===a?'va':'vb','completed'),
         scene === 'reviewed' ? stage('review',b,'review-b','completed') : stage('review',a,'','active'),
       ]};
     value.thread.artifacts = ['va','vb','review-b'].map(versionId=>({id:'artifact', title:'Proof '+versionId, versionId, taskId:'t',requests:[],version:'',current:null,url:'https://example.test/reused'}));
