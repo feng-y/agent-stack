@@ -85,7 +85,7 @@ async function main() {
     return;
   }
   const op = rest[0] as PeerOperation;
-  if (cmd === 'call' && key && rest.length === 1 && ['status', 'goals', 'channels', 'channel-link', 'state', 'agent', 'artifact', 'message', 'decision', 'runtimes', 'runtime-choices', 'task-options', 'pipeline-default', 'bot-settings', 'bot-save', 'runtime-select', 'runtime-default', 'magpie-connect', 'task-create', 'task-start', 'native-runtime-state', 'native-runtime-select', 'native-runtime-submit','native-runtime-answer','native-runtime-interrupt','native-runtime-queue'].includes(op)) {
+  if (cmd === 'call' && key && rest.length === 1 && ['status', 'goals', 'channels', 'channel-link', 'state', 'agent', 'artifact', 'message', 'decision', 'runtimes', 'runtime-choices', 'task-options', 'pipeline-default', 'pipeline-templates', 'pipeline-template-write', 'bot-settings', 'bot-save', 'runtime-select', 'runtime-default', 'magpie-connect', 'task-create', 'task-start', 'native-runtime-state', 'native-runtime-select', 'native-runtime-submit','native-runtime-answer','native-runtime-interrupt','native-runtime-queue'].includes(op)) {
     const p = (await catalog.list()).find(p => p.key === key);
     write(p ? await callPeer(p, op, await input()) : { status: 404, error: 'unknown peer' });
     return;

@@ -13,7 +13,7 @@ NATIVE_MUTATIONS = {
     "native-runtime-answer": ("native-runtime-answer", ("profile","request","kind","answers")),
     "native-runtime-interrupt": ("native-runtime-interrupt", ("profile","epoch","turn")),
 }
-MUTATIONS = {"message","decision","task-start","task-create","channel-link","magpie-connect","runtime-default","pipeline-default","bot-save",
+MUTATIONS = {"message","decision","task-start","task-create","channel-link","magpie-connect","runtime-default","pipeline-default","pipeline-template-write","bot-save",
              *(op for op, _ in NATIVE_MUTATIONS.values())}
 
 
@@ -60,11 +60,14 @@ def route(handler, method, parts, query):
     key = parts[1]
     tail = parts[2:]
     op, args = "", {}
-    if method == "GET" and tail in (["status"], ["goals"], ["channels"], ["runtimes"], ["runtime-choices"], ["task-options"]):
+    if method == "GET" and tail in (["status"], ["goals"], ["channels"], ["runtimes"], ["runtime-choices"], ["task-options"], ["pipeline-templates"]):
         op = tail[0]
     elif method == "POST" and tail == ["channels"]:
         op,args="channel-link",handler.body({"name":str,"repo":str,"worktreeRoot":str},
                                           optional={"expectRepo":str,"expectWorktreeRoot":str})
+    elif method == "POST" and tail == ["pipeline-templates"]:
+        body=handler.body({"action":str,"slug":str,"expect":int},optional={"definition":dict,"version":int})
+        op,args="pipeline-template-write",{"payload":json.dumps(body,ensure_ascii=False)}
     elif method == "POST" and tail == ["pipeline-default"]:
         op,args="pipeline-default",handler.body({"template":str,"expect":str})
     elif tail == ["bot-settings"] or (len(tail) == 3 and tail[0] == "channels" and tail[2] == "bot-settings"):

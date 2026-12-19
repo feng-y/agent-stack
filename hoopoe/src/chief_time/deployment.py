@@ -86,7 +86,7 @@ def _task_snapshot(value):
         owner=binding.get("ownerTodoId")
         if owner is not None and (not isinstance(owner,str) or not valid_goal_name(owner)):
             raise Conflict("invalid Pipeline owner in task snapshot")
-        if pipeline.bind(binding.get("id"),owner)!=binding:
+        if not pipeline.valid_binding(binding):
             raise Conflict("snapshot does not match its pinned Pipeline version")
     assets=value.get("artifacts",[])
     if not isinstance(assets,list) or not all(isinstance(x,dict) and isinstance(x.get("title",""),str) for x in assets):

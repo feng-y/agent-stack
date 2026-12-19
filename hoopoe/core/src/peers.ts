@@ -8,7 +8,7 @@ const slug = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/;
 const hex = /^[0-9a-f]{32}$/;
 const cliPath = /^\/[a-zA-Z0-9_.\/-]+\/hoopoe-core$/;
 export interface Peer { key: string; label: string; ssh: string; node: string; cli: string }
-export type PeerOperation = 'status' | 'goals' | 'channels' | 'channel-link' | 'state' | 'agent' | 'artifact' | 'message' | 'decision' | 'runtimes' | 'runtime-choices' | 'task-options' | 'pipeline-default' | 'bot-settings' | 'bot-save' | 'runtime-select' | 'runtime-default' | 'magpie-connect' | 'task-create' | 'task-start' | 'native-runtime-state' | 'native-runtime-select' | 'native-runtime-submit' | 'native-runtime-answer' | 'native-runtime-interrupt' | 'native-runtime-queue';
+export type PeerOperation = 'status' | 'goals' | 'channels' | 'channel-link' | 'state' | 'agent' | 'artifact' | 'message' | 'decision' | 'runtimes' | 'runtime-choices' | 'task-options' | 'pipeline-default' | 'pipeline-templates' | 'pipeline-template-write' | 'bot-settings' | 'bot-save' | 'runtime-select' | 'runtime-default' | 'magpie-connect' | 'task-create' | 'task-start' | 'native-runtime-state' | 'native-runtime-select' | 'native-runtime-submit' | 'native-runtime-answer' | 'native-runtime-interrupt' | 'native-runtime-queue';
 type Args = Record<string, string>;
 export interface PeerResponse { status: number; data?: unknown; error?: string }
 type Invoke = (peer: Peer, request: string) => Promise<string>;
@@ -54,7 +54,7 @@ export async function callPeer(peer: Peer, op: PeerOperation, args: Args, invoke
     return reply.status === 200 ? { status: 200, data: reply.data } : { status: reply.status, error: reply.error };
   } catch {
     // Never reroute a write or mint a new message ID on a dropped connection.
-    return ['runtime-select','runtime-default','pipeline-default','bot-save','magpie-connect','channel-link','task-create','task-start','native-runtime-select','native-runtime-submit','native-runtime-answer','native-runtime-interrupt','native-runtime-queue'].includes(op) ? { status: 502, error: 'Configuration outcome unknown; reload before retrying' }
+    return ['runtime-select','runtime-default','pipeline-default','pipeline-template-write','bot-save','magpie-connect','channel-link','task-create','task-start','native-runtime-select','native-runtime-submit','native-runtime-answer','native-runtime-interrupt','native-runtime-queue'].includes(op) ? { status: 502, error: 'Configuration outcome unknown; reload before retrying' }
       : op === 'decision' ? { status: 502, error: 'decision outcome unknown; read back before replying again' }
       : op === 'message' ? { status: 502, error: 'message outcome unknown; read back or retry with the same message ID' }
       : { status: 503, error: 'peer unavailable' };

@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path
 from .store import Conflict, decode, encode
-from . import pipeline_proofs
+from . import pipeline_proofs, workspace_pipelines
 
 DEFAULT = "standard-delivery@1"
 ROOK = "rook-delivery@1"
@@ -41,7 +41,7 @@ def default_for(catalog):
         value = os.environ.get("HOOPOE_DEFAULT_PIPELINE") or DEFAULT
     except (OSError, ValueError) as exc:
         raise Conflict("Pipeline default unreadable") from exc
-    if not isinstance(value, str) or value not in TEMPLATES:
+    if not isinstance(value, str) or (value not in TEMPLATES and not workspace_pipelines.get(catalog,value)):
         raise Conflict("unknown Workspace default Pipeline")
     return value
 
@@ -49,8 +49,10 @@ def default_for(catalog):
 def set_default(catalog, template_id, expected):
     from .deployment import atomic_json
     from .handoff import catalog_lock
-    bind(template_id)
     with catalog_lock(catalog):
+        if template_id is None:
+            raise Conflict("select a published Pipeline template")
+        bind(template_id, catalog=catalog)
         current = default_for(catalog)
         if current == template_id:
             return current
@@ -60,11 +62,23 @@ def set_default(catalog, template_id, expected):
         return template_id
 
 
-def bind(ident=None, todo_id=None, default=None):
+def bind(ident=None, todo_id=None, default=None, *, catalog=None):
     ident = ident if ident is not None else (default or DEFAULT)
-    if not isinstance(ident, str) or ident not in TEMPLATES:
-        raise Conflict("unknown Pipeline template; use " + ", ".join(TEMPLATES))
-    return {**deepcopy(TEMPLATES[ident]), "ownerTodoId": todo_id}
+    found = TEMPLATES.get(ident) if isinstance(ident, str) else None
+    if found is None and catalog is not None:
+        found = workspace_pipelines.get(catalog, ident)
+    if found is None:
+        raise Conflict("select a published Pipeline template")
+    return {**deepcopy(found), "ownerTodoId": todo_id}
+
+
+def valid_binding(binding):
+    if not isinstance(binding, dict):
+        return False
+    ident = binding.get("id")
+    if isinstance(ident, str) and ident in TEMPLATES:
+        return bind(ident, binding.get("ownerTodoId")) == binding
+    return workspace_pipelines.valid_binding(binding)
 
 
 def key(binding, stage_id):
@@ -105,15 +119,15 @@ def _forge_receipts(s,todo,facts):
 
 
 def project(s, binding):
-    if not isinstance(binding, dict) or binding.get("id") not in TEMPLATES:
+    if not valid_binding(binding):
         return None
     # Pinned contract is authoritative; never classify a task by project name.
     owner = binding.get("ownerTodoId")
     typed=binding["id"]==ROOK
     from . import pipeline_observed
-    observed_facts = pipeline_observed.current(s,owner)
+    observed_facts = {} if workspace_pipelines.valid_binding(binding) else pipeline_observed.current(s,owner)
     forge, ci = observed_facts.get("merge",{}), observed_facts.get("ci",{})
-    forge_refs = {} if typed else _forge_receipts(s,owner,observed_facts)
+    forge_refs = {} if typed or workspace_pipelines.valid_binding(binding) else _forge_receipts(s,owner,observed_facts)
     from . import launch_readiness
     startup = next((v for v in launch_readiness.pending(s)
                     if v["todoId"] == owner), None) if owner else None
@@ -249,7 +263,7 @@ def project(s, binding):
 
 def advance_readback(s,binding,todo,forge,ci):
     from . import delivery
-    if (not binding or binding.get("ownerTodoId")!=todo or not forge.get("confirmed")
+    if (not valid_binding(binding) or workspace_pipelines.valid_binding(binding) or binding.get("ownerTodoId")!=todo or not forge.get("confirmed")
             or forge["status"] not in ("opened","merged") or s.profile()["mode"]!="auto" or not s.ready(s.todo(todo))):
         return []
     if s.row("SELECT 1 FROM inbox WHERE id=?",("native-pipeline:"+todo,)):
@@ -309,8 +323,8 @@ def advance_readback(s,binding,todo,forge,ci):
 
 
 def record(s, binding, todo, stage_id, status, evidence, generation, revision):
-    if not binding:
-        raise Conflict("this legacy task has no bound Pipeline")
+    if not valid_binding(binding):
+        raise Conflict("this task has no valid bound Pipeline")
     definition = next(((i,d) for i,d in enumerate(binding["stages"]) if d["id"] == stage_id),None)
     if not definition:
         raise Conflict("stage not in bound Pipeline")
@@ -494,7 +508,10 @@ def guard_completion(s, current, proposed):
         return
     if delivery.contract(proposed) != delivery.contract(current):
         raise Conflict("record acceptance of the changed contract before completing the Pipeline Todo")
-    for stage in project(s, binding)["stages"]:
+    projected = project(s, binding)
+    if projected is None:
+        raise Conflict("Todo completion requires a valid pinned Pipeline")
+    for stage in projected["stages"]:
         proof = stage.get("receipt")
         if stage["status"] != "completed" or (proof and not pipeline_proofs.still_current(s, current["id"], proof)):
             raise Conflict("Todo completion requires formal Pipeline acceptance: " + stage["id"])

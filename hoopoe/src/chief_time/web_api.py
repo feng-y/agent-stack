@@ -512,7 +512,7 @@ def register_workbench_task(catalog, b):
     import hashlib
     if not re.fullmatch(r"[0-9a-f]{32}",b["requestId"]):
         raise ApiError(400,"invalid","invalid Task request ID")
-    if b["pipeline"] not in pipeline.TEMPLATES or b["scope"] not in ("observe","develop"):
+    if b["scope"] not in ("observe","develop") or not b["pipeline"]:
         raise ApiError(400,"invalid","select a supported Pipeline and execution scope")
     limits={"title":200,"project":80,"goal":2000,"acceptance":2000}
     values={k:b[k].strip() for k in limits}

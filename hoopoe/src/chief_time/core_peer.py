@@ -96,16 +96,29 @@ def local_call(catalog, op, args):
         elif op == "task-options":
             if args:
                 return fail(400, "invalid arguments")
-            from . import development_bot, pipeline
+            from . import development_bot, pipeline, workspace_pipelines
             try:
                 bot = development_bot.task_context(catalog)[0]
             except (Conflict, OSError, UnicodeError):
                 bot = None
             data = {
-                "pipelines": list(pipeline.TEMPLATES.values()),
+                "pipelines": list(pipeline.TEMPLATES.values()) + workspace_pipelines.choices(catalog),
                 "defaultPipeline": pipeline.default_for(catalog),
                 "developmentBot": development_bot.public(bot) if bot else None,
             }
+        elif op in ("pipeline-templates", "pipeline-template-write"):
+            from . import workspace_pipelines
+            if op == "pipeline-templates":
+                if args:
+                    return fail(400,"invalid arguments")
+                data = {"templates": workspace_pipelines.rows(catalog)}
+            else:
+                try:
+                    if set(args)!={"payload"} or not isinstance(args["payload"],str) or len(args["payload"])>6000:
+                        return fail(400,"invalid Pipeline template request")
+                    data = workspace_pipelines.update(catalog,json.loads(args["payload"]))
+                except ValueError as exc:
+                    return fail(400,str(exc))
         elif op == "pipeline-default":
             from .pipeline import set_default
             if set(args)!={"template","expect"} or not all(isinstance(v,str) for v in args.values()):
