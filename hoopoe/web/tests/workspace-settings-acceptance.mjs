@@ -249,9 +249,9 @@ try {
 
   const twoFrames = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const box = selector => page.locator(selector).boundingBox();
-  const {navigation,details}=WORKBENCH_PANELS;
+  const {navigation:navPanel,details:detailsPanel}=WORKBENCH_PANELS;
   for (const [width, height] of [[1512, 945], [2560, 1440]]) {
-    const left=navigation.initial,right=details.initial;
+    const left=navPanel.initial,right=detailsPanel.initial;
     await page.setViewportSize({width, height});
     await twoFrames();
     const header = await box('header.peer-bar');
