@@ -94,9 +94,18 @@ try {
   const statePath = `goals/${created.thread}/state`;
   const heading = 'Workbench fixture task';
   await page.getByRole('heading', { name: heading, exact: true }).waitFor();
-  await page.getByRole('complementary', { name: '任务进展' })
+  const progress = page.getByRole('region', { name: '任务进展' });
+  await progress.locator('.peer-task-strip-line').getByText(/待开始/).waitFor();
+  await progress.locator('.peer-task-strip-line').getByText(/任务耗时/).waitFor();
+  await progress.getByRole('button', { name: '阶段与证据' }).click();
+  await page.getByRole('dialog', { name: '阶段与证据' })
     .getByText(taskOptions.pipelines.find(p => p.id === taskOptions.defaultPipeline).name).waitFor();
-  await page.getByRole('complementary', { name: '远端 Agent 状态' }).getByText('当前没有执行中的 Agent').waitFor();
+  await page.getByRole('button', { name: '关闭阶段与证据' }).click();
+  const right = page.getByRole('complementary', { name: '任务详情' });
+  await right.getByText('暂无待决事项', { exact: true }).waitFor();
+  await right.getByText(/Worker 与 Runtime/).click();
+  await right.getByText('当前没有执行中的 Agent').waitFor();
+  await right.getByText(/Worker 与 Runtime/).click();
   const route = new URL(page.url());
   assert.equal(route.searchParams.get('machine'), 'local');
   assert.equal(route.searchParams.get('channel'), 'fixture');

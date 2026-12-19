@@ -318,12 +318,16 @@ class DeliveryContinuationTest(unittest.TestCase):
                             finally:
                                 hold.unlink()
                 (path/"mode").write_text("exact")
-                with installed_core(env) as (_, state):
+                with installed_core(env) as (launch, state):
                     wait_for("state", "verified")
                     remote_pipeline = state()["thread"]["pipeline"]
                     self.assertEqual([stage["status"] for stage in remote_pipeline["stages"]],
                                      ["completed", "completed", "pending", "pending", "pending"])
                     self.assertEqual(remote_pipeline["stages"][1]["receipt"]["candidate"], candidate)
+                    if os.environ.get("HOOPOE_TEST_BROWSER"):
+                        subprocess.run(["node", str(Path(__file__).resolve().parents[1] /
+                                       "web/tests/delivery-continuation-acceptance.mjs"), "--verified"],
+                                       input=launch, text=True, check=True, timeout=20)
                 self.assertEqual(len(set(wire.sends)), 3)
                 self.assertEqual(len(wire.sends), 3)
                 calls = [json.loads(line) for line in (path/"forge.log").read_text().splitlines()]
