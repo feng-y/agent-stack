@@ -208,6 +208,17 @@ def project(s, binding):
         result["observed"] = {"candidate":forge.get("candidate"),"base":forge.get("base"),
                               "confirmed":forge.get("confirmed",True),"blockedReason":blocker or ci.get("reason"),
                               "ci":ci or None}
+    if owner and result["currentId"]:
+        latest=s.row("SELECT id,payload FROM inbox WHERE kind='pipeline.native_dispatch' AND todo_id=? "
+                     "ORDER BY created DESC,rowid DESC LIMIT 1",(owner,))
+        if latest:
+            record=decode(latest["payload"])
+            observation=record.get("observation") or {}
+            # An earlier stage or transferred Profile must not light up this stage's Worker.
+            if (observation.get("stage")==result["currentId"] and
+                    str(record.get("task","")).startswith(s.profile()["id"]+":"+owner+":")):
+                result["workerObservation"]={**{k:observation[k] for k in ("stage","runtime","state","updatedAt")},
+                                             "dispatch":latest["id"].removeprefix("native-pipeline-dispatch:")}
     if attempts:
         result["dispatches"] = attempts
     if direct:

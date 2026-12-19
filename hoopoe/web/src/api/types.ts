@@ -152,6 +152,8 @@ export interface PipelineDto {
     report: { candidate: string; message: string } | null }>;
   delivery?: { status: "live"; version: string; run: string; verifiedAt: Epoch; unrecordedGates: string[] };
   observed?: { blockedReason: string | null };
+  workerObservation?: { stage: string; runtime: string; dispatch: string; updatedAt: Epoch;
+    state: 'dispatched' | 'received' | 'finished' | 'failed' | 'unconfirmed' };
   stages: Array<Omit<PhaseDto,'status'> & {
     status: PhaseDto['status'] | 'unverified';
     todoId: string | null;
@@ -347,6 +349,13 @@ export interface ThreadDto {
     lastCheckedAt?: Epoch;
     nextCheckAt?: Epoch;
     nextCheckDue?: boolean;
+  } | null;
+  supervisionBacklog?: {
+    pendingCount: number;
+    candidateCount: number;
+    oldestQueuedAt: Epoch;
+    claimedAt: Epoch;
+    delayed: boolean;
   } | null;
   createdAt?: Epoch | null; // recorded handoff time; do not infer from updated
   deliveryDueAt?: Epoch | null;

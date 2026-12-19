@@ -100,7 +100,7 @@ function BotEditor({ machine, field, channel }: { machine: string; field: BotFie
         <p>{data.bot.name} · <code>{data.bot.version}</code></p>
         <details><summary>查看内置职责</summary><pre className="peer-bot-text">{data.defaultSoul}</pre></details>
         <p>可使用 Orca 的 SOUL.md 文本。留空沿用 Core 默认职责。</p>
-      </> : <p>{field === 'project' ? `只用于 #${channel} 的新 Task。` : '用于此工作区所有新 Task。'}</p>}
+      </> : <p>{field === 'project' ? `只用于 ${channel} 的新 Task。` : '用于此工作区所有新 Task。'}</p>}
       <label>{label}<textarea rows={5} value={edit?.text ?? current.text} disabled={down || saving}
         onChange={e => change(e.target.value)}/></label>
       {field !== 'project' && <label>载入 Orca Markdown<input type="file" accept=".md,text/markdown,text/plain"

@@ -61,11 +61,15 @@ try {
   const linking = response('channels', 'POST');
   await page.getByRole('button', { name: '关联', exact: true }).click();
   assert.deepEqual(await read(linking), { name: 'fixture', repo, worktreeRoot: worktrees });
-  await page.getByText('#fixture 还没有任务').waitFor();
+  await page.getByText('fixture 还没有任务').waitFor();
   await page.getByRole('button', { name: '全部任务', exact: true }).click();
-  const projectIndex = page.getByRole('region', { name: '工作区项目' });
-  await projectIndex.getByRole('button', { name: '#fixture 暂无任务' }).click();
-  await page.getByRole('heading', { name: '#fixture', exact: true }).waitFor();
+  await page.getByRole('heading', {name:'任务工作台',exact:true}).waitFor();
+  assert.equal(await page.getByRole('complementary',{name:'任务详情'}).count(),0);
+  const overview=page.getByRole('region',{name:'工作区任务概览'});
+  await overview.getByRole('button',{name:/需跟进/}).click();
+  await page.getByText('筛选：需跟进',{exact:true}).waitFor();
+  await page.getByRole('button', { name: '打开 fixture 项目', exact:true }).click();
+  await page.getByRole('heading', { name: 'fixture', exact: true }).waitFor();
 
   await shot('03-empty-channel');
 
@@ -74,15 +78,17 @@ try {
   await page.getByText('工作区暂不可用', { exact: false }).waitFor();
   assert.equal(await createButton.isDisabled(), true);
   assert.equal(await page.getByRole('button', { name: '关联已有 repo 目录' }).isDisabled(), true);
-  assert.equal(await page.getByText('#fixture 还没有任务').count(), 0);
+  assert.equal(await page.getByText('fixture 还没有任务').count(), 0);
   await shot('04-channel-offline');
   await context.setOffline(false);
   await page.getByRole('button', { name: '重试', exact: true }).click();
 
+  await page.getByRole('region',{name:'工作区任务概览'}).getByRole('button',{name:'全部任务',exact:true}).click();
+  await page.getByRole('heading',{name:'任务工作台',exact:true}).waitFor();
   const readingOptions = response('task-options');
-  await createButton.click();
+  await page.getByRole('main').getByRole('button',{name:'交办任务',exact:true}).click();
   const taskOptions = await read(readingOptions);
-  const dialog = page.getByRole('dialog', { name: '交办任务 · #fixture' });
+  const dialog = page.getByRole('dialog', { name: '交办任务 · fixture' });
   const pipeline = dialog.getByLabel('交付 Pipeline');
   assert.equal(await pipeline.inputValue(), taskOptions.defaultPipeline);
   assert.deepEqual(await pipeline.locator('option').evaluateAll(nodes =>
@@ -175,6 +181,13 @@ try {
   await shot('06-reopened-task');
   await breadcrumb.click();
   await page.getByRole('main').getByRole('button', { name: heading, exact: true }).waitFor();
+  const tree=page.getByRole('group',{name:'fixture Threads',exact:true});
+  await tree.getByText('Threads',{exact:true}).waitFor();
+  await tree.getByRole('button',{name:heading,exact:true}).click();
+  await page.getByRole('main').getByRole('heading',{name:heading,exact:true}).waitFor();
+  await page.getByRole('textbox',{name:'任务反馈'}).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('thread'),created.thread);
+  await page.getByRole('complementary',{name:'任务详情'}).waitFor();
   console.log(JSON.stringify({
     browser: browser.version(), route: route.pathname + route.search, profile: state.served.profileId,
     created, bot, pipeline: state.thread.pipeline.id, native: native.map(({ name, ready }) => ({ name, ready })),

@@ -1439,18 +1439,47 @@ class Store:
         with self.tx():
             if todo_id and self.todo(todo_id)["status"] in ("completed","cancelled"):
                 raise Conflict("cannot schedule terminal todo")
+            if isinstance(payload,dict) and "awaitDispatch" in payload:
+                from . import dispatch_receipts
+                if timer_id=="rook.poll" or not todo_id:
+                    raise Conflict("a Dispatch timer needs a Todo and an ordinary timer ID")
+                current=next(iter(dispatch_receipts.project(self,todo_id)),None)
+                if not current or current["id"]!=payload["awaitDispatch"] or not current["input"]:
+                    raise Conflict("a Dispatch timer must name the current accepted Dispatch")
+                payload={**payload,"dispatchDeferrals":0}
             if self.row("SELECT id FROM timers WHERE id=?", (timer_id,)):
                 raise Conflict("timer id already used")
             self.db.execute("INSERT INTO timers(id,todo_id,due,payload) VALUES(?,?,?,?)",
                             (timer_id,todo_id,due,encode(payload)))
 
-    def fire_timers(self, stamp=None):
+    def fire_timers(self, stamp=None, *, live_workers=()):
+        from . import dispatch_receipts
+        stamp=now() if stamp is None else stamp
+        fired=0
         with self.tx():
-            rs=self.rows("SELECT * FROM timers WHERE fired=0 AND cancelled=0 AND id NOT IN ('survey.watch','rook.poll') AND due<=?",(now() if stamp is None else stamp,))
+            rs=self.rows("SELECT * FROM timers WHERE fired=0 AND cancelled=0 AND id NOT IN ('survey.watch','rook.poll') AND due<=?",(stamp,))
             for r in rs:
-                self._event("timer:"+r["id"],r["todo_id"],"timer.due",decode(r["payload"]))
+                payload=decode(r["payload"])
+                dispatch=payload.get("awaitDispatch") if isinstance(payload,dict) else None
+                if dispatch:
+                    current=next(iter(dispatch_receipts.project(self,r["todo_id"])),None)
+                    if current and current["input"] and (current["id"]!=dispatch or current["report"]):
+                        # A newer attempt or its exact durable report makes this
+                        # timer obsolete. Do not acknowledge the report itself.
+                        self.db.execute("UPDATE timers SET cancelled=1 WHERE id=?",(r["id"],))
+                        continue
+                    if (current and current["id"]==dispatch and current["state"]=="input_received" and current["workerId"] in live_workers
+                            and payload.get("dispatchDeferrals",0)<2):
+                        # The same driver pass verified a live, working Worker.
+                        # Recheck twice, then let the normal patrol inspect it.
+                        payload["dispatchDeferrals"]=payload.get("dispatchDeferrals",0)+1
+                        self.db.execute("UPDATE timers SET due=?,payload=? WHERE id=?",
+                                        (stamp+60,encode(payload),r["id"]))
+                        continue
+                self._event("timer:"+r["id"],r["todo_id"],"timer.due",payload)
                 self.db.execute("UPDATE timers SET fired=1 WHERE id=?",(r["id"],))
-        return len(rs)
+                fired+=1
+        return fired
 
     def next_timer_due(self):
         return self.row("SELECT MIN(due) AS due FROM timers WHERE fired=0 AND cancelled=0")["due"]
@@ -1493,6 +1522,26 @@ class Store:
                                 (key,t["id"],stamp+delay,encode({"reason":"unresolved goal periodic reconciliation; inspect evidence, do not merely repeat prompts"})))
                 created.append(key)
         return created
+
+    def wake_backlog(self, wake, todo_id=None):
+        """Project unclaimed delivery evidence without acknowledging or replaying it."""
+        if not wake or wake["state"] != "running":
+            return None
+        args = (todo_id,) if todo_id else ()
+        scope = " AND i.todo_id=?" if todo_id else ""
+        r = self.row(
+            "SELECT count(*) AS count, min(i.created) AS oldest,"
+            " sum(CASE WHEN i.kind='worker.candidate_reported' THEN 1 ELSE 0 END) AS candidates"
+            " FROM inbox i JOIN todos t ON t.id=i.todo_id"
+            " WHERE i.settled=0 AND i.wake_id IS NULL"
+            " AND i.kind IN ('worker.candidate_reported','worker.done')"
+            " AND t.mode='auto' AND t.status NOT IN ('completed','cancelled')" + scope, args)
+        if not r["count"]:
+            return None
+        # updated is the durable claim time while the wake remains running.
+        return {"pendingCount":r["count"],"candidateCount":r["candidates"],
+                "oldestQueuedAt":r["oldest"],"claimedAt":wake["updated"],
+                "delayed":now()-r["oldest"]>=120}
 
     def pending_events(self, control_kinds=("effect.resolve",)):
         # Paused/manual/terminal tasks remain visible but do not trigger
@@ -1589,7 +1638,9 @@ class Store:
 
     def events_for(self, wake_id):
         return [{**r,"payload":decode(r["payload"])} for r in self.rows(
-            "SELECT i.* FROM inbox i LEFT JOIN todos t ON i.todo_id=t.id WHERE i.wake_id=? AND i.settled=0 ORDER BY COALESCE(t.priority,0) DESC,i.created,i.id",(wake_id,))]
+            "SELECT i.* FROM inbox i LEFT JOIN todos t ON i.todo_id=t.id WHERE i.wake_id=? AND i.settled=0"
+            " ORDER BY COALESCE(t.priority,0) DESC, CASE WHEN i.kind='timer.due' THEN 1 ELSE 0 END,"
+            " i.created,i.id",(wake_id,))]
 
     def recover_running(self, wake_id, generation, evidence):
         if not evidence.strip():

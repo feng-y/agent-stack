@@ -19,8 +19,10 @@ export function taskBuckets(tasks: ListedTask[]) {
   const history = tasks.filter(t => t.ended || t.workStatus === 'completed');
   const open = tasks.filter(t => !history.includes(t));
   const attention = open.filter(t => t.counts.asks > 0);
-  const active = open.filter(t => t.workStatus === 'active' && !attention.includes(t));
-  return { all: tasks, attention, active, history };
+  const follow = open.filter(t => !attention.includes(t) && (t.workStatus === 'blocked' ||
+    t.workStatus === 'paused' || t.stage?.status === 'blocked' || t.stage?.status === 'unverified'));
+  const active = open.filter(t => t.workStatus === 'active' && !attention.includes(t) && !follow.includes(t));
+  return { all: tasks, attention, active, follow, history };
 }
 
 /** A pending stage is a next step, never an in-flight receipt. */

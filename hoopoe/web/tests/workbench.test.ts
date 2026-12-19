@@ -121,6 +121,21 @@ test('only actual user decisions need attention; an unstarted task is not in pro
   assert.deepEqual(r.history.map(t=>t.thread),['done']);
 });
 
+test('known interruptions leave the active count without inventing decisions or changing Task state', () => {
+  type Listed = Exclude<ThreadSummary,{unavailable:true}>;
+  const open = { thread:'running', counts:{asks:0}, workStatus:'active', ended:false } as Listed;
+  const unknown = {...open, thread:'unverified', stage:{status:'unverified'}} as Listed;
+  const blocked = {...open, thread:'blocked', workStatus:'blocked'} as Listed;
+  const needsDecision = {...blocked, thread:'decision', counts:{asks:1}} as Listed;
+  const old = {...open, thread:'completed', workStatus:'completed'} as Listed;
+  const result = taskBuckets([open,unknown,blocked,needsDecision,old]);
+  assert.deepEqual(result.active.map(t=>t.thread),['running']);
+  assert.deepEqual(result.follow.map(t=>t.thread),['unverified','blocked']);
+  assert.deepEqual(result.attention.map(t=>t.thread),['decision']);
+  assert.deepEqual(result.history.map(t=>t.thread),['completed']);
+  assert.equal(unknown.workStatus,'active');
+});
+
 test('a new Channel Thread remains in the total but counts as active only once started', () => {
   type Listed = Exclude<ThreadSummary,{unavailable:true}>;
   const newTask = { thread:'new', channel:'alpha', counts:{asks:0}, workStatus:'waiting', ended:false } as Listed;

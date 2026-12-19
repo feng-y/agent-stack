@@ -189,15 +189,25 @@ class TaskFeedbackTest(unittest.TestCase):
                     self.assertEqual(read("messages",feedback)["acceptedAt"],ack["acceptedAt"])
                     repaired = eventually(lambda:message("input:"+"2"*32),lambda m:m.get("inputReceipt"))
                     self.assertEqual(repaired["dispatch"],reached[-1][0])
+                    observed_pipeline = read()["thread"]["pipeline"]
+                    observed = observed_pipeline["workerObservation"]
+                    self.assertEqual(observed["dispatch"], reached[-1][0])
+                    self.assertEqual(observed["stage"], observed_pipeline["stages"][0]["id"])
+                    self.assertEqual(observed["stage"], observed_pipeline["currentId"])
+                    self.assertEqual(observed["state"], "received")
                     self.assertNotIn("candidate",repaired)
+                    if os.environ.get("HOOPOE_TEST_BROWSER"):
+                        self.browser(launch, "--received", reached[-1][0][-18:])
                     self.assertEqual(len(events("pipeline.native_repair_requested")),1)
                     (path/"release-repair").touch()
                     proven = eventually(lambda:message("input:"+"2"*32),lambda m:m.get("verification"),timeout=35)
                     self.assertEqual(read("messages",feedback),proven)
                     self.assertNotEqual(proven["candidate"],candidate)
                     self.assertEqual(len(turns()),4)
-                    self.assertEqual([v["status"] for v in read()["thread"]["pipeline"]["stages"]],
+                    current_pipeline = read()["thread"]["pipeline"]
+                    self.assertEqual([v["status"] for v in current_pipeline["stages"]],
                                      ["completed","completed","pending"])
+                    self.assertNotIn("workerObservation",current_pipeline)
                     if os.environ.get("HOOPOE_TEST_BROWSER"):
                         self.browser(launch, "--verified", proven["candidate"])
                 dispatches = [json.loads(line) for line in (path/"runtime.log").read_text().splitlines()]

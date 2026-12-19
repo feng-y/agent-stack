@@ -743,6 +743,7 @@ def get_state(s, q):
                        **({"developmentBot": {k:bot[k] for k in ("id","name","version")}} if bot else {}),
                        "feedbackCandidate": task_feedback.current_candidate(s,pipeline_owner) if pipeline_owner else None,
                        "supervision": followup.projection(s,pipeline_owner) if pipeline_owner else None,
+                       "supervisionBacklog": s.wake_backlog(wake,pipeline_owner) if pipeline_owner else None,
                        "runtimeBindings": {role: {k: v[k] for k in ("ref", "kind", "source", "model") if k in v} for role, v in bindings.items()},
                        **({"workbenchStart": start_readiness} if start_readiness else {}),
                        "managementFacts": management_fact_list(s),
