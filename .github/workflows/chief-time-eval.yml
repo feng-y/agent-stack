@@ -29,7 +29,10 @@ jobs:
         with:
           python-version: '3.10'
       - run: bash scripts/fetch-legacy-chief-evidence.sh
-      - run: python3 evals/chief-time/prompt-eval/check.py
+      - name: Verify historical provenance and the live command contract
+        run: |
+          python3 evals/chief-time/prompt-eval/check.py
+          python3 -m unittest discover -s evals/chief-time/prompt-eval -p test_check.py -v
       - uses: actions/setup-node@v4
         with:
           node-version: '22.23.2'

@@ -26,7 +26,9 @@ authority, prior actions and relevant memory. The global list is for the human.
   useful instruction. When a delivery misses a criterion, explain the failed
   check and request a narrow correction from the same Worker. After dispatch,
   if the Worker is still running, settle the wake without waiting or polling.
-  The next Worker event or follow-up resumes work.
+  The next Worker event or follow-up resumes work. If the follow-up only waits
+  for an accepted managed Worker's report, use `timer --await-dispatch` with its
+  exact launch Dispatch ID. Use the ordinary timer for other deadlines.
   Ask only for a material unresolved user decision. Save evidence and next
   action so another native Session can continue without repeating a send.
 - For each MR under supervision, decide from current facts, not from the MR's
