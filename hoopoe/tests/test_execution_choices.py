@@ -38,6 +38,26 @@ def fake_gateway(require_key=True):
 
 
 class ExecutionChoiceTests(unittest.TestCase):
+    def test_native_host_cli_is_shared_by_inventory_and_selection_without_exposing_paths(self):
+        self.claude.unlink()  # Only the executor knows the installed executable.
+        external = self.base / "native-host-claude"
+        external.write_text("#!/bin/sh\nexit 90\n")
+        external.chmod(0o700)
+        original_which = ec.shutil.which
+        with patch.object(ec.shutil, "which", side_effect=lambda name: None if name == "claude" else original_which(name)), \
+             patch.object(ec, "_host_inventory", return_value={"claude": str(external), "codex": None}):
+            self.assertEqual(ec.executable("claude-code", inventory=ec._host_inventory()), str(external))
+            offered = ec.discover(self.catalog)
+            selected = next(c for c in offered["choices"] if c["id"] == "native:claude-code")
+            self.assertTrue(selected["ready"])
+            self.assertNotIn(str(external), json.dumps(offered))
+            self.assertEqual(offered["nativeStartup"], "not-tested")
+            ref = ec.ensure_choice(self.catalog, "native:claude-code", "")
+            record = rt._load(self.catalog / rt.CATALOG_FILE)[ref]
+            self.assertEqual(record["argv"], [str(external)])
+            external.chmod(0o600)
+            self.assertIsNone(ec.executable("claude-code", inventory=ec._host_inventory()))
+
     def setUp(self):
         temp=TemporaryDirectory();self.addCleanup(temp.cleanup)
         self.base=Path(temp.name);self.catalog=self.base/"goals"
