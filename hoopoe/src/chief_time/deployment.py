@@ -3,9 +3,11 @@ from contextlib import ExitStack, contextmanager
 import fcntl
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -241,20 +243,156 @@ def start_intent(root):
     try:return (json.loads((Path(root)/START_INTENT).read_text()) or {}).get("startIntent")
     except (OSError,ValueError,AttributeError):return None
 
-def heartbeat(root, interval):
-    atomic_json(Path(root)/"driver.heartbeat",{"at":now(),"pid":os.getpid(),"interval":interval})
+def installed_driver_release():
+    """The immutable release which loaded this interpreter, never the current symlink."""
+    prefix=Path(sys.prefix).resolve().parent
+    try:value=(prefix/"release-id").read_text().strip()
+    except OSError:return None
+    return value if re.fullmatch(r"[0-9a-f]{40}",value) else None
+
+
+def _driver_record(root,name):
+    try:
+        value=json.loads((Path(root)/name).read_text())
+        return value if isinstance(value,dict) else {}
+    except (OSError,ValueError):return {}
+
+
+def heartbeat(root, interval, instance=None, release=None, *, reconciled=True):
+    atomic_json(Path(root)/"driver.heartbeat",{"at":now() if reconciled else None,
+                  "pid":os.getpid(),"interval":interval,"instance":instance,"release":release})
+
+
+def _driver_pid_live(hb):
+    pid=hb.get("pid")
+    if type(pid) is not int or not 0<pid<=2**31-1:return False
+    try:os.kill(pid,0)
+    except OSError:return False
+    return True
+
 
 def driver_health(s):
     """A live PID is not observation: judge the last completed reconcile instead."""
     running=driver_locked(s)
-    try:hb=json.loads((s.root/"driver.heartbeat").read_text())
-    except (OSError,ValueError):hb=None
-    limit=max(120,2*int((hb or {}).get("interval") or 300)+60)
-    age=(now()-hb["at"]) if hb and isinstance(hb.get("at"),(int,float)) else None
+    hb=_driver_record(s.root,"driver.heartbeat")
+    try:limit=max(120,2*int(hb.get("interval") or 300)+60)
+    except (ValueError,TypeError,OverflowError):limit=660
+    age=(now()-hb["at"]) if isinstance(hb.get("at"),(int,float)) else None
     ok=bool(running and age is not None and age<=limit)
-    return {"ok":ok,"running":running,"last_reconcile":hb and hb.get("at"),"age":age,"limit":limit,
+    loaded=hb.get("release") if ok and hb.get("instance") and _driver_pid_live(hb) else None
+    requested=installed_driver_release()
+    return {"ok":ok,"running":running,"last_reconcile":hb.get("at"),"age":age,"limit":limit,
+            "loaded_release":loaded,"installed_release":requested,
+            "release_matches":loaded==requested if loaded and requested else None,
             "reason":None if ok else ("not running" if not running else
                                       "no completed reconcile" if age is None else "last reconcile is stale")}
+
+
+DRIVER_ROLLOUT="driver.rollout"
+
+
+def _write_driver_rollout(root, record):
+    atomic_json(root/DRIVER_ROLLOUT,record)
+    # Persist the rename as well as file contents before recording an external start.
+    descriptor=os.open(root,os.O_RDONLY|os.O_DIRECTORY)
+    try:os.fsync(descriptor)
+    finally:os.close(descriptor)
+
+
+DRIVER_ROLLOUT_TTL=300
+
+
+def _driver_rollout_expired(request):
+    expires=request.get("expires")
+    return (type(expires) not in (int,float)
+            or (type(expires) is float and not math.isfinite(expires)) or now()>=expires)
+
+
+@contextmanager
+def _driver_rollout_guard(s):
+    with (s.root/"driver.rollout.lock").open("a") as lock:
+        try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        yield True
+
+
+def driver_rollout_target(s, instance, release):
+    """Read under the caller's rollout lock at the final handoff boundary."""
+    if not release or not (s.root/DRIVER_ROLLOUT).is_file():
+        return None
+    request=_driver_record(s.root,DRIVER_ROLLOUT)
+    target=request.get("target_release")
+    if (request.get("source_instance")!=instance or request.get("source_release")!=release
+            or request.get("error") or _driver_rollout_expired(request)
+            or not isinstance(target,str) or not re.fullmatch(r"[0-9a-f]{40}",target)):
+        return None
+    prefix=Path(sys.prefix).resolve().parent
+    # Accept only the exact sibling immutable release selected by the target CLI.
+    candidate=prefix.parent/target
+    command=candidate/"bin"/"hoopoe-cli"
+    try:
+        if (candidate.resolve()!=candidate or (candidate/"release-id").read_text().strip()!=target
+                or not command.is_file() or not os.access(command,os.X_OK)):
+            return None
+    except OSError:return None
+    with s.tx():
+        if (start_intent(s.root) or s.open_wake()
+                or s.row("SELECT 1 FROM actions WHERE state IN ('prepared','unknown') LIMIT 1")):
+            return None
+    return command
+
+
+def exec_driver_rollout(s, lock, command, interval):
+    """Replace only this driver; preserve the existing exclusive lock across exec."""
+    fd=lock.fileno()
+    env=dict(os.environ)
+    prefix=str(Path(sys.prefix).resolve().parent)
+    for key in ("CHIEF_HERDR_TOOLS","CHIEF_SUPERAGENT_HOST","CHIEF_SUPERAGENT_FOLLOWUP"):
+        if env.get(key,"").startswith(prefix+"/"):
+            env.pop(key,None)
+    os.set_inheritable(fd,True)
+    try:
+        os.execve(command,[str(command),"--root",str(s.root),"driver","--interval",str(interval),
+                           "--handoff-fd",str(fd)],env)
+    finally:
+        os.set_inheritable(fd,False)
+
+
+def rollout_driver(s, *, retry=False):
+    """Enqueue a scoped handoff; the running Driver owns completion."""
+    native_only(s)
+    release=installed_driver_release()
+    if not release:raise Conflict("Driver rollout requires an installed Workbench release")
+    with _driver_rollout_guard(s) as locked:
+        if not locked:return {"state":"checking","target_release":release}
+        health=driver_health(s)
+        hb=_driver_record(s.root,"driver.heartbeat")
+        request=_driver_record(s.root,DRIVER_ROLLOUT)
+        if health["release_matches"]:
+            return {"state":"verified","release":release,"last_reconcile":health["last_reconcile"]}
+        if not health["running"]:
+            return {"state":"not_running","target_release":release,
+                    "reason":"Use start-driver for an ordinary start"}
+        if (hb.get("release")==release and hb.get("instance") and hb.get("at") is None
+                and _driver_pid_live(hb)):
+            return {"state":"awaiting_reconcile","target_release":release}
+        if not health["loaded_release"] or not hb.get("instance"):
+            return {"state":"unconfirmed_driver","target_release":release,
+                    "reason":"Driver lacks a fresh release-aware heartbeat; no attempt to stop it"}
+        selection={"source_instance":hb["instance"],"source_release":hb["release"],
+                   "target_release":release}
+        if (any(request.get(key)!=value for key,value in selection.items())
+                or (retry and (request.get("error") or _driver_rollout_expired(request)))):
+            request={**selection,"expires":now()+DRIVER_ROLLOUT_TTL}
+            _write_driver_rollout(s.root,request)
+        elif request.get("error"):
+            return {"state":"handoff_failed",**selection,"reason":request["error"]}
+        elif _driver_rollout_expired(request):
+            return {"state":"expired",**selection,"reason":"Driver did not reach a safe boundary"}
+        return {"state":"draining",**selection,"expires":request["expires"]}
+
 
 def runtime_environment_health():
     """Consume the shared native-host doctor; never grant runtime permission."""
