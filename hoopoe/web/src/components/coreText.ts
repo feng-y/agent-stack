@@ -43,6 +43,7 @@ export function threadName(id: string, title?: string | null): string {
 }
 
 const WORK_STATUS: Record<WorkStatus, string> = {
+  blocked: "已阻塞",
   completed: '已完成', paused: '已暂停', active: '进行中', waiting: '待处理', not_started: '未开始',
 };
 export const workStatusText = (status: WorkStatus) => WORK_STATUS[status] ?? status;

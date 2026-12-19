@@ -1,0 +1,211 @@
+"""Task/Pipeline readback owned by Core and scheduled by SuperAgent."""
+from contextlib import closing
+from hashlib import sha256
+import fcntl
+import json
+import os
+from pathlib import Path
+import sqlite3
+import signal
+import subprocess
+import sys
+
+from . import caster_observed, delivery, dispatch_receipts, handoff, native_execution, native_pipeline, pipeline, pipeline_observed
+from .resources import skill_path
+from .store import Conflict, decode, encode, now
+
+KIND = "pipeline.followup_checked"
+
+
+def target(s, todo):
+    p, t = s.profile(), s.todo(todo)
+    if (p["transfer_id"] or p["mode"] == "manual" or t["mode"] != "auto"
+            or t["status"] in ("completed", "cancelled") or s.transferred_out(todo)):
+        return None
+    row = s.row("SELECT payload FROM inbox WHERE id=?",("native-pipeline:"+todo,))
+    plan = decode(row["payload"]) if row else None
+    # A direct Pipeline is explicitly started by the operator and has no terminal Chief.
+    if p["mode"] != "auto" and (not plan or not native_pipeline.auto_profile(p)):
+        return None
+    bound = handoff.meta(s.root).get("pipeline") or {}
+    mr = bool(s.row("SELECT 1 FROM delivery_targets WHERE todo_id=?",(todo,)))
+    if not plan and not mr and bound.get("ownerTodoId") != todo:
+        return None
+    checkpoint = plan.get("checkpoint",{}) if plan else {}
+    fast = (plan and checkpoint.get("state") not in ("verified","blocked")
+            and (checkpoint.get("state") != "awaiting_forge_review" or mr or plan["config"].get("open_mr")))
+    return {"todo":todo,"intervalMs":3000 if fast else 60000,"plan":plan,"mr":mr}
+
+
+def targets(s):
+    return [{"todo":value["todo"],"intervalMs":value["intervalMs"]}
+            for row in s.rows("SELECT id FROM todos WHERE mode='auto' AND status NOT IN ('completed','cancelled')")
+            if (value := target(s,row["id"]))]
+
+
+def projection(s,todo):
+    row = s.row("SELECT payload FROM inbox WHERE todo_id=? AND kind=? ORDER BY created DESC,rowid DESC LIMIT 1",(todo,KIND))
+    if not row:
+        return {"state":"unregistered"} if target(s,todo) else None
+    data = decode(row["payload"])
+    result = {k:data[k] for k in ("state","lastCheckedAt","nextCheckAt")}
+    if not target(s,todo):
+        result.pop("nextCheckAt")
+        result["state"] = "paused" if s.todo(todo)["status"] not in ("completed","cancelled") else "ended"
+    elif result["nextCheckAt"] <= now():
+        result.pop("nextCheckAt")
+    return result
+
+
+def reconcile(s, profile, todo, event, next_due):
+    """Read Core evidence, preserve its dispatch fences, and commit before control ack."""
+    with (s.root/"pipeline-followup.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise Conflict("another follow-up is checking this Profile") from exc
+        return _reconcile(s,profile,todo,event,next_due)
+
+
+def _reconcile(s, profile, todo, event, next_due):
+    if s.profile()["id"] != profile:
+        raise Conflict("follow-up Profile identity changed")
+    ident = "pipeline-followup:"+sha256(encode([profile,todo,event]).encode()).hexdigest()
+    recorded = s.row("SELECT payload FROM inbox WHERE id=? AND todo_id=?",(ident,todo))
+    if recorded:
+        return decode(recorded["payload"])
+    work = target(s,todo)
+    if not work:
+        raise Conflict("follow-up is no longer active")
+    reason, advanced, step = None, [], None
+    readbacks = {}
+    attempt = next(iter(dispatch_receipts.project(s,todo)),None)
+    report = (attempt or {}).get("report") or {}
+    candidate = report.get("candidate")
+    transport = delivery.Transport()
+    if work["mr"]:
+        try:
+            if s.profile()["mode"] == "auto":
+                observed = delivery.reconcile(s,transport,todo)
+                advanced = observed.get("advanced",[])
+            else:
+                delivery.refresh(s,transport,todo)
+            facts = pipeline_observed.current(s,todo)
+            forge = facts.get("merge",{})
+            candidate = forge.get("candidate") or candidate
+            if not forge.get("confirmed"):
+                reason = forge.get("reason") or "MR readback is unconfirmed"
+            elif forge["status"] != "opened":
+                reason = "bound MR is " + forge["status"]
+            if forge.get("confirmed") and target(s,todo) and s.profile()["mode"] == "auto":
+                action = s.row("SELECT id FROM actions WHERE todo_id=? AND kind='merge' AND state='unknown'",(todo,))
+                if action:
+                    merge = delivery.reconcile_merge(s,transport,action["id"])
+                    readbacks["merge"] = {"action":action["id"],"state":merge["state"]}
+                observed_release = _read_release(s,todo,facts,transport)
+                if observed_release:
+                    readbacks["release"] = observed_release
+        except Conflict as exc:
+            reason = str(exc)
+    plan = work["plan"]
+    current = s.todo(todo)
+    if not target(s,todo):
+        raise Conflict("follow-up paused during readback")
+    if current["decision"] or current["unmet_dependencies"]:
+        reason = reason or "waiting for the existing decision or dependency"
+    elif plan and not reason:
+        configured = native_execution.configured_socket()
+        path = str(Path(configured).expanduser().absolute()) if configured else None
+        if not path or path != plan.get("socket"):
+            reason = "the original Workspace Runtime socket is unavailable"
+        else:
+            try:
+                step = native_pipeline.resume_plan(s,todo,plan,path,lambda req:native_execution.local_request(path,req),
+                                                   transport=transport if work["mr"] else None)
+            except Conflict as exc:
+                reason = str(exc)
+            else:
+                if step:
+                    if step["state"] == "stage_completed":
+                        advanced.append(step["stage"])
+                    candidate = step.get("candidate") or candidate
+                    reason = step.get("reason")
+                else:
+                    reason = plan.get("checkpoint",{}).get("reason")
+    elif not work["mr"]:
+        reason = ("awaiting verification of the reported candidate" if report
+                  else "awaiting durable evidence for the current Pipeline stage")
+    result = {"state":"waiting" if reason else "watching","lastCheckedAt":now(),"nextCheckAt":next_due,
+              "event":event,"candidate":candidate,"advanced":advanced,"reason":reason,
+              **({"readbacks":readbacks} if readbacks else {}),
+              **({"dispatch":attempt["id"]} if attempt else {}),
+              **({k:step[k] for k in ("stage","turn","receipt") if k in step} if step else {})}
+    with s.tx():
+        s._event(ident,todo,KIND,result)
+        s.db.execute("UPDATE inbox SET settled=1,disposition='SuperAgent follow-up' WHERE id=?",(ident,))
+        if (handoff.meta(s.root).get("pipeline") or {}).get("ownerTodoId") == todo:
+            s.db.execute("UPDATE timers SET cancelled=1 WHERE todo_id=? AND id LIKE 'watch:%' "
+                         "AND fired=0 AND cancelled=0",(todo,))
+    return result
+
+
+def _read_release(s,todo,facts,transport):
+    bound = handoff.meta(s.root).get("pipeline") or {}
+    if bound.get("id") != pipeline.ROOK or bound.get("ownerTodoId") != todo:
+        return None
+    stage = pipeline.project(s,bound)["currentId"]
+    fact = facts.get(stage,{})
+    if (stage not in caster_observed.APPS or fact.get("source") != "caster-readback"
+            or fact.get("status") not in ("created","evaluating","deploying","blocked")):
+        return None
+    run = fact["run"].removeprefix("caster:")
+    if not run.isdecimal():
+        return None
+    read = caster_observed.observe(s,todo,stage,int(run),transport)
+    return {"stage":stage,"run":read["run"],"revision":read["revision"],"status":read["status"]}
+
+
+def tick(catalog,stop):
+    from .views import goal_roots
+    from .web_api import ApiError, open_store
+    entry = Path(os.environ.get("CHIEF_SUPERAGENT_FOLLOWUP") or skill_path()/"superagent-host"/"supervision.ts")
+    if not entry.is_file():
+        # Compatibility for a standalone Python install without the Workbench bundle.
+        path = native_execution.configured_socket()
+        if path:
+            path = str(Path(path).expanduser().absolute())
+            native_pipeline.resume_workspace(catalog,path,lambda req:native_execution.local_request(path,req),stop)
+        return
+    batch = []
+    for root in goal_roots(catalog):
+        if stop.is_set():
+            return
+        if root.is_symlink() or (root/"chief.db").is_symlink():
+            continue
+        try:
+            with closing(open_store(root)) as s:
+                due = targets(s)
+                if due:
+                    batch.append({"root":str(root),"profile":s.profile()["id"],"tasks":due})
+        except (OSError,sqlite3.Error,Conflict,ValueError,TypeError,KeyError,ApiError):
+            continue
+    if not batch:
+        return
+    try:
+        with subprocess.Popen([os.environ.get("CHIEF_SUPERAGENT_NODE","node"),"--disable-warning=ExperimentalWarning",str(entry)],
+                              stdin=subprocess.PIPE,text=True,stdout=subprocess.DEVNULL,start_new_session=True,
+                              env={**os.environ,"CHIEF_PYTHON":sys.executable}) as child:
+            data = json.dumps(batch)
+            while True:
+                try:
+                    child.communicate(data,timeout=1)
+                    break
+                except subprocess.TimeoutExpired:
+                    data = None
+                    if stop.is_set():
+                        os.killpg(child.pid,signal.SIGKILL)
+                        return
+            if child.returncode:
+                raise subprocess.CalledProcessError(child.returncode,child.args)
+    except (OSError,subprocess.CalledProcessError) as exc:
+        print("Hoopoe SuperAgent follow-up unavailable: "+str(exc),file=sys.stderr)

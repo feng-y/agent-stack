@@ -93,10 +93,113 @@ def local_call(catalog, op, args):
                 return fail(400,"invalid Runtime default role or model")
             ref=ensure_choice(catalog,args["choice"],args["model"]) if args["choice"] else ""
             data=set_default(catalog,args["role"],ref,args["expect"])
+        elif op == "channels":
+            if args:
+                return fail(400, "invalid arguments")
+            from .channels import list_channels
+            data=list_channels(catalog)
+        elif op == "channel-link":
+            from .channels import link
+            if set(args)!={"name","repo","worktreeRoot"} or not all(isinstance(v,str) for v in args.values()):
+                return fail(400,"invalid Channel request")
+            try:
+                data=link(catalog,args["name"],args["repo"],args["worktreeRoot"])
+            except ValueError as e:
+                return fail(400,str(e))
         elif op == "task-create":
-            if not isinstance(args,dict) or set(args)!={"requestId","title","project","goal","acceptance","pipeline","scope"} or not all(isinstance(v,str) for v in args.values()):
+            fields={"requestId","title","project","goal","acceptance","pipeline","scope"}
+            if not isinstance(args,dict) or set(args)-{"channel"}!=fields or not all(isinstance(v,str) for v in args.values()):
                 return fail(400,"invalid Task request")
             data=web.register_workbench_task(catalog,args)
+        elif op in ("native-runtime-state","native-runtime-select","native-runtime-submit","native-runtime-answer","native-runtime-interrupt","native-runtime-queue"):
+            from . import native_execution
+            fields={
+                "native-runtime-state":{"goal"},
+                "native-runtime-select":{"goal","profile","runtime","model","epoch","expectModel"},
+                "native-runtime-submit":{"goal","profile","epoch","turn","text"},
+                "native-runtime-answer":{"goal","profile","request","kind","answers"},
+                "native-runtime-interrupt":{"goal","profile","epoch","turn"},
+                "native-runtime-queue":{"goal","profile","action","epoch","turn","revision","text"},
+            }[op]
+            if set(args)!=fields or not all(isinstance(v,str) for v in args.values()):
+                return fail(400,"invalid direct Runtime request")
+            root=web.goal_root(catalog,args["goal"])
+            if not (root/"chief.db").is_file():
+                return fail(404,"unknown Goal")
+            path=native_execution.configured_socket()
+            if not path:
+                return fail(503,"this Workspace has no direct Runtime host")
+            with closing(web.open_store(root,write=True)) as store:
+                if "profile" in args and store.profile()["id"]!=args["profile"]:
+                    return fail(409,"Goal identity changed")
+                if store.profile()["transfer_id"]:
+                    return fail(409,"the Task moved to another Workspace")
+                from .handoff import meta
+                todo=(meta(root).get("pipeline") or {}).get("ownerTodoId")
+                if not todo or not store.row("SELECT 1 FROM inbox WHERE id IN (?,?)",("direct-runtime:"+todo,"native-pipeline:"+todo)):
+                    return fail(409,"bind this Todo to direct Runtime on its owning Workspace first")
+                def request(req):return native_execution.local_request(path,req)
+                if op=="native-runtime-select":
+                    group.human_only(store)
+                    if not re.fullmatch(r"[0-9]{1,9}",args["epoch"]) or args["runtime"] not in ("claude","codex"):
+                        return fail(400,"invalid Runtime selection")
+                    task=native_execution.command(store,todo,"select",{"runtime":args["runtime"],"model":args["model"] or None,
+                        "epoch":int(args["epoch"]),"expectedModel":args["expectModel"] or None},request)
+                    data={"runtime":task["runtime"],"model":task["model"],"epoch":task["epoch"],"pending":task.get("pending",False),"selection":task.get("selection")}
+                elif op=="native-runtime-submit":
+                    group.human_only(store)
+                    if (not re.fullmatch(r"[0-9]{1,9}",args["epoch"]) or not re.fullmatch(r"[a-f0-9]{32}",args["turn"])
+                            or not args["text"].strip() or len(args["text"])>web.MAX_TEXT):
+                        return fail(400,"invalid direct Runtime turn")
+                    native_execution.command(store,todo,"submit",
+                        {"turn":args["turn"],"text":args["text"],"epoch":int(args["epoch"])},request)
+                    data={"admitted":True}
+                elif op=="native-runtime-answer":
+                    group.human_only(store)
+                    kind=args["kind"]
+                    if not re.fullmatch(r"[a-f0-9]{64}",args["request"]) or kind not in ("allow","deny","input"):
+                        return fail(400,"invalid native answer")
+                    reply={"kind":kind}
+                    if kind=="input":
+                        try:
+                            answers=json.loads(args["answers"])
+                        except (ValueError,RecursionError):
+                            return fail(400,"invalid native answer")
+                        if (not isinstance(answers,list) or not 1<=len(answers)<=12 or any(
+                                not isinstance(row,list) or not 1<=len(row)<=12 or any(
+                                    not isinstance(value,str) or not value.strip() or len(value)>4000 for value in row)
+                                for row in answers)):
+                            return fail(400,"invalid native answer")
+                        reply["answers"]=answers
+                    elif args["answers"]:
+                        return fail(400,"approval does not take text")
+                    native_execution.command(store,todo,"answer",{"request":args["request"],"answer":reply},request)
+                    data={"admitted":True}
+                elif op=="native-runtime-interrupt":
+                    group.human_only(store)
+                    if not re.fullmatch(r"[0-9]{1,9}",args["epoch"]) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,159}",args["turn"]):
+                        return fail(400,"invalid native interrupt")
+                    native_execution.command(store,todo,"interrupt",{"epoch":int(args["epoch"]),"turn":args["turn"]},request)
+                    data={"admitted":True}
+                elif op=="native-runtime-queue":
+                    group.human_only(store)
+                    action=args["action"]
+                    actions={"enqueue":"enqueue","edit":"queue_edit","cancel":"queue_cancel","resume":"queue_resume"}
+                    if action not in actions or not re.fullmatch(r"[a-f0-9]{32}",args["turn"]):
+                        return fail(400,"invalid queued follow-up request")
+                    numeric="epoch" if action=="enqueue" else "revision"
+                    if not re.fullmatch(r"[0-9]{1,9}",args[numeric]):
+                        return fail(400,"invalid queued follow-up version")
+                    body={"turn":args["turn"],numeric:int(args[numeric])}
+                    if action in ("enqueue","edit"):
+                        if not args["text"].strip() or len(args["text"].encode())>16384:
+                            return fail(400,"invalid queued follow-up text")
+                        body["text"]=args["text"]
+                    data=native_execution.command(store,todo,actions[action],body,request)
+                else:
+                    snapshot=native_execution.command(store,todo,"state",{"after":2147483647},request)
+                    task=snapshot["task"]
+                    data={"runtime":task["runtime"],"model":task["model"],"epoch":task["epoch"],"pending":bool(snapshot["pending"]),"selection":snapshot.get("selection"),"turns":snapshot.get("turns",[]),"requests":snapshot.get("requests",[]),"stop":snapshot.get("stop"),"queue":snapshot.get("queue",[]),"queueBlock":snapshot.get("queueBlock"),"pipelineStage":snapshot.get("pipelineStage")}
         else:
             fields = {"state": {"goal"}, "agent": {"goal", "agent"}, "message": {"goal", "profile", "messageId", "body"},
                       "runtime-select":{"goal","profile","role","choice","model","expect"},"task-start":{"goal","profile"}}
@@ -113,6 +216,8 @@ def local_call(catalog, op, args):
                     if store.profile()["id"]!=args["profile"] or store.profile()["transfer_id"]:
                         return fail(409,"task identity changed or was transferred")
                     group.human_only(store)
+                    if store.row("SELECT 1 FROM inbox WHERE kind='worker.direct_runtime_selected' LIMIT 1"):
+                        return fail(409,"this Task uses a direct Runtime; do not start a terminal Chief")
                     if not store.profile()["binding"] and "chief" not in bindings(root):
                         return fail(409,"select the Task's Chief Runtime before starting")
                     data=handoff.ensure_chief(store,HC(),attempts=1)

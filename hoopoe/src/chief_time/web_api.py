@@ -9,13 +9,15 @@ import os
 from pathlib import Path
 import re
 import secrets
+import signal
 import sqlite3
 import sys
 import tempfile
+import threading
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import __version__
-from . import delivery, group, handoff, push_bridge
+from . import delivery, followup, group, handoff, push_bridge
 from .bridge import HC, HCError, same_identity
 from .rook import fresh
 from .store import SCHEMA_VERSION, Conflict, Store, decode, encode, now
@@ -294,8 +296,10 @@ def work_state(s, todos, asks, now_ts=None):
     completed = [t for t in todos if t["status"] == "completed"]
     thread_asks = [a for a in asks if a["agentId"] is None]
     workers = s.workers(active_only=False)
+    from . import launch_readiness
+    startup_blocked = {v["todoId"] for v in launch_readiness.pending(s)}
     progressing = any(
-        t["mode"] != "paused" and not t["unmet_dependencies"] and not t["decision"]
+        t["id"] not in startup_blocked and t["mode"] != "paused" and not t["unmet_dependencies"] and not t["decision"]
         and (t["status"] in ("active", "reviewing")
              or any(w["todo_id"] == t["id"] and w["route_state"] != "detached"
                     and (w["observed"] or {}).get("status") == "working" for w in workers))
@@ -304,8 +308,12 @@ def work_state(s, todos, asks, now_ts=None):
         status = "completed"
     elif unfinished and all(t["mode"] == "paused" for t in unfinished):
         status = "paused"
+    elif unfinished and s.profile()["mode"] == "auto" and s.profile()["health"] in ("chief runtime rate limited", "chief runtime error", "chief native dialog pending", "chief approval pending"):
+        status = "blocked"
     elif progressing:
         status = "active"
+    elif any(t["id"] in startup_blocked for t in unfinished):
+        status = "blocked"
     elif unfinished or thread_asks:
         status = "waiting"
     else:
@@ -409,9 +417,16 @@ def review_dto(s, t, r):
     message = s.row("SELECT body FROM group_native WHERE id=?", (r["message_id"],)) if r["message_id"] else None
     body = (message["body"] if message else "")[:4000]
     fields = review_fields(body)
+    from . import pipeline_observed
+    forge = pipeline_observed.current(s,t["id"]).get("merge")
     current = False
     try:
         current = r["target"] == encode(delivery.target(s, t["id"])) and r["contract"] == delivery.contract(t)
+        if forge:
+            current = (current and forge.get("confirmed", True) and forge["status"]=="opened" and
+                       (r["head_sha"],r["base_sha"],r["target_branch"]) ==
+                       (forge.get("candidate"),forge.get("base"),forge.get("branch",r["target_branch"])))
+        current = current and r["state"]!="invalidated"
     except Conflict:
         pass
     return {"id": r["id"], "state": r["state"], "headSha": r["head_sha"], "baseSha": r["base_sha"],
@@ -435,12 +450,17 @@ def thread_summary(root):
         statuses = [r["status"] for r in s.rows("SELECT id,status FROM todos") if not s.transferred_out(r["id"])]
         todos = [s.todo(r["id"]) for r in s.rows("SELECT id FROM todos")]
         work = work_state(s, todos, v["asks"])
+        projected = pipeline.project(s, m.get("pipeline")) or {}
+        delivery = projected.get("delivery")
+        stage = next(({k: p[k] for k in ("id", "title", "status")} for p in projected.get("stages", [])
+                      if p["id"] == projected.get("currentId")), None)
     # A blank Thread whose Chief has not started yet is new, not ended.
     ended = p["mode"] == "stopped" and bool(statuses) and all(x in TERMINAL for x in statuses) and not v["counts"]["asks"]
     asks = v["asks"]
     binding = m.get("pipeline")
     return {"pipeline": {k: binding[k] for k in ("id", "name")} if isinstance(binding, dict) and binding.get("id") in pipeline.TEMPLATES else None,
-            "thread": root.name, "project": project or "其他", "title": m.get("title") or root.name,
+            "thread": root.name, "project": project or "其他", "channel": (m.get("channel") or {}).get("name"),
+            "title": m.get("title") or root.name,
             "source": m.get("source"), "goal": thread_goal(m),
             "chief": {"mode": p["mode"], "health": p["health"], "bound": bool(p["binding"])},
             "chiefStart": m.get("chiefStart"), "counts": v["counts"], "progress": prog,
@@ -448,7 +468,7 @@ def thread_summary(root):
                          "firstQuestion": asks[0]["question"] if asks else "",
                          "threadAsks": v["counts"]["threadAsks"]},
             "conclusion": v["conclusion"], "chiefConclusion": v["chiefConclusion"], "updated": v["updated"], "ended": ended,
-            "workStatus": work["status"], "stalled": work["stalled"]}
+            "workStatus": work["status"], "stalled": work["stalled"], "stage": stage, **({"delivery": delivery} if delivery else {})}
 
 
 def push_snapshot(catalog):
@@ -498,7 +518,14 @@ def register_workbench_task(catalog, b):
     values={k:b[k].strip() for k in limits}
     if any(not values[k] or len(values[k])>limits[k] for k in limits):
         raise ApiError(400,"invalid","title, project, goal and acceptance are required")
-    fingerprint=hashlib.sha256(encode({**values,"scope":b["scope"],"pipeline":b["pipeline"]}).encode()).hexdigest()
+    channel=None
+    if b.get("channel"):
+        from . import channels
+        channel=channels.find(catalog,b["channel"])
+        if not channel:
+            raise ApiError(400,"invalid","Channel is not linked on this Core")
+    fingerprint=hashlib.sha256(encode({**values,"scope":b["scope"],"pipeline":b["pipeline"],
+                                       **({"channel":channel["name"]} if channel else {})}).encode()).hexdigest()
     name="task-"+b["requestId"]
     with handoff.catalog_lock(catalog):
         root=catalog/name
@@ -509,7 +536,7 @@ def register_workbench_task(catalog, b):
             root=handoff.create(catalog,name,values["project"],values["title"],pipeline_id=b["pipeline"],owner_todo_id="work",
                 initial_todo={"goal":values["goal"],"acceptance":values["acceptance"],
                               "authority":["worktree","launch","send"] if b["scope"]=="develop" else []},
-                metadata={"summary":values["goal"],"creationFingerprint":fingerprint})
+                metadata={"summary":values["goal"],"creationFingerprint":fingerprint,**({"channel":channel} if channel else {})})
     return {"thread":root.name,"title":values["title"],"started":False}
 
 
@@ -637,6 +664,7 @@ def get_state(s, q):
         raise ApiError(400, "invalid", "includePatrol must be true or false")
     p = s.profile()
     m = handoff.meta(s.root)
+    pipeline_owner = (m.get("pipeline") or {}).get("ownerTodoId")
     items = todos(s, [r["id"] for r in s.rows("SELECT id FROM todos ORDER BY priority DESC,updated DESC,id")])
     wake = s.open_wake()
     phases = phase_list(s)
@@ -658,6 +686,7 @@ def get_state(s, q):
                        "progress": progress(s), "artifacts": state_artifacts(s, m),
                        "phases": phases, "planState": "recorded" if phases else "none",
                        "pipeline": pipeline.project(s, m.get("pipeline")),
+                       "supervision": followup.projection(s,pipeline_owner) if pipeline_owner else None,
                        "runtimeBindings": {role: {k: v[k] for k in ("ref", "kind", "source", "model") if k in v} for role,v in runtime_catalog.bindings(s.root).items()},
                        "managementFacts": management_fact_list(s),
                        "workStatus": work["status"], "stalled": work["stalled"],
@@ -1215,6 +1244,8 @@ def publish_start_link(path, link):
 
 
 def serve(catalog, host, port, *, start_file=None):
+    from .native_pipeline import Runner
+    native_runner = None
     try:
         server = make_server(catalog, host, port)
     except StartupError as e:
@@ -1223,6 +1254,9 @@ def serve(catalog, host, port, *, start_file=None):
     # Handoff and thread-status build Thread links from this entry unless CHIEF_TIME_WEB_URL says otherwise.
     origin = server.public_origin or "http://127.0.0.1:%d" % server.server_address[1]
     link = "%s/#cap=%s" % (origin, server.capability)
+    previous_term = None
+    if threading.current_thread() is threading.main_thread():
+        previous_term = signal.signal(signal.SIGTERM,signal.default_int_handler)
     try:
         if start_file is None:
             print(link, flush=True)
@@ -1236,10 +1270,16 @@ def serve(catalog, host, port, *, start_file=None):
             print("Hoopoe Core ready on %s" % origin, flush=True)
         handoff.record_web_url(server.catalog, origin)
         server.push.start()
+        native_runner = Runner(server.catalog)
+        native_runner.start()
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        if native_runner:
+            native_runner.stop()
         server.push.stop()
         server.server_close()
+        if previous_term is not None:
+            signal.signal(signal.SIGTERM,previous_term)
     return 0

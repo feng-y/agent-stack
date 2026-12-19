@@ -117,6 +117,12 @@ class WebApiTest(unittest.TestCase):
             with self.assertRaises(web_api.StartupError):
                 web_api.make_server(self.catalog)
 
+    def test_pipeline_does_not_offer_a_parallel_approval_policy(self):
+        self.login()
+        route="machines/local/pipeline-approval-policy"
+        self.assertEqual(self.request(route)[0],404)
+        self.assertEqual(self.request(route,{"mode":"coordinator","expect":"human"})[0],404)
+
     def test_peer_routes_keep_existing_auth_and_unknown_receipts(self):
         from chief_time import core_bridge
         root = "machines/linux/goals/goal"

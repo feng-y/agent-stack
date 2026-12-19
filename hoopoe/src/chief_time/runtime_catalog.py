@@ -171,7 +171,7 @@ def select_exact(root, bound, native_session=None):
     return {**bound,"argv":argv_for(catalog,record,native_session)}
 
 
-def pin(root, role, ref, expected=None, enforce_expected=False):
+def pin(root, role, ref, expected=None, enforce_expected=False, replace_stopped=False):
     from .core_peer import identity
     from .deployment import atomic_json
     from .handoff import catalog_lock
@@ -198,7 +198,10 @@ def pin(root, role, ref, expected=None, enforce_expected=False):
             if profile["transfer_id"]:
                 raise Conflict("exported task is fenced")
             if role == "chief" and profile["binding"] and old.get(role,{}).get("ref") != ref:
-                raise Conflict("existing Chief stays on its Runtime; stop/release through the normal lifecycle first")
+                if not replace_stopped or profile["mode"]!="stopped":
+                    raise Conflict("existing Chief stays on its Runtime; stop it and explicitly replace the controller")
+                if s.row("SELECT 1 FROM actions WHERE state IN ('prepared','unknown') LIMIT 1"):
+                    raise Conflict("reconcile outstanding actions before changing Chief Runtime")
             if old.get(role,{}).get("ref") != ref:
                 old[role] = {"ref":ref, "machine":node, "kind":record["kind"],
                              **({"source":record["source"],"model":record.get("model") or None} if "source" in record else {})}

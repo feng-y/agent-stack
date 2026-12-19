@@ -144,10 +144,20 @@ export interface PipelineDto {
   id: string;
   name: string;
   currentId: string | null;
+  localReview?: { candidate: string; base: string; artifact: string; turn: string };
+  directRuntime?: { epoch: number; sequence?: number; event: { kind: string; runtime?: string; model?: string;
+    outcome?: string; to?: string; nativeTurnId?: string; requestKind?: string } };
+  dispatches?: Array<{ id: string; state: string; address: string | null;
+    report: { candidate: string; message: string } | null }>;
+  delivery?: { status: "live"; version: string; run: string; verifiedAt: Epoch; unrecordedGates: string[] };
+  observed?: { blockedReason: string | null };
   stages: Array<Omit<PhaseDto,'status'> & {
     status: PhaseDto['status'] | 'unverified';
     todoId: string | null;
+    created?: Epoch | null; // first Core write of this stage; no transition ledger exists
     updated: Epoch | null;
+    observed?: { status:string; candidate:string; source:string; updated:Epoch; run?:string; mergeCommit?:string };
+    startupBlocker?: { reason: 'directory_trust' | 'hooks_review'; address: string; worktree: string; actor: 'workspace_operator' };
     receipt?: { source: 'operator-readback' | 'core-review' | 'core-merge';
       candidate: string; ref: string; merge_commit?: string; environment?: string;
       upload_id?: string; evaluation_id?: string; deployment_id?: string };
@@ -250,7 +260,7 @@ export interface ArtifactReadDto {
   provenance?: { sourceKind: string; sourceId: string | null; pinnedBy: string };
 }
 
-export type WorkStatus = 'completed' | 'paused' | 'active' | 'waiting' | 'not_started';
+export type WorkStatus = 'completed' | 'paused' | 'active' | 'waiting' | 'not_started' | 'blocked';
 
 export interface StalledDto {
   todoId: string;
@@ -328,6 +338,11 @@ export interface RuntimeDto {
 export interface ThreadDto {
   runtimeBindings?: Record<string,RuntimeBindingDto>;
   pipeline?: PipelineDto | null;
+  supervision?: {
+    state: 'unregistered' | 'watching' | 'waiting' | 'paused' | 'ended';
+    lastCheckedAt?: Epoch;
+    nextCheckAt?: Epoch;
+  } | null;
   createdAt?: Epoch | null; // recorded handoff time; do not infer from updated
   deliveryDueAt?: Epoch | null;
   deliveredAt?: Epoch | null;
@@ -482,9 +497,12 @@ export interface ChiefStart {
 
 export type ThreadSummary = { thread: string; unavailable: true } | {
   pipeline?: Pick<PipelineDto, "id" | "name"> | null;
+  delivery?: PipelineDto["delivery"];
   thread: string;
   unavailable?: false;
   project: string;
+  channel?: string | null; // recorded at admission; absent means 未归属
+  stage?: { id: string; title: string; status: PipelineDto['stages'][number]['status'] } | null;
   title: string;
   source: string | null;
   goal: string;
@@ -500,5 +518,7 @@ export type ThreadSummary = { thread: string; unavailable: true } | {
   updated: Epoch;
   ended: boolean;
 };
+
+export interface ChannelDto { name: string; repo: string; worktreeRoot: string }
 
 export type CreatedThread = Extract<ThreadSummary, { unavailable?: false }> & { start: ChiefStart };

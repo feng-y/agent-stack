@@ -151,9 +151,11 @@ class DeliveryTests(DeliveryCase):
         self.post("t3", self.verdict(r, B, "pass"))  # stale/other SHA
         self.post("t3", self.verdict({"id": "f" * 32}, A, "pass"))  # other review
         self.post("t3", self.verdict(r, A, "pass") + "\n" + self.verdict(r, A, "fail"))  # ambiguous
+        self.post("t3", self.verdict(r, A, "pass") + "\n" + self.verdict(r, A, "pass"))
+        self.post("t3", "Quoted inline: " + self.verdict(r, A, "pass").splitlines()[-1])
         self.post("t3", r["request"])  # echoing the template is not a verdict
         self.assertEqual([], d.collect_verdicts(self.s))
-        mid = self.post("t3", self.verdict(r, A, "pass"), kind="worker_post")
+        mid = self.post("t3", self.verdict(r, A, "pass") + "\nFollow-up remarks.", kind="worker_post")
         self.assertEqual([{"review": r["id"], "state": "passed", "message_id": mid}], d.collect_verdicts(self.s))
         self.assertEqual(1, self.s.row("SELECT count(*) n FROM inbox WHERE kind='review.verdict'")["n"])
 
@@ -919,6 +921,10 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         code, out = 200, {"iid": IID, "sha": A}
         if self.path.endswith("/jobs?per_page=100"):
             out = [{"id": 1, "name": "test"}]
+        if self.command == "POST":
+            return  # The forge received the request, then closed without a response.
+        if "/merge_requests?" in self.path:
+            out = [{"iid": IID, "sha": A}]
         if self.command == "PUT":
             code, out = {A: (200, {"state": "merged", "sha": A}), B: (409, {"message": "SHA mismatch"})}.get(
                 json.loads(body)["sha"], (502, {"message": "bad gateway"}))
@@ -927,7 +933,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(json.dumps(out).encode())
 
-    do_GET = do_PUT = _reply
+    do_GET = do_PUT = do_POST = _reply
 
     def log_message(self, *a):
         pass
@@ -952,11 +958,18 @@ class GlabTransportTests(unittest.TestCase):
                 self.assertEqual((200, {"state": "merged", "sha": A}), t.merge(HOST, PROJECT, IID, A))
                 self.assertEqual((409, {"message": "SHA mismatch"}), t.merge(HOST, PROJECT, IID, B))
                 self.assertEqual(502, t.merge(HOST, PROJECT, IID, "e" * 40)[0])
+                with self.assertRaises(d.TransportError):
+                    t.create_mr(HOST, PROJECT, "chief/local", "Ship the reviewed candidate")
+                self.assertEqual([{"iid": IID, "sha": A}], t.mrs(HOST, PROJECT, "chief/local"))
         srv.shutdown()
         srv.server_close()
         method, path, body, _ = Fixture.seen[2]
         self.assertEqual(("PUT", "/api/v4/projects/team%2Fapp/merge_requests/7/merge", {"sha": A}),
                          (method, path, json.loads(body)))
+        posts = [(path, json.loads(body)) for method, path, body, _ in Fixture.seen if method == "POST"]
+        self.assertEqual(posts, [("/api/v4/projects/team%2Fapp/merge_requests",
+                                  {"source_branch": "chief/local", "target_branch": "main",
+                                   "title": "Ship the reviewed candidate"})])
         self.assertTrue(all(s[3] for s in Fixture.seen), "only the fixture token may reach the fixture server")
 
 

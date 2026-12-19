@@ -311,8 +311,8 @@ def start_superagent(s,h):
         if driver_locked(s):
             if previous=="superagent":return {"state":"already_running","engine":"superagent"}
             raise Conflict("stop this Profile's running Driver before switching it to SuperAgent")
-        # A superagent file without any SuperAgent store is a switch that crashed before the Store committed.
-        owner=previous if (s.root/"superagent"/"superagent.db").exists() else "native"
+        # Core's timer store can exist before a Chief switch has committed.
+        owner=previous if s.profile()["health"]=="superagent" else "native"
         # The file goes first so native Chief commands are fenced while the Store checks for in-flight native work.
         atomic_json(s.root/ENGINE,{"engine":"superagent"})
         try:p=s.engage_superagent(resume=owner=="superagent")
@@ -325,10 +325,12 @@ def supervise_superagent(s,lock):
     """Run this Profile's SuperAgent host until stop; the inherited lock keeps it the single owner."""
     host=Path(os.environ.get("CHIEF_SUPERAGENT_HOST") or skill_path()/"superagent-host"/"host.ts")
     env=dict(os.environ,CHIEF_PYTHON=sys.executable,PYTHONPATH=os.pathsep.join(filter(None,[str(Path(__file__).resolve().parents[1]),os.environ.get("PYTHONPATH")])))
+    env["CHIEF_SUPERAGENT_SKILL"]=str(skill_path()/"SKILL.md")
     delay=1
     while s.profile()["mode"]!="stopped" and engine(s.root)=="superagent":
         began=time.monotonic()
-        code=subprocess.run(["node",str(host),"--root",str(s.root)],env=env,pass_fds=(lock.fileno(),)).returncode
+        code=subprocess.run([os.environ.get("CHIEF_SUPERAGENT_NODE","node"),str(host),"--root",str(s.root)],
+                            env=env,pass_fds=(lock.fileno(),)).returncode
         if code==0:continue
         delay=1 if time.monotonic()-began>60 else min(delay*2,30)
         print(json.dumps({"error":"superagent host exited","code":code,"restartIn":delay}),flush=True)
@@ -342,9 +344,24 @@ def start_driver(s,h):
         if p["mode"]=="stopped":raise Conflict("start the SuperAgent engine before starting its driver")
     elif (p["mode"]=="stopped" or not p["binding"]) and not start_intent(s.root):
         raise Conflict("activate a Chief before starting driver")
+    prefix=Path(sys.prefix).parent
+    cli=prefix/"bin"/"hoopoe-cli"
+    # Herdr starts a fresh process. The installed CLI supplies its bundled host and Node.
+    command=[str(cli)] if (prefix/"release-id").is_file() and cli.is_file() else [sys.executable,"-m","chief_time"]
     return h.call("run","--json","--bg","--no-parent","--outlive-parent","--no-notify",
                   "--name","chief-loop-"+p["id"][:16],"--cwd",str(s.root),
-                  "--",sys.executable,"-m","chief_time","--root",str(s.root),"driver",timeout=20)
+                  "--",*command,"--root",str(s.root),"driver",timeout=20)
+
+def takeover(s, generation, reason):
+    native_only(s)
+    from .handoff import clear_start
+    with (s.root/"lifecycle.lock").open("a") as f:
+        try:fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:raise Conflict("Chief start or takeover already running")
+        result=s.takeover(generation,reason)
+        clear_start(s.root)
+        return result
+
 
 def start(s,h,terminal,profile,cwd,automatic,replace,pi_ref=None):
     """Explicit user start; discover a previously launched controller before launching another."""
@@ -356,6 +373,8 @@ def start(s,h,terminal,profile,cwd,automatic,replace,pi_ref=None):
         except BlockingIOError:raise Conflict("Chief start already running")
         p=s.profile()
         if p["transfer_id"]:raise Conflict("exported source cannot start")
+        if not p["binding"] and s.row("SELECT 1 FROM binding_history WHERE member_id=? AND reason='operator takeover' LIMIT 1", (p["id"],)) and s.takeover_pending():
+            raise Conflict("reconcile unknown external actions before starting a replacement")
         if profile and terminal:raise Conflict("choose --terminal or --profile")
         if not terminal:
             if p["binding"]:
@@ -368,7 +387,9 @@ def start(s,h,terminal,profile,cwd,automatic,replace,pi_ref=None):
                     if "/" in addr or row.get("state")!="live":continue
                     t=h.read(addr);labels=t.get("labels") or {}
                     if labels.get("chief.profile")==p["id"] and labels.get("chief.member")==p["id"] and labels.get("chief.role")=="controller":
-                        matches.append(addr)
+                        try: candidate=h.identify(addr,t)
+                        except (HCError,Conflict):candidate=None
+                        if candidate is None or not s.takeover_retired(candidate):matches.append(addr)
                 if len(matches)>1:raise Conflict("multiple controller terminals; select explicitly")
                 if matches:terminal=matches[0]
         if not terminal:

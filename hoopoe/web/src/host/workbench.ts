@@ -128,7 +128,14 @@ export function taskBrief(state: StateDto) {
   const onPoint = assigned.filter(a=>a.currentWorkItem?.status === 'active' &&
     a.currentWorkItem.nextStep.trim() && a.currentWorkItem.nextStep === current?.nextAction);
   const owner = decision ? '你' : reviewer?.address || (onPoint.length === 1 ? onPoint[0]!.address : '');
+  const delivery = pipelineFocus(thread.pipeline).current;
+  const workers = state.thread.agents.filter(a => a.todoId === current?.id && a.routeState === 'bound');
+  const awaitingDevelopmentReview = delivery?.id === 'development' && delivery.status === 'active'
+    && delivery.todoId === current?.id && !delivery.receipt && workers.length > 0
+    && workers.every(a => a.nativeStatus === 'done');
   const action = decision ? decisionSummary(decision.question)
+    : state.profile?.health === 'chief approval pending' ? 'Hoopoe 主控被 Runtime 审批阻塞，任务和消息仍保留。'
+    : awaitingDevelopmentReview ? '开发 Agent 已完成本轮，待主控核对候选和测试证据。'
     : (current?.nextAction && nextActionText(current.nextAction)) || (thread.workStatus === 'completed' ? '没有待推进事项' : '未记录下一步');
   const focus = decision ? current?.goal || '待决定事项'
     : thread.workStatus === 'completed' ? '任务已标完成' : current?.goal || phase?.title || '未记录当前阶段';
@@ -155,4 +162,37 @@ export function assignmentSections(state: StateDto, agents: AgentDto[]) {
     table.set(key, section);
   }
   return [...table.values()];
+}
+
+/** A late callback from one Workspace's view acts only while that Workspace is still shown. */
+export function forWorkspace<A extends unknown[]>(machine: string, shown: () => string | null, act: (...args: A) => void) {
+  return (...args: A) => { if (shown() === machine) act(...args); };
+}
+
+export const UNOWNED = '_unowned';
+
+/** Channel membership is the Core's recorded Channel only; never a guess from project or title text. */
+export function channelTasks(tasks: ListedTask[], channel: string | null) {
+  return channel === null ? tasks : tasks.filter(t => (t.channel ?? UNOWNED) === channel);
+}
+
+type Stage = PipelineDto['stages'][number];
+
+/** Times are Core stage records. A stage written once as completed has no separate start. */
+export function stageTimes(stage: Stage, current: boolean) {
+  const { created, updated } = stage;
+  if (stage.status === 'completed' && updated) {
+    const start = created && created < updated ? created : null;
+    return { start, end: updated, seconds: start ? updated - start : null };
+  }
+  if (current || stage.status !== 'pending') return { start: created ?? null, end: null, seconds: null };
+  return { start: null, end: null, seconds: null };
+}
+
+export function duration(seconds: number | null) {
+  if (seconds === null) return '';
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} 分钟`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 48 ? `${hours} 小时 ${minutes % 60} 分钟` : `${Math.floor(hours / 24)} 天 ${hours % 24} 小时`;
 }
