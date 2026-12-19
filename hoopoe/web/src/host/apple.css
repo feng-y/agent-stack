@@ -7,9 +7,10 @@
   --peer-side: #f3f5ef;
   --peer-green: #245943;
   --peer-soft: #e7efe8;
+  --peer-bar-height: 46px;
   position: relative;
   display: grid;
-  grid-template: 46px minmax(0, 1fr) / minmax(0, 1fr);
+  grid-template: var(--peer-bar-height) minmax(0, 1fr) / minmax(0, 1fr);
   font: 15px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", sans-serif;
   color-scheme: light;
   color: var(--peer-text); background: var(--peer-bg); overflow: hidden;
@@ -27,13 +28,14 @@
 .peer-plain:disabled, .peer-ctl:disabled { opacity: .55; cursor: default; }
 .peer-ctl { display: inline-flex; align-items: center; border: 1px solid var(--peer-line); border-radius: 6px; padding: 1px 7px; white-space: nowrap; }
 .peer-ctl svg { margin-block: 3px; }
+.peer-phone-return { display: none; }
 .peer-badge { border-radius: 7px; padding: 3px 8px; color: var(--peer-green); background: var(--peer-soft); white-space: nowrap; }
 .peer-apple .peer-body {
   display: grid; --side-width: 216px; --inspector-width: 236px;
   grid-template-columns: var(--side-width) minmax(0, 1fr) var(--inspector-width);
 }
-.peer-body[data-fold-catalog] { --side-width: 0px; }
-.peer-body[data-fold-context] { --inspector-width: 0px; }
+.peer-apple .peer-body[data-fold-catalog] { --side-width: 0px; }
+.peer-apple .peer-body[data-fold-context] { --inspector-width: 0px; }
 .peer-apple .peer-body > .peer-tasks,
 .peer-apple .peer-body > .peer-agents {
   background: var(--peer-side); padding: 18px 14px; min-width: 0; min-height: 0;
@@ -41,6 +43,9 @@
 .peer-apple .peer-tasks { gap: 10px; }
 .peer-apple .peer-agents { grid-column: 3; }
 .peer-apple .peer-thread { grid-column: 2; padding: 18px clamp(16px, 3vw, 37px); gap: 12px; }
+.peer-apple .peer-thread > :is(.peer-chat-heading, .peer-chat, .peer-offline) {
+  width: 100%; max-width: 1000px; margin-inline: auto;
+}
 .peer-apple .peer-channel { grid-column: 2 / -1; }
 .peer-apple .peer-workspace-switch { padding: 0; margin: 0; border: 0; }
 .peer-apple .peer-workspace-switch select { padding: 7px 8px; border-radius: 8px; font-size: 13px; font-weight: 680; }
@@ -133,13 +138,23 @@
   .peer-apple .peer-body { grid-template-columns: minmax(0, 1fr); }
   .peer-apple .peer-body > :is(.peer-thread, .peer-channel) { grid-column: 1; }
   .peer-apple .peer-body > :is(.peer-tasks, .peer-agents) {
-    position: absolute; top: 46px; bottom: 0; width: min(280px, 88vw); z-index: 4; box-shadow: none;
+    position: absolute; top: var(--peer-bar-height); bottom: 0; width: min(280px, 88vw); z-index: 4; box-shadow: none;
   }
   .peer-apple .peer-tasks { inset-inline-start: 0; }
   .peer-apple .peer-agents { inset-inline-end: 0; }
-  .peer-apple .peer-scrim { display: block; position: absolute; inset: 46px 0 0; z-index: 3; border: 0; background: #102a1b2a; }
+  .peer-apple .peer-scrim { display: block; position: absolute; inset: var(--peer-bar-height) 0 0; z-index: 3; border: 0; background: #102a1b2a; }
 }
 @media (max-width: 620px) {
+  [data-chief-time].ct-root.peer-root.peer-apple { --peer-bar-height: calc(46px + env(safe-area-inset-top)); }
+  .peer-apple .peer-bar { padding-top: env(safe-area-inset-top); }
+  .peer-apple .peer-body > :is(.peer-tasks, .peer-agents) {
+    inset-inline: 0; width: auto; border: 0; padding: 20px;
+    padding-bottom: max(20px, env(safe-area-inset-bottom));
+  }
+  .peer-apple .peer-thread { padding-block: 16px max(18px, env(safe-area-inset-bottom)); }
+  .peer-apple .peer-scrim, .peer-phone-hide { display: none; }
+  .peer-phone-return { display: inline; }
+  .peer-ctl .peer-phone-return { margin-inline: 3px; }
   .peer-apple .peer-task-strip { font-size: 11px; }
   .peer-apple .peer-settings-page { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
   .peer-apple .peer-settings-nav { flex-direction: row; flex-wrap: wrap; border-inline-end: 0; border-bottom: 1px solid var(--peer-line); }
@@ -179,3 +194,8 @@
 [data-chief-time].peer-apple .ct-ask { margin: 0; background: #fafbf8; border-color: var(--peer-line); }
 [data-chief-time].peer-apple .ct-ask-facts { background: var(--peer-side); border-color: var(--peer-line); }
 [data-chief-time].peer-apple .ct-ask .ct-chip { background: var(--peer-soft); color: var(--peer-green); }
+@media (min-width: 1920px) {
+  .peer-apple .peer-body { --side-width: 256px; --inspector-width: 304px; }
+  .peer-apple .peer-body > :is(.peer-tasks, .peer-agents) { padding-inline: 18px; }
+  .peer-apple .peer-body > .peer-thread { padding-block: 24px; }
+}

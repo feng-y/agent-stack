@@ -242,23 +242,61 @@ try {
   await page.getByRole('heading', { name: 'Control task', exact: true }).waitFor();
   await shot('workflow-step1-desktop');
 
+  const twoFrames = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const box = selector => page.locator(selector).boundingBox();
+  for (const [width, height, left, right] of [[1512, 945, 216, 236], [2560, 1440, 256, 304]]) {
+    await page.setViewportSize({width, height});
+    await twoFrames();
+    const header = await box('header.peer-bar');
+    const thread = await box('.peer-thread');
+    assert.deepEqual(header, {x: 0, y: 0, width, height: 46});
+    assert.deepEqual(thread, {x: left, y: 46, width: width - left - right, height: height - 46});
+    assert.equal((await box('.peer-tasks')).width, left);
+    assert.equal((await box('.peer-agents')).width, right);
+    const heading = await box('.peer-chat-heading');
+    const composer = await box('.peer-compose');
+    assert.equal(heading.x + heading.width / 2, thread.x + thread.width / 2);
+    assert.equal(heading.width, Math.min(thread.width - 74, 1000));
+    assert.equal(composer.x, heading.x);
+    assert.equal(composer.width, heading.width);
+    assert.equal(composer.y + composer.height, height - (width === 2560 ? 24 : 18));
+    await shot(`workflow-task-${width}`);
+  }
+
   await page.setViewportSize({ width: 390, height: 844 });
+  await twoFrames();
+  const draft = '未发送的任务反馈';
+  const composer = page.getByRole('textbox', {name:'任务反馈'});
+  await composer.fill(draft);
+  const sheet = { x: 0, y: 46, width: 390, height: 798 };
+  await button('展开任务详情').click();
+  assert.deepEqual(await box('.peer-agents'), sheet);
+  assert.equal(await page.locator('.peer-thread').getAttribute('inert'), '');
+  await shot('workflow-task-phone-details');
+  await button('折叠任务详情').click();
+  assert.equal(await composer.inputValue(), draft);
   await button('展开侧栏').click();
   await assertWorkspace('fixture-host');
+  assert.deepEqual(await box('.peer-tasks'), sheet);
+  assert.equal(await page.locator('.peer-thread').getAttribute('inert'), '');
   assert.equal(await control().getAttribute('aria-current'), 'page');
   await shot('workflow-step1-narrow-sidebar');
   await control().click();
   await sidebar().waitFor({ state: 'hidden' });
   assert.equal(page.url(), sameTask);
+  assert.equal(await composer.inputValue(), draft);
+  await composer.clear();
   await shot('workflow-step1-narrow-task');
 
   await button('展开侧栏').click();
   await workspace().selectOption('local');
-  await assertWorkspace('local');
   await page.getByRole('main').getByRole('button', { name: '关联已有项目', exact: true }).waitFor();
+  await button('展开侧栏').click();
+  await assertWorkspace('local');
   assert.equal(await folder('#fixture').count(), 0);
   assert.equal(new URL(page.url()).searchParams.get('thread'), null);
   await workspace().selectOption('fixture-host');
+  await button('展开侧栏').click();
   await assertWorkspace('fixture-host');
   assert.equal(await folder('置顶 #other').getAttribute('aria-pressed'), 'true');
   await folder('#fixture').click();

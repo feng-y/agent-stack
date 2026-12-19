@@ -38,15 +38,14 @@ function useFolded() {
   const [folded, setFolded] = useState(() => {
     try {
       const saved = JSON.parse(localStorage.getItem('hoopoe.workbench.layout.v3') ?? '{}');
-      return { catalog: saved?.catalog === true, context: saved?.context === true, narrow: saved?.narrow !== false };
-    } catch { return { catalog: false, context: false, narrow: true }; }
+      return { catalog: saved?.catalog === true, context: saved?.context === true };
+    } catch { return { catalog: false, context: false }; }
   });
   const toggle = (panel: keyof typeof folded) => setFolded(old => ({...old,[panel]:!old[panel]}));
-  const closeNarrow = () => setFolded(old => old.narrow ? old : {...old, narrow: true});
   useEffect(() => {
     try { localStorage.setItem('hoopoe.workbench.layout.v3',JSON.stringify(folded)); } catch { /* storage optional */ }
   },[folded]);
-  return { ...folded, toggle, closeNarrow };
+  return { ...folded, toggle };
 }
 
 function WorkspaceSwitch({ machine, onSelect, onManage }: { machine: string; onSelect: (id: string) => void; onManage: () => void }) {
@@ -587,22 +586,26 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
   const [search, setSearch] = useState('');
   const reportDialog = useRef<HTMLDialogElement>(null);
   const [hasState, setHasState] = useState(false);
-  const [mobileContext, showContext] = useState(false);
+  const [narrowPanel, setNarrowPanel] = useState<'navigation' | 'details' | null>(null);
+  const sidebarToggle = useRef<HTMLButtonElement>(null);
+  const detailsToggle = useRef<HTMLButtonElement>(null);
   const folded = useFolded();
   const [narrow, setNarrow] = useState(() => matchMedia('(max-width: 940px)').matches);
   useEffect(() => {
     const size = matchMedia('(max-width: 940px)');
-    const change = () => setNarrow(size.matches);
+    const change = () => {
+      setNarrow(size.matches);
+      setNarrowPanel(null);
+    };
     size.addEventListener('change', change);
     return () => size.removeEventListener('change', change);
   }, []);
-  const sidebarOpen = !(narrow ? folded.narrow : folded.catalog);
-  const contextOpen = narrow ? mobileContext : !folded.context;
-  const toggleContext = () => {
-    if (narrow) {
-      folded.closeNarrow();
-      showContext(open => !open);
-    } else folded.toggle('context');
+  const sidebarOpen = narrow ? narrowPanel === 'navigation' : !folded.catalog;
+  const contextOpen = narrow ? narrowPanel === 'details' : !folded.context;
+  const panelOpen = narrow && narrowPanel !== null;
+  const togglePanel = (panel: 'navigation' | 'details') => {
+    if (narrow) setNarrowPanel(open => open === panel ? null : panel);
+    else folded.toggle(panel === 'navigation' ? 'catalog' : 'context');
   };
   const preferencesKey = `hoopoe.project-navigation:${machine}`;
   const [preferences, setPreferences] = useState(() => readProjectPreferences(draftStore, preferencesKey));
@@ -615,11 +618,11 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
   const selected = goal ? tasks.find(t => t.thread === goal) : undefined;
   const current = selected ? selected.channel ?? UNOWNED : channel;
   const unowned = channelTasks(tasks, UNOWNED);
-  const closePanels = () => { showContext(false); folded.closeNarrow(); };
+  const closePanels = () => setNarrowPanel(null);
   const pick = (id: string | null) => { onChannel(id); closePanels(); };
   const openTask = (id: string, project: string | null) => { onOpen(id, project); closePanels(); };
   const openSettings = (route: SettingsRoute | null) => { onSettings(route); closePanels(); };
-  const selectWorkspace = (id: string) => { showContext(false); onMachine(id); };
+  const selectWorkspace = (id: string) => { closePanels(); onMachine(id); };
   const projects = [
     ...(channels.data ?? []).map(c => ({ name: c.name, title: '#' + c.name, display: c.name })),
     ...(unowned.length ? [{ name: UNOWNED, title: '未归属', display: '未归属' }] : []),
@@ -642,19 +645,25 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
   };
   const query = search.trim().toLocaleLowerCase();
   const openReport = () => reportDialog.current?.showModal();
-  return <div data-chief-time="" className="ct-root peer-root peer-v3 peer-apple">
+  return <div data-chief-time="" className="ct-root peer-root peer-v3 peer-apple" onKeyDown={event => {
+    if (event.key !== 'Escape' || !panelOpen || (event.target instanceof Element && event.target.closest('dialog'))) return;
+    closePanels();
+    (narrowPanel === 'navigation' ? sidebarToggle : detailsToggle).current?.focus();
+  }}>
     {settings ? <SettingsPage key={JSON.stringify([machine, settings === 'project' ? current : null])} machine={machine}
       route={settings} channel={current} info={info} down={channels.down} loading={channels.data === undefined}
       preferred={preferred} onPrefer={preferMachine} onSelect={openSettings} onLinked={recordChannel} onRetry={retry}/> : <>
     <header className="peer-bar">
-      <button type="button" className="peer-ctl" aria-label={sidebarOpen ? '折叠侧栏' : '展开侧栏'}
+      <button ref={sidebarToggle} type="button" className="peer-ctl" aria-label={sidebarOpen ? '折叠侧栏' : '展开侧栏'}
         aria-expanded={sidebarOpen} aria-controls="peer-workspace-sidebar"
-        onClick={() => { showContext(false); folded.toggle(narrow ? 'narrow' : 'catalog'); }}><PanelLeft size={15}/></button>
+        onClick={() => togglePanel('navigation')}><PanelLeft size={15}/>{sidebarOpen && <span className="peer-phone-return">返回</span>}</button>
       <b>Hoopoe</b><span className="peer-grow"/>
       {goal && <>
         <button type="button" className="peer-plain" aria-haspopup="dialog" disabled={!hasState} onClick={openReport}>查看交付</button>
-        <button type="button" className="peer-ctl" onClick={toggleContext} aria-controls="peer-task-context"
-          aria-label={contextOpen ? '折叠任务详情' : '展开任务详情'} aria-expanded={contextOpen}>右栏</button>
+        <button ref={detailsToggle} type="button" className="peer-ctl" onClick={() => togglePanel('details')} aria-controls="peer-task-context"
+          aria-label={contextOpen ? '折叠任务详情' : '展开任务详情'} aria-expanded={contextOpen}>
+          <span className={contextOpen ? 'peer-phone-hide' : undefined}>右栏</span>{contextOpen && <span className="peer-phone-return">返回</span>}
+        </button>
       </>}
     </header>
     <div className="peer-body" data-fold-catalog={!sidebarOpen || undefined} data-fold-context={!goal || !contextOpen || undefined}>
@@ -715,9 +724,9 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
         }}/>
     {goal ? <PeerThread key={JSON.stringify([machine, goal])} machine={machine} goal={goal}
       channel={selected ? selected.channel ?? null : channel} onChannel={pick}
-      title={selected && goalName(selected.thread, selected.title, selected.goal)} draftStore={draftStore} contextOpen={contextOpen}
+      title={selected && goalName(selected.thread, selected.title, selected.goal)} draftStore={draftStore} contextOpen={contextOpen} panelOpen={panelOpen}
       reportDialog={reportDialog} onReportReady={setHasState} onClosePanels={closePanels} onConfigure={() => openSettings('execution')}/> :
-      <ChannelPage key={current ?? ''} machine={machine} channel={current} info={info}
+      <ChannelPage key={current ?? ''} machine={machine} channel={current} info={info} panelOpen={panelOpen}
         tasks={channelTasks(tasks, current)} loading={!data || !channels.data} down={down || channels.down}
         unauthenticated={error === 'unauthenticated' || channels.error === 'unauthenticated'} store={draftStore}
         emptyWorkspace={current === null && channels.data?.length === 0} onLink={openLink} onRetry={retry}
@@ -729,8 +738,8 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
   </div>;
 }
 
-function ChannelPage({ machine, channel, info, tasks, loading, down, unauthenticated, emptyWorkspace, onLink, onRetry, onSettings, store, onOpen, created }: {
-  machine: string; channel: string | null; info?: ChannelDto; tasks: Exclude<ThreadSummary, {unavailable: true}>[];
+function ChannelPage({ machine, channel, info, tasks, loading, down, unauthenticated, emptyWorkspace, onLink, onRetry, onSettings, store, onOpen, created, panelOpen }: {
+  machine: string; channel: string | null; info?: ChannelDto; tasks: Exclude<ThreadSummary, {unavailable: true}>[]; panelOpen: boolean;
   loading: boolean; down: boolean; unauthenticated: boolean; emptyWorkspace: boolean;
   onLink: () => void; onRetry: () => void; onSettings: () => void; store: DraftStore; onOpen: (id: string) => void; created: (id: string) => void;
 }) {
@@ -740,7 +749,7 @@ function ChannelPage({ machine, channel, info, tasks, loading, down, unauthentic
   const priority = [...new Set([...buckets.attention, ...blocked, ...buckets.active, ...buckets.all])];
   const visible = tab === 'all' ? priority : tab === 'blocked' ? blocked : buckets[tab];
   const title = channel === null ? '全部任务' : channel === UNOWNED ? '未归属' : '#' + channel;
-  return <main className="ct-main peer-channel" aria-label={title}>
+  return <main className="ct-main peer-channel" aria-label={title} inert={panelOpen}>
     <header className="peer-chat-heading peer-channel-head">
       <div><h1>{title}</h1>
         <small>{info ? <>源 repo <code>{info.repo}</code> · worktree 根目录 <code>{info.worktreeRoot}</code></>
@@ -1135,9 +1144,9 @@ function StageTimes({ stage }: { stage: NonNullable<StateDto['thread']['pipeline
   </>;
 }
 
-function PeerThread({ machine, goal, channel, onChannel, title, deepLink, draftStore, contextOpen, onConfigure, reportDialog, onReportReady, onClosePanels }: {
+function PeerThread({ machine, goal, channel, onChannel, title, deepLink, draftStore, contextOpen, panelOpen, onConfigure, reportDialog, onReportReady, onClosePanels }: {
   machine: string; goal: string; channel?: string | null; onChannel: (channel: string) => void; title?: string; deepLink?: string; draftStore: DraftStore;
-  contextOpen: boolean; onConfigure: () => void; reportDialog: RefObject<HTMLDialogElement | null>;
+  contextOpen: boolean; panelOpen: boolean; onConfigure: () => void; reportDialog: RefObject<HTMLDialogElement | null>;
   onReportReady: (ready: boolean) => void; onClosePanels: () => void;
 }) {
   const [read] = useState(() => (signal: AbortSignal) => peers.state(machine, goal, signal));
@@ -1191,7 +1200,7 @@ function PeerThread({ machine, goal, channel, onChannel, title, deepLink, draftS
     if (follow.current || fullHistory) el.scrollTop = el.scrollHeight;
   }, [last, fullHistory]);
   return <>
-    <main className="ct-main peer-thread">
+    <main className="ct-main peer-thread" inert={panelOpen}>
       {down && <p className="peer-offline" role="status">任务 Core 暂不可用{state ? `，下方为 ${date(state.served.servedAt)} 同步的状态` : ''}。<button className="ct-button" type="button" onClick={() => reload(x => x + 1)}>重试</button></p>}
       {state ? <>
         <header className="peer-chat-heading">
