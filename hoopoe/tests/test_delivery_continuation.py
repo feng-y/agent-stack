@@ -8,7 +8,7 @@ import sqlite3
 from socketserver import StreamRequestHandler, UnixStreamServer
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 from threading import Thread
 import time
 import unittest
@@ -60,16 +60,22 @@ def installed_core(env):
     cli, env = cli_process(env)
     if os.environ.get("HOOPOE_TEST_CORE"):
         cli = [os.environ["HOOPOE_TEST_CORE"]]
-    with subprocess.Popen([*cli, "serve", "--port", "0"], env=env, text=True,
-                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as core:
+    with TemporaryFile(mode="w+") as errors, subprocess.Popen(
+        [*cli, "serve", "--port", "0"], env=env, text=True, stdout=subprocess.PIPE, stderr=errors
+    ) as core:
         try:
-            if not select.select([core.stdout], [], [], 10)[0]:
-                raise RuntimeError("isolated Core did not report its HTTP entry")
-            launch = core.stdout.readline().strip()
+            ready, _, _ = select.select([core.stdout], [], [], 10)
+            launch = core.stdout.readline().strip() if ready else ""
             url = urlsplit(launch)
+            capability = url.fragment.removeprefix("cap=")
+            if url.scheme not in ("http", "https") or not url.netloc or not url.fragment.startswith("cap=") or not capability:
+                errors.seek(0)
+                detail = errors.read().strip()
+                raise RuntimeError("isolated Core did not report a valid bootstrap link"
+                                   + (f": {detail}" if detail else ""))
             origin = f"{url.scheme}://{url.netloc}"
             with urlopen(Request(origin + "/api/chief/v1/session", data=json.dumps({
-                "capability": url.fragment.removeprefix("cap=")}).encode(),
+                "capability": capability}).encode(),
                 headers={"Origin": origin, "Content-Type": "application/json"}), timeout=5) as session:
                 cookie = session.headers["Set-Cookie"].split(";", 1)[0]
 
