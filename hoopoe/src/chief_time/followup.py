@@ -45,16 +45,46 @@ def targets(s):
 
 def projection(s,todo):
     row = s.row("SELECT payload FROM inbox WHERE todo_id=? AND kind=? ORDER BY created DESC,rowid DESC LIMIT 1",(todo,KIND))
-    if not row:
-        return {"state":"unregistered"} if target(s,todo) else None
-    data = decode(row["payload"])
-    result = {k:data[k] for k in ("state","lastCheckedAt","nextCheckAt")}
-    if not target(s,todo):
-        result.pop("nextCheckAt")
+    work = target(s,todo)
+    if not row and not work:
+        return None
+    data = decode(row["payload"]) if row else {}
+    result = {k:data[k] for k in ("state","lastCheckedAt") if k in data}
+    if not work:
         result["state"] = "paused" if s.todo(todo)["status"] not in ("completed","cancelled") else "ended"
-    elif result["nextCheckAt"] <= now():
-        result.pop("nextCheckAt")
+        return result
+    timer = read_timer(s,todo)
+    if timer and timer["paused"]:
+        result["state"] = "paused"
+    elif timer:
+        result.setdefault("state","watching")
+        result["nextCheckAt"] = timer["dueAt"]/1000
+        result["nextCheckDue"] = result["nextCheckAt"] <= now()
+    else:
+        result.setdefault("state","unregistered")
     return result
+
+
+def supervisor_entry():
+    return Path(os.environ.get("CHIEF_SUPERAGENT_FOLLOWUP") or skill_path()/"superagent-host"/"supervision.ts")
+
+
+def read_timer(s,todo):
+    entry = supervisor_entry()
+    if not entry.is_file() or not (s.root/"superagent/superagent.db").is_file():
+        return None
+    try:
+        result = subprocess.run(
+            [os.environ.get("CHIEF_SUPERAGENT_NODE","node"),"--disable-warning=ExperimentalWarning",str(entry),
+             "--read-timer",str(s.root),s.profile()["id"],todo],
+            capture_output=True,text=True,timeout=2,check=True)
+        timer = json.loads(result.stdout)
+        if (isinstance(timer,dict) and type(timer.get("paused")) is bool
+                and type(timer.get("dueAt")) is int and 0 < timer["dueAt"] < 253402300799000):
+            return timer
+    except (OSError,subprocess.SubprocessError,ValueError):
+        return None
+    return None
 
 
 def reconcile(s, profile, todo, event, next_due):
@@ -168,7 +198,7 @@ def _read_release(s,todo,facts,transport):
 def tick(catalog,stop):
     from .views import goal_roots
     from .web_api import ApiError, open_store
-    entry = Path(os.environ.get("CHIEF_SUPERAGENT_FOLLOWUP") or skill_path()/"superagent-host"/"supervision.ts")
+    entry = supervisor_entry()
     if not entry.is_file():
         # Compatibility for a standalone Python install without the Workbench bundle.
         path = native_execution.configured_socket()

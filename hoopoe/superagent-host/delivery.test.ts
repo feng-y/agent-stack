@@ -44,7 +44,8 @@ todo = next(item for item in state['todos'] if item['id'] == 'work')
 with open_store(root).db as db:
     check = db.execute("SELECT payload FROM inbox WHERE kind=? ORDER BY created DESC LIMIT 1", (KIND,)).fetchone()
 print(json.dumps({'pipeline':state['thread']['pipeline'], 'revision':todo['revision'],
-                  'latestReview':todo['latestReview'], 'check':decode(check[0]) if check else None}))
+                  'latestReview':todo['latestReview'], 'check':decode(check[0]) if check else None,
+                  'supervision':state['thread']['supervision']}))
 `;
 
 const forge = String.raw`#!/usr/bin/env python3
@@ -131,7 +132,10 @@ test('the periodic timer catches a missed CI notification once and recovers a fa
   const ui = projection();
   await supervise(profile, dueAt);
   assert.equal((await agent.events.get(scope, claimed!.eventId))?.state, 'done');
-  assert.deepEqual(projection(), ui);
+  const { supervision: replayedSupervision, ...replayed } = projection();
+  const { supervision: priorSupervision, ...prior } = ui;
+  assert.deepEqual(replayed, prior);
+  assert.equal(replayedSupervision.lastCheckedAt, priorSupervision.lastCheckedAt);
   assert.deepEqual((await tick()).check.advanced, []);
 
   updateForge(null);
@@ -150,6 +154,11 @@ test('the periodic timer catches a missed CI notification once and recovers a fa
   assert.ok(requests.every(args => !args.includes('-X')));
   assert.deepEqual(await agent.runs.list(scope), []);
   assert.deepEqual(await agent.effects.list(scope), []);
+  assert.equal(restored.supervision.nextCheckAt, (await timer()).dueAt / 1000);
+  assert.equal(await agent.timers.pause(scope, 'hoopoe.followup'), true);
+  assert.deepEqual(projection().supervision, { state: 'paused', lastCheckedAt: restored.check.lastCheckedAt });
+  assert.equal(await agent.cancelTimer(scope, 'hoopoe.followup'), true);
+  assert.equal(projection().supervision.nextCheckAt, undefined);
   t.diagnostic('WALKTHROUGH_CORE=' + JSON.stringify({ running, passed, unavailable, restored }));
   t.diagnostic('WALKTHROUGH_UI=' + JSON.stringify(ui));
 });

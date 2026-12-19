@@ -342,6 +342,7 @@ export interface ThreadDto {
     state: 'unregistered' | 'watching' | 'waiting' | 'paused' | 'ended';
     lastCheckedAt?: Epoch;
     nextCheckAt?: Epoch;
+    nextCheckDue?: boolean;
   } | null;
   createdAt?: Epoch | null; // recorded handoff time; do not infer from updated
   deliveryDueAt?: Epoch | null;

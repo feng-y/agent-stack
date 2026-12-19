@@ -790,7 +790,8 @@ function FixedTaskProgress({ state, goal, deepLink, machine, opened, close, fold
       {thread.supervision && <section aria-label="后台监督">
         <p>后台监督 · {({unregistered:'尚未登记',watching:'监督中',waiting:'等待核对',paused:'已暂停',ended:'已结束'})[thread.supervision.state]}</p>
         {thread.supervision.lastCheckedAt && <p>上次核对 <time dateTime={new Date(thread.supervision.lastCheckedAt * 1000).toISOString()}>{date(thread.supervision.lastCheckedAt)}</time></p>}
-        {thread.supervision.nextCheckAt && <p>下次核对 <time dateTime={new Date(thread.supervision.nextCheckAt * 1000).toISOString()}>{date(thread.supervision.nextCheckAt)}</time></p>}
+        {thread.supervision.nextCheckAt && <p>下次核对 <time dateTime={new Date(thread.supervision.nextCheckAt * 1000).toISOString()}>{date(thread.supervision.nextCheckAt)}</time>
+          {thread.supervision.nextCheckDue && <span> · 已到期</span>}</p>}
       </section>}
       {thread.pipeline?.localReview && <p title={thread.pipeline.localReview.candidate}>
         本地独立复审通过 · {thread.pipeline.localReview.candidate.slice(0, 12)}

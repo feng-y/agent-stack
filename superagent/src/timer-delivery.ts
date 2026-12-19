@@ -33,6 +33,13 @@ export type TimerOccurrence = {
 };
 
 const timerScope = 'superagent-timer';
+
+/** Read the committed schedule without joining or starting a write transaction. */
+export async function listCommittedTimers(documents: Pick<DocumentStore, 'read'>, scope: Scope) {
+  const { value } = await documents.read<Record<string, StoredTimer>>(timerScope, scopeId(scope), scope.owner, () => ({}));
+  return value;
+}
+
 const sensitive = /[\uD800-\uDFFF\x00-\x1f\x7f]/u;
 
 function checkedTimer(timer: TimerSpec): TimerSpec {
