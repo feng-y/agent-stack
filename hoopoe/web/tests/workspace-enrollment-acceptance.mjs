@@ -37,9 +37,9 @@ try {
   await page.getByLabel('worktree 根目录',{exact:false}).fill(trees);
   await page.getByRole('dialog').getByRole('button',{name:'关联',exact:true}).click();
   await page.waitForURL(u=>u.searchParams.get('channel')==='fixture-project' && !u.searchParams.has('settings'));
-  await page.getByRole('heading',{name:'#fixture-project',exact:true}).waitFor();
+  await page.getByRole('heading',{name:'fixture-project',exact:true}).waitFor();
   await page.getByRole('button',{name:'交办任务',exact:true}).click();
-  const dialog=page.getByRole('dialog',{name:'交办任务 · #fixture-project'});
+  const dialog=page.getByRole('dialog',{name:'交办任务 · fixture-project'});
   await dialog.getByLabel('任务名').fill('Onboarding task');
   await dialog.getByLabel('交付目标').fill('Check the configured project.');
   await dialog.getByLabel('验收条件').fill('Open the same task after restart.');

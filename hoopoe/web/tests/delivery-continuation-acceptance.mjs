@@ -56,9 +56,9 @@ try {
     await page.getByRole('list', { name: '模板阶段' }).getByText('Review', { exact: true }).waitFor();
     assert.equal(await page.getByRole('combobox', { name: '默认 Pipeline' }).inputValue(), 'rook-delivery@1');
     await button('返回工作台').click();
-    await button('打开 #fixture 项目').click();
+    await button('打开 fixture 项目').click();
     await button('交办任务').click();
-    const form = page.getByRole('dialog', { name: '交办任务 · #fixture' });
+    const form = page.getByRole('dialog', { name: '交办任务 · fixture' });
     await form.getByText('Rook 研发交付 · rook-delivery@1', { exact: true }).waitFor({ state: 'attached' });
     assert.equal(await form.getByLabel('交付 Pipeline').inputValue(), 'rook-delivery@1');
     await form.getByLabel('任务名').fill('Delivery workspace fixture');

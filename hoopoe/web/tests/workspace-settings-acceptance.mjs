@@ -48,8 +48,8 @@ try {
   await shot('settings-01-workspace');
 
   await button('返回工作台').click();
-  await button('打开 #fixture 项目').click();
-  const taskDialog = page.getByRole('dialog', { name: '交办任务 · #fixture' });
+  await button('打开 fixture 项目').click();
+  const taskDialog = page.getByRole('dialog', { name: '交办任务 · fixture' });
   await button('交办任务').click();
   await taskDialog.getByLabel('任务名').fill('Authorized startup fixture');
   await taskDialog.getByLabel('交付目标').fill('Verify task startup admission');
@@ -118,10 +118,10 @@ try {
   assert.equal((await read('bot-settings', () => button('保存Bot 共用 Memory').click())).text, common);
 
   await button('返回工作台').click();
-  await button('打开 #fixture 项目').click();
+  await button('打开 fixture 项目').click();
   await button('项目设置').click();
-  await button('编辑 #fixture 目录').click();
-  await page.getByRole('dialog', { name: '编辑 #fixture 目录' })
+  await button('编辑 fixture 目录').click();
+  await page.getByRole('dialog', { name: '编辑 fixture 目录' })
     .getByLabel('worktree 根目录（已有目录）').fill(worktreeRoot);
   const channel = await read('channels', () => button('保存目录绑定').click());
   assert.equal(channel.worktreeRoot, worktreeRoot);
@@ -176,9 +176,9 @@ try {
   assert.equal(await page.getByRole('textbox', { name: 'Bot 共用 Memory', exact: true }).inputValue(), common);
   await button('返回工作台').click();
 
-  await button('打开 #fixture 项目').click();
+  await button('打开 fixture 项目').click();
   await button('交办任务').click();
-  const task = page.getByRole('dialog', { name: '交办任务 · #fixture' });
+  const task = page.getByRole('dialog', { name: '交办任务 · fixture' });
   await task.getByText('Rook 研发交付 · rook-delivery@1', { exact: true }).waitFor({ state: 'attached' });
   assert.equal(await task.getByLabel('交付 Pipeline').inputValue(), 'rook-delivery@1');
   await task.getByLabel('任务名').fill('Remote settings fixture');
@@ -213,17 +213,17 @@ try {
   });
   await sidebar().getByText('本机操作者', { exact: true }).waitFor();
   const folder = name => sidebar().getByRole('button', { name, exact: true });
-  await folder('#other').click();
-  await sidebar().getByRole('group', { name: '#other 任务' }).getByText('暂无任务').waitFor();
-  await folder('置顶 #other').click();
-  assert.equal(await folder('置顶 #other').getAttribute('aria-pressed'), 'true');
-  assert.equal(await sidebar().getByRole('button', { expanded: true }).first().getAttribute('aria-label'), '#other');
+  await folder('other').click();
+  await sidebar().getByRole('group', { name: 'other 任务' }).getByText('暂无任务').waitFor();
+  await folder('置顶 other').click();
+  assert.equal(await folder('置顶 other').getAttribute('aria-pressed'), 'true');
+  assert.equal(await sidebar().getByRole('button', { expanded: true }).first().getAttribute('aria-label'), 'other');
 
   const original = await page.evaluate(async id => {
     const response = await fetch(`/api/chief/v1/machines/fixture-host/goals/${id}/state`);
     return response.json();
   }, existingTask);
-  const control = () => sidebar().getByRole('group', { name: '#fixture 任务' }).getByRole('button', { name: 'Control task' });
+  const control = () => sidebar().getByRole('group', { name: 'fixture 任务' }).getByRole('button', { name: 'Control task' });
   await control().click();
   await page.getByRole('heading', { name: 'Control task', exact: true }).waitFor();
   assert.equal(new URL(page.url()).searchParams.get('thread'), existingTask);
@@ -236,8 +236,8 @@ try {
   await sidebar().waitFor({ state: 'hidden' });
   await button('展开侧栏').click();
   await assertWorkspace('fixture-host');
-  assert.equal(await folder('置顶 #other').getAttribute('aria-pressed'), 'true');
-  await sidebar().getByRole('group', { name: '#other 任务' }).getByText('暂无任务').waitFor();
+  assert.equal(await folder('置顶 other').getAttribute('aria-pressed'), 'true');
+  await sidebar().getByRole('group', { name: 'other 任务' }).getByText('暂无任务').waitFor();
   assert.equal(await control().getAttribute('aria-current'), 'page');
   await page.getByRole('heading', { name: 'Control task', exact: true }).waitFor();
   await shot('workflow-step1-desktop');
@@ -293,13 +293,13 @@ try {
   await page.getByRole('main').getByRole('button', { name: '关联已有项目', exact: true }).waitFor();
   await button('展开侧栏').click();
   await assertWorkspace('local');
-  assert.equal(await folder('#fixture').count(), 0);
+  assert.equal(await folder('fixture').count(), 0);
   assert.equal(new URL(page.url()).searchParams.get('thread'), null);
   await workspace().selectOption('fixture-host');
   await button('展开侧栏').click();
   await assertWorkspace('fixture-host');
-  assert.equal(await folder('置顶 #other').getAttribute('aria-pressed'), 'true');
-  await folder('#fixture').click();
+  assert.equal(await folder('置顶 other').getAttribute('aria-pressed'), 'true');
+  await folder('fixture').click();
   await control().click();
   await page.getByRole('heading', { name: 'Control task', exact: true }).waitFor();
   assert.equal(page.url(), sameTask);
