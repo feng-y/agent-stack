@@ -199,3 +199,17 @@
   .peer-apple .peer-body > :is(.peer-tasks, .peer-agents) { padding-inline: 18px; }
   .peer-apple .peer-body > .peer-thread { padding-block: 24px; }
 }
+
+/* On phones keep the phase and its details action stable; variable status and
+   next steps get their own space, including actionable start or decision UI. */
+@media (max-width: 640px) {
+  .peer-apple .peer-task-strip-line {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    gap: 5px 8px;
+  }
+  .peer-apple .peer-task-strip-line > strong { grid-column: 1; grid-row: 1; min-width: 0; overflow-wrap: anywhere; }
+  .peer-apple .peer-task-strip-line > .peer-strip-open { grid-column: 2; grid-row: 1; align-self: start; }
+  .peer-apple .peer-task-strip-line > .peer-strip-status,
+  .peer-apple .peer-task-strip-next { grid-column: 1 / -1; min-width: 0; }
+}

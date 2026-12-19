@@ -1039,7 +1039,7 @@ function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh, onCo
           ? <StartTask key={state.served.profileId} machine={machine} goal={goal} state={state} disabled={down} refresh={refresh}/>
           : <>{waiting && active?.status === 'pending' ? '等待核对' : nextAction}{start === 'configure' && !live &&
             <button type="button" className="peer-thread-link" onClick={onConfigure}>打开默认执行设置</button>}</>}</div>
-      <button type="button" className="peer-badge" aria-haspopup="dialog" onClick={()=>stagesDialog.current?.showModal()}>查看 Pipeline ↗</button>
+      <button type="button" className="peer-badge peer-strip-open" aria-haspopup="dialog" onClick={()=>stagesDialog.current?.showModal()}>查看 Pipeline ↗</button>
     </div>
     <dialog ref={stagesDialog} className="peer-progress-dialog peer-stage-dialog" aria-labelledby="task-stage-title">
       <div className="peer-dialog-head"><h2 id="task-stage-title">阶段与证据</h2>
@@ -1517,7 +1517,9 @@ function PeerComposer({ state, machine, goal, store, down, onSent }: {
       const result = await deliver({ postMessage: payload => peers.message(machine, goal, state.served.profileId, payload) }, store, pk, input);
       if (result.kind === 'sent') {
         setPending(null); setDraft(''); setRepair(null); store.remove(dk);
-        setFeedback(`已收到 Core 回执 · ${label(result.state)}`);
+        setFeedback(task && result.state === 'received'
+          ? 'Hoopoe 已收件，尚未确认 Worker 接手。'
+          : `已收到 Core 回执 · ${label(result.state)}`);
       } else if (result.kind === 'unknown') {
         setFeedback('尚未确认是否收到。先查远端记录，再用原消息 ID 重试。');
       } else {

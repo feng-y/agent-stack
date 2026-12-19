@@ -123,6 +123,25 @@ try {
   assert.equal(route.searchParams.get('channel'), 'fixture');
   assert.equal(route.searchParams.get('thread'), created.thread);
   await shot('05-task-thread');
+  for (const [width, height] of [[1512, 945], [2560, 1440], [390, 844]]) {
+    await page.setViewportSize({width, height});
+    const stage = progress.locator('.peer-task-strip-line > strong');
+    const pipelineButton = progress.getByRole('button', {name: /查看 Pipeline/});
+    assert.ok(await pipelineButton.isVisible());
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    if (width === 390) {
+      await stage.evaluate(el => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const stageBox = await stage.boundingBox();
+      const buttonBox = await pipelineButton.boundingBox();
+      assert.ok(stageBox && buttonBox && Math.abs(stageBox.y - buttonBox.y) <= 10);
+      await pipelineButton.click();
+      await page.getByRole('dialog', {name: '阶段与证据'}).waitFor();
+      await page.getByRole('button', {name: '关闭阶段与证据'}).click();
+    }
+    await shot('05-task-thread-' + width);
+  }
+  await page.setViewportSize({width: 1440, height: 900});
+
 
   const body = 'Record this extra acceptance note.';
   await context.setOffline(true);
