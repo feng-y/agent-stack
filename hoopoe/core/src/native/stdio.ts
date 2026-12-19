@@ -26,6 +26,7 @@ function pick(m: Record<string, unknown>) {
   return {runtime:m.runtime as NativeKind,...(typeof m.model==='string'?{model:m.model}:{})};
 }
 async function call(host:NativeRuntimeHost,m:Record<string,unknown>) {
+  if (m.op === 'inventory') return host.inventory();
   const task=str(m,'task');
   switch (m.op) {
     case 'register': {

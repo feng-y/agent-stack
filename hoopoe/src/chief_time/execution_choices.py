@@ -28,7 +28,20 @@ def model_id(value):
     return isinstance(value, str) and bool(MODEL.fullmatch(value))
 
 
-def executable(kind):
+def _host_inventory():
+    from .native_execution import configured_socket, local_request
+    socket = configured_socket()
+    if socket:
+        try:
+            value = local_request(socket, {"op": "inventory"})
+        except Conflict:
+            return None  # Old or unavailable host: preserve local Core discovery.
+        if isinstance(value, dict) and set(value) == {"claude", "codex"}:
+            return value
+    return None
+
+
+def executable(kind, *, inventory=None):
     command = NATIVE.get(kind)
     if not command:
         return None
@@ -41,7 +54,13 @@ def executable(kind):
     ]
     if kind == "codex":
         candidates.append(Path.home()/".codex/packages/app-server-daemon/current/bin/codex")
-    return next((str(p) for p in candidates if rt._stamp(p)), None)
+    core_entry = next((str(p) for p in candidates if rt._stamp(p)), None)
+    if core_entry:
+        return core_entry
+    host_entry = inventory.get(command) if inventory is not None else None
+    if isinstance(host_entry, str) and os.path.isabs(host_entry) and rt._stamp(host_entry):
+        return host_entry
+    return None
 
 
 def native_models(kind, cache=None):
@@ -201,8 +220,9 @@ def discover(catalog):
         except Conflict as exc:
             problem=str(exc)
     entries=[]
+    inventory=_host_inventory()
     for kind in NATIVE:
-        exists=bool(executable(kind))
+        exists=bool(executable(kind, inventory=inventory))
         entries.append({"id":"native:"+kind,"source":"native","kind":kind,"name":LABELS[kind],
                         "ready":exists,"models":native_models(kind) if exists else [],
                         "modelPolicy":"optional","reason":None if exists else "未在执行 Core 找到原生 CLI"})
@@ -242,7 +262,7 @@ def ensure_choice(catalog, choice, model):
             raise Conflict("unknown custom Runtime version")
         return choice
     source,kind=choice.split(":",1)
-    exe=executable(kind)
+    exe=executable(kind, inventory=_host_inventory())
     if not exe:
         raise Conflict("native Runtime is not installed on this Core")
     g=None

@@ -100,6 +100,36 @@ class WorkbenchTest(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get("HOOPOE_TEST_BROWSER") and os.environ.get("HOOPOE_TEST_CORE"),
                          "opt-in installed Web acceptance")
+    def test_enroll_workspace_from_browser_pins_identity(self):
+        core = os.environ["HOOPOE_TEST_CORE"]
+        with TemporaryDirectory() as directory:
+            p = Path(directory)
+            local, remote, helpers, repo, trees = [p/n for n in ("local","remote","bin","repo","trees")]
+            for folder in [local, remote, helpers, repo, trees]:
+                folder.mkdir(mode=0o700)
+            subprocess.run(["git","init","-q",str(repo)],check=True)
+            peers = p/"peers.json"
+            env = {**os.environ, "CHIEF_TIME_CATALOG":str(local), "HOOPOE_PEERS":str(peers),
+                   "PATH":str(helpers)+os.pathsep+os.environ["PATH"]}
+            node = register_fixture_peer(core, env, helpers/"ssh", remote, register=False)
+            script = Path(__file__).resolve().parents[1]/"web/tests/workspace-enrollment-acceptance.mjs"
+            with installed_core(env) as (launch, _):
+                run = subprocess.run(["node",str(script),node,core,str(repo),str(trees)],input=launch,text=True,
+                                     timeout=55,capture_output=True)
+                self.assertEqual(run.returncode,0,run.stderr)
+            self.assertEqual(json.loads(peers.read_text()), [{"key":"fixture-host","label":"Fixture Core",
+                             "ssh":"fixture-ssh","node":node,"cli":core}])
+            self.assertFalse(list(local.glob("task-*")))
+            tasks = list(remote.glob("task-*"))
+            self.assertEqual(len(tasks),1)
+            self.assertEqual(handoff.meta(tasks[0])["channel"],
+                             {"name":"fixture-project","repo":str(repo),"worktreeRoot":str(trees)})
+            with closing(sqlite3.connect(f"file:{tasks[0]/'chief.db'}?mode=ro", uri=True)) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM actions").fetchone(), (0,))
+            print(run.stdout.strip())
+
+    @unittest.skipUnless(os.environ.get("HOOPOE_TEST_BROWSER") and os.environ.get("HOOPOE_TEST_CORE"),
+                         "opt-in installed Web acceptance")
     def test_settings_persist_and_snapshot_on_the_owning_core(self):
         core = os.environ["HOOPOE_TEST_CORE"]
         with TemporaryDirectory() as directory, fake_gateway(False) as port:

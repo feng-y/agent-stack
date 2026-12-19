@@ -2,7 +2,7 @@ import { claudeInputId, dropClaudeReceipt, readClaudeReceipt, receiptDir } from 
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { basename, dirname, join } from 'node:path';
-import { closeSync, openSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, closeSync, openSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import type { NativeAnswer, NativeConnection, NativeEvent, NativeKind, NativeOpener } from './contracts.js';
 
 type RuntimePick = { runtime: NativeKind; model?: string };
@@ -78,6 +78,19 @@ export class NativeRuntimeHost {
       throw e;
     }
   }
+  /** Local-only discovery. Do not run the CLI, read credentials, or create a Task. */
+  inventory(): { claude: string | null; codex: string | null } {
+    const executable = (kind: NativeKind) => {
+      const path = this.programs[kind]?.executable;
+      if (!path?.startsWith('/')) return null;
+      try {
+        accessSync(path, constants.X_OK);
+        return statSync(path).isFile() ? path : null;
+      } catch { return null; }
+    };
+    return {claude: executable('claude'), codex: executable('codex')};
+  }
+
   private takeLease(lock: string) {
     const acquire=()=>{
       const fd=openSync(lock,'wx',0o600);

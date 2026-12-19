@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { NativeRuntimeHost } from '../dist/native/host.js';
@@ -211,4 +211,24 @@ test('many short native deltas are carried over, and unconfirmed success cannot 
     await host.submit('work','second','Continue with the fix',2);
     assert.match(calls.at(-1).turn.text,/subtotal_cents > 5000/);
   } finally {await host.close();rmSync(root,{recursive:true,force:true});}
+});
+
+test('owner socket protocol inventories only executable files without opening a provider', async t => {
+  const { PassThrough } = await import('node:stream');
+  const { serveNativeRuntime } = await import('../dist/native/stdio.js');
+  const dir = mkdtempSync(join(tmpdir(), 'hoopoe-native-inventory-'));
+  t.after(() => rmSync(dir, {force:true,recursive:true}));
+  const cli = join(dir,'claude');
+  writeFileSync(cli, '#!/bin/sh\nexit 90\n', {mode:0o700});
+  const {calls,openers} = fake();
+  const host = new NativeRuntimeHost(':memory:', {
+    claude:{executable:cli}, codex:{executable:dir}
+  }, openers);
+  const input = new PassThrough(), output = new PassThrough();
+  let reply = '';
+  output.on('data', b => { reply += b.toString(); });
+  input.end(JSON.stringify({id:'inventory-check',op:'inventory'})+'\n');
+  await serveNativeRuntime(host,input,output);
+  assert.deepEqual(JSON.parse(reply),{id:'inventory-check',ok:true,data:{claude:cli,codex:null}});
+  assert.deepEqual(calls,[]);
 });
