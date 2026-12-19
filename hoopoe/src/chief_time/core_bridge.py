@@ -13,7 +13,7 @@ NATIVE_MUTATIONS = {
     "native-runtime-answer": ("native-runtime-answer", ("profile","request","kind","answers")),
     "native-runtime-interrupt": ("native-runtime-interrupt", ("profile","epoch","turn")),
 }
-MUTATIONS = {"message","decision","task-start","task-create","channel-link","magpie-connect","runtime-default","pipeline-default","pipeline-template-write","bot-save",
+MUTATIONS = {"message","decision","task-start","task-create","channel-link","magpie-connect","runtime-default","pipeline-default","pipeline-template-write","bot-template-write","bot-save",
              *(op for op, _ in NATIVE_MUTATIONS.values())}
 
 
@@ -60,14 +60,14 @@ def route(handler, method, parts, query):
     key = parts[1]
     tail = parts[2:]
     op, args = "", {}
-    if method == "GET" and tail in (["status"], ["goals"], ["channels"], ["runtimes"], ["runtime-choices"], ["task-options"], ["pipeline-templates"]):
+    if method == "GET" and tail in (["status"], ["goals"], ["channels"], ["runtimes"], ["runtime-choices"], ["task-options"], ["pipeline-templates"], ["bot-templates"]):
         op = tail[0]
     elif method == "POST" and tail == ["channels"]:
         op,args="channel-link",handler.body({"name":str,"repo":str,"worktreeRoot":str},
                                           optional={"expectRepo":str,"expectWorktreeRoot":str})
-    elif method == "POST" and tail == ["pipeline-templates"]:
+    elif method == "POST" and tail in (["pipeline-templates"],["bot-templates"]):
         body=handler.body({"action":str,"slug":str,"expect":int},optional={"definition":dict,"version":int})
-        op,args="pipeline-template-write",{"payload":json.dumps(body,ensure_ascii=False)}
+        op,args=tail[0].removesuffix("s")+"-write",{"payload":json.dumps(body,ensure_ascii=False)}
     elif method == "POST" and tail == ["pipeline-default"]:
         op,args="pipeline-default",handler.body({"template":str,"expect":str})
     elif tail == ["bot-settings"] or (len(tail) == 3 and tail[0] == "channels" and tail[2] == "bot-settings"):
@@ -86,7 +86,7 @@ def route(handler, method, parts, query):
     elif method=="POST" and tail==["runtime-default"]:
         op,args="runtime-default",handler.body({"role":str,"choice":str,"model":str,"expect":str})
     elif method=="POST" and tail==["tasks"]:
-        op,args="task-create",handler.body({k:str for k in ("requestId","title","project","goal","acceptance","pipeline","scope","channel")})
+        op,args="task-create",handler.body({k:str for k in ("requestId","title","project","goal","acceptance","pipeline","scope","channel")},optional={"bot":str})
         if not args["channel"]:
             del args["channel"]  # a Core without Channels still admits an unassigned Task
     elif len(tail) >= 3 and tail[0] == "goals" and tail[1]:

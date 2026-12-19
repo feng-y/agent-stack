@@ -519,8 +519,10 @@ def register_workbench_task(catalog, b):
     if any(not values[k] or len(values[k])>limits[k] for k in limits):
         raise ApiError(400,"invalid","title, project, goal and acceptance are required")
     channel_name=b.get("channel","")
+    bot_id=b.get("bot","")
     fingerprint=hashlib.sha256(encode({**values,"scope":b["scope"],"pipeline":b["pipeline"],
-                                       **({"channel":channel_name} if channel_name else {})}).encode()).hexdigest()
+                                       **({"channel":channel_name} if channel_name else {}),
+                                       **({"bot":bot_id} if bot_id else {})}).encode()).hexdigest()
     name="task-"+b["requestId"]
     with handoff.catalog_lock(catalog):
         root=catalog/name
@@ -528,16 +530,23 @@ def register_workbench_task(catalog, b):
             if handoff.meta(root).get("creationFingerprint")!=fingerprint:
                 raise ApiError(409,"conflict","Task request ID belongs to different content")
         else:
-            from . import channels, development_bot
+            from . import channels, development_bot, workspace_bots
             channel=channels.find(catalog,channel_name) if channel_name else None
             if channel_name and not channel:
                 raise ApiError(400,"invalid","Channel is not linked on this Core")
             bot,notes=None,[]
-            try:
-                bot,notes=development_bot.task_context(catalog,channel_name)
-            except (Conflict,OSError,UnicodeError):
-                if b["scope"]=="develop":
-                    raise Conflict("development Bot configuration unavailable")
+            if bot_id:
+                # Only the typed Rook development paths consume this pinned
+                # role on both native Runtime and HC; don't advertise a silent no-op.
+                if b["pipeline"] != pipeline.ROOK or b["scope"] != "develop":
+                    raise Conflict("custom development Bots currently require Rook development scope")
+                bot=workspace_bots.pin(catalog,bot_id)
+            else:
+                try:
+                    bot,notes=development_bot.task_context(catalog,channel_name)
+                except (Conflict,OSError,UnicodeError):
+                    if b["scope"]=="develop":
+                        raise Conflict("development Bot configuration unavailable")
             root=handoff.create(catalog,name,values["project"],values["title"],pipeline_id=b["pipeline"],owner_todo_id="work",
                 initial_todo={"goal":values["goal"],"acceptance":values["acceptance"],
                               "authority":["worktree","launch","send"] if b["scope"]=="develop" else [],"notes":notes},

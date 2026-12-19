@@ -174,10 +174,14 @@ def instruction(s, todo_id, worker_id, text):
 
 
 def _validated(job):
+    from . import workspace_bots
     base = {"id","name","job","version"}
     if (not isinstance(job, dict) or not all(isinstance(v,str) for v in job.values())
             or not ((set(job) == base and job["id"] == _ID)
-                    or (set(job) == base | {"sourceVersion","origin"} and job["origin"] == "orca"))
+                    or (set(job) == base | {"sourceVersion","origin"} and (
+                        job["origin"] == "orca" or (job["origin"] == "workspace"
+                        and workspace_bots.matches(job["id"]) and job["id"] == job["sourceVersion"]
+                        and workspace_bots.valid({k: job[k] for k in ("name","job")})))))
             or sha256(encode({k:v for k,v in job.items() if k!="version"}).encode()).hexdigest()[:16] != job["version"]):
         raise Conflict("development Bot has an invalid definition snapshot")
     return job

@@ -62,7 +62,7 @@ def validate_db(db):
     return version
 
 TASK_SNAPSHOT_LIMIT = 512 * 1024
-TASK_SNAPSHOT_FIELDS = {"project","title","source","summary","created","deliveryDueAt","deliveredAt","pipeline","artifacts"}
+TASK_SNAPSHOT_FIELDS = {"project","title","source","summary","created","deliveryDueAt","deliveredAt","pipeline","artifacts","developmentBot"}
 
 
 def _task_snapshot(value):
@@ -88,6 +88,10 @@ def _task_snapshot(value):
             raise Conflict("invalid Pipeline owner in task snapshot")
         if not pipeline.valid_binding(binding):
             raise Conflict("snapshot does not match its pinned Pipeline version")
+    if "developmentBot" in value:
+        from .development_bot import _validated
+        if not binding or binding["id"] != pipeline.ROOK or _validated(value["developmentBot"]).get("origin") != "workspace":
+            raise Conflict("invalid Workspace development Bot in task snapshot")
     assets=value.get("artifacts",[])
     if not isinstance(assets,list) or not all(isinstance(x,dict) and isinstance(x.get("title",""),str) for x in assets):
         raise Conflict("invalid task artifact records")
@@ -97,7 +101,10 @@ def _task_snapshot(value):
 def _export_task(root):
     from .handoff import meta
     m=meta(root)
-    return _task_snapshot({k:v for k,v in m.items() if k in TASK_SNAPSHOT_FIELDS})
+    snapshot = {k:v for k,v in m.items() if k in TASK_SNAPSHOT_FIELDS}
+    if (snapshot.get("developmentBot") or {}).get("origin") != "workspace":
+        snapshot.pop("developmentBot", None)  # do not newly transfer legacy Soul/Memory
+    return _task_snapshot(snapshot)
 
 
 def export_profile(s,archive):
