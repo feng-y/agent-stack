@@ -6,9 +6,8 @@ import { ArrowUp, ChevronRight, Folder, PanelLeft, PanelRight, Paperclip, Pin, P
 import { agentGroups, deliveryReport } from './report.ts';
 import { peers } from '../api/http.ts';
 import { useRead } from './useRead.ts';
-import { BotSettings, PipelineSettings } from './WorkspaceTemplates.tsx';
-import type { MachineDto } from '../api/http.ts';
-import type { AgentDetailDto, ChannelDto, StateDto, ThreadSummary } from '../api/types.ts';
+import { BotSettings, PipelineSettings, ProjectMemorySettings } from './WorkspaceTemplates.tsx';
+import type { AgentDetailDto, ChannelDto, RuntimeChoicesDto, StateDto, ThreadSummary } from '../api/types.ts';
 import { Markdown } from '../components/Markdown.tsx';
 import { ChatMessage } from '../features/chat/ChatMessage.tsx';
 import { assignmentSections, agentRuntimeName, agentUpdate, channelTasks, decisionText, excerpt, goalName, pipelineFocus, stageTimes, taskBrief, taskBuckets, UNOWNED, workbenchChat } from './workbench.ts';
@@ -23,12 +22,14 @@ function PeerHealth({ id }: { id: string }) {
   return <small>{down ? '暂不可用' : data ? `已连接 · v${data.version}` : '正在检查…'}</small>;
 }
 
-type WorkbenchSettings = {
-  catalogFolded: boolean; contextFolded: boolean;
-  toggle: (panel: 'catalog' | 'context') => void;
-  preferred: string; preferMachine: (id: string) => boolean;
-  channels: ChannelDto[]; channelsReady: boolean; onLinked: (entry: ChannelDto) => void;
-};
+const WORKSPACE_SETTINGS = [['workspace','Host 与 Core'], ['execution','Provider 与默认执行'],
+  ['pipeline','Pipeline'], ['bot','Bot 与 Memory']] as const;
+export type SettingsRoute = typeof WORKSPACE_SETTINGS[number][0] | 'project';
+export function settingsRoute(value: string | null): SettingsRoute | null {
+  if (value === 'project') return value;
+  return WORKSPACE_SETTINGS.find(([id]) => id === value)?.[0] ?? null;
+}
+
 export const DEFAULT_WORKSPACE_KEY = 'workbench:default-core';
 
 function useFolded() {
@@ -50,6 +51,7 @@ function WorkspaceSwitch({ machine, onSelect }: { machine: string; onSelect: (id
   const [read] = useState(() => peers.list);
   const { data, down } = useRead(read, 0, 15000);
   const owner = data?.find(entry => entry.key === machine);
+  const host = owner?.ssh ? `Host ${owner.ssh} · Core ${owner.node}` : machine === 'local' ? '本机 Core' : machine;
   return <div className="peer-workspace-switch">
     <label>工作区
       <select value={machine} onChange={e => onSelect(e.target.value)}>
@@ -58,7 +60,7 @@ function WorkspaceSwitch({ machine, onSelect }: { machine: string; onSelect: (id
       </select>
     </label>
     <div className="peer-workspace-health">
-      <span>{owner?.ssh ? `Host ${owner.ssh} · Core ${owner.node}` : machine === 'local' ? '本机 Core' : machine}</span>
+      <span title={host}>{host}</span>
       <PeerHealth id={machine}/>
       {down && <small role="status">已登记工作区暂不可读</small>}
     </div>
@@ -74,89 +76,82 @@ function readProjectPreferences(store: DraftStore, key: string): Record<string, 
   } catch { return {}; }
 }
 
-export function MachineSettings({ machine, onSelect, workbench }: { machine: string; onSelect: (id: string) => void; workbench?: WorkbenchSettings }) {
+export function MachineSettings({ machine, onSelect }: { machine: string; onSelect: (id: string) => void }) {
   const settings = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
-  const [tab,setTab] = useState<'workspace'|'models'|'defaults'|'pipeline'|'bot'|'layout'>('workspace');
-  const [read] = useState(() => peers.list);
-  const {data: machines, down} = useRead(read,0,15000);
-  const machineLabel = machines?.find(x=>x.key===machine)?.label || (machine==='local'?'本机':machine);
   return <>
-    <button type="button" className="host-nav" onClick={()=>{setTab('workspace');settings.current?.showModal();setOpen(true);}}>
-      <span className="host-nav-label"><Settings size={16} aria-hidden /> {workbench ? '设置' : '设置 · 机器'}</span></button>
-    <dialog ref={settings} className={workbench ? 'host-machines peer-workspace-settings' : 'host-machines'}
-      onClose={e => { if (e.target === e.currentTarget) setOpen(false); }} aria-labelledby="machine-title">
-      <div className="ct-row"><h2 className="ct-grow" id="machine-title">{workbench ? `设置 · ${machineLabel}` : '机器'}</h2>
-        <button type="button" className="ct-icon-button" onClick={() => settings.current?.close()} aria-label="关闭设置"><X size={16} /></button></div>
-      {open && workbench && <div className="peer-settings-body">
-        <nav className="peer-settings-nav" aria-label="设置分类">
-          <button type="button" aria-pressed={tab==='workspace'} onClick={()=>setTab('workspace')}>工作区</button>
-          <button type="button" aria-pressed={tab==='models'} onClick={()=>setTab('models')}>Provider</button>
-          <button type="button" aria-pressed={tab==='defaults'} onClick={()=>setTab('defaults')}>默认执行</button>
-          <button type="button" aria-pressed={tab==='pipeline'} onClick={()=>setTab('pipeline')}>Pipeline</button>
-          <button type="button" aria-pressed={tab==='bot'} onClick={()=>setTab('bot')}>Bot 与 Memory</button>
-          <button type="button" aria-pressed={tab==='layout'} onClick={()=>setTab('layout')}>界面</button>
-        </nav>
-        {tab==='workspace' && <WorkspaceSettings machine={machine} machines={machines} down={down} config={workbench}
-          onUse={id => { if (id !== machine) { settings.current?.close(); onSelect(id); } }}/>}
-        {tab==='models' && <RuntimeInventory key={machine} machine={machine} label={machineLabel}/>}
-        {tab==='defaults' && <RuntimeDefaults key={machine} machine={machine} label={machineLabel}/>}
-        {tab==='pipeline' && <PipelineSettings key={machine} machine={machine}/>}
-        {tab==='bot' && <BotSettings key={machine} machine={machine} channels={workbench.channels}/>}
-        {tab==='layout' && <section aria-label="界面布局"><h3>界面布局</h3>
-          <label>显示任务列表 <input type="checkbox" checked={!workbench.catalogFolded} onChange={() => workbench.toggle('catalog')}/></label>
-          <label>显示任务详情 <input type="checkbox" checked={!workbench.contextFolded} onChange={() => workbench.toggle('context')}/></label>
-        </section>}
-      </div>}
-      {open && !workbench && <MachineList machine={machine} onSelect={id=>{settings.current?.close();onSelect(id);}}/>}
+    <button type="button" className="host-nav" onClick={() => { settings.current?.showModal(); setOpen(true); }}>
+      <span className="host-nav-label"><Settings size={16} aria-hidden /> 设置 · 机器</span>
+    </button>
+    <dialog ref={settings} className="host-machines" onClose={() => setOpen(false)} aria-labelledby="machine-title">
+      <div className="ct-row"><h2 className="ct-grow" id="machine-title">机器</h2>
+        <button type="button" className="ct-icon-button" onClick={() => settings.current?.close()} aria-label="关闭设置"><X size={16}/></button></div>
+      {open && <MachineList machine={machine} onSelect={id => { settings.current?.close(); onSelect(id); }}/>}
     </dialog>
   </>;
 }
 
-function WorkspaceSettings({ machine, machines, down, config, onUse }: {
-  machine: string; machines?: MachineDto[]; down: boolean; config: WorkbenchSettings; onUse: (id: string) => void;
+function SettingsPage({ machine, route, channel, info, loading, down, preferred, onPrefer, onSelect, onLinked, onRetry }: {
+  machine: string; route: SettingsRoute; channel: string | null; info?: ChannelDto; loading: boolean; down: boolean;
+  preferred: string; onPrefer: (id: string) => boolean; onSelect: (route: SettingsRoute | null) => void;
+  onLinked: (entry: ChannelDto) => void; onRetry: () => void;
 }) {
-  const [chosen, select] = useState(machine);
-  const [project, setProject] = useState<ChannelDto | 'new'>();
+  const [read] = useState(() => peers.list);
+  const { data: machines, down: machinesDown } = useRead(read, 0, 15000);
+  const [chosen, select] = useState(preferred);
   const [feedback, setFeedback] = useState('');
-  const dialog = useRef<HTMLDialogElement>(null);
+  const [editing, edit] = useState<ChannelDto>();
+  const editor = useRef<HTMLDialogElement>(null);
   const owner = machines?.find(m => m.key === machine);
+  const label = owner?.label ?? (machine === 'local' ? '本机' : machine);
   const binding = machines?.find(m => m.key === chosen);
-  const preferred = machines?.find(m => m.key === config.preferred);
-  return <div className="peer-runtime-picker">
-    <section aria-label="Host 与 Core">
-      <h3>Host 与 Core</h3>
-      <p>当前工作区 · {owner?.label || machine} · <PeerHealth id={machine}/></p>
-      {owner?.ssh && <p>Host <code>{owner.ssh}</code> · Core <code>{owner.node}</code></p>}
-      <label>已登记 Host/Core <select value={chosen} disabled={down || !machines} onChange={e => select(e.target.value)}>
-        {!binding && <option value={chosen}>{chosen}</option>}
-        {machines?.map(m => <option key={m.key} value={m.key}>{m.label}{m.ssh ? ` · ${m.ssh}` : ''}</option>)}
-      </select></label>
-      <p>浏览器默认工作区 · {preferred?.label ?? config.preferred}</p>
-      <button type="button" className="ct-button" disabled={down || !binding}
-        onClick={() => {
-          if (!config.preferMachine(chosen)) { setFeedback('浏览器无法保存默认工作区。'); return; }
-          onUse(chosen); setFeedback('已保存默认工作区。');
-        }}>设为默认工作区</button>
-      {feedback && <p role="status">{feedback}</p>}
-      <p className="peer-muted">新 Host 通过 <code>hoopoe-core add</code> 登记。</p>
-    </section>
-    <section aria-label="项目目录">
-      <h3>项目目录</h3>
-      {config.channels.map(c => <div className="peer-provider-card" key={c.name}>
-        <p><b>#{c.name}</b></p>
-        <p>源 repo <code>{c.repo}</code></p>
-        <p>worktree 根目录 <code>{c.worktreeRoot}</code></p>
-        <button type="button" className="ct-button" disabled={!config.channelsReady}
-          onClick={() => setProject(c)}>编辑 #{c.name} 目录</button>
-      </div>)}
-      <button type="button" className="ct-button" disabled={!config.channelsReady}
-        onClick={() => setProject('new')}>关联项目 repo</button>
-      {project && <ChannelLinker key={project === 'new' ? 'new' : project.name} machine={machine}
-        dialog={dialog} disabled={!config.channelsReady} initial={project === 'new' ? undefined : project}
-        onClose={() => setProject(undefined)} linked={config.onLinked}/>}
-    </section>
-  </div>;
+  const project = route === 'project';
+  return <main className="ct-main peer-channel peer-settings-page">
+    <header className="peer-chat-heading peer-channel-head">
+      <div><h1>{project ? '项目设置' : '工作区设置'}</h1>
+        <small>{project && channel ? '#' + channel + ' · ' : ''}{label}</small></div>
+      <button type="button" className="ct-button" onClick={() => onSelect(null)}>返回工作台</button>
+    </header>
+    <div className="ct-scroll peer-settings-content">
+      {!project && <nav className="peer-settings-nav" aria-label="工作区设置">
+        {WORKSPACE_SETTINGS.map(([id, title]) => <button type="button" key={id} aria-current={route === id ? 'page' : undefined}
+          onClick={() => onSelect(id)}>{title}</button>)}
+      </nav>}
+      {route === 'workspace' && <section className="peer-runtime-picker" aria-label="Host 与 Core">
+        <h2>Host 与 Core</h2>
+        <p>{label} · <PeerHealth id={machine}/></p>
+        {owner?.ssh && <p>Host <code>{owner.ssh}</code> · Core <code>{owner.node}</code></p>}
+        {machinesDown && <p role="status">已登记 Host/Core 暂不可读。</p>}
+        <label>浏览器默认工作区<select value={chosen} disabled={machinesDown || !machines}
+          onChange={e => { select(e.target.value); setFeedback(''); }}>
+          {!binding && <option value={chosen}>{chosen}</option>}
+          {machines?.map(m => <option key={m.key} value={m.key}>{m.label}{m.ssh ? ` · ${m.ssh}` : ''}</option>)}
+        </select></label>
+        <button type="button" className="ct-button" disabled={machinesDown || !binding}
+          onClick={() => setFeedback(onPrefer(chosen) ? '已保存默认工作区。' : '浏览器无法保存默认工作区。')}>设为默认工作区</button>
+        {feedback && <p role="status">{feedback}</p>}
+        <p className="peer-muted">机器登记由本机 Core 管理。新 Host 使用 <code>hoopoe-core add</code>。</p>
+      </section>}
+      {route === 'execution' && <ExecutionSettings machine={machine} label={label}/>}
+      {route === 'pipeline' && <PipelineSettings machine={machine}/>}
+      {route === 'bot' && <BotSettings machine={machine}/>}
+      {project && <>
+        {down ? <p role="status">项目目录暂不可读。 <button type="button" className="ct-button" onClick={onRetry}>重试</button></p>
+          : loading ? <p role="status">正在读取项目目录…</p> : !info && <p>这台 Core 没有登记此项目。</p>}
+        {info && <>
+          <section aria-label="项目目录">
+            <h2>项目目录</h2>
+            <p>源 repo <code>{info.repo}</code></p>
+            <p>worktree 根目录 <code>{info.worktreeRoot}</code></p>
+            <button type="button" className="ct-button" disabled={down} onClick={() => edit(info)}>编辑 #{info.name} 目录</button>
+            {editing && <ChannelLinker key={editing.name} machine={machine} dialog={editor} disabled={down}
+              initial={editing} onClose={() => edit(undefined)} linked={onLinked}/>}
+          </section>
+          <ProjectMemorySettings key={info.name} machine={machine} channel={info.name}/>
+        </>}
+      </>}
+    </div>
+  </main>;
 }
 
 const RUNTIME_GROUPS = [['native','原生'],['magpie','Magpie'],['custom','自定义']] as const;
@@ -201,10 +196,20 @@ function MagpieEditor({machine,port,expect,credentialed,disabled,onSave,onCancel
   </form>;
 }
 
-function RuntimeDefaults({machine,label}:{machine:string;label:string}) {
-  const [load]=useState(()=>(signal:AbortSignal)=>peers.choices(machine,signal));
-  const [version,reload]=useState(0);
-  const {data,down}=useRead(load,version);
+type ExecutionChoices = { machine: string; label: string; data?: RuntimeChoicesDto; down: boolean; reload: () => void };
+
+function ExecutionSettings({ machine, label }: { machine: string; label: string }) {
+  const [load] = useState(() => (signal: AbortSignal) => peers.choices(machine, signal));
+  const [revision, refresh] = useState(0);
+  const { data, down } = useRead(load, revision, 15000);
+  const choices = { machine, label, data, down, reload: () => refresh(v => v + 1) };
+  return <>
+    <RuntimeInventory {...choices}/>
+    <RuntimeDefaults {...choices}/>
+  </>;
+}
+
+function RuntimeDefaults({ machine, label, data, down, reload }: ExecutionChoices) {
   const [role,setRole]=useState<'chief'|'development'>('chief');
   const [choice,pick]=useState('');
   const [model,pickModel]=useState('');
@@ -225,7 +230,7 @@ function RuntimeDefaults({machine,label}:{machine:string;label:string}) {
       notice(clear?'已清除，新任务不会自动绑定此角色。':'已保存，新建任务会自动使用此默认值。');
       pick('');pickModel('');
     } catch(e) {notice(e instanceof Error?e.message:'未确认保存，请刷新后再试。');}
-    finally {lock.current=false;setBusy(false);reload(x=>x+1);}
+    finally {lock.current=false;setBusy(false);reload();}
   };
   return <section className="peer-runtime-picker" aria-label="工作区默认执行">
     <h3>默认执行 · {label}</h3>
@@ -258,13 +263,10 @@ function RuntimeDefaults({machine,label}:{machine:string;label:string}) {
   </section>;
 }
 
-function RuntimeInventory({ machine, label }: { machine: string; label: string }) {
-  const [load] = useState(() => (signal: AbortSignal) => peers.choices(machine,signal));
-  const [version,reload]=useState(0);
+function RuntimeInventory({ machine, label, data, down, reload }: ExecutionChoices) {
   const [connecting,setConnecting]=useState(false);
   const [status,setStatus]=useState('');
   const [editing,setEditing]=useState<{port:number;expect:number;credentialed:boolean}|null>(null);
-  const {data,down} = useRead(load,version,15000);
   const provider=data?.magpieProvider;
   const available = data?.choices.filter(c=>c.source==='magpie' && c.ready) ?? [];
   const models = provider?.models ?? [...new Map(available.flatMap(c=>c.models).map(m=>[m.id,m])).values()];
@@ -292,12 +294,12 @@ function RuntimeInventory({ machine, label }: { machine: string; label: string }
             setStatus(result?.configured ? '已保存连接，正在重新读取模型目录。' : '尚未确认连接。');
           } catch (e) {
             setStatus(e instanceof Error ? e.message : '无法连接此 Core 的 Magpie。');
-          } finally { setConnecting(false);reload(v=>v+1); }
+          } finally { setConnecting(false);reload(); }
         }}>{connecting?'连接中…':'连接此 Core 的 Magpie'}</button>}
-        <button type="button" className="ct-button" disabled={connecting} onClick={()=>{setEditing(null);setStatus('');reload(v=>v+1);}}>刷新模型目录</button>
+        <button type="button" className="ct-button" disabled={connecting} onClick={()=>{setEditing(null);setStatus('');reload();}}>刷新模型目录</button>
       </div>
       {editing && <MagpieEditor machine={machine} {...editing} disabled={down}
-        onCancel={()=>setEditing(null)} onSave={count=>{setEditing(null);setStatus(`已保存到 ${label}，读到 ${count} 个模型。`);reload(v=>v+1);}}/>}
+        onCancel={()=>setEditing(null)} onSave={count=>{setEditing(null);setStatus(`已保存到 ${label}，读到 ${count} 个模型。`);reload();}}/>}
       {status && <p role="status">{status}</p>}
       {!down && models.length > 0 && <details className="peer-provider-models"><summary>查看模型 · {models.length}</summary>
         <ul>{models.map(m=><li key={m.id}>{m.label}</li>)}</ul></details>}
@@ -544,8 +546,9 @@ function StartTask({machine,goal,state,refresh}:{machine:string;goal:string;stat
   </div>;
 }
 
-export function PeerView({ machine, channel, goal, onOpen, onChannel, onMachine, draftStore }: {
-  machine: string; channel: string | null; goal: string | null; draftStore: DraftStore;
+export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, onMachine, onSettings, draftStore }: {
+  machine: string; channel: string | null; goal: string | null; settings: SettingsRoute | null; draftStore: DraftStore;
+  onSettings: (route: SettingsRoute | null) => void;
   onOpen: (goal: string, channel: string | null) => void; onChannel: (channel: string | null) => void; onMachine: (machine: string) => void;
 }) {
   const [read] = useState(() => (signal: AbortSignal) => peers.goals(machine, signal));
@@ -590,6 +593,7 @@ export function PeerView({ machine, channel, goal, onOpen, onChannel, onMachine,
   const closePanels = () => { showContext(false); folded.closeNarrow(); };
   const pick = (id: string | null) => { onChannel(id); closePanels(); };
   const openTask = (id: string, project: string | null) => { onOpen(id, project); closePanels(); };
+  const openSettings = (route: SettingsRoute | null) => { onSettings(route); closePanels(); };
   const selectWorkspace = (id: string) => { showContext(false); onMachine(id); };
   const projects = [
     ...(channels.data ?? []).map(c => ({ name: c.name, title: '#' + c.name })),
@@ -604,6 +608,13 @@ export function PeerView({ machine, channel, goal, onOpen, onChannel, onMachine,
     });
     relink(v => v + 1);
   };
+  const info = channels.data?.find(c => c.name === current);
+  const preferMachine = (id: string) => {
+    draftStore.set(DEFAULT_WORKSPACE_KEY, id);
+    if (draftStore.get(DEFAULT_WORKSPACE_KEY) !== id) return false;
+    setPreferred(id);
+    return true;
+  };
   return <div data-chief-time="" className="ct-root peer-root peer-v3" data-fold-catalog={folded.catalog || undefined}
     data-fold-context={folded.context || undefined} data-channel-page={!goal || undefined}>
     <header className="peer-topbar">
@@ -614,7 +625,7 @@ export function PeerView({ machine, channel, goal, onOpen, onChannel, onMachine,
         <div className="peer-brand">Hoopoe</div>
       </div>
       <div className="peer-top-actions">
-        {goal && <button type="button" className="peer-sidebar-toggle" onClick={toggleContext} aria-controls="peer-task-context"
+        {goal && !settings && <button type="button" className="peer-sidebar-toggle" onClick={toggleContext} aria-controls="peer-task-context"
           aria-label={contextOpen ? '折叠任务详情' : '展开任务详情'} aria-expanded={contextOpen}><PanelRight size={18}/></button>}
       </div>
     </header>
@@ -656,16 +667,9 @@ export function PeerView({ machine, channel, goal, onOpen, onChannel, onMachine,
       </div>
       <footer className="peer-identity">
         <span><UserRound size={15}/> 本机操作者</span>
-        <MachineSettings machine={machine} onSelect={selectWorkspace}
-          workbench={{ catalogFolded:folded.catalog,contextFolded:folded.context,toggle:folded.toggle,
-            preferred, channels:channels.data ?? [], channelsReady:canLink, onLinked:recordChannel,
-            preferMachine:id => {
-              draftStore.set(DEFAULT_WORKSPACE_KEY, id);
-              if (draftStore.get(DEFAULT_WORKSPACE_KEY) !== id) return false;
-              setPreferred(id);
-              return true;
-            },
-          }} />
+        <button type="button" className="host-nav" onClick={() => openSettings('workspace')}>
+          <span className="host-nav-label"><Settings size={16}/> 设置</span>
+        </button>
       </footer>
     </nav>
     <ChannelLinker machine={machine} dialog={linkDialog} disabled={!canLink} linked={entry => {
@@ -673,22 +677,26 @@ export function PeerView({ machine, channel, goal, onOpen, onChannel, onMachine,
           updateProject(entry.name, { expanded: true });
           pick(entry.name);
         }}/>
-    {goal ? <PeerThread key={JSON.stringify([machine, goal])} machine={machine} goal={goal}
+    {settings ? <SettingsPage key={settings === 'project' ? current : machine} machine={machine} route={settings}
+      channel={current} info={info} down={channels.down} loading={channels.data === undefined}
+      preferred={preferred} onPrefer={preferMachine} onSelect={openSettings} onLinked={recordChannel} onRetry={retry}/> :
+      goal ? <PeerThread key={JSON.stringify([machine, goal])} machine={machine} goal={goal}
       channel={selected ? selected.channel ?? null : undefined} onChannel={pick}
       title={selected && goalName(selected.thread, selected.title, selected.goal)} draftStore={draftStore} mobileContext={mobileContext} /> :
-      <ChannelPage key={current ?? ''} machine={machine} channel={current} info={channels.data?.find(c => c.name === current)}
+      <ChannelPage key={current ?? ''} machine={machine} channel={current} info={info}
         tasks={channelTasks(tasks, current)} loading={!data || !channels.data} down={down || channels.down}
         unauthenticated={error === 'unauthenticated' || channels.error === 'unauthenticated'} store={draftStore}
         emptyWorkspace={current === null && channels.data?.length === 0} onLink={openLink} onRetry={retry}
+        onSettings={() => openSettings('project')}
         onOpen={id => openTask(id, tasks.find(task => task.thread === id)?.channel ?? null)}
         created={id => { refreshTasks(v => v + 1); openTask(id, current); }}/>}
   </div>;
 }
 
-function ChannelPage({ machine, channel, info, tasks, loading, down, unauthenticated, emptyWorkspace, onLink, onRetry, store, onOpen, created }: {
+function ChannelPage({ machine, channel, info, tasks, loading, down, unauthenticated, emptyWorkspace, onLink, onRetry, onSettings, store, onOpen, created }: {
   machine: string; channel: string | null; info?: ChannelDto; tasks: Exclude<ThreadSummary, {unavailable: true}>[];
   loading: boolean; down: boolean; unauthenticated: boolean; emptyWorkspace: boolean;
-  onLink: () => void; onRetry: () => void; store: DraftStore; onOpen: (id: string) => void; created: (id: string) => void;
+  onLink: () => void; onRetry: () => void; onSettings: () => void; store: DraftStore; onOpen: (id: string) => void; created: (id: string) => void;
 }) {
   const [tab, setTab] = useState<'all' | 'attention' | 'active' | 'blocked' | 'history'>('all');
   const buckets = taskBuckets([...tasks].sort((a, b) => b.updated - a.updated));
@@ -702,7 +710,10 @@ function ChannelPage({ machine, channel, info, tasks, loading, down, unauthentic
         <small>{info ? <>源 repo <code>{info.repo}</code> · worktree 根目录 <code>{info.worktreeRoot}</code></>
           : channel === UNOWNED ? '交办时没有记录 Channel 的任务。不按文本推断 repo。'
           : channel === null ? '这台 Core 上的全部任务。' : down ? 'Channel 状态未确认。' : loading ? '正在读取…' : '这台 Core 没有登记此 Channel。'}</small></div>
-      {info && <TaskCreator machine={machine} channel={info.name} disabled={down || loading} store={store} created={created}/>}
+      {info && <div className="peer-channel-actions">
+        <button type="button" className="ct-button" onClick={onSettings}>项目设置</button>
+        <TaskCreator machine={machine} channel={info.name} disabled={down || loading} store={store} created={created}/>
+      </div>}
     </header>
     {tasks.length > 0 && <div className="peer-filters" aria-label="任务分类">
       {([['all','全部'],['attention','待我决定'],['active','正在推进'],['blocked','卡住'],['history','历史']] as const)
@@ -941,7 +952,7 @@ function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh }: {
   const nextAction = live ? '上线已核验' : notStarted ? (needsChiefRuntime ? '选择主控执行入口' : '启动 Hoopoe') : brief.action;
   return <section className="peer-task-strip" aria-label="任务进展">
     <div className="peer-task-strip-line">
-      <span className="peer-status" data-state={live ? 'completed' : thread.workStatus}>{taskStatus}</span>
+      <span className="peer-status" data-state={live ? 'completed' : waiting ? 'waiting' : thread.workStatus}>{waiting && !brief.decision ? '等待核对' : taskStatus}</span>
       <strong>{active ? active.title : next ? `待开始 · ${next.title}` : live ? '交付完成' : '未记录当前阶段'}</strong>
       <small>任务耗时 {elapsed || '未记录'}</small>
       <button type="button" className="peer-thread-link" aria-haspopup="dialog" onClick={()=>stagesDialog.current?.showModal()}>阶段与证据</button>
@@ -1137,7 +1148,7 @@ function PeerThread({ machine, goal, channel, onChannel, title, deepLink, draftS
             if (el) atBottom.current = el.scrollHeight - el.clientHeight - el.scrollTop < 72;
           }}>
             <section className="peer-conversation">
-              {!items.length && <div className="peer-conversation-empty"><strong>还没有监管消息</strong><p>{state.profile.mode === 'stopped' ? 'Hoopoe 尚未运行。可以先补充要求，消息会记录在任务中。' : '可以在这里追问、补充要求或纠偏。'}</p></div>}
+              {!items.length && <div className="peer-conversation-empty"><strong>还没有监管消息</strong><p>可以给 Hoopoe 补充要求或附上证据，消息会记录在当前任务。</p></div>}
               {items.map(({ kind, m }) => <ChatMessage key={m.id} own={kind === 'user'} body={kind === 'ask' ? decisionText(m.body) : m.body}
                 timestamp={new Date(m.created * 1000).toISOString()} clock={date(m.created) || formatClock(m.created)}
                 tags={kind === 'ask' ? <span className="ct-chip">决策记录</span> : kind === 'user' && m.state ? <>

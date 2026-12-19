@@ -1,6 +1,5 @@
 import { useRef, useState } from 'react';
 import { peers, type BotField } from '../api/http.ts';
-import type { ChannelDto } from '../api/types.ts';
 import { useRead } from './useRead.ts';
 
 export function PipelineSettings({ machine }: { machine: string }) {
@@ -42,24 +41,22 @@ export function PipelineSettings({ machine }: { machine: string }) {
   </section>;
 }
 
-export function BotSettings({ machine, channels }: { machine: string; channels: ChannelDto[] }) {
-  const [scope, pick] = useState<BotField>('soul');
-  const [project, selectProject] = useState(channels[0]?.name ?? '');
-  const channel = channels.some(c => c.name === project) ? project : channels[0]?.name ?? '';
-  const projectScope = scope === 'project' ? channel : '';
+export function BotSettings({ machine }: { machine: string }) {
+  const [scope, pick] = useState<'soul' | 'memory'>('soul');
   return <section className="peer-runtime-picker" aria-label="开发 Bot 和 Memory">
     <h3>开发 Bot 和 Memory</h3>
-    <label>编辑范围 <select value={scope} onChange={e => pick(e.target.value as BotField)}>
+    <label>编辑范围 <select value={scope} onChange={e => pick(e.target.value === 'memory' ? 'memory' : 'soul')}>
       <option value="soul">Bot 模板 · SOUL.md</option>
       <option value="memory">Bot 共用 Memory · MEMORY.md</option>
-      <option value="project">项目 Memory</option>
     </select></label>
-    {scope === 'project' && <label>项目 <select value={channel} onChange={e => selectProject(e.target.value)}>
-      {!channel && <option value="">先在工作区关联 repo</option>}
-      {channels.map(c => <option key={c.name} value={c.name}>#{c.name}</option>)}
-    </select></label>}
-    {(scope !== 'project' || projectScope) && <BotEditor key={scope + ':' + projectScope} machine={machine}
-      field={scope} channel={projectScope}/>}
+    <BotEditor key={scope} machine={machine} field={scope} channel=""/>
+  </section>;
+}
+
+export function ProjectMemorySettings({ machine, channel }: { machine: string; channel: string }) {
+  return <section className="peer-runtime-picker" aria-label="项目 Memory">
+    <h3>项目 Memory</h3>
+    <BotEditor machine={machine} field="project" channel={channel}/>
   </section>;
 }
 

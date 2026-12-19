@@ -34,7 +34,7 @@ try {
 
   await page.getByRole('button', { name: '设置', exact: true }).click();
   const readingChoices = response('runtime-choices');
-  await page.getByRole('button', { name: 'Provider', exact: true }).click();
+  await page.getByRole('button', { name: 'Provider 与默认执行', exact: true }).click();
   const choices = await read(readingChoices);
   const provider = page.getByRole('article', { name: 'Magpie Provider' });
   await provider.getByText('模型目录可读').waitFor();
@@ -49,7 +49,7 @@ try {
     assert.equal((await account.textContent()).trim(), choice.name + ' · ' + value);
   }
   await shot('02-owner-core-settings');
-  await page.getByRole('button', { name: '关闭设置' }).click();
+  await page.getByRole('button', { name: '返回工作台', exact: true }).click();
 
   await page.getByRole('main').getByRole('button', { name: '关联已有项目', exact: true }).click();
   await page.getByLabel('Channel 名称').fill('fixture');

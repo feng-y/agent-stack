@@ -514,7 +514,7 @@ body { min-width: 320px; }
 .peer-bot-text { white-space:pre-wrap; overflow-wrap:anywhere; }
 .peer-workspace-settings textarea { width:100%; min-width:0; }
 .peer-settings-nav button { padding:5px 10px; border:1px solid var(--peer-line); border-radius:6px; color:var(--peer-text); background:var(--peer-bg); cursor:pointer; font:inherit; }
-.peer-settings-nav button[aria-pressed=true] { background:#e8efeb; color:var(--peer-green); }
+.peer-settings-nav button[aria-current=page] { background:#e8efeb; color:var(--peer-green); }
 @media(max-width:460px) { .peer-brandline { gap:4px; } .peer-v3 .peer-brand {font-size:13px; gap:4px} .peer-v3 .peer-topbar {padding-inline:7px;} }
 .peer-magpie-editor { margin:9px 0 0; border-top:1px solid var(--peer-line); padding-top:7px; }
 .peer-magpie-editor label { display:grid; gap:4px; }
@@ -559,3 +559,16 @@ body { min-width: 320px; }
 .peer-worker-details > summary { font-weight:600; color:var(--peer-green); }
 .peer-worker-details textarea { width:100%; }
 .peer-v3 .peer-conversation { max-width:760px; margin-inline:auto; }
+
+.peer-channel-actions { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.peer-settings-content { width:min(100%,48rem); box-sizing:border-box; padding:14px clamp(15px,3vw,36px) 28px; }
+.peer-settings-content > section { width:auto; padding:12px 0; border-bottom:1px solid var(--peer-line); }
+.peer-settings-content h2,.peer-settings-content h3 { margin:0 0 7px; font-size:15px; }
+.peer-settings-content p { overflow-wrap:anywhere; }
+.peer-settings-content label { display:grid; gap:4px; margin:7px 0; }
+.peer-settings-content label select,.peer-settings-content label input { justify-self:start; max-width:100%; }
+.peer-settings-content textarea {
+  width:min(36rem,100%); box-sizing:border-box; padding:8px; border:1px solid var(--peer-line);
+  border-radius:6px; background:var(--peer-bg); color:var(--peer-text); font:inherit;
+}
+.peer-settings-content .peer-provider-card { background:none; border:0; border-bottom:1px solid var(--peer-line); border-radius:0; padding:8px 0; }

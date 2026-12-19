@@ -7,7 +7,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-from test_delivery_continuation import installed_core, invoke
+from test_delivery_continuation import installed_core, invoke, register_fixture_peer
 from test_execution_choices import fake_gateway
 
 
@@ -82,16 +82,8 @@ class WorkbenchTest(unittest.TestCase):
                 stub.chmod(0o700)
             # Only the SSH transport is a fixture. The pinned peer protocol and all
             # owner reads/writes run through a second catalog and the installed Core.
-            ssh = bin_dir/"ssh"
-            ssh.write_text("#!/usr/bin/python3\nimport os, sys\n"
-                           f"assert sys.argv[-3:] == ['fixture-ssh', {core!r}, 'peer']\n"
-                           f"os.environ['CHIEF_TIME_CATALOG'] = {str(remote)!r}\n"
-                           f"os.execv({core!r}, [{core!r}, 'peer'])\n")
-            ssh.chmod(0o700)
-            owner_env = {**env,"CHIEF_TIME_CATALOG":str(remote)}
-            node = invoke("core-peer-id",env=owner_env,check=True).stdout.strip()
-            subprocess.run([core,"add","fixture-host","Fixture Core","fixture-ssh",node,core],
-                           env=env,check=True,capture_output=True)
+            owner_env = {**env, "CHIEF_TIME_CATALOG": str(remote)}
+            node = register_fixture_peer(core, env, bin_dir/"ssh", remote)
 
             def call(op, args):
                 run = subprocess.run([core,"call","fixture-host",op],env=env,text=True,

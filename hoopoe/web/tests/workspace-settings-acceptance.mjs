@@ -36,35 +36,37 @@ try {
 
   await page.goto(launch);
   await page.waitForFunction(() => !location.hash);
-  await button('设置').click();
-  await page.getByLabel('已登记 Host/Core').selectOption('fixture-host');
-  await button('设为默认工作区').click();
+  await assertWorkspace('local');
+  await workspace().selectOption('fixture-host');
   await assertWorkspace('fixture-host');
   await button('设置').click();
+  await page.getByLabel('浏览器默认工作区').selectOption('fixture-host');
+  await button('设为默认工作区').click();
+  await page.getByText('已保存默认工作区。', { exact: true }).waitFor();
   const binding = page.getByRole('region', { name: 'Host 与 Core' });
   await binding.getByText('fixture-ssh', { exact: true }).waitFor();
+  await shot('settings-01-workspace');
 
-  await button('编辑 #fixture 目录').click();
-  await page.getByRole('dialog', { name: '编辑 #fixture 目录' })
-    .getByLabel('worktree 根目录（已有目录）').fill(worktreeRoot);
-  const channel = await read('channels', () => button('保存目录绑定').click());
-  assert.equal(channel.worktreeRoot, worktreeRoot);
-  await page.getByRole('region', { name: '项目目录' }).getByText(worktreeRoot, { exact: true }).waitFor();
-  await shot('settings-01-host-and-repo');
-
-  await button('Provider').click();
+  await button('Provider 与默认执行').click();
   await button('配置 Magpie').click();
   await page.getByRole('spinbutton', { name: 'Magpie 端口' }).fill(port);
   const probe = await read('magpie-config', () => button('检查模型目录').click());
   assert.deepEqual(probe, { saved: false, port: Number(port), modelCount: 2 });
   assert.equal((await read('magpie-config', () => button('保存').click())).saved, true);
-  await button('默认执行').click();
-  await page.getByLabel('默认角色').selectOption('development');
-  await page.getByLabel('默认执行入口').selectOption('magpie:claude-code');
-  await page.getByLabel('默认模型').selectOption('dummy/model');
-  const runtime = (await read('runtime-default', () => button('保存默认').click())).development;
-  assert.equal(runtime.source, 'magpie');
-  assert.equal(runtime.model, 'dummy/model');
+  const saveRuntime = async role => {
+    await page.getByLabel('默认角色').selectOption(role);
+    await page.getByLabel('默认执行入口').selectOption('magpie:claude-code');
+    await page.getByLabel('默认模型').selectOption('dummy/model');
+    const saved = (await read('runtime-default', () => button('保存默认').click()))[role];
+    await page.getByText('当前默认：Claude Code · Magpie · dummy/model', { exact: true }).waitFor();
+    assert.equal(saved.source, 'magpie');
+    assert.equal(saved.model, 'dummy/model');
+    return saved;
+  };
+  const chief = await saveRuntime('chief');
+  const runtime = await saveRuntime('development');
+  const executionUrl = page.url();
+  await shot('settings-02-execution');
 
   await button('Pipeline').click();
   await page.getByRole('combobox', { name: '默认 Pipeline' }).selectOption('rook-delivery@1');
@@ -78,38 +80,52 @@ try {
   await page.getByLabel('编辑范围').selectOption('memory');
   await page.getByRole('textbox', { name: 'Bot 共用 Memory', exact: true }).fill(common);
   assert.equal((await read('bot-settings', () => button('保存Bot 共用 Memory').click())).text, common);
-  await page.getByLabel('编辑范围').selectOption('project');
-  await page.getByRole('combobox', { name: '项目', exact: true }).selectOption('fixture');
+
+  await button('打开 #fixture 项目').click();
+  await button('项目设置').click();
+  await button('编辑 #fixture 目录').click();
+  await page.getByRole('dialog', { name: '编辑 #fixture 目录' })
+    .getByLabel('worktree 根目录（已有目录）').fill(worktreeRoot);
+  const channel = await read('channels', () => button('保存目录绑定').click());
+  assert.equal(channel.worktreeRoot, worktreeRoot);
+  const projectRegion = () => page.getByRole('region', { name: '项目目录' });
+  await projectRegion().getByText(worktreeRoot, { exact: true }).waitFor();
   await page.getByRole('textbox', { name: '项目 Memory' }).fill(project);
   const memory = await read('channels/fixture/bot-settings', () => button('保存项目 Memory').click());
   assert.equal(memory.text, project);
+  const projectUrl = page.url();
 
   await page.close();
   page = await context.newPage();
   await page.goto(new URL('/', launch).href);
   await assertWorkspace('fixture-host');
-  await button('设置').click();
-  await page.getByRole('region', { name: '项目目录' }).getByText(worktreeRoot, { exact: true }).waitFor();
-  await button('Provider').click();
+  await page.goto(projectUrl);
+  await projectRegion().getByText(worktreeRoot, { exact: true }).waitFor();
+  const projectMemory = () => page.getByRole('textbox', { name: '项目 Memory', exact: true });
+  await projectMemory().waitFor();
+  assert.equal(await projectMemory().inputValue(), project);
+  await shot('settings-03-project-readback');
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok((await projectMemory().boundingBox()).width > 280);
+  await shot('settings-03-project-readback-narrow');
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  await page.goto(executionUrl);
   await page.getByText('http://127.0.0.1:' + port, { exact: true }).waitFor();
-  await button('默认执行').click();
+  await page.getByText('当前默认：Claude Code · Magpie · dummy/model', { exact: true }).waitFor();
   await page.getByLabel('默认角色').selectOption('development');
   await page.getByText('当前默认：Claude Code · Magpie · dummy/model', { exact: true }).waitFor();
   await button('Pipeline').click();
-  const stored = await page.getByRole('combobox', { name: '默认 Pipeline' }).inputValue();
-  assert.equal(stored, pipeline.defaultPipeline);
   await page.getByRole('list', { name: '模板阶段' }).getByText('Review', { exact: true }).waitFor();
-  await shot('settings-02-pipeline-readback');
+  assert.equal(await page.getByRole('combobox', { name: '默认 Pipeline' }).inputValue(), pipeline.defaultPipeline);
+  await shot('settings-04-pipeline-readback');
   await button('Bot 与 Memory').click();
   await page.getByRole('textbox', { name: 'Bot 模板', exact: true }).waitFor();
   assert.equal(await page.getByRole('textbox', { name: 'Bot 模板', exact: true }).inputValue(), role);
   await page.getByLabel('编辑范围').selectOption('memory');
+  await page.getByRole('textbox', { name: 'Bot 共用 Memory', exact: true }).waitFor();
   assert.equal(await page.getByRole('textbox', { name: 'Bot 共用 Memory', exact: true }).inputValue(), common);
-  await page.getByLabel('编辑范围').selectOption('project');
-  await page.getByRole('combobox', { name: '项目', exact: true }).selectOption('fixture');
-  assert.equal(await page.getByRole('textbox', { name: '项目 Memory' }).inputValue(), project);
-  await shot('settings-03-project-memory-readback');
-  await button('关闭设置').click();
+  await button('返回工作台').click();
 
   await button('打开 #fixture 项目').click();
   await button('交办任务').click();
@@ -129,8 +145,9 @@ try {
     `/api/chief/v1/machines/fixture-host/goals/${id}/state`)).json(), created.thread);
   assert.equal(state.thread.pipeline.id, pipeline.defaultPipeline);
   assert.equal(state.thread.runtimeBindings.development.ref, runtime.ref);
+  assert.equal(state.thread.runtimeBindings.chief.ref, chief.ref);
   assert.ok(state.thread.developmentBot.version);
-  await shot('settings-04-task-snapshot');
+  await shot('settings-05-adopted-defaults');
   const writes = [];
   context.on('request', request => {
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method()) && new URL(request.url()).pathname.startsWith('/api/chief/v1/')) {
@@ -196,7 +213,7 @@ try {
 
   console.log(JSON.stringify({
     browser: browser.version(), channel, pipeline: state.thread.pipeline.id,
-    bot: state.thread.developmentBot, runtime: state.thread.runtimeBindings.development,
+    bot: state.thread.developmentBot, runtime: state.thread.runtimeBindings,
     task: created.thread, profile: state.served.profileId, role, common, project,
     navigation, provider: { port: Number(port), modelCount: probe.modelCount }, route: route.pathname + route.search,
   }));
