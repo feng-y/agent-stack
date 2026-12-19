@@ -2,6 +2,7 @@ from contextlib import closing, ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+import subprocess
 from unittest.mock import patch
 
 from chief_time import deployment, dispatch_receipts, group, handoff, pipeline, pipeline_proofs, delivery
@@ -104,6 +105,11 @@ class DispatchReceiptTests(unittest.TestCase):
                 self.assertEqual(gl.merges(),[])
                 self.assertEqual(p["dispatches"][0]["report"]["candidate"],sha)
                 self.assertNotIn("workerObservation",p)  # Development does not light up Review.
+                rev=s.todo("work")["revision"]
+                with self.assertRaisesRegex(Conflict,"reopen Development"):
+                    s.prepare_action(gen,"work",rev,"sealed","send",w,
+                        {"message":"must not change reviewed candidate","repair_of":"launch"},wake)
+                self.assertEqual(dispatch_receipts.require_candidate(s,"work",path,sha),"launch")
 
     def test_old_worker_report_is_retained_but_cannot_certify_replacement(self):
         with TemporaryDirectory() as d:
@@ -144,3 +150,97 @@ class DispatchReceiptTests(unittest.TestCase):
                     self.assertIsNotNone(dispatch_receipts.input_receipt(s,current,aid,current["native_session"],"worker_ack"))
                 view=dispatch_receipts.development_observation(s,"work")
                 self.assertEqual((view["dispatch"],view["state"]),(aid,"received"))
+
+    def test_same_session_explicit_repair_preserves_old_candidate_and_fences_other_inputs(self):
+        with TemporaryDirectory() as d:
+            root=handoff.create(Path(d)/"goals","repair-test","Rook","Repair",
+                pipeline_id=pipeline.ROOK,owner_todo_id="work",
+                initial_todo={"goal":"Revise fixture","acceptance":"same candidate",
+                              "authority":["worktree","launch","send"]})
+            spec=handoff.meta(root)["pipeline"]
+            with closing(Store(root)) as s:
+                g=s.activate(binding("t-chief",1),auto=True)["generation"]
+                p,first=fixtures.DeliveryPipelineTests()._worktree(s,d,"work")
+                s.change_todo("work",s.todo("work")["revision"],status="active")
+                rev=s.todo("work")["revision"]
+                w=binding("t2",2,"claude:id:11111111-1111-4111-8111-111111111111")
+                s.prepare_action(g,"work",rev,"launch","launch",{"cwd":p},
+                                 {"argv":["claude"],"dispatch_receipts":1})
+                s.begin_action("launch",g)
+                s.action_result("launch","confirmed",{"address":"t2"})
+                s.associate_launch("launch",w,p,native_status="idle")
+                m=next(v for v in group.members(s) if v["address"]=="t2")
+                def send(aid, intent, confirmed=True):
+                    s.prepare_action(g,"work",rev,aid,"send",w,intent)
+                    s.begin_action(aid,g)
+                    if confirmed:
+                        s.action_result(aid,"confirmed",{"started":True})
+                initial,note,repair,repair2=("1"*40,"2"*40,"3"*40,"4"*40)
+                subprocess.run(["git","commit","--allow-empty","-m","exact revision"],cwd=p,
+                               check=True,stdout=subprocess.DEVNULL)
+                second=subprocess.check_output(["git","rev-parse","HEAD"],cwd=p,text=True).strip()
+                send(initial,{"message":"implement"})
+                s.post_worker(m,"v1","tests", "complete",initial,first)
+                send(note,{"message":"ordinary review note"})
+                with self.assertRaisesRegex(Conflict,"already reported"):
+                    s.post_worker(m,"bad-note","wrong instruction","complete",note,second)
+                bad={"message":"wrong predecessor","repair_of":"other-task"}
+                with self.assertRaisesRegex(Conflict,"current reported Dispatch"):
+                    send("wrong",bad)
+                s.timer("prior-wait","work",0,{"awaitDispatch":"launch"})
+                send(repair,{"message":"revise","repair_of":"launch"},confirmed=False)
+                view=pipeline.project(s,spec)
+                self.assertEqual(view["stages"][0]["status"],"active")
+                self.assertEqual(view["workerObservation"]["state"],"unconfirmed")
+                # An exact report for the predecessor already exists. Waiting
+                # for the repair's own input cannot resurrect the old timer.
+                self.assertEqual(s.fire_timers(stamp=1),0)
+                self.assertEqual(s.row("SELECT cancelled FROM timers WHERE id='prior-wait'")["cancelled"],1)
+                with self.assertRaisesRegex(Conflict,"input is unconfirmed"):
+                    s.post_worker(m,"early","too early","complete",repair,second)
+                with self.assertRaisesRegex(Conflict,"candidate report"):
+                    dispatch_receipts.require_candidate(s,"work",p,first)
+                with s.tx():
+                    self.assertIsNone(dispatch_receipts.input_receipt(s,m,repair,"wrong-session","native"))
+                s.post_worker(m,"ack","exact instruction","progress",repair)
+                self.assertEqual(dispatch_receipts.development_observation(s,"work")["state"],"received")
+                with self.assertRaisesRegex(Conflict,"new candidate"):
+                    s.post_worker(m,"old","stale SHA","complete",repair,first)
+                s.post_worker(m,"v2","new tests","complete",repair,second)
+                s.post_worker(m,"v2","new tests","complete",repair,second)
+                self.assertEqual(pipeline.project(s,spec)["workerObservation"]["state"],"candidate_reported")
+                self.assertEqual([v["status"] for v in pipeline.project(s,spec)["stages"][:2]],["active","pending"])
+                self.assertEqual(dispatch_receipts.require_candidate(s,"work",p,second),repair)
+                send("6"*40,{"message":"routine note after repair report"})
+                observed=pipeline.project(s,spec)["workerObservation"]
+                self.assertEqual((observed["dispatch"],observed["state"]),(repair,"candidate_reported"))
+                with self.assertRaisesRegex(Conflict,"current reported Dispatch"):
+                    send("superseded",{"message":"ignore new attempt","repair_of":"launch"})
+                send(repair2,{"message":"revise again","repair_of":repair})
+                subprocess.run(["git","commit","--allow-empty","-m","next revision"],cwd=p,
+                               check=True,stdout=subprocess.DEVNULL)
+                third=subprocess.check_output(["git","rev-parse","HEAD"],cwd=p,text=True).strip()
+                s.post_worker(m,"v3","third tests","complete",repair2,third)
+                views=dispatch_receipts.project(s,"work")
+                self.assertEqual([(v["id"],v.get("retryOf"),v["report"]["candidate"]) for v in views],
+                    [(repair2,repair,third),(repair,"launch",second),("launch",None,first)])
+                for stale in (first,second):
+                    with self.assertRaisesRegex(Conflict,"candidate report"):
+                        dispatch_receipts.require_candidate(s,"work",p,stale)
+                self.assertEqual(s.row("SELECT count(*) AS n FROM workers")["n"],1)
+                self.assertEqual(s.row("SELECT count(*) AS n FROM actions WHERE kind='launch'")["n"],1)
+                self.assertEqual(s.row("SELECT count(*) AS n FROM inbox WHERE kind='worker.candidate_reported'")["n"],3)
+                ev=root/"repair-test-evidence.txt"; ev.write_text("Passed on "+third)
+                artifact=s.pin_artifact("work",path=str(ev),category="code",generation=g)["versionId"]
+                wake=s.prepare_wake(g); s.claim(wake,g)
+                proof={"candidate":third,"artifact":artifact,"check_id":"repair-test",
+                       "environment":"worktree","worktree":p}
+                receipt=pipeline_proofs.attest(s,spec,"work","development",proof,coordinator=(g,wake))
+                self.assertEqual(pipeline_proofs.read(s,"work",spec,"development",[receipt["ref"]])["dispatch"],repair2)
+                gl=FakeGitLab();gl.set(third)
+                gl.mr_state["diff_refs"]["base_sha"]=s.row("SELECT base FROM worktrees WHERE path=?",(p,))["base"]
+                delivery.register_target(s,"work",HOST,PROJECT,IID,["test","lint"])
+                projected=pipeline.enter_rook_review(s,spec,"work",receipt["ref"],rev,gl,coordinator=(g,wake))["pipeline"]
+                self.assertEqual([v["status"] for v in projected["stages"][:2]],["completed","active"])
+                self.assertEqual(projected["stages"][0]["receipt"]["candidate"],third)
+                self.assertNotIn("workerObservation",projected)

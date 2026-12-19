@@ -12,6 +12,7 @@ import sqlite3
 import sys
 import threading
 import time
+import uuid
 
 from .store import Store, Conflict, now, decode, encode
 from .bridge import HC, HCError, action_key
@@ -309,6 +310,35 @@ def recover_start(s,h):
     return {"state":"start_recovery","chief":handoff.ensure_chief(s,h,attempts=1)}
 
 
+class DriverWatchStop(threading.Event):
+    def __init__(self):
+        super().__init__()
+        self.lock=threading.Lock()
+        self.process=None
+
+    def watch(self, process):
+        with self.lock:
+            self.process=process
+            if self.is_set() and process.poll() is None:
+                process.terminate()
+
+    def finish(self, process):
+        with self.lock:
+            if self.process is process:
+                self.process=None
+
+    def set(self):
+        super().set()
+        with self.lock:
+            if self.process is not None and self.process.poll() is None:
+                self.process.terminate()
+
+    def force_stop(self):
+        with self.lock:
+            if self.process is not None and self.process.poll() is None:
+                self.process.kill()
+
+
 def watch_events(h,profile_id,changed,stop):
     """Translate hc's change stream into reconcile requests and survive its disconnects."""
     while not stop.is_set():
@@ -316,6 +346,8 @@ def watch_events(h,profile_id,changed,stop):
         try:
             proc=subprocess.Popen([h.executable,"events","--json","--label","chief.profile="+profile_id],
                                   stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True)
+            if isinstance(stop,DriverWatchStop):
+                stop.watch(proc)
             # hc streams only changes; a surviving subscriber means a (re)connection,
             # so reconcile once from get/ls without waiting for the next timer.
             time.sleep(.2)
@@ -331,13 +363,21 @@ def watch_events(h,profile_id,changed,stop):
         finally:
             if proc and proc.poll() is None:
                 proc.terminate()
+            if proc and isinstance(stop,DriverWatchStop):
+                stop.finish(proc)
+                proc.stdout.close()
         stop.wait(5)
 
 
-def driver(s,h,interval):
+def driver(s,h,interval,handoff_fd=None):
     # A separate non-LLM driver watches facts. The database is authoritative
     # even when the event stream disconnects or a process dies.
-    with (s.root/"driver.lock").open("a") as lock:
+    path=s.root/"driver.lock"
+    if handoff_fd is not None:
+        if not os.path.samestat(os.fstat(handoff_fd),path.stat()):
+            raise Conflict("Driver handoff lock does not match this Profile")
+        os.set_inheritable(handoff_fd,False)
+    with (path.open("a") if handoff_fd is None else os.fdopen(handoff_fd,"a")) as lock:
         try:
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:
@@ -345,19 +385,52 @@ def driver(s,h,interval):
         from . import deployment
         if deployment.engine(s.root)=="superagent":
             return deployment.supervise_superagent(s,lock)
+        instance=uuid.uuid4().hex
+        release=deployment.installed_driver_release()
+        deployment.heartbeat(s.root,interval,instance,release,reconciled=False)
         s.recover_transport()
         changed=threading.Event()
-        stop=threading.Event()
-        # Capture the ID on the owner thread; sqlite is not shared with a reader thread.
         profile_id=s.profile()["id"]
-        thread=threading.Thread(target=watch_events,args=(h,profile_id,changed,stop),daemon=True)
-        thread.start()
+        def start_watch():
+            event=DriverWatchStop()
+            listener=threading.Thread(target=watch_events,args=(h,profile_id,changed,event),daemon=True)
+            listener.start()
+            return event,listener
+        stop,thread=start_watch()
         def wanted():
             return s.profile()["mode"]!="stopped" or bool(deployment.start_intent(s.root))
+        def maybe_rollout():
+            nonlocal stop,thread
+            target=deployment.driver_rollout_target(s,instance,release)
+            if target is None:
+                return
+            stop.set()
+            thread.join(timeout=1)
+            if thread.is_alive():
+                stop.force_stop()
+                thread.join(timeout=1)
+            if thread.is_alive():
+                return
+            # Recheck after finishing local transport teardown. Pending Inbox items
+            # are durable; only in-flight effects/wakes prevent a release handoff.
+            with deployment._driver_rollout_guard(s) as locked:
+                target=deployment.driver_rollout_target(s,instance,release) if locked else None
+                if target is not None and not thread.is_alive():
+                    prior_heartbeat=deployment._driver_record(s.root,"driver.heartbeat")
+                    deployment.heartbeat(s.root,interval,instance,release,reconciled=False)
+                    try:
+                        deployment.exec_driver_rollout(s,lock,target,interval)
+                    except OSError as error:
+                        request=deployment._driver_record(s.root,deployment.DRIVER_ROLLOUT)
+                        deployment._write_driver_rollout(s.root,{**request,"error":str(error)[:240]})
+                        deployment.atomic_json(s.root/"driver.heartbeat",prior_heartbeat)
+                        out({"error":"Driver handoff failed; continuing existing Driver"})
+            stop,thread=start_watch()
         try:
             while wanted():
                 version=s.db.execute("PRAGMA data_version").fetchone()[0]
                 result={}
+                safe_boundary=False
                 try:
                     result=reconcile_once(s,h)
                     if result["state"] not in ("idle","busy","open_wake","inactive"):
@@ -366,7 +439,8 @@ def driver(s,h,interval):
                     s.set_health(str(e))
                     out({"error":str(e)})
                 else:
-                    deployment.heartbeat(s.root,interval)
+                    deployment.heartbeat(s.root,interval,instance,release)
+                    safe_boundary=True
                 try:
                     started=recover_start(s,h)
                     if started:
@@ -376,12 +450,17 @@ def driver(s,h,interval):
                 except (Conflict,HCError, OSError) as e:
                     s.set_health(str(e))
                     out({"error":str(e)})
+                    safe_boundary=False
+                if safe_boundary:
+                    maybe_rollout()
                 if result.get("state")=="requeued_notification":
                     continue
                 deadline=time.monotonic()+interval
                 # Cheap DB checks are not hc polling. Honor a due timer, a pending
                 # start check and user edits/stop promptly even when hc emits no event.
                 while wanted():
+                    if safe_boundary:
+                        maybe_rollout()
                     due=s.next_timer_due()
                     delay=deadline-time.monotonic()
                     if due is not None:
@@ -541,7 +620,7 @@ def parser():
     p=cmd("settle","wake","summary");p.add_argument("--generation",type=int,required=True);p.add_argument("--defer-unknown",action="store_true");p.add_argument("--quiet",action="store_true")
     p=cmd("recover-wake","wake","evidence");p.add_argument("--generation",type=int,required=True)
     p=cmd("reconcile-wake","wake","evidence");p.add_argument("--not-delivered",action="store_true",required=True)
-    p=cmd("send","id","address","message");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake");p.add_argument("--intent-ref")
+    p=cmd("send","id","address","message");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake");p.add_argument("--intent-ref");p.add_argument("--repair-of",help="create a new same-Worker attempt from the current reported Dispatch")
     p=cmd("launch","id");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake");p.add_argument("--cwd",required=True);p.add_argument("--on");p.add_argument("--intent-ref")
     group=p.add_mutually_exclusive_group(required=True);group.add_argument("--argv-json");group.add_argument("--profile");group.add_argument("--runtime-role");group.add_argument("--development-bot",action="store_true")
     p=cmd("reconcile-action","action","state","evidence")
@@ -558,8 +637,9 @@ def parser():
     p=cmd("note","id","kind","scope","body","source");p.add_argument("--generation",type=int)
     p=cmd("notes");p.add_argument("--scope")
     cmd("note-show","id");cmd("forget-note","id")
-    cmd("tick");p=cmd("driver");p.add_argument("--interval",type=float,default=300)
+    cmd("tick");p=cmd("driver");p.add_argument("--interval",type=float,default=300);p.add_argument("--handoff-fd",type=int,help=argparse.SUPPRESS)
     cmd("start-driver")
+    p=cmd("rollout-driver");p.add_argument("--wait",type=float,default=0,metavar="SECONDS");p.add_argument("--retry",action="store_true")
     p=cmd("doctor");p.add_argument("--runtime-profile")
     cmd("profile-export","archive")
     cmd("profile-import","archive")
@@ -1186,6 +1266,8 @@ def main():
                 from .development_bot import instruction
                 delivery.check_review_dispatch(s,delivery.Transport(),m["member_id"],a.message)
                 intent={"message":instruction(s,a.id,m["member_id"],a.message)}
+                if a.repair_of:
+                    intent["repair_of"]=a.repair_of
             else:
                 pinned=None
                 use_bot=getattr(a,"development_bot",False) or getattr(a,"runtime_role",None)=="development"
@@ -1332,9 +1414,20 @@ def main():
                 out(tick(s,h))
         elif c=="driver":
             if a.interval<1:raise Conflict("interval must be >= 1 second")
-            driver(s,h,a.interval)
+            driver(s,h,a.interval,a.handoff_fd)
         elif c=="start-driver":
             out(deployment.start_driver(s,h))
+        elif c=="rollout-driver":
+            if not 0<=a.wait<=300:raise Conflict("rollout wait must be between 0 and 300 seconds")
+            deadline=time.monotonic()+a.wait
+            result=deployment.rollout_driver(s,retry=a.retry)
+            while result["state"] in ("draining","checking","awaiting_reconcile"):
+                remaining=deadline-time.monotonic()
+                if remaining<=0:break
+                time.sleep(min(.5,remaining))
+                result=deployment.rollout_driver(s)
+            out(result)
+            return 2 if a.wait and result["state"]!="verified" else 0
         if c not in ("status","brief","inspect","history","discover","profiles","page","tick","driver","notes","note-show","start-driver","group","group-sync","group-members", "group-message","chat","ui-state","survey","survey-read","survey-status","survey-assess"):
             page(s)
     except (Conflict,HCError,ValueError,OSError) as e:

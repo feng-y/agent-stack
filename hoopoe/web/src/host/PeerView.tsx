@@ -1240,6 +1240,7 @@ function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh, onCo
       <ul>{thread.pipeline.dispatches.map(d => <li key={d.id}>
         <code title={d.id}>{d.address || d.id.slice(0, 8)}</code> · {({
           prepared: '待启动', start_unconfirmed: '启动结果未确认', awaiting_binding: '启动已提交，待确认绑定',
+          input_prepared: '修订指令待发送', input_unconfirmed: '修订指令接收结果未确认',
           awaiting_input: '已绑定，待确认收到任务', input_received: '已收到任务',
           candidate_reported: '已回报候选，待核验证据', ended_without_report: '执行已结束，未回报候选',
           absent: '确认未启动', cancelled: '已取消', ignored: '无需继续',
