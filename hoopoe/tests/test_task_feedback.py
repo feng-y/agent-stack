@@ -189,9 +189,12 @@ class TaskFeedbackTest(unittest.TestCase):
                     self.assertEqual(read("messages",feedback)["acceptedAt"],ack["acceptedAt"])
                     repaired = eventually(lambda:message("input:"+"2"*32),lambda m:m.get("inputReceipt"))
                     self.assertEqual(repaired["dispatch"],reached[-1][0])
-                    observed = read()["thread"]["pipeline"]["workerObservation"]
+                    observed_pipeline = read()["thread"]["pipeline"]
+                    observed = observed_pipeline["workerObservation"]
                     self.assertEqual(observed["dispatch"], reached[-1][0])
-                    self.assertEqual((observed["stage"],observed["state"]), ("development","received"))
+                    self.assertEqual(observed["stage"], observed_pipeline["stages"][0]["id"])
+                    self.assertEqual(observed["stage"], observed_pipeline["currentId"])
+                    self.assertEqual(observed["state"], "received")
                     self.assertNotIn("candidate",repaired)
                     if os.environ.get("HOOPOE_TEST_BROWSER"):
                         self.browser(launch, "--received", reached[-1][0][-18:])
