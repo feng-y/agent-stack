@@ -1462,8 +1462,10 @@ class Store:
                 payload=decode(r["payload"])
                 dispatch=payload.get("awaitDispatch") if isinstance(payload,dict) else None
                 if dispatch:
-                    current=next(iter(dispatch_receipts.project(self,r["todo_id"])),None)
-                    if current and current["input"] and (current["id"]!=dispatch or current["report"]):
+                    attempts=dispatch_receipts.project(self,r["todo_id"])
+                    current=next(iter(attempts),None)
+                    reported=any(v["id"]==dispatch and v["report"] for v in attempts)
+                    if reported or (current and current["input"] and current["id"]!=dispatch):
                         # A newer attempt or its exact durable report makes this
                         # timer obsolete. Do not acknowledge the report itself.
                         self.db.execute("UPDATE timers SET cancelled=1 WHERE id=?",(r["id"],))

@@ -192,6 +192,10 @@ class DispatchReceiptTests(unittest.TestCase):
                 view=pipeline.project(s,spec)
                 self.assertEqual(view["stages"][0]["status"],"active")
                 self.assertEqual(view["workerObservation"]["state"],"unconfirmed")
+                # An exact report for the predecessor already exists. Waiting
+                # for the repair's own input cannot resurrect the old timer.
+                self.assertEqual(s.fire_timers(stamp=1),0)
+                self.assertEqual(s.row("SELECT cancelled FROM timers WHERE id='prior-wait'")["cancelled"],1)
                 with self.assertRaisesRegex(Conflict,"input is unconfirmed"):
                     s.post_worker(m,"early","too early","complete",repair,second)
                 with self.assertRaisesRegex(Conflict,"candidate report"):
@@ -200,8 +204,6 @@ class DispatchReceiptTests(unittest.TestCase):
                     self.assertIsNone(dispatch_receipts.input_receipt(s,m,repair,"wrong-session","native"))
                 s.post_worker(m,"ack","exact instruction","progress",repair)
                 self.assertEqual(dispatch_receipts.development_observation(s,"work")["state"],"received")
-                self.assertEqual(s.fire_timers(stamp=1),0)
-                self.assertEqual(s.row("SELECT cancelled FROM timers WHERE id='prior-wait'")["cancelled"],1)
                 with self.assertRaisesRegex(Conflict,"new candidate"):
                     s.post_worker(m,"old","stale SHA","complete",repair,first)
                 s.post_worker(m,"v2","new tests","complete",repair,second)
