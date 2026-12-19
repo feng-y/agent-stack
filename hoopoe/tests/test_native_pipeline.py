@@ -1,6 +1,7 @@
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import json
 import unittest
 
 from chief_time import core_peer, handoff, native_pipeline, pipeline
@@ -76,6 +77,55 @@ class NativePipelineTest(unittest.TestCase):
                 self.assertIn("Use the pinned fixture role.",prompts[0])
                 self.assertNotIn("A different role for later tasks.",prompts[0])
                 self.assertNotIn("Use the pinned fixture role.",prompts[1])
+
+    def test_workspace_bot_release_is_pinned_to_real_dispatch_and_retires_for_future_tasks(self):
+        from chief_time import deployment, development_bot
+        with TemporaryDirectory() as d:
+            catalog = Path(d)/"goals"
+            def save(action, expect, **extra):
+                return core_peer.local_call(catalog,"bot-template-write",{"payload":json.dumps({
+                    "action":action,"slug":"fixture","expect":expect,**extra})})
+            def task(seq, **overrides):
+                return core_peer.local_call(catalog,"task-create",{
+                    "requestId":f"{seq:032x}","title":"Fixture","project":"sample","goal":"Implement",
+                    "acceptance":"Check fixture","pipeline":pipeline.ROOK,"scope":"develop",
+                    "bot":"workspace-bot-fixture@1",**overrides})
+            self.assertEqual(save("draft",0,definition={"name":"Fixture","job":"Pinned v1 fixture role."})["status"],200)
+            self.assertEqual(task(1)["status"],409)
+            self.assertEqual(save("publish",1)["status"],200)
+            self.assertEqual(task(1,pipeline=pipeline.DEFAULT)["status"],409)
+            self.assertEqual(task(1,scope="observe")["status"],409)
+            self.assertEqual(save("draft",2,definition={"name":"Fixture","job":"Injected","argv":["bad"]})["status"],400)
+            initial=task(1)
+            self.assertEqual(initial["status"],200)
+            root=catalog/initial["data"]["thread"]
+            self.assertEqual(save("draft",2,definition={"name":"Fixture","job":"Different v2 fixture role."})["status"],200)
+            self.assertEqual(save("publish",3)["status"],200)
+            self.assertEqual(task(2,bot="workspace-bot-fixture@2")["status"],200)
+            self.assertEqual(save("retire",4,version=1)["status"],200)
+            self.assertEqual(task(3)["status"],409)
+            self.assertEqual(task(1),initial)
+            current=core_peer.local_call(catalog,"task-options",{})["data"]["developmentBotVersions"]
+            self.assertEqual(current,[{"id":"workspace-bot-fixture@2","name":"Fixture"}])
+            snapshot=deployment._export_task(root)
+            self.assertEqual(snapshot["developmentBot"],development_bot.for_task(root))
+            with closing(Store(root)) as store:
+                path, sha = Fixtures()._worktree(store,d,"work")
+                plan = {"worktree":path,"development":{"runtime":"codex"},
+                        "review":{"runtime":"claude"},"checks":[["git","diff","--check"]]}
+                wire, submits, registrations = Wire(sha), [], []
+                def request(req):
+                    if req["op"]=="submit":
+                        submits.append(req["text"])
+                    if req["op"]=="register":
+                        registrations.append(req)
+                    return wire(req)
+                native_pipeline.step(store,"work",plan,request)
+                self.assertEqual(len(submits),1)
+                self.assertIn("Pinned v1 fixture role.",submits[0])
+                self.assertNotIn("Different v2 fixture role.",submits[0])
+                self.assertEqual(registrations[0]["runtime"],"codex")
+                self.assertEqual(store.todo("work")["authority"],["worktree","launch","send"])
 
     def test_new_claude_development_binds_auto_to_the_owned_worktree_only(self):
         with TemporaryDirectory() as d:
