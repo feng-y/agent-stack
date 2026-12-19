@@ -1,0 +1,46 @@
+.peer-apple .peer-settings-v4 { max-inline-size: 1020px; min-inline-size: 0; }
+.peer-apple .peer-settings-v4 h1 { font-size: 24px; margin-block: 0 .35rem; }
+.peer-settings-v4 .peer-settings-sub,
+.peer-settings-v4 .peer-settings-note { font-size: .875rem; opacity: .8; }
+.peer-settings-v4 .peer-settings-card,
+.peer-settings-v4 > .peer-runtime-picker,
+.peer-settings-v4 > section > .peer-runtime-picker {
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  border-radius: 12px; padding: clamp(12px, 2vw, 20px); margin-block: 14px;
+  inline-size: auto; max-inline-size: none; min-inline-size: 0;
+}
+.peer-settings-v4 .peer-runtime-picker,
+.peer-settings-v4 .peer-settings-card { overflow-wrap: anywhere; }
+.peer-settings-v4 .peer-settings-card h2,
+.peer-settings-v4 .peer-settings-card h3,
+.peer-settings-v4 .peer-runtime-picker h3 { margin-block: 0 .4rem; }
+.peer-settings-v4 .peer-settings-card p,
+.peer-settings-v4 .peer-runtime-picker p { margin-block: .35rem .7rem; }
+.peer-settings-v4 .peer-settings-grid, .peer-settings-v4 .peer-settings-template-layout {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px;
+}
+.peer-settings-v4 .peer-settings-disclosure { inline-size: auto; max-inline-size: none; margin-block: .7rem; }
+.peer-settings-v4 .peer-settings-disclosure summary { cursor: pointer; }
+.peer-settings-v4 .peer-settings-list, .peer-settings-v4 .peer-settings-template-list {
+  list-style: none; padding: 0; margin-block: .65rem; min-inline-size: 0;
+}
+.peer-settings-v4 .peer-settings-list li {
+  min-block-size: 42px; border-block-start: 1px solid color-mix(in srgb, currentColor 10%, transparent);
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem 1rem;
+}
+.peer-settings-v4 .peer-settings-template-list button {
+  display: grid; gap: .2rem; text-align: start; justify-items: start; width: 100%; margin-block-end: 6px;
+}
+.peer-settings-v4 .peer-settings-preview h4 { margin-block: .7rem .4rem; }
+.peer-settings-v4 .peer-settings-preview ol { padding-inline-start: 1.25rem; }
+.peer-settings-v4 .peer-settings-toggle { display: flex; gap: 6px; margin-block: 12px; }
+.peer-settings-v4 [aria-pressed=true].ct-button {
+  border-color: currentColor; background: color-mix(in srgb, currentColor 7%, transparent);
+}
+.peer-settings-v4 .peer-bot-text { white-space: pre-wrap; max-block-size: 14rem; overflow: auto; }
+.peer-settings-v4 textarea, .peer-settings-v4 input, .peer-settings-v4 select { max-inline-size: 100%; min-inline-size: 0; box-sizing: border-box; }
+.peer-settings-v4 .peer-settings-inventory-title { margin-block: 22px 4px; }
+.peer-settings-v4 [hidden] { display: none; }
+@media (max-width: 620px) {
+  .peer-settings-v4 .peer-settings-grid, .peer-settings-v4 .peer-settings-template-layout { grid-template-columns: minmax(0, 1fr); }
+}

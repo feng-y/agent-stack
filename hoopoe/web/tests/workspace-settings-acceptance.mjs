@@ -43,7 +43,9 @@ try {
   await page.getByLabel('浏览器默认工作区').selectOption('fixture-host');
   await button('设为默认工作区').click();
   await page.getByText('已保存默认工作区。', { exact: true }).waitFor();
-  const binding = page.getByRole('region', { name: 'Host 与 Core' });
+  const binding = page.getByRole('region', { name: '已登记工作区' });
+  assert.equal(await binding.getByLabel('Core ID').isVisible(), false);
+  await binding.getByText('连接详情', { exact: true }).click();
   await binding.getByText('fixture-ssh', { exact: true }).waitFor();
   await shot('settings-01-workspace');
 
@@ -105,15 +107,18 @@ try {
   await shot('settings-02-execution');
 
   await button('Pipeline').click();
-  await page.getByRole('combobox', { name: '默认 Pipeline' }).selectOption('rook-delivery@1');
+  await page.getByRole('button', { name: /rook-delivery@1/ }).click();
   const pipeline = await read('pipeline-default', () => button('保存默认 Pipeline').click());
   assert.equal(pipeline.defaultPipeline, 'rook-delivery@1');
 
   await button('Bot 与记忆').click();
+  assert.equal(await page.getByLabel('载入 Orca Markdown').count(), 0);
+  await button('编辑Bot 模板').click();
   await page.getByLabel('载入 Orca Markdown').setInputFiles({ name: 'SOUL.md', mimeType: 'text/markdown', buffer: Buffer.from(role) });
   const soul = await read('bot-settings', () => button('保存Bot 模板').click());
   assert.equal(soul.text, role);
-  await page.getByLabel('编辑范围').selectOption('memory');
+  await button('共用记忆').click();
+  await button('编辑Bot 共用 Memory').click();
   await page.getByRole('textbox', { name: 'Bot 共用 Memory', exact: true }).fill(common);
   assert.equal((await read('bot-settings', () => button('保存Bot 共用 Memory').click())).text, common);
 
@@ -127,6 +132,7 @@ try {
   assert.equal(channel.worktreeRoot, worktreeRoot);
   const projectRegion = () => page.getByRole('region', { name: '项目目录' });
   await projectRegion().getByText(worktreeRoot, { exact: true }).waitFor();
+  await button('编辑项目 Memory').click();
   await page.getByRole('textbox', { name: '项目 Memory' }).fill(project);
   const memory = await read('channels/fixture/bot-settings', () => button('保存项目 Memory').click());
   assert.equal(memory.text, project);
@@ -138,6 +144,7 @@ try {
   await assertWorkspace('fixture-host');
   await page.goto(projectUrl);
   await projectRegion().getByText(worktreeRoot, { exact: true }).waitFor();
+  await button('编辑项目 Memory').click();
   const projectMemory = () => page.getByRole('textbox', { name: '项目 Memory', exact: true });
   await projectMemory().waitFor();
   assert.equal(await projectMemory().inputValue(), project);
@@ -153,6 +160,7 @@ try {
   await assertNarrowSettings();
   await shot('settings-03-project-readback-narrow');
   await page.reload();
+  await button('编辑项目 Memory').click();
   await assertNarrowSettings();
   await page.setViewportSize({ width: 1440, height: 900 });
 
@@ -166,12 +174,24 @@ try {
   await page.getByText('当前默认：Claude Code · Magpie · dummy/model', { exact: true }).waitFor();
   await button('Pipeline').click();
   await page.getByRole('list', { name: '模板阶段' }).getByText('Review', { exact: true }).waitFor();
-  assert.equal(await page.getByRole('combobox', { name: '默认 Pipeline' }).inputValue(), pipeline.defaultPipeline);
+  assert.equal(await page.getByRole('button', { name: /rook-delivery@1 · 当前默认/ }).getAttribute('aria-pressed'), 'true');
   await shot('settings-04-pipeline-readback');
+  for (const width of [1512, 2560, 390]) {
+    await page.setViewportSize({width, height: 900});
+    for (const section of ['工作区与项目', '模型与默认执行', 'Pipeline', 'Bot 与记忆']) {
+      await button(section).click();
+      const panel = page.locator('.peer-settings-v4');
+      await panel.getByRole('heading', {level: 1}).waitFor();
+      assert.equal(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true, section + ' at ' + width);
+    }
+  }
+  await page.setViewportSize({width:1440, height:900});
   await button('Bot 与记忆').click();
+  await button('编辑Bot 模板').click();
   await page.getByRole('textbox', { name: 'Bot 模板', exact: true }).waitFor();
   assert.equal(await page.getByRole('textbox', { name: 'Bot 模板', exact: true }).inputValue(), role);
-  await page.getByLabel('编辑范围').selectOption('memory');
+  await button('共用记忆').click();
+  await button('编辑Bot 共用 Memory').click();
   await page.getByRole('textbox', { name: 'Bot 共用 Memory', exact: true }).waitFor();
   assert.equal(await page.getByRole('textbox', { name: 'Bot 共用 Memory', exact: true }).inputValue(), common);
   await button('返回工作台').click();
