@@ -338,12 +338,12 @@ try {
   assert.match(await defaultChoice.textContent(), /当前默认/);
   const catalog = page.getByRole('region',{name:'工作区 Pipeline 生命周期'});
   await catalog.getByRole('button',{name:'新建 Pipeline'}).click();
-  const draft = catalog.getByRole('form',{name:'Pipeline 草稿'});
-  await draft.getByLabel('模板标识').fill('fixture-delivery');
-  await draft.getByLabel('模板名称').fill('Fixture delivery');
-  await draft.getByLabel('阶段标识').fill('verify');
-  await draft.getByLabel('阶段名称').fill('Verification');
-  await draft.getByLabel('验收条件').fill('Link verification artifact');
+  const pipelineDraft = catalog.getByRole('form',{name:'Pipeline 草稿'});
+  await pipelineDraft.getByLabel('模板标识').fill('fixture-delivery');
+  await pipelineDraft.getByLabel('模板名称').fill('Fixture delivery');
+  await pipelineDraft.getByLabel('阶段标识').fill('verify');
+  await pipelineDraft.getByLabel('阶段名称').fill('Verification');
+  await pipelineDraft.getByLabel('验收条件').fill('Link verification artifact');
   const saved = await read('pipeline-templates',()=>button('保存草稿').click());
   assert.equal(saved.draft.name,'Fixture delivery');
   assert.equal(saved.versions.length,0);
