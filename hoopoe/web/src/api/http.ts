@@ -135,6 +135,10 @@ export const peers = {
   taskOptions: (key: string, signal?: AbortSignal) => machineCall<TaskOptionsDto>(`${machinePath(key)}/task-options`, undefined, signal),
   linkChannel: (key: string, data: ChannelDto, expected?: ChannelDto) => machineCall<ChannelDto>(`${machinePath(key)}/channels`,
     expected ? { ...data, expectRepo: expected.repo, expectWorktreeRoot: expected.worktreeRoot } : data),
+  pipelineTemplates: (key: string, signal?: AbortSignal) =>
+    machineCall<{templates:PipelineTemplateEntry[]}>(`${machinePath(key)}/pipeline-templates`, undefined, signal),
+  writePipelineTemplate: (key: string, request: PipelineTemplateWrite) =>
+    machineCall<PipelineTemplateEntry>(`${machinePath(key)}/pipeline-templates`, request),
   setPipelineDefault: (key: string, template: string, expect: string) =>
     machineCall<{ defaultPipeline: string }>(`${machinePath(key)}/pipeline-default`, { template, expect }),
   botSettings: (key: string, channel: string, signal?: AbortSignal) =>
@@ -160,3 +164,11 @@ export const peers = {
     return ack;
   },
 };
+
+export type PipelineStageDefinition = {id:string;title:string;acceptance:string};
+export type PipelineDefinition = {name:string;stages:PipelineStageDefinition[]};
+export type PipelineTemplateEntry = {slug:string;revision:number;draft:PipelineDefinition|null;
+  versions:(PipelineDefinition & {id:string;state:'published'|'retired'})[]};
+export type PipelineTemplateWrite = {slug:string;expect:number} & (
+  {action:'draft';definition:PipelineDefinition} | {action:'publish'} | {action:'retire';version:number}
+);
