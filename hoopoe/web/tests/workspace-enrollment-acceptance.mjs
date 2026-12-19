@@ -9,6 +9,7 @@ try {
   page.setDefaultTimeout(12000);
   await page.goto(launch);
   await page.waitForFunction(()=>!location.hash);
+  await page.getByRole('button',{name:'设置',exact:true}).click();
   await page.getByRole('button',{name:'新增工作区',exact:true}).click();
   const payload={key:'fixture-host',label:'Fixture Core',ssh:'fixture-ssh',node,cli};
   const url=new URL('/api/chief/v1/machines',launch).href;
@@ -17,7 +18,7 @@ try {
   assert.equal((await post({...payload,node:'f'.repeat(32)},new URL(launch).origin)).status(),502);
   assert.equal((await (await page.request.get(url)).json()).length,1);
   const names={key:'工作区标识',label:'工作区名称',ssh:'已有 SSH 别名',node:'Core ID',cli:'Core 安装路径'};
-  await page.getByText('高级设置',{exact:true}).click();
+  await page.getByText('连接核验参数',{exact:true}).click();
   for (const [key,label] of Object.entries(names)) await page.getByLabel(label,{exact:true}).fill(payload[key]);
   const response=page.waitForResponse(r=>r.url()===url && r.request().method()==='POST');
   await page.getByRole('button',{name:'核验并添加工作区',exact:true}).click();
@@ -27,8 +28,8 @@ try {
   await page.getByRole('button',{name:'打开新工作区',exact:true}).click();
   await page.waitForURL(u=>u.searchParams.get('machine')==='fixture-host');
   await page.getByRole('button',{name:'关联已有项目',exact:true}).waitFor();
-  await page.getByRole('button',{name:'工作区设置 ↗',exact:true}).click();
-  await page.getByRole('button',{name:'配置 Bot 与记忆',exact:true}).click();
+  await page.getByRole('button',{name:'设置',exact:true}).click();
+  await page.getByRole('button',{name:'Bot 与记忆',exact:true}).click();
   await page.getByRole('button',{name:'配置 Runtime 与模型',exact:true}).waitFor();
   await page.getByRole('button',{name:'工作区与项目',exact:true}).click();
   await page.getByRole('region',{name:'工作区设置入口'}).getByRole('button',{name:'关联已有项目',exact:true}).click();
