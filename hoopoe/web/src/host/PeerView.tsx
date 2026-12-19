@@ -5,7 +5,7 @@ import type { DirectRuntimeState } from '../api/http.js';
 
 import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { ChevronRight, MessageSquare, PanelLeft, PanelRight, Pin, Plus, Search, Settings, X } from 'lucide-react';
-import { agentGroups, deliveryReport, evidenceLink } from './report.ts';
+import { agentGroups, candidateEvidence, deliveryReport, evidenceLink } from './report.ts';
 import { peers } from '../api/http.ts';
 import { useRead } from './useRead.ts';
 import { BotSettings, PipelineSettings, ProjectMemorySettings } from './WorkspaceTemplates.tsx';
@@ -949,11 +949,11 @@ function ChannelLinker({ machine, dialog, disabled, linked, initial, onClose }: 
 }
 
 
-function ReportEvidence({ state, title = '证据' }: { state: StateDto; title?: string }) {
+function ReportEvidence({ state, openArtifact, title = '已记录的材料（含历史）' }: { state: StateDto; openArtifact: OpenArtifact; title?: string }) {
   const { evidence, tests } = deliveryReport(state);
   if (!evidence.length && !tests.length) return null;
   const show = (list: typeof evidence) => <ul className="peer-evidence-list">{list.map(ref => <li key={ref.key}>
-    {ref.href ? <a href={ref.href} target="_blank" rel="noopener noreferrer">{ref.title}</a> :
+    {ref.pin ? <button type="button" className="peer-plain" aria-haspopup="dialog" onClick={() => openArtifact(ref.pin!.id, ref.pin!.version)}>{ref.title} · {ref.pin.version.slice(0, 12)} ↗</button> : ref.href ? <a href={ref.href} target="_blank" rel="noopener noreferrer">{ref.title}</a> :
       <details><summary>{ref.title}{ref.context ? ` · ${ref.context}` : ''}</summary><code>{ref.value}</code></details>}
     {ref.href && ref.context && <small>{ref.context}</small>}
   </li>)}</ul>;
@@ -968,7 +968,7 @@ function ReportEvidence({ state, title = '证据' }: { state: StateDto; title?: 
   </section>;
 }
 
-function TaskReport({ state, goal, deepLink }: { state: StateDto; goal: string; deepLink?: string }) {
+function TaskReport({ state, goal, deepLink, openArtifact }: { state: StateDto; goal: string; deepLink?: string; openArtifact: OpenArtifact }) {
   const { thread } = state;
   const r = deliveryReport(state);
   const ask = r.asks[0];
@@ -1031,7 +1031,7 @@ function TaskReport({ state, goal, deepLink }: { state: StateDto; goal: string; 
       </div>) : <p className="peer-report-gap">未记录结构化测试范围和结果。可以查看下方已有回测报告，不能据此推断已验收。</p>}
     </section>
     <StageReceipts state={state}/>
-    <ReportEvidence state={state} />
+    <ReportEvidence state={state} openArtifact={openArtifact}/>
     {(milestones.length || launch.length) ? <section className="peer-report-section" aria-label="重要进展">
       <h2>重要进展</h2>
       <ol className="peer-milestones">
@@ -1104,9 +1104,18 @@ function elapsed(start: number, end: number) {
   return days ? `${days} 天 ${hours} 小时` : hours ? `${hours} 小时 ${minutes % 60} 分钟` : `${minutes} 分钟`;
 }
 
-function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh, onConfigure, dialog, focusDecision }: {
+type OpenArtifact = (id: string, version: string) => void;
+type ExactProof = ReturnType<typeof candidateEvidence>['proofs'][number];
+
+function ProofLink({ proof, open, stale = false }: { proof: ExactProof; open: OpenArtifact; stale?: boolean }) {
+  return <button type="button" className="peer-proof" aria-haspopup="dialog" onClick={() => open(proof.id, proof.version)}>
+    {proof.title} · {stale ? '上次核验' : '已核验'} · <code title={proof.candidate}>{proof.candidate.slice(0, 10)}</code> · {proof.artifactTitle} ↗
+  </button>;
+}
+
+function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh, onConfigure, dialog, focusDecision, openArtifact }: {
   state: StateDto; goal: string; deepLink?: string; machine: string; down: boolean;
-  refresh: () => void; onConfigure: () => void; dialog: RefObject<HTMLDialogElement | null>; focusDecision: (id: string) => void;
+  refresh: () => void; onConfigure: () => void; dialog: RefObject<HTMLDialogElement | null>; focusDecision: (id: string) => void; openArtifact: OpenArtifact;
 }) {
   const { thread } = state;
   const r = deliveryReport(state);
@@ -1123,8 +1132,8 @@ function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh, onCo
   const legacyNotStarted = !start && initial;
   const canStart = start === 'start' || start === 'resume';
   const needsChiefRuntime = !thread.runtimeBindings?.chief && !state.profile.bindingPresent;
-  const activeArtifacts = new Set(active?.evidence.map(ref=>ref.replace(/^artifact:/,'')) ?? []);
-  const exactEvidence = thread.artifacts.filter(a=>a.versionId && activeArtifacts.has(a.versionId));
+  const evidence = candidateEvidence(state);
+  const openStageArtifact: OpenArtifact = (id, version) => { stagesDialog.current?.close(); openArtifact(id, version); };
   const waiting = thread.pipeline?.observed?.blockedReason || (active?.status === 'blocked' ? label(state.profile.health) : '');
   const rookIds = [...new Set(state.todos.flatMap(t => t.rook?.task ? [t.rook.task] : []))];
   const displayId = rookIds.length === 1 ? rookIds[0] : null;
@@ -1208,9 +1217,10 @@ function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh, onCo
             实际进度 · {({created:'已创建发布单',merged:'已合入',opened:'MR 已开启',closed:'MR 已关闭',building:'构建中',deploying:'部署中',live:'已上线',deployed:'已部署',evaluating:'评估中',passed:'评估通过',failed:'失败',blocked:'阻塞','missing-merge-sha':'缺少合入 SHA','wrong-target':'目标分支不符',unknown:'待核对'} as Record<string,string>)[p.observed.status] || p.observed.status}
           </small>}
           <StageTimes stage={p}/>
+          {evidence.proofs.filter(proof => proof.stageId === p.id).map(proof => <ProofLink key={proof.receipt + proof.version} proof={proof} open={openStageArtifact} stale={down}/>)}
           {p.id === active?.id && <div className="peer-current-stage">
             <strong>当前阶段 · {p.title}</strong><p>{p.acceptance}</p>
-            <p>{exactEvidence.length ? <button type="button" onClick={()=>dialog.current?.showModal()}>查看 {exactEvidence.length} 条阶段证据</button> : '当前阶段未记录已核验证据'}</p>
+            {!evidence.proofs.some(proof => proof.stageId === p.id) && <p>当前阶段未记录已核验证据</p>}
             {p.startupBlocker ? <p>Worker 已启动，当前会话尚未就绪。请在 Herdr 会话 <code>{p.startupBlocker.address}</code>
               确认{p.startupBlocker.reason === 'directory_trust' ? '目录信任' : ' Hook 审核'}：<code>{p.startupBlocker.worktree}</code>。</p>
               : p.todoId && p.todoId === brief.decision?.todoId
@@ -1280,7 +1290,7 @@ function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh, onCo
     </dialog>
     <dialog ref={dialog} className="peer-progress-dialog" aria-labelledby="progress-details-title">
       <div className="peer-dialog-head"><h2 id="progress-details-title">任务进展详情</h2><button type="button" className="ct-icon-button" aria-label="关闭进展详情" onClick={()=>dialog.current?.close()}><X size={18}/></button></div>
-      <TaskReport state={state} goal={goal} deepLink={deepLink}/>
+      <TaskReport state={state} goal={goal} deepLink={deepLink} openArtifact={(id, version) => { dialog.current?.close(); openArtifact(id, version); }}/>
     </dialog>
   </section>;
 }
@@ -1316,13 +1326,10 @@ function PeerThread({ machine, goal, channel, onChannel, title, deepLink, draftS
   const items = (fullHistory ? chat?.history : chat?.featured)?.filter(include) ?? [];
   const hidden = (chat?.history.filter(include).length ?? 0) - (chat?.featured.filter(include).length ?? 0);
   const groups = agentGroups(state?.thread.agents ?? []);
-  const activity = state ? [...state.thread.managementFacts]
-    .filter(fact => fact.kind === 'milestone' || fact.kind === 'supervision')
-    .sort((a, b) => b.at - a.at).slice(0, 3) : [];
-  const report = state && deliveryReport(state);
+  const evidence = state && candidateEvidence(state);
+  const latestProof = evidence?.proofs.at(-1);
+  const brief = state && taskBrief(state);
   const represented = new Set(items.flatMap(row => row.kind === 'ask' ? [row.decisionId] : []));
-  const progressProof = report?.lastChief && activity.find(fact => fact.kind === 'milestone' &&
-    fact.refs.some(ref => ref.kind === 'message' && (ref.id === report.lastChief!.id || 'native:' + ref.id === report.lastChief!.id)));
   const reloadState = () => reload(x => x + 1);
   const focusDecision = (id: string) => {
     onClosePanels();
@@ -1357,7 +1364,7 @@ function PeerThread({ machine, goal, channel, onChannel, title, deepLink, draftS
             onClick={() => onChannel(channel)}>{channel}</button> : '未归属'} <span aria-hidden="true">/</span> 任务</div>
           <h1>{goalName(goal,state.thread.title,state.thread.goal)}</h1>
           <FixedTaskProgress state={state} goal={goal} deepLink={deepLink} machine={machine} down={down}
-            refresh={reloadState} onConfigure={onConfigure} dialog={reportDialog} focusDecision={focusDecision}/>
+            refresh={reloadState} onConfigure={onConfigure} dialog={reportDialog} focusDecision={focusDecision} openArtifact={openArtifact}/>
         </header>
         <div className="ct-chat peer-chat" aria-label="Hoopoe 对话">
           {(fullHistory || hidden > 0) && <div className="peer-chat-bar">
@@ -1381,11 +1388,8 @@ function PeerThread({ machine, goal, channel, onChannel, title, deepLink, draftS
                   {row.m.feedbackReceipt.verificationStage === 'local-review' ? '新候选已通过本地复审 · ' : ''}
                   <code>{row.m.feedbackReceipt.candidate}</code>
                 </span> : undefined}>
-                {report?.lastChief?.id === row.m.id && report.evidence.length > 0 && <button type="button" className="peer-proof"
-                  aria-haspopup="dialog" onClick={() => reportDialog.current?.showModal()}>实现与证据{state.thread.pipeline?.stages[0]?.receipt?.candidate
-                    && <> · 候选 <code>{state.thread.pipeline.stages[0].receipt.candidate.slice(0, 7)}</code></>}
-                  {progressProof?.result && <> · {excerpt(progressProof.result, 60)}</>}　→</button>}
               </ChatMessage>)}
+              {latestProof && <div className="peer-material-milestone" aria-label={down ? '上次核验的阶段里程碑' : '已核验的阶段里程碑'}><ProofLink proof={latestProof} open={openArtifact} stale={down}/></div>}
               {state.thread.asks.filter(ask => !represented.has(ask.id)).map(ask => decision(ask.id, ask.created))}
             </section>
           </div>
@@ -1396,36 +1400,26 @@ function PeerThread({ machine, goal, channel, onChannel, title, deepLink, draftS
     </main>
     <aside id="peer-task-context" className="peer-agents peer-task-context" data-mobile-open={contextOpen || undefined} aria-label="任务详情">
       {state ? <>
-        <section aria-label="待我决定">
+        <section aria-label="当前阶段和下一步">
+          <h2>{evidence?.current?.title ?? (state.thread.pipeline?.delivery ? '交付完成' : '当前阶段')}</h2>
+          <p>{down ? 'Core 离线，恢复连接后核对' : evidence?.current ? phaseLabels[evidence.current.status] || '待核对' : '无活动阶段'}</p>
+          {brief?.action && <p>下一步：{brief.action}</p>}
+        </section>
+        {!!state.thread.asks.length && <section aria-label="待我决定">
           <h2>待我决定</h2>
-          {state.thread.asks.length ? state.thread.asks.map(ask => <button key={ask.id} type="button"
-            className="peer-plain" onClick={() => focusDecision(ask.id)}>{excerpt(decisionText(ask.question), 78)} ↗</button>)
-            : <p>现在没有需要你处理的事项。</p>}
+          {state.thread.asks.map(ask => <button key={ask.id} type="button"
+            className="peer-plain" onClick={() => focusDecision(ask.id)}>{excerpt(decisionText(ask.question), 78)} ↗</button>)}
+        </section>}
+        <section aria-label="当前候选证据">
+          <h2>当前候选证据</h2>
+          {evidence?.identity?.candidate && <p><code title={evidence.identity.candidate}>{evidence.identity.candidate.slice(0, 10)}</code></p>}
+          {!evidence?.proofs.length && <p>当前候选尚无已核验的阶段证据。</p>}
+          {evidence?.current && !evidence.proofs.some(proof => proof.stageId === evidence.current?.id) &&
+            <p>{evidence.current.title}尚未核验。</p>}
+          {evidence?.proofs.map(proof => <p key={proof.receipt + proof.version}><ProofLink proof={proof} open={openArtifact} stale={down}/></p>)}
+          <button type="button" className="peer-plain" aria-haspopup="dialog" onClick={() => reportDialog.current?.showModal()}>历史与其他记录 ↗</button>
         </section>
         <RuntimeObservation state={state} stale={down}/>
-        <section aria-label="近期进展">
-          <h2>近期进展</h2>
-          {activity.map(fact => <p key={fact.id}>
-            <time dateTime={new Date(fact.at * 1000).toISOString()}>{CLOCK.format(fact.at * 1000)}</time>　{fact.title}
-          </p>)}
-          {!activity.length && <p>暂无进展记录</p>}
-        </section>
-        <section aria-label="产出">
-          <h2>产出</h2>
-          {report?.evidence.slice(0, 3).map(ref => {
-            const pinned = state.thread.artifacts.find(item => item.versionId === ref.key);
-            return <p key={ref.key}>{ref.href
-              ? <a href={ref.href} target="_blank" rel="noopener noreferrer">{ref.title} · 查看</a>
-              : <button type="button" className="peer-plain" aria-haspopup="dialog" onClick={() => {
-                if (pinned?.id && pinned.versionId) openArtifact(pinned.id, pinned.versionId);
-                else reportDialog.current?.showModal();
-              }}>{ref.title} · 查看</button>}</p>;
-          })}
-          {!report?.evidence.length && (state.thread.pipeline?.localReview || state.thread.pipeline?.stages.some(stage => stage.receipt) ||
-            report?.tests.length
-            ? <button type="button" className="peer-plain" aria-haspopup="dialog" onClick={() => reportDialog.current?.showModal()}>查看阶段回执 ↗</button>
-            : <p>暂无已记录的产出</p>)}
-        </section>
         <details className="peer-worker-details" aria-label="远端 Agent 状态">
           <summary>Worker 与运行详情 ↗</summary>
           {state.thread.pipeline?.directRuntime &&

@@ -232,6 +232,23 @@ def project(s, binding):
         hc_observation=dispatch_receipts.development_observation(s,owner)
         if hc_observation:
             result["workerObservation"]=hc_observation
+    # Read-only identity used by evidence consumers. Do not derive it from
+    # Worker activity or the first proof in the timeline.
+    if typed and owner:
+        latest = attempts[0] if attempts else None
+        development = stages[0].get("receipt") if stages[0]["status"] == "completed" else None
+        observed_candidate = forge.get("candidate") if forge.get("confirmed") else None
+        sealed = bool(development and pipeline_proofs.still_current(s,owner,development)
+                      and (not latest or development.get("dispatch") == latest["id"])
+                      and (not forge or (forge.get("confirmed") and
+                           (development.get("candidate"),development.get("base")) ==
+                           (forge.get("candidate"),forge.get("base")))))
+        result["candidateIdentity"] = {
+            "todoId": owner, "attemptId": latest["id"] if latest else (development or {}).get("dispatch"),
+            "sealed": sealed,
+            "candidate": development["candidate"] if sealed else
+                         ((latest.get("report") or {}).get("candidate") if latest else observed_candidate),
+        }
     if attempts:
         result["dispatches"] = attempts
     if direct:

@@ -145,6 +145,7 @@ export interface PipelineDto {
   id: string;
   name: string;
   currentId: string | null;
+  candidateIdentity?: { todoId: string; attemptId: string | null; candidate: string | null; sealed: boolean };
   localReview?: { candidate: string; base: string; artifact: string; turn: string };
   directRuntime?: { epoch: number; sequence?: number; event: { kind: string; runtime?: string; model?: string;
     outcome?: string; to?: string; nativeTurnId?: string; requestKind?: string } };
