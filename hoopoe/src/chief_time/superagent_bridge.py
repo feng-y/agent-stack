@@ -47,7 +47,7 @@ def paused(store):
 
 def poll(req):
     """One fact pass of the native driver without its wake and send steps."""
-    from . import cli, identity, retirement, worker_inbox
+    from . import cli, followup, identity, retirement, worker_inbox
     from . import group as group_chat
     store = managed_store(req["root"])
     before = store.profile()
@@ -79,7 +79,13 @@ def poll(req):
                           " WHERE i.kind='native.decision' AND t.status IN ('completed','cancelled')"
                           " UNION SELECT a.todo_id FROM actions a JOIN todos t ON t.id=a.todo_id WHERE a.sender='human'"
                           " AND a.kind='send' AND a.state='unknown' AND t.status IN ('completed','cancelled') ORDER BY id")
+    delivery_todos = []
+    if active and not p["transfer_id"]:
+        delivery_todos = [r["id"] for r in store.rows(
+            "SELECT DISTINCT d.todo_id AS id FROM delivery_targets d JOIN todos t ON t.id=d.todo_id"
+            " WHERE t.status NOT IN ('completed','cancelled') ORDER BY d.todo_id")]
     return {"profile": p["id"], "mode": p["mode"], "todos": [r["id"] for r in todos],
+            "deliveryTodos": delivery_todos, "followupTasks": followup.targets(store),
             "settling": [r["id"] for r in settling],
             "human": human_sends(store) if p["mode"] != "stopped" else [],
             "receiptChecks": worker_inbox.pending_receipts(store),
@@ -115,6 +121,42 @@ def worker_inbox_reconcile(req):
     from contextlib import closing
     with closing(managed_store(req["root"])) as store:
         return reconcile(store,req["receipts"])
+
+
+def delivery_reconcile(req):
+    """Read back forge, CI and Review facts without a Chief turn."""
+    from contextlib import closing
+    from . import delivery, handoff, native_pipeline, pipeline, web_api
+    with closing(managed_store(req["root"])) as store:
+        todo = req["todo"]
+        p = store.profile()
+        if p["transfer_id"] or p["mode"] != "auto" or store.transferred_out(todo):
+            return DEFERRED
+        if store.todo(todo)["status"] in ("completed", "cancelled"):
+            return DEFERRED
+        transport = delivery.Transport()
+        result = delivery.reconcile(store, transport, todo)
+        resumed = native_pipeline.resume_review(store,todo,result,transport)
+        if resumed and resumed.get("state") == "stage_completed":
+            result["advanced"].append(resumed["stage"])
+        if result.get("pipeline"):
+            with closing(web_api.open_store(store.root)) as reader:
+                reader.db.execute("BEGIN")
+                result["pipeline"] = pipeline.project(reader,handoff.meta(store.root).get("pipeline"))
+                current = reader.todo(todo)
+                result["latestReview"] = web_api.review_dto(reader,current,web_api.latest_review(reader,current))
+        return result
+
+
+def pipeline_followup(req):
+    from contextlib import closing
+    from . import followup, web_api
+    event, next_due = req["event"], req["nextDue"]
+    if (not isinstance(event,str) or not event.startswith("timer:hoopoe.followup:")
+            or type(next_due) is not int or not 0 < next_due < 253402300799000):
+        raise Rejected("invalid SuperAgent follow-up occurrence")
+    with closing(web_api.open_store(Path(req["root"]),write=True)) as store:
+        return followup.reconcile(store,req["profile"],req["todo"],event,next_due/1000)
 
 
 def bound(store, todo_id, address):
@@ -300,15 +342,18 @@ def send(req):
     w = bound(store, req["todo"], req["target"])
     aid, generation = action_id(req["operationId"]), store.profile()["generation"]
     try:
-        store.prepare_action(generation, req["todo"], req["revision"], aid, "send", w["binding"], {"message": req["text"]})
-        target = store.begin_action(aid, generation)["target"]
+        from .development_bot import instruction
+        message = instruction(store, req["todo"], w["worker_id"], req["text"])
+        store.prepare_action(generation, req["todo"], req["revision"], aid, "send", w["binding"], {"message": message})
+        admitted = store.begin_action(aid, generation)
+        target = admitted["target"]
     except Conflict as e:
         store.cancel_action(aid, str(e))
         if paused(store):
             return DEFERRED
         return {"status": "failed", "retryable": False, "error": str(e), "action": aid}
     try:
-        r = HC().send(target, marked(req["text"], "chief-msg", aid), ready_only=True)
+        r = HC().send(target, marked(admitted["intent"]["message"], "chief-msg", aid), ready_only=True)
     except Conflict as e:
         store.action_result(aid, "absent", {"error": str(e)})
         return {"status": "failed", "retryable": False, "error": str(e), "action": aid}
@@ -550,7 +595,9 @@ OPS = {"poll": poll, "ack": ack, "brief": brief, "authorize": authorize, "send":
        "human_send": human_send, "human_status": human_status, "human_settle": human_settle,
        "repair": repair, "repair_status": repair_status,
        "native_request": native_request, "native_decide": native_decide,
-       "native_receipt": native_receipt, "worker_inbox_reconcile": worker_inbox_reconcile, "update": update, "ask": ask, "check": check}
+       "native_receipt": native_receipt, "worker_inbox_reconcile": worker_inbox_reconcile,
+       "delivery_reconcile": delivery_reconcile, "pipeline_followup": pipeline_followup,
+       "update": update, "ask": ask, "check": check}
 
 
 def main():

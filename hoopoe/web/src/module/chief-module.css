@@ -481,3 +481,18 @@
   [data-chief-time] .ct-baseline-head { flex-wrap: wrap; }
   [data-chief-time] .ct-baseline-jump { margin-left: 0; text-align: left; }
 }
+
+/* Task dialogue: ordinary messages are prose; native decisions keep their own controls and timeline. */
+[data-chief-time] .ct-chat-message { display: flex; max-width: 780px; margin: 0 auto 18px; }
+[data-chief-time] .ct-chat-message[data-own] { justify-content: flex-end; }
+[data-chief-time] .ct-chat-message[data-own] .ct-msg-body { max-width: min(88%, 680px); }
+[data-chief-time] .ct-chat-message[data-own] .ct-msg-head { justify-content: flex-end; }
+[data-chief-time] .ct-chat-message .ct-msg-body { min-width: 0; overflow-wrap: anywhere; }
+[data-chief-time] .ct-chat-message .ct-user-bubble { border-radius: 15px 15px 5px 15px; }
+[data-chief-time] .ct-chat-message .ct-chief-text { line-height: 1.7; }
+[data-chief-time] .ct-chat-message .ct-time { padding-top: 0; }
+[data-chief-time] .ct-composer { padding: 10px 12px; border-radius: 18px; }
+[data-chief-time] .ct-composer .ct-textarea { min-height: 45px; }
+[data-chief-time] .ct-composer-bar .ct-icon-button { display: inline-flex; align-items: center; gap: 4px; min-height: 34px; }
+[data-chief-time] .ct-composer-bar .ct-send { width: 34px; height: 34px; border-radius: 50%; }
+[data-chief-time] .ct-agent-id b { overflow-wrap: anywhere; }

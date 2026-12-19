@@ -25,9 +25,18 @@ export function readPending(store: DraftStore, key: string): PostMessageInput | 
   try {
     const value: unknown = JSON.parse(store.get(key) ?? 'null');
     if (value && typeof value === 'object' && 'recipient' in value && 'body' in value && 'messageId' in value
-      && value.recipient === '@chief' && typeof value.body === 'string' && typeof value.messageId === 'string'
+      && (value.recipient === '@chief' || value.recipient === '@task') && typeof value.body === 'string' && typeof value.messageId === 'string'
       && /^[0-9a-f]{32}$/.test(value.messageId)) {
-      return { recipient: value.recipient, body: value.body, messageId: value.messageId };
+      const { recipient, body, messageId } = value;
+      const metadata = value as Partial<PostMessageInput>;
+      if ((metadata.kind !== undefined && metadata.kind !== 'note' && metadata.kind !== 'repair')
+        || [metadata.action, metadata.candidate, metadata.evidence].some(v => v !== undefined && typeof v !== 'string')) throw Error();
+      return { recipient, body, messageId,
+        ...(metadata.kind ? { kind: metadata.kind } : {}),
+        ...(metadata.action !== undefined ? { action: metadata.action } : {}),
+        ...(metadata.candidate !== undefined ? { candidate: metadata.candidate } : {}),
+        ...(metadata.evidence !== undefined ? { evidence: metadata.evidence } : {}) };
+
     }
   } catch { /* a corrupt entry is dropped below */ }
   store.remove(key);
@@ -35,7 +44,7 @@ export function readPending(store: DraftStore, key: string): PostMessageInput | 
 }
 
 // Persists the exact payload before the first attempt so a lost response is retried with the same id.
-export async function deliver(api: ChiefApi, store: DraftStore, key: string, pending: PostMessageInput): Promise<SendOutcome> {
+export async function deliver(api: Pick<ChiefApi, "postMessage">, store: DraftStore, key: string, pending: PostMessageInput): Promise<SendOutcome> {
   store.set(key, JSON.stringify(pending));
   try {
     const result = await api.postMessage(pending);

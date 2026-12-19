@@ -1,0 +1,85 @@
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { listCommittedTimers, SuperAgent, type Scope } from '@superagent/core';
+import { openSqliteDocumentReader, SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
+import { bridgeFor } from './bridge.ts';
+
+export type FollowupTask = { todo: string; intervalMs: number };
+type Profile = { root: string; profile: string; tasks: FollowupTask[] };
+const scheduleId = 'hoopoe.followup';
+const scopeFor = (owner: string, todo: string): Scope => ({ module: 'hoopoe-followup', owner, workRef: todo });
+
+export async function readFollowupTimer(root: string, profile: string, todo: string) {
+  const reader = openSqliteDocumentReader(join(root, 'superagent', 'superagent.db'));
+  try {
+    const timer = (await listCommittedTimers(reader, scopeFor(profile, todo)))[scheduleId];
+    return timer?.workRef === todo && timer.control === 'delivery.reconcile'
+      ? { dueAt: timer.dueAt, paused: !!timer.paused }
+      : null;
+  } finally {
+    reader.close();
+  }
+}
+
+export async function supervise({ root, profile, tasks }: Profile, now = Date.now()) {
+  if (!tasks.length) return;
+  const bridge = bridgeFor(root);
+  const directory = join(root, 'superagent');
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const store = new SqliteDocumentStore(join(directory, 'superagent.db'));
+  const agent = new SuperAgent({ store, instanceId: 'hoopoe-followup-' + process.pid,
+    scopes: tasks.map(task => scopeFor(profile, task.todo)), definition: {
+      instructions: () => '',
+      runtime: () => { throw new Error('Pipeline follow-up cannot start a model Run'); },
+      control: async (scope, event) => {
+        if (event.workRef !== scope.workRef || (event.payload as { control?: string }).control !== 'delivery.reconcile')
+          return { state: 'failed', detail: 'unknown_followup_control' };
+        const timer = (await agent.timers.list(scope))[scheduleId];
+        if (!timer) return { state: 'failed', detail: 'followup_timer_missing' };
+        try {
+          const { code, reply } = await bridge({ op: 'pipeline_followup', profile, todo: scope.workRef,
+            event: event.eventId, nextDue: timer.dueAt });
+          if (code === 0) return { state: 'handled', detail: reply.reason ?? reply.state };
+          return { state: 'failed', retryable: true, detail: reply.message };
+        } catch (error) {
+          return { state: 'failed', retryable: true, detail: String(error) };
+        }
+      },
+    },
+  });
+  try {
+    for (const task of tasks) {
+      await agent.cancelTimer({ module: 'hoopoe', owner: profile, workRef: task.todo }, 'hoopoe.delivery');
+      await store.transaction(async db => {
+        const scope = scopeFor(profile, task.todo);
+        const prior = (await agent.timers.list(scope, db))[scheduleId];
+        if (prior?.intervalMs === task.intervalMs) return;
+        await agent.timers.put(scope, {
+          scheduleId, intervalMs: task.intervalMs, workRef: task.todo, control: 'delivery.reconcile', payload: {},
+          dueAt: Math.min(prior?.dueAt ?? now, now + task.intervalMs),
+        }, db);
+      });
+    }
+    await agent.tick(now);
+  } finally {
+    await agent.stop();
+    store.close();
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (process.argv[2] === '--read-timer') {
+    const [root, profile, todo] = process.argv.slice(3);
+    console.log(JSON.stringify(await readFollowupTimer(root, profile, todo)));
+  } else {
+    let data = '';
+    for await (const chunk of process.stdin) data += chunk;
+    const profiles: Profile[] = JSON.parse(data);
+    const results = await Promise.allSettled(profiles.map(profile => supervise(profile)));
+    for (const result of results) if (result.status === 'rejected') {
+      console.error(result.reason);
+      process.exitCode = 1;
+    }
+  }
+}

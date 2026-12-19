@@ -14,6 +14,7 @@ export interface Served {
 }
 
 export interface ProfileDto {
+  bindingPresent?: boolean;
   id: string;
   mode: ChiefMode;
   health: string;
@@ -53,6 +54,7 @@ export interface MessageDto {
   threadId: string | null;
   source: string | null;
   relation: string | null; // e.g. chief-wake:<wake id> on the Chief's native reply to that wake
+  feedbackReceipt?: PostMessageResult;
   deliveryTodoIds: string[]; // reviewed Todos whose verdict this Chief wake settled
 }
 
@@ -137,6 +139,30 @@ export interface AskDto {
   checklist: string[]; // structured gate items; absent on legacy rows
   reportRef: string | null; // artifact id of the report the Ask rests on
   reportVersionId: string | null; // the version bound when the Ask was written; null if not recorded
+}
+
+export interface PipelineDto {
+  id: string;
+  name: string;
+  currentId: string | null;
+  localReview?: { candidate: string; base: string; artifact: string; turn: string };
+  directRuntime?: { epoch: number; sequence?: number; event: { kind: string; runtime?: string; model?: string;
+    outcome?: string; to?: string; nativeTurnId?: string; requestKind?: string } };
+  dispatches?: Array<{ id: string; state: string; address: string | null;
+    report: { candidate: string; message: string } | null }>;
+  delivery?: { status: "live"; version: string; run: string; verifiedAt: Epoch; unrecordedGates: string[] };
+  observed?: { blockedReason: string | null };
+  stages: Array<Omit<PhaseDto,'status'> & {
+    status: PhaseDto['status'] | 'unverified';
+    todoId: string | null;
+    created?: Epoch | null; // first Core write of this stage; no transition ledger exists
+    updated: Epoch | null;
+    observed?: { status:string; candidate:string; source:string; updated:Epoch; run?:string; mergeCommit?:string };
+    startupBlocker?: { reason: 'directory_trust' | 'hooks_review'; address: string; worktree: string; actor: 'workspace_operator' };
+    receipt?: { source: 'operator-readback' | 'core-review' | 'core-merge';
+      candidate: string; ref: string; merge_commit?: string; environment?: string;
+      upload_id?: string; evaluation_id?: string; deployment_id?: string };
+  }>;
 }
 
 export interface WorkItemDto {
@@ -235,7 +261,7 @@ export interface ArtifactReadDto {
   provenance?: { sourceKind: string; sourceId: string | null; pinnedBy: string };
 }
 
-export type WorkStatus = 'completed' | 'paused' | 'active' | 'waiting' | 'not_started';
+export type WorkStatus = 'completed' | 'paused' | 'active' | 'waiting' | 'not_started' | 'blocked';
 
 export interface StalledDto {
   todoId: string;
@@ -282,7 +308,47 @@ export interface ManagementActionDto {
   created: Epoch;
 }
 
+export type ExecutionSource = 'native' | 'magpie' | 'custom';
+export interface RuntimeBindingDto {
+  ref: string; kind: RuntimeDto['kind']; source?: ExecutionSource; model?: string | null;
+}
+export interface RuntimeChoicesDto {
+  defaults?: Partial<Record<"chief" | "development", RuntimeBindingDto>>;
+  /** From the selected Core. Older peers may not yet return this public snapshot. */
+  magpieProvider?: { endpoint: string; state: 'ready' | 'unavailable' | 'unconfigured'; port?: number; configuredPort?: number; credentialed?: boolean; models: {id:string;label:string}[]; error: string | null };
+
+  choices: {
+    id: string; name: string; kind: RuntimeDto['kind']; source: ExecutionSource; ready: boolean;
+    models: {id: string; label: string}[];
+    modelPolicy: 'optional' | 'required' | 'hidden';
+    reason: string | null;
+  }[];
+  magpie: boolean;
+  nativeStartup: 'not-tested';
+}
+export interface RuntimeDto {
+  name: string;
+  ref: string;
+  version: string;
+  kind: 'claude-code' | 'codex' | 'pi';
+  registeredAt: Epoch;
+  entryStatus: 'entry-verified' | 'missing' | 'changed';
+  nativeStartup: 'not-tested';
+}
+
 export interface ThreadDto {
+  runtimeBindings?: Record<string,RuntimeBindingDto>;
+  pipeline?: PipelineDto | null;
+  feedbackCandidate?: { action: string; candidate: string } | null;
+  supervision?: {
+    state: 'unregistered' | 'watching' | 'waiting' | 'paused' | 'ended';
+    lastCheckedAt?: Epoch;
+    nextCheckAt?: Epoch;
+    nextCheckDue?: boolean;
+  } | null;
+  createdAt?: Epoch | null; // recorded handoff time; do not infer from updated
+  deliveryDueAt?: Epoch | null;
+  deliveredAt?: Epoch | null;
   project: string | null;
   title: string | null;
   source: string | null;
@@ -371,19 +437,32 @@ export interface TodoDetailDto {
   members: MemberDto[];
   timers: { id: string; due: Epoch }[];
   memory: MemoryDto[];
+  decisionMemory?: { authority: 'none'; notes: (MemoryDto & { truncated: 0 | 1 })[] };
   worktrees: { path: string; branch: string; state: string }[];
 }
 
 export interface PostMessageInput {
-  recipient: '@chief';
+  recipient: '@chief' | '@task';
+  kind?: 'note' | 'repair';
+  action?: string;
+  candidate?: string;
+  evidence?: string;
   body: string;
   messageId: string; // 32 lowercase hex, chosen by the client before the first attempt
 }
 
 export interface PostMessageResult {
   messageId: string;
-  state: string; // queued | processed | delivered | replied | prepared | unknown
+  state: string;
   target: string;
+  todoId?: string;
+  profileId?: string;
+  acceptedAt?: Epoch;
+  dispatch?: string;
+  inputReceipt?: { nativeTurnId: string };
+  verification?: string;
+  verificationStage?: 'local-review' | 'review';
+  candidate?: string;
 }
 
 export interface AnswerDecisionInput {
@@ -432,9 +511,13 @@ export interface ChiefStart {
 }
 
 export type ThreadSummary = { thread: string; unavailable: true } | {
+  pipeline?: Pick<PipelineDto, "id" | "name"> | null;
+  delivery?: PipelineDto["delivery"];
   thread: string;
   unavailable?: false;
   project: string;
+  channel?: string | null; // recorded at admission; absent means 未归属
+  stage?: { id: string; title: string; status: PipelineDto['stages'][number]['status'] } | null;
   title: string;
   source: string | null;
   goal: string;
@@ -450,5 +533,7 @@ export type ThreadSummary = { thread: string; unavailable: true } | {
   updated: Epoch;
   ended: boolean;
 };
+
+export interface ChannelDto { name: string; repo: string; worktreeRoot: string }
 
 export type CreatedThread = Extract<ThreadSummary, { unavailable?: false }> & { start: ChiefStart };

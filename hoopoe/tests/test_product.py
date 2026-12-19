@@ -111,6 +111,57 @@ class ProductTests(unittest.TestCase):
         self.assertEqual(1,len(self.s.rows("SELECT id FROM inbox WHERE kind='worker.ready'")))
         self.assertEqual([],self.s.pending_launches())
 
+    def test_directory_trust_is_a_durable_launch_blocker_not_worker_ready(self):
+        from chief_time import launch_readiness, pipeline, web_api
+        from chief_time.bridge import HCError
+        self.add("a")
+        w,_=self.claim()
+        self.s.prepare_action(self.g,"a",1,"trust-launch","launch",{"cwd":"/repo","machine":None},{"argv":["claude"]},w)
+        self.s.begin_action("trust-launch",self.g)
+        self.s.action_result("trust-launch","confirmed",{"address":"t2"})
+        profile=self.s.profile()["id"]
+        class HC:
+            mode = "trust"
+            def read(self,address):
+                return {"state":"live","cwd":"/repo","status":{"state":"idle"},
+                        "labels":{"chief.profile":profile,"chief.todo":"a","chief.action":"trust-launch"}}
+            def identify(self,address,t):
+                return binding(address,2)
+            def screen(self,address,*,lines):
+                assert lines == 0
+                if self.mode == "offline": raise HCError("lost connection")
+                return {"text":"Quick safety check\nNo, exit\nYes, I trust this folder" if self.mode=="trust" else "",
+                        "complete":self.mode!="truncated"}
+        h=HC()
+        reconcile_launches(self.s,h)
+        reconcile_launches(self.s,h)
+        self.assertFalse(self.s.workers())
+        self.assertEqual(1,len(self.s.rows("SELECT id FROM inbox WHERE kind='worker.startup_blocked'")))
+        spec={"id":pipeline.ROOK,"name":"Delivery","ownerTodoId":"a",
+              "stages":[{"id":"development","title":"Development","acceptance":"verified candidate"}]}
+        self.assertEqual("blocked",pipeline.project(self.s,spec)["stages"][0]["status"])
+        self.assertEqual("t2",launch_readiness.pending(self.s)[0]["address"])
+        self.assertEqual("blocked",web_api.work_state(self.s,[self.s.todo("a")],[])["status"])
+        self.s.close()
+        self.s=Store(self.tmp.name)
+        for mode in ("offline","truncated"):
+            h.mode=mode
+            reconcile_launches(self.s,h)
+            self.assertFalse(self.s.workers())
+        h.mode="ready"
+        reconcile_launches(self.s,h)
+        reconcile_launches(self.s,h)
+        self.assertEqual(1,len(self.s.workers()))
+        self.assertEqual([],launch_readiness.pending(self.s))
+        self.assertEqual(1,len(self.s.rows("SELECT id FROM inbox WHERE kind='worker.ready'")))
+        self.assertEqual("confirmed",self.s.row("SELECT state FROM actions WHERE id='trust-launch'")["state"])
+
+    def test_startup_prompt_requires_controls_and_separates_hook_review(self):
+        from chief_time.launch_readiness import classify
+        self.assertIsNone(classify("The old trace mentioned Quick safety check and directory trust."))
+        self.assertEqual("hooks_review",classify("Hooks need review\n3. Continue without trusting (hooks won't run)"))
+        self.assertEqual("directory_trust",classify("Do you trust the contents of this directory?\n1. Yes, continue\n2. No, exit"))
+
     def test_release_worker_preserves_session_and_prevents_dual_role(self):
         self.add("a");self.add("b");b=binding("t2",2)
         self.s.bind("a",b,"/repo")
