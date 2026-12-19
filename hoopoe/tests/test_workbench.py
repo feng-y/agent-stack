@@ -122,7 +122,8 @@ class WorkbenchTest(unittest.TestCase):
             self.assertFalse(list(local.glob("task-*")))
             tasks = list(remote.glob("task-*"))
             self.assertEqual(len(tasks),1)
-            self.assertEqual(handoff.meta(tasks[0])["channel"],"fixture-project")
+            self.assertEqual(handoff.meta(tasks[0])["channel"],
+                             {"name":"fixture-project","repo":str(repo),"worktreeRoot":str(trees)})
             with closing(sqlite3.connect(f"file:{tasks[0]/'chief.db'}?mode=ro", uri=True)) as db:
                 self.assertEqual(db.execute("SELECT count(*) FROM actions").fetchone(), (0,))
             print(run.stdout.strip())
