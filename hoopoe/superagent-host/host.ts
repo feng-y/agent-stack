@@ -1,32 +1,19 @@
-import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { isSuperAgentError, SuperAgent, SuperAgentError, type EffectIntent, type Scope } from '@superagent/core';
+import { isSuperAgentError, SuperAgent, SuperAgentError, type AgentDefinition, type EffectIntent, type Scope } from '@superagent/core';
 import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
 import { claudeChief, codexChief, decideNative, hoopoeDefinition, hoopoeExecutors, type Bridge, type PersonDecision } from './chief.ts';
 
-export type BridgeReply = { code: number; reply: Record<string, any> };
-
-export function bridgeFor(root: string) {
-  return (request: Record<string, unknown>): Promise<BridgeReply> => new Promise((done, fail) => {
-    const child = spawn(process.env.CHIEF_PYTHON ?? 'python3', ['-m', 'chief_time.superagent_bridge'],
-      { stdio: ['pipe', 'pipe', 'inherit'] });
-    let out = '';
-    child.stdout.on('data', chunk => { out += chunk; });
-    child.on('error', fail);
-    child.on('close', code => {
-      try { done({ code: code ?? 1, reply: JSON.parse(out) }); } catch { fail(new Error('bridge reply is not JSON: ' + out.slice(0, 200))); }
-    });
-    child.stdin.end(JSON.stringify({ ...request, root }));
-  });
-}
+import { bridgeFor } from './bridge.ts';
+import { supervise, type FollowupTask } from './supervision.ts';
+export { bridgeFor, type BridgeReply } from './bridge.ts';
 
 type InboxRow = { id: string; todo: string | null; topic: string | null; kind: string; payload: unknown; created: number };
 export type HumanSend = { id: string; todo: string; address: string; message: string; revision: number };
-export type Poll = { profile: string; mode: string; todos: string[]; events: InboxRow[]; human?: HumanSend[]; settling?: string[];
-  receiptChecks?: Array<{ id: string; todo: string }> };
+export type Poll = { profile: string; mode: string; todos: string[]; deliveryTodos?: string[]; followupTasks?: FollowupTask[]; events: InboxRow[];
+  human?: HumanSend[]; settling?: string[]; receiptChecks?: Array<{ id: string; todo: string }> };
 
 export const scopeOf = (profile: string, todo: string | null): Scope => ({ module: 'hoopoe', owner: profile, workRef: todo ?? 'profile' });
 
@@ -73,6 +60,18 @@ export async function settleFromInbox(agent: SuperAgent, bridge: Bridge, scope: 
   const { code, reply } = await bridge({ op: 'human_settle', actionId: (effect.input as { actionId?: string }).actionId, outcome, evidence });
   if (code !== 0) throw new Error('human_settle: ' + reply.message);
   return { state: effect.state, humanAction: reply.state as string };
+}
+
+export function deliveryControl(bridge: Bridge): NonNullable<AgentDefinition['control']> {
+  return async (scope, event) => {
+    if ((event.payload as { control?: string }).control !== 'delivery.reconcile' ||
+        !scope.workRef || event.workRef !== scope.workRef) {
+      return { state: 'failed', detail: 'unknown_delivery_control' };
+    }
+    const { code, reply } = await bridge({ op: 'delivery_reconcile', todo: scope.workRef });
+    const detail = reply.message ?? reply.pipeline?.observed?.blockedReason ?? reply.forge?.reason;
+    return { state: code === 0 ? 'handled' : 'failed', ...(typeof detail === 'string' ? { detail } : {}) };
+  };
 }
 
 export async function ingestInbox(agent: SuperAgent, bridge: Bridge, poll: Poll, log: (entry: object) => void) {
@@ -136,19 +135,22 @@ async function main() {
   let scopes: Scope[] = [];
   let effectScopes: Scope[] = [];
   const here = dirname(fileURLToPath(import.meta.url));
-  const soul = [readFileSync(join(here, '..', 'SKILL.md'), 'utf8'), readFileSync(join(here, 'chief.md'), 'utf8')].join('\n\n');
+  const skill = process.env.CHIEF_SUPERAGENT_SKILL ?? join(here, '..', 'SKILL.md');
+  const soul = [readFileSync(skill, 'utf8'), readFileSync(join(here, 'chief.md'), 'utf8')].join('\n\n');
   const chiefDir = join(root, 'superagent', 'chief');
   const chief = process.env.CHIEF_SUPERAGENT_RUNTIME === 'claude-code' ? claudeChief(chiefDir) : codexChief(chiefDir);
   const log = (value: object) => console.log(JSON.stringify({ at: new Date().toISOString(), ...value }));
   const agent: SuperAgent = new SuperAgent({ store, instanceId: 'hoopoe-' + process.pid, scopes: async () => scopes,
     effectScopes: async () => effectScopes,
     definition: { ...hoopoeDefinition(bridge, chief, () => agent, soul),
+      control: deliveryControl(bridge),
       onOutcome: (scope, event, outcome) => log({ todo: scope.workRef, event: event.eventId, outcome: outcome.state,
         summary: outcome.state === 'completed' ? outcome.summary : undefined,
         effects: outcome.state === 'completed' ? outcome.effects?.map(effect => effect.operationId) : undefined,
         error: outcome.state === 'failed' ? outcome.error : undefined }) },
     effects: hoopoeExecutors(bridge, () => agent) });
   let started = false;
+  let supervision: Promise<void> | undefined;
   for (;;) {
     const { code, reply } = await bridge({ op: 'poll' });
     if (code !== 0) {
@@ -159,6 +161,9 @@ async function main() {
       scopes = scopesFor(poll);
       effectScopes = effectScopesFor(poll);
       if (!started) { agent.start(); started = true; }
+      supervision ??= supervise({ root, profile: poll.profile, tasks: poll.followupTasks ?? [] })
+        .catch(error => log({ deliveryTimers: 'registration_retry_pending', error: String(error) }))
+        .finally(() => { supervision = undefined; });
       // Intake and its ack are separate durable steps. A failed ack leaves the
       // source row pending; the next poll retries the same ID, not the work.
       // Keep the host and independent timers/effects running in the meantime.
@@ -176,6 +181,7 @@ async function main() {
     await new Promise(wake => setTimeout(wake, intervalMs));
   }
   await agent.stop();
+  await supervision;
   store.close?.();
   log({ stopped: root });
 }

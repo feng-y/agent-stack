@@ -1,5 +1,10 @@
 import type { MessageDto, StateDto } from '../../api/types.ts';
 
+// The decision envelope belongs to the core, not to the authored message.
+export function decisionText(body: string) {
+  return body.replace(/^[ \t]*<!-- chief:decision=[a-z][a-z0-9_-]* -->[ \t]*$/gm,'').trim();
+}
+
 // The main Chat holds only what the user and the Chief said to each other; raw runtime evidence is not conversation.
 export type Row =
   | { kind: 'user'; m: MessageDto; answerTo?: string }

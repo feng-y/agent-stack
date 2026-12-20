@@ -282,6 +282,52 @@ class RecoveryTests(unittest.TestCase):
         self.h.terminals["t7"]["state"]="finished"
         self.assertTrue(self.plan()["launch"])
 
+    def test_managed_recovery_never_uses_new_role_pin_or_replaces_native_thread(self):
+        from unittest.mock import patch
+        from chief_time import execution_choices, runtime_catalog
+        fake=Path(self.tmp.name)/"claude"
+        fake.write_text("#!/bin/sh\nexit 0\n");fake.chmod(0o700)
+        catalog=self.s.root.parent
+        sid="claude:id:11111111-1111-4111-8111-111111111111"
+        wrong="claude:id:22222222-2222-4222-8222-222222222222"
+        gen=self.s.activate(binding("c",1),auto=True)["generation"]
+        rev=self.s.todo("t")["revision"]
+        original={**self.b,"session":sid}
+        self.h.terminals["t5"]["binding"]=original
+        self.s.bind("t",original,str(self.path))
+        with patch("chief_time.execution_choices.executable",return_value=str(fake)):
+            pinned=execution_choices.ensure_choice(catalog,"native:claude-code","sonnet")
+            next_pin=execution_choices.ensure_choice(catalog,"native:claude-code","opus")
+        runtime_catalog.pin(self.s.root,"development",pinned)
+        chosen=runtime_catalog.select(self.s.root,"development")
+        target={"cwd":str(self.path),"machine":None}
+        intent={"argv":chosen["argv"],"runtime":{"role":"development",**{k:v for k,v in chosen.items() if k!="argv"}}}
+        self.s.prepare_action(gen,"t",rev,"original-managed","launch",target,intent)
+        self.s.begin_action("original-managed",gen)
+        self.s.action_result("original-managed","confirmed",{"address":"t5"})
+        self.s.associate_launch("original-managed",original,str(self.path),native_status="idle")
+        self.assertEqual(self.s.row("SELECT worker_id FROM actions WHERE id='original-managed'")["worker_id"],self.wid)
+        runtime_catalog.pin(self.s.root,"development",next_pin)
+        self.h.disconnected=True
+        self.assertIsNone(lifecycle.recovery_plan(self.s,self.h,self.wid)["launch"])
+        self.h.disconnected=False
+        self.h.terminals.pop("t5")
+        plan=lifecycle.recovery_plan(self.s,self.h,self.wid)
+        self.assertEqual(plan["launch"]["runtime"]["ref"],pinned)
+        self.assertEqual(plan["launch"]["argv"],[str(fake),"--model","sonnet","--resume",sid.split(":")[-1]])
+        self.assertIsNone(lifecycle.recovery_plan(self.s,self.h,self.wid,"claude")["launch"])
+        intent={"argv":plan["launch"]["argv"],"runtime":plan["launch"]["runtime"],
+                "expected_native_session":sid,"recover_worker":self.wid,"previous_binding":original}
+        self.s.prepare_action(gen,"t",rev,"recover-managed","launch",target,intent)
+        self.s.begin_action("recover-managed",gen)
+        self.s.action_result("recover-managed","confirmed",{"address":"t6"})
+        with self.assertRaisesRegex(Conflict,"same native session"):
+            self.s.associate_launch("recover-managed",{**binding("t6",6),"session":wrong},str(self.path))
+        self.assertIsNone(lifecycle.recovery_plan(self.s,self.h,self.wid)["launch"])
+        self.assertTrue(self.s.associate_launch("recover-managed",{**binding("t6",6),"session":sid},str(self.path),native_status="idle"))
+        self.assertEqual(self.s.workers()[0]["worker_id"],self.wid)
+        self.assertEqual(self.s.workers()[0]["native_session"],sid)
+
     def test_recovery_launch_rebinds_existing_logical_member(self):
         self.h.terminals.pop("t5")
         plan=self.plan()

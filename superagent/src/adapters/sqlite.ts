@@ -12,6 +12,37 @@ import {
 // store on the same file (including through a symlink or a different path spelling) waits in
 // JavaScript instead of blocking the event loop in SQLITE_BUSY. Other processes wait in SQLite.
 const writeQueues = new Map<string, Promise<unknown>>();
+const selectDocument =
+  'SELECT document_scope,document_id,owner_id,revision,content FROM superagent_document_v1 WHERE document_key=? LIMIT 1';
+
+function readDocument<T>(statement: ReturnType<DatabaseSync['prepare']>, codec: DocumentCodec,
+  scope: string, id: string, ownerId: string, initial: () => T): ConfigurationDocument<T> {
+  const row = statement.get(documentKey(scope, id, ownerId)) as
+    { document_scope: string; document_id: string; owner_id: string; revision: number; content: string } | undefined;
+  if (!row) return { revision: 0, value: initial() };
+  if (row.document_scope !== scope || row.document_id !== id || row.owner_id !== ownerId) {
+    throw new Error('superagent_document_unavailable');
+  }
+  return { revision: Number(row.revision), value: codec.decode(row.content) as T };
+}
+
+/** Inspect committed documents from an existing SQLite store without opening a writer. */
+export function openSqliteDocumentReader(path: string, codec: DocumentCodec = jsonDocumentCodec) {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    const select = db.prepare(selectDocument);
+    return {
+      async read<T>(scope: string, id: string, ownerId: string, initial: () => T) {
+        return readDocument(select, codec, scope, id, ownerId, initial);
+      },
+      close: () => db.close(),
+    };
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
 
 /**
  * The local default DocumentStore. It uses node:sqlite in WAL mode, a short BEGIN IMMEDIATE
@@ -53,10 +84,8 @@ export class SqliteDocumentStore implements SnapshotStore {
     this.reader = new DatabaseSync(path);
     this.reader.exec('PRAGMA busy_timeout = 5000');
     this.queueKey = realpathSync.native(path);
-    this.select = this.db.prepare(
-      'SELECT document_scope,document_id,owner_id,revision,content FROM superagent_document_v1 WHERE document_key=? LIMIT 1');
-    this.selectRead = this.reader.prepare(
-      'SELECT document_scope,document_id,owner_id,revision,content FROM superagent_document_v1 WHERE document_key=? LIMIT 1');
+    this.select = this.db.prepare(selectDocument);
+    this.selectRead = this.reader.prepare(selectDocument);
     this.insert = this.db.prepare(
       'INSERT INTO superagent_document_v1 (document_key,document_scope,document_id,owner_id,revision,content,updated_at) VALUES (?,?,?,?,?,?,?)');
     this.update = this.db.prepare(
@@ -97,9 +126,9 @@ export class SqliteDocumentStore implements SnapshotStore {
     current: DocumentReadLock = false): Promise<ConfigurationDocument<T>> {
     if (current && !db) throw new Error('configuration_current_read_requires_transaction');
     this.assertOpen();
-    if (db) { this.owned(db); return this.readDocument(this.select, scope, id, ownerId, initial); }
+    if (db) { this.owned(db); return readDocument(this.select, this.codec, scope, id, ownerId, initial); }
     if (this.inAction.getStore()) throw new Error('superagent_transaction_context_required');
-    return this.readDocument(this.selectRead, scope, id, ownerId, initial);
+    return readDocument(this.selectRead, this.codec, scope, id, ownerId, initial);
   }
 
   async readForUpdate<T>(scope: string, id: string, ownerId: string, initial: () => T,
@@ -107,23 +136,12 @@ export class SqliteDocumentStore implements SnapshotStore {
     if (!db) throw new Error('configuration_current_read_requires_transaction');
     this.assertOpen();
     this.owned(db);
-    return this.readDocument(this.select, scope, id, ownerId, initial);
+    return readDocument(this.select, this.codec, scope, id, ownerId, initial);
   }
 
   private owned(connection: TransactionContext): TransactionContext {
     if (!this.contexts.get(connection)) throw new Error('superagent_transaction_context_invalid');
     return connection;
-  }
-
-  private readDocument<T>(statement: ReturnType<DatabaseSync['prepare']>,
-    scope: string, id: string, ownerId: string, initial: () => T): ConfigurationDocument<T> {
-    const row = statement.get(documentKey(scope, id, ownerId)) as
-      { document_scope: string; document_id: string; owner_id: string; revision: number; content: string } | undefined;
-    if (!row) return { revision: 0, value: initial() };
-    if (row.document_scope !== scope || row.document_id !== id || row.owner_id !== ownerId) {
-      throw new Error('superagent_document_unavailable');
-    }
-    return { revision: Number(row.revision), value: this.codec.decode(row.content) as T };
   }
 
   async write<T>(scope: string, id: string, ownerId: string, expected: number, value: T,

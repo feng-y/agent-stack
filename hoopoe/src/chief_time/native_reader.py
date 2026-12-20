@@ -57,7 +57,10 @@ def parse_record(d,fmt):
     return None
 
 
-def roots():
+def roots(agent_home=None):
+    if agent_home:
+        home=Path(agent_home)
+        return (home/"projects",home/"sessions")
     return (Path(os.environ.get("CLAUDE_CONFIG_DIR",str(Path.home()/".claude")))/"projects",
             Path(os.environ.get("CODEX_HOME",str(Path.home()/".codex")))/"sessions")
 
@@ -72,9 +75,9 @@ def session_id(path,fmt):
     return m.group(1) if m else None
 
 
-def exact_paths(fmt,sid):
+def exact_paths(fmt,sid,agent_home=None):
     if not UUID.fullmatch(sid):return []
-    c,x=roots()
+    c,x=roots(agent_home) if agent_home else roots()
     return list(c.glob("*/"+sid+".jsonl")) if fmt=="claude" else list(x.glob("*/*/*/rollout-*-"+sid+".jsonl"))
 
 
@@ -101,8 +104,8 @@ def tail_records(path,fmt,start=None):
         return records,f.tell()
 
 
-def candidates(fmt,cwd,joined):
-    c,x=roots()
+def candidates(fmt,cwd,joined,agent_home=None):
+    c,x=roots(agent_home) if agent_home else roots()
     if not cwd:return []
     if fmt=="claude":
         # Native project directory encoding; no cross-project history search.
@@ -119,14 +122,15 @@ def candidates(fmt,cwd,joined):
     return [p for p in paths if p.stat().st_mtime>=joined-2]
 
 
-def exact(fmt,sid):
-    paths=exact_paths(fmt,sid)
+def exact(fmt,sid,agent_home=None):
+    paths=exact_paths(fmt,sid,agent_home) if agent_home else exact_paths(fmt,sid)
     return str(paths[0]) if len(paths)==1 else None
 
 
-def scan(fmt,cwd,joined,allowed):
+def scan(fmt,cwd,joined,allowed,agent_home=None):
     hits=[]
-    for path in candidates(fmt,cwd,joined):
+    paths=candidates(fmt,cwd,joined,agent_home) if agent_home else candidates(fmt,cwd,joined)
+    for path in paths:
         sid=session_id(path,fmt)
         if not sid:continue
         records,_=tail_records(path,fmt)
@@ -136,8 +140,8 @@ def scan(fmt,cwd,joined,allowed):
     return hits
 
 
-def read_exact(fmt,sid,cursor=None,inode=None):
-    value=exact(fmt,sid)
+def read_exact(fmt,sid,cursor=None,inode=None,agent_home=None):
+    value=exact(fmt,sid,agent_home) if agent_home else exact(fmt,sid)
     if value is None:return None
     path=Path(value)
     start=cursor if cursor is not None else 0

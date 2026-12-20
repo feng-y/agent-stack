@@ -1,0 +1,96 @@
+#!/usr/bin/env node
+import { spawn } from 'node:child_process';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { callPeer, parsePeer, PeerCatalog } from './peers.js';
+import type { PeerOperation } from './peers.js';
+
+const catalog = new PeerCatalog(process.env.HOOPOE_PEERS ?? join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'hoopoe', 'peers.json'));
+const [cmd, key, ...rest] = process.argv.slice(2);
+
+async function input(): Promise<Record<string, string>> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of process.stdin) {
+    total += (chunk as Buffer).length;
+    if (total > 32768) throw Error('input exceeds size limit');
+    chunks.push(chunk as Buffer);
+  }
+  const value = JSON.parse(Buffer.concat(chunks).toString()) as Record<string, string>;
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !Object.values(value).every(v => typeof v === 'string')) throw Error('invalid input');
+  return value;
+}
+
+function write(value: unknown) { process.stdout.write(JSON.stringify(value) + '\n'); }
+
+async function main() {
+  if (cmd === 'native-host') {
+    if (!key || rest.length<1 || rest.length>2 || !rest[0]) throw new Error('usage: hoopoe-core native-host <database> <local-program-config> [private-socket]');
+    const [{readFile,stat},{NativeRuntimeHost},{serveNativeRuntime,serveNativeSocket},{openClaude},{openCodex}] = await Promise.all([
+      import('node:fs/promises'),import('./native/host.js'),import('./native/stdio.js'),
+      import('./native/claude.js'),import('./native/codex.js'),
+    ]);
+    const info=await stat(rest[0]);
+    if (!info.isFile() || info.uid!==process.getuid?.() || (info.mode & 0o077) || info.size>16384) throw Error('invalid local native runtime config');
+    const raw=JSON.parse(await readFile(rest[0],'utf8')) as Record<string,unknown>;
+    const load=(name:string)=>{
+      const r=raw[name] as {executable?:unknown;args?:unknown};
+      if (!r || typeof r.executable!=='string' || !r.executable.startsWith('/') ||
+          (r.args!==undefined && (!Array.isArray(r.args)||!r.args.every(x=>typeof x==='string')))) throw Error('invalid configured native runtime');
+      return {executable:r.executable,args:r.args as string[]|undefined};
+    };
+    const host=new NativeRuntimeHost(key,{claude:load('claude'),codex:load('codex')},{claude:openClaude,codex:openCodex},true);
+    if (rest[1]) await serveNativeSocket(host,rest[1]);
+    else await serveNativeRuntime(host,process.stdin,process.stdout);
+    return;
+  }
+  if (cmd === 'peer' && !key) {
+    // Same Core binary on both machines. The owner-side adapter alone opens its existing catalog.
+    const child = spawn(process.env.HOOPOE_LOCAL_CLI || 'hoopoe-cli', ['core-peer'], { stdio: 'inherit' });
+    const code = await new Promise<number>((resolve, reject) => {
+      child.once('error', reject);
+      child.once('exit', value => resolve(value ?? 1));
+    });
+    process.exitCode = code;
+    return;
+  }
+  if (cmd === 'list' && !key) {
+    write((await catalog.list()).map(({ key, label, ssh, node }) => ({ key, label, ssh, node })));
+    return;
+  }
+  if (cmd === 'add' && key && rest.length === 4) {
+    const [label, ssh, node, cli] = rest;
+    const peer = parsePeer({ key, label, ssh, node, cli });
+    const same = (p: typeof peer) => p.key === peer.key && p.node === peer.node &&
+      p.label === peer.label && p.ssh === peer.ssh && p.cli === peer.cli;
+    const existing = (await catalog.list()).find(p => p.key === key);
+    if (existing) {
+      if (!same(existing)) throw Error('workspace key already registered');
+      write({ key, label: peer.label });
+      return;
+    }
+    const status = await callPeer(peer, 'status', {});
+    if (status.status !== 200) throw Error(status.error);
+    await catalog.update(peers => peers.some(same) ? peers : [...peers, peer]);
+    write({ key, label: peer.label });
+    return;
+  }
+  if ((cmd === 'rename' || cmd === 'remove') && key && rest.length === Number(cmd === 'rename')) {
+    await catalog.update(peers => {
+      if (!peers.some(p => p.key === key)) throw Error('unknown peer');
+      return cmd === 'remove' ? peers.filter(p => p.key !== key)
+        : peers.map(p => p.key === key ? { ...p, label: rest[0]! } : p);
+    });
+    write({ key });
+    return;
+  }
+  const op = rest[0] as PeerOperation;
+  if (cmd === 'call' && key && rest.length === 1 && ['status', 'goals', 'channels', 'channel-link', 'state', 'agent', 'artifact', 'message', 'decision', 'runtimes', 'runtime-choices', 'task-options', 'pipeline-default', 'pipeline-templates', 'pipeline-template-write', 'bot-templates', 'bot-template-write', 'bot-settings', 'bot-save', 'runtime-select', 'runtime-default', 'magpie-connect', 'task-create', 'task-start', 'native-runtime-state', 'native-runtime-select', 'native-runtime-submit','native-runtime-answer','native-runtime-interrupt','native-runtime-queue'].includes(op)) {
+    const p = (await catalog.list()).find(p => p.key === key);
+    write(p ? await callPeer(p, op, await input()) : { status: 404, error: 'unknown peer' });
+    return;
+  }
+  throw Error('usage: hoopoe-core list | add KEY LABEL SSH NODE ABSOLUTE_CLI | rename KEY LABEL | remove KEY | call KEY OP < JSON');
+}
+
+main().catch(e => { process.stderr.write((e instanceof Error ? e.message : 'operation failed') + '\n'); process.exitCode = 1; });

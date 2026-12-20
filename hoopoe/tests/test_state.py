@@ -225,6 +225,76 @@ class ChiefStateTests(unittest.TestCase):
         self.assertEqual("uncertain",self.s.open_wake()["state"])
         tick(self.s,h);self.assertEqual(1,h.sends)
 
+    def test_bound_dispatch_timer_defers_boundedly_or_yields_to_candidate(self):
+        from unittest.mock import patch
+        from chief_time import dispatch_receipts
+        view={"id":"attempt-a","state":"input_received","input":{"action":"sent"},
+              "report":None,"workerId":"worker-a"}
+        with patch.object(dispatch_receipts,"project",return_value=[view]):
+            with self.assertRaises(Conflict):
+                self.s.timer("invalid","a",100,{"awaitDispatch":"wrong"})
+            self.s.timer("fallback","a",100,{"awaitDispatch":"attempt-a"})
+            self.assertEqual(self.s.fire_timers(100,live_workers={"worker-a"}),0)
+            self.assertEqual(self.s.next_timer_due(),160)
+            self.assertEqual(self.s.fire_timers(160,live_workers={"worker-a"}),0)
+            self.assertEqual(self.s.fire_timers(220,live_workers={"worker-a"}),1)
+            self.assertIsNotNone(self.s.row("SELECT id FROM inbox WHERE id='timer:fallback'"))
+            self.s.timer("after-result","a",300,{"awaitDispatch":"attempt-a"})
+            self.s.event("candidate","a","worker.candidate_reported",{"dispatch":"attempt-a"})
+            view["report"]={"candidate":"abc"}
+            self.assertEqual(self.s.fire_timers(300,live_workers={"worker-a"}),0)
+            self.assertEqual(self.s.row("SELECT settled FROM inbox WHERE id='candidate'")["settled"],0)
+            self.assertEqual(self.s.row("SELECT cancelled FROM timers WHERE id='after-result'")["cancelled"],1)
+
+    def test_dispatch_timer_without_a_fresh_working_observation_still_fires(self):
+        from unittest.mock import patch
+        from chief_time import dispatch_receipts
+        view={"id":"attempt-a","state":"input_received","input":{"action":"sent"},
+              "report":None,"workerId":"worker-a"}
+        with patch.object(dispatch_receipts,"project",return_value=[view]):
+            self.s.timer("ordinary","a",100,{"reason":"independent deadline"})
+            self.s.timer("typed","a",100,{"awaitDispatch":"attempt-a"})
+            self.assertEqual(self.s.fire_timers(100,live_workers={"another-worker"}),2)
+            self.assertEqual(len(self.s.rows("SELECT id FROM inbox WHERE kind='timer.due'")),2)
+
+    def test_candidate_waiting_behind_claimed_wake_is_visible_and_released_once(self):
+        from unittest.mock import patch
+        from chief_time import web_api
+        from chief_time.pipeline import bind, ROOK
+        from chief_time.deployment import atomic_json
+        atomic_json(self.s.root/"thread.json",{"pipeline":bind(ROOK,"a")})
+        w=self.wake()
+        e="candidate-report:test"
+        self.s.event("other","a","timer.due",{})
+        self.s.event(e,"a","worker.candidate_reported",{"candidate":"3c29c55c"})
+        self.s.event("manual","a","worker.done",{})
+        old=self.s.row("SELECT created FROM inbox WHERE id=?",(e,))["created"]
+        class FakeHC:
+            sends=0
+            state="working"
+            def checked(self,b):return {"status":{"state":self.state},"turn":4}
+            def observe(self,b):return {"status":"working","turn":1}
+            def send(self,b,message):
+                self.sends+=1
+                return {"started":True}
+        h=FakeHC()
+        with patch("chief_time.store.now",return_value=old+121):
+            self.assertEqual(tick(self.s,h)["state"],"open_wake")
+            self.assertEqual(h.sends,0)
+            self.assertIn("evidence queued",self.s.profile()["health"])
+            back=web_api.get_state(self.s,"")["thread"]["supervisionBacklog"]
+            self.assertEqual((back["pendingCount"],back["candidateCount"],back["delayed"]),(2,1,True))
+        self.assertIsNone(self.s.row("SELECT wake_id FROM inbox WHERE id=?",(e,))["wake_id"])
+        self.s.settle(w,self.g,"recorded and yielded")
+        self.assertIsNone(web_api.get_state(self.s,"")["thread"]["supervisionBacklog"])
+        h.state="done"
+        next_w=tick(self.s,h)["wake"]
+        self.assertNotEqual(w,next_w)
+        ids=[x["id"] for x in self.s.claim(next_w,self.g,turn=5)]
+        self.assertEqual(ids.count(e),1)
+        self.assertLess(ids.index(e),ids.index("other"))
+        self.assertEqual(h.sends,1)
+
     def test_driver_recovers_claimed_turn(self):
         w=self.wake()
         class FakeHC:

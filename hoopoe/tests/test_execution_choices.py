@@ -1,0 +1,243 @@
+import http.server
+from contextlib import closing, contextmanager
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import threading
+import unittest
+from unittest.mock import patch
+
+from chief_time import core_peer, execution_choices as ec, handoff, runtime_catalog as rt, web_api
+from chief_time.store import Conflict, Store
+
+
+class FakeGateway(http.server.BaseHTTPRequestHandler):
+    require_key=True
+    def log_message(self,*args): pass
+    def do_GET(self):
+        if self.path=="/api/hello":
+            payload={"name":"magpie","version":"fixture"}
+        elif self.path=="/v1/models" and (not self.require_key or self.headers.get("Authorization")=="Bearer test-key"):
+            payload={"data":[{"id":"dummy/model"},{"id":"auto/group"},{"id":"dummy/model"},{"id":"invalid option --foo"}]}
+        else:
+            self.send_error(401);return
+        raw=json.dumps(payload).encode()
+        self.send_response(200);self.send_header("Content-Length",str(len(raw)));self.end_headers()
+        self.wfile.write(raw)
+
+@contextmanager
+def fake_gateway(require_key=True):
+    handler=type("FixtureGateway",(FakeGateway,),{"require_key":require_key})
+    with http.server.ThreadingHTTPServer(("127.0.0.1",0),handler) as server:
+        t=threading.Thread(target=server.serve_forever,daemon=True);t.start()
+        try:
+            yield server.server_port
+        finally:
+            server.shutdown();t.join()
+
+
+class ExecutionChoiceTests(unittest.TestCase):
+    def test_native_host_cli_is_shared_by_inventory_and_selection_without_exposing_paths(self):
+        self.claude.unlink()  # Only the executor knows the installed executable.
+        external = self.base / "native-host-claude"
+        external.write_text("#!/bin/sh\nexit 90\n")
+        external.chmod(0o700)
+        original_which = ec.shutil.which
+        with patch.object(ec.shutil, "which", side_effect=lambda name: None if name == "claude" else original_which(name)), \
+             patch.object(ec, "_host_inventory", return_value={"claude": str(external), "codex": None}):
+            self.assertEqual(ec.executable("claude-code", inventory=ec._host_inventory()), str(external))
+            offered = ec.discover(self.catalog)
+            selected = next(c for c in offered["choices"] if c["id"] == "native:claude-code")
+            self.assertTrue(selected["ready"])
+            self.assertNotIn(str(external), json.dumps(offered))
+            self.assertEqual(offered["nativeStartup"], "not-tested")
+            ref = ec.ensure_choice(self.catalog, "native:claude-code", "")
+            record = rt._load(self.catalog / rt.CATALOG_FILE)[ref]
+            self.assertEqual(record["argv"], [str(external)])
+            external.chmod(0o600)
+            self.assertIsNone(ec.executable("claude-code", inventory=ec._host_inventory()))
+
+    def setUp(self):
+        temp=TemporaryDirectory();self.addCleanup(temp.cleanup)
+        self.base=Path(temp.name);self.catalog=self.base/"goals"
+        self.task=handoff.create(self.catalog,"task","test","task")
+        self.codex=self.base/"codex";self.claude=self.base/"claude"
+        for f in (self.codex,self.claude):
+            f.write_text("#!/bin/sh\nexit 0\n");f.chmod(0o700)
+        self.key=self.base/"gateway-key";self.key.write_text("test-key\n");self.key.chmod(0o600)
+        self.home=self.base/"native-home";self.home.mkdir()
+        (self.home/"config.toml").write_text("native-home-not-touched")
+        (self.home/"models_cache.json").write_text(json.dumps({"models":[
+            {"slug":"native-cached","display_name":"Native cached"}, {"slug":"hidden","visibility":"hide"}]}))
+        self.env=patch.dict(os.environ,{"PATH":str(self.base),"CODEX_HOME":str(self.home)})
+        self.env.start();self.addCleanup(self.env.stop)
+
+    def test_three_groups_and_model_boundaries(self):
+        custom=rt.register(self.catalog,"mscc","claude-code",str(self.claude),["--different"])
+        with fake_gateway() as port:
+            ec.configure_gateway(self.catalog,port,str(self.key))
+            all_choices=ec.discover(self.catalog)["choices"]
+            self.assertEqual({c["source"] for c in all_choices},{"native","magpie","custom"})
+            by={c["id"]:c for c in all_choices}
+            self.assertEqual(by[custom["ref"]]["models"],[])
+            self.assertEqual(by[custom["ref"]]["modelPolicy"],"hidden")
+            self.assertEqual(by["native:codex"]["models"],[{"id":"native-cached","label":"Native cached"}])
+            self.assertEqual([m["id"] for m in by["magpie:codex"]["models"]],["dummy/model","auto/group"])
+            with self.assertRaisesRegex(Conflict,"must not override"):ec.ensure_choice(self.catalog,custom["ref"],"dummy/model")
+            with self.assertRaisesRegex(Conflict,"not in the native catalog"):ec.ensure_choice(self.catalog,"native:codex","dummy/model")
+            with self.assertRaisesRegex(Conflict,"select a model"):ec.ensure_choice(self.catalog,"magpie:codex","")
+            one=ec.ensure_choice(self.catalog,"native:codex","native-cached")
+            rt.pin(self.task,"development",one)
+            self.assertEqual(rt.select(self.task,"development")["argv"],[str(self.codex),"--no-daemon","--model","native-cached"])
+            rt.pin(self.task,"review",custom["ref"])
+            self.assertEqual(rt.select(self.task,"review")["argv"],[str(self.claude),"--different"])
+            self.assertEqual((self.home/"config.toml").read_text(),"native-home-not-touched")
+            self.assertNotIn("test-key",json.dumps(ec.discover(self.catalog)))
+
+    def test_provider_snapshot_states_do_not_expose_credentials(self):
+        self.assertEqual(ec.discover(self.catalog)["magpieProvider"]["state"],"unconfigured")
+        with fake_gateway() as port:
+            ec.configure_gateway(self.catalog,port,str(self.key))
+            result=ec.discover(self.catalog)["magpieProvider"]
+            self.assertEqual(result["state"],"ready")
+            self.assertEqual(result["endpoint"],f"http://127.0.0.1:{port}")
+            self.assertEqual(len(result["models"]),2)
+            self.assertNotIn(str(self.key),json.dumps(result))
+            self.assertNotIn("test-key",json.dumps(result))
+            self.key.chmod(0o644)
+            result=ec.discover(self.catalog)["magpieProvider"]
+            self.assertEqual(result["state"],"unavailable")
+            self.assertEqual(result["models"],[])
+            self.assertNotIn(str(self.key),json.dumps(result))
+
+    def test_web_magpie_probe_save_stale_and_machine_isolation(self):
+        other=self.base/"other-core";other.mkdir()
+        with fake_gateway(False) as port:
+            probe=lambda action,expect: core_peer.local_call(self.catalog,"magpie-connect",
+                {"action":action,"port":str(port),"expect":str(expect)})
+            self.assertEqual(probe("probe",0),{"status":200,"data":{"saved":False,"port":port,"modelCount":2}})
+            self.assertIsNone(ec.gateway(self.catalog))
+            self.assertEqual(probe("save",0)["status"],200)
+            self.assertEqual(ec.gateway(self.catalog),{"port":port,"keyFile":None})
+            self.assertIsNone(ec.gateway(other))
+            self.assertEqual(probe("save",0)["status"],409)
+            self.assertEqual(ec.discover(self.catalog)["magpieProvider"]["configuredPort"],port)
+        self.assertEqual(ec.discover(self.catalog)["magpieProvider"]["state"],"unavailable")
+        result=core_peer.local_call(self.catalog,"magpie-connect",{"action":"save","port":True,"expect":port})
+        self.assertEqual(result["status"],400)
+        self.assertEqual(ec.gateway(self.catalog)["port"],port)
+        result=core_peer.local_call(self.catalog,"magpie-connect",{"action":"save","port":port,"expect":port,"keyFile":"/tmp/not-allowed"})
+        self.assertEqual(result["status"],400)
+
+    def test_web_never_moves_credential_to_another_port_or_saves_failed_check(self):
+        with fake_gateway() as secured, fake_gateway() as wrong, fake_gateway(False) as open_port:
+            self.assertEqual(core_peer.local_call(self.catalog,"magpie-connect",
+                {"action":"save","port":wrong,"expect":0})["status"],409)
+            self.assertIsNone(ec.gateway(self.catalog))
+            ec.configure_gateway(self.catalog,secured,str(self.key))
+            self.assertEqual(core_peer.local_call(self.catalog,"magpie-connect",
+                {"action":"probe","port":secured,"expect":secured})["status"],200)
+            self.assertEqual(core_peer.local_call(self.catalog,"magpie-connect",
+                {"action":"save","port":open_port,"expect":secured})["status"],409)
+            self.assertEqual(ec.gateway(self.catalog),{"port":secured,"keyFile":str(self.key)})
+            self.assertTrue(ec.discover(self.catalog)["magpieProvider"]["credentialed"])
+
+    def test_new_tasks_snapshot_core_defaults_atomically_without_starting(self):
+        custom=rt.register(self.catalog,"iscc","claude-code",str(self.claude),["--no-default-change"])
+        request=lambda role,choice,model="",expect="": core_peer.local_call(self.catalog,"runtime-default",
+            {"role":role,"choice":choice,"model":model,"expect":expect})
+        self.assertEqual(request("chief","native:codex","native-cached")["status"],200)
+        self.assertEqual(request("development",custom["ref"],"override")["status"],409)
+        self.assertEqual(request("development",custom["ref"])["status"],200)
+        self.assertEqual(rt.bindings(self.task),{})
+        self.assertEqual(rt.defaults(self.base/"other"),{})
+        delegated=handoff.create(self.catalog,"direct-handoff","fixture","Direct Goal")
+        self.assertEqual(rt.bindings(delegated),rt.defaults(self.catalog))
+        override=handoff.create(self.catalog,"explicit","fixture","Explicit Goal",chief_argv=[str(self.claude)])
+        self.assertNotIn("chief",rt.bindings(override))
+        self.assertEqual(rt.bindings(override)["development"]["ref"],custom["ref"])
+        data={"requestId":"1"*32,"title":"new","project":"fixture","goal":"fixture goal",
+              "acceptance":"fixture acceptance","pipeline":"rook-delivery@1","scope":"develop"}
+        r=core_peer.local_call(self.catalog,"task-create",data)
+        self.assertEqual(r["status"],200,r)
+        self.assertFalse(r["data"]["started"])
+        first=self.catalog/r["data"]["thread"]
+        old=rt.bindings(first)
+        self.assertEqual(old["chief"]["model"],"native-cached")
+        self.assertEqual(old["development"]["ref"],custom["ref"])
+        chief=old["chief"]["ref"]
+        self.assertEqual(request("chief","",expect="incorrect")["status"],409)
+        self.assertEqual(request("chief","",expect=chief)["status"],200)
+        self.assertEqual(rt.bindings(first),old)
+        self.assertEqual(core_peer.local_call(self.catalog,"task-create",data)["data"]["thread"],first.name)
+        self.assertEqual(rt.bindings(first),old)
+        second=core_peer.local_call(self.catalog,"task-create",{**data,"requestId":"2"*32})
+        self.assertNotIn("chief",rt.bindings(self.catalog/second["data"]["thread"]))
+        self.assertEqual(rt.bindings(self.catalog/second["data"]["thread"])["development"],old["development"])
+
+    def test_magpie_isolated_argv_resume_identity_and_failure_closed(self):
+        with fake_gateway() as port:
+            ec.configure_gateway(self.catalog,port,str(self.key))
+            first=ec.ensure_choice(self.catalog,"magpie:codex","dummy/model")
+            second=ec.ensure_choice(self.catalog,"magpie:codex","auto/group")
+            claude=ec.ensure_choice(self.catalog,"magpie:claude-code","dummy/model")
+            rt.pin(self.task,"development",first)
+            planned=rt.select(self.task,"development")["argv"]
+            self.assertIn("chief_time.magpie_exec",planned)
+            argv,env=ec.isolated_launch(self.catalog,first,session="thread-same-fixture")
+            argv2,env2=ec.isolated_launch(self.catalog,second)
+            self.assertEqual(argv[-2:],["resume","thread-same-fixture"])
+            self.assertEqual([x for x in argv if x.startswith("model_provider=")],[x for x in argv2 if x.startswith("model_provider=")])
+            self.assertEqual(env["CODEX_HOME"],env2["CODEX_HOME"])
+            self.assertNotEqual(env["CODEX_HOME"],str(self.home))
+            self.assertNotIn("test-key"," ".join(argv))
+            self.assertEqual(env["HOOPOE_MAGPIE_TOKEN"],"test-key")
+            ca,ce=ec.isolated_launch(self.catalog,claude)
+            self.assertNotIn("--setting-sources",ca)
+            self.assertEqual(ce["ANTHROPIC_BASE_URL"],f"http://127.0.0.1:{port}")
+            self.assertEqual((self.home/"config.toml").read_text(),"native-home-not-touched")
+        with self.assertRaisesRegex(Conflict,"unavailable"):
+            rt.select(self.task,"development")
+        with self.assertRaisesRegex(Conflict,"unavailable"):
+            ec.isolated_launch(self.catalog,first,session="thread-same-fixture")
+
+    def test_stale_selection_profile_scope_and_no_silent_override(self):
+        catalog=self.catalog
+        with closing(Store(self.task)) as s:
+            profile=s.profile()["id"]
+        args={"goal":"task","profile":profile,"choice":"native:codex","model":"","role":"review","expect":""}
+        first=core_peer.local_call(catalog,"runtime-select",args)
+        self.assertEqual(first["status"],200)
+        self.assertEqual(core_peer.local_call(catalog,"runtime-select",args),first)
+        self.assertEqual(core_peer.local_call(catalog,"runtime-select",{**args,"model":"native-cached"})["status"],409)
+        self.assertEqual(core_peer.local_call(catalog,"runtime-select",{**args,"profile":"different"})["status"],409)
+        changed=core_peer.local_call(catalog,"runtime-select",{**args,"model":"native-cached","expect":first["data"]["ref"]})
+        self.assertEqual(changed["data"]["model"],"native-cached")
+        with closing(Store(self.task)) as s:
+            self.assertEqual(web_api.get_state(s,"")["thread"]["runtimeBindings"]["review"]["source"],"native")
+
+    def test_explicit_browser_connect_preserves_an_existing_gateway(self):
+        with patch("chief_time.execution_choices.magpie_models",return_value=[{"id":"model"}]) as check:
+            result=core_peer.local_call(self.catalog,"magpie-connect",{})
+            self.assertEqual(result["status"],200)
+            self.assertEqual(result["data"]["port"],3425)
+            check.assert_called_once()
+            ec.configure_gateway(self.catalog,4555,str(self.key))
+            result=core_peer.local_call(self.catalog,"magpie-connect",{})
+            self.assertEqual(result["data"]["port"],4555)
+            self.assertEqual(ec.gateway(self.catalog)["keyFile"],str(self.key))
+            check.assert_called_once()
+
+    def test_key_permission_and_gateway_fingerprint(self):
+        self.key.chmod(0o644)
+        with self.assertRaisesRegex(Conflict,"owner-only"):
+            ec.configure_gateway(self.catalog,3425,str(self.key))
+        self.key.chmod(0o600)
+        with fake_gateway() as port:
+            ec.configure_gateway(self.catalog,port,str(self.key))
+            ref=ec.ensure_choice(self.catalog,"magpie:codex","dummy/model")
+            rt.pin(self.task,"development",ref)
+            ec.configure_gateway(self.catalog,port+1,str(self.key))
+            with self.assertRaisesRegex(Conflict,"pinned Magpie gateway changed"):
+                rt.select(self.task,"development")

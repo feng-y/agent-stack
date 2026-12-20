@@ -1,5 +1,6 @@
+import type { ChannelDto, RuntimeDto, RuntimeBindingDto, RuntimeChoicesDto } from './types.ts';
 import { ChiefApiError } from './error.ts';
-import type { ApiErrorCode, ChiefApi, CreatedThread, StateQuery, ThreadSummary } from './types.ts';
+import type { AgentDetailDto, AnswerDecisionInput, ApiErrorCode, ArtifactReadDto, ChiefApi, PostMessageInput, PostMessageResult, StateDto, CreatedThread, StateQuery, ThreadSummary } from './types.ts';
 
 const STATUS: Record<number, ApiErrorCode> = {
   400: 'invalid', 401: 'unauthenticated', 403: 'forbidden', 404: 'not_found', 409: 'conflict', 503: 'unavailable',
@@ -75,3 +76,115 @@ export function createHttpApi(base: string): ChiefApi {
     startChief: () => call('chief', {}),
   };
 }
+
+export interface MachineDto { key: string; label: string; local?: boolean; ssh?: string; node?: string }
+export interface TaskOptionsDto {
+  pipelines: { id: string; name: string; stages: { id: string; title: string; acceptance: string }[] }[];
+  defaultPipeline: string;
+  developmentBot: { id: string; name: string; version: string } | null;
+  developmentBotVersions?: { id: string; name: string }[];
+}
+export interface BotDefinitionDto { name: string; job: string }
+export interface BotTemplateDto {
+  slug: string;
+  revision: number;
+  draft: BotDefinitionDto | null;
+  versions: (BotDefinitionDto & { id: string; state: 'published' | 'retired' })[];
+}
+export type BotTemplateMutation =
+  | { action: 'draft'; slug: string; expect: number; definition: BotDefinitionDto }
+  | { action: 'publish'; slug: string; expect: number }
+  | { action: 'retire'; slug: string; expect: number; version: number };
+export type BotField = 'soul' | 'memory' | 'project';
+export interface BotTextDto { text: string; version: string }
+export interface BotSettingsDto {
+  bot: NonNullable<TaskOptionsDto['developmentBot']>;
+  defaultSoul: string;
+  fields: Partial<Record<BotField, BotTextDto>>;
+}
+const machineCall = client(API_BASE);
+const machinePath = (key: string) => `machines/${encodeURIComponent(key)}`;
+const peerGoal = (key: string, goal: string) => `${machinePath(key)}/goals/${encodeURIComponent(goal)}`;
+const botPath = (key: string, channel: string) =>
+  machinePath(key) + (channel ? `/channels/${encodeURIComponent(channel)}` : '') + '/bot-settings';
+export type DirectRuntimeRequest = {id:string; turn:string; kind:'approval'|'input'; actionable:boolean; state:string;
+  detail?:string;questions?:Array<{prompt:string;secret?:boolean;options?:string[];multi?:boolean}>};
+export type DirectQueueItem={id:string;body:string;revision:number};
+export type DirectQueueRequest={profile:string;action:'enqueue'|'edit'|'cancel'|'resume';epoch:string;turn:string;revision:string;text:string};
+export type DirectRuntimeState = { runtime:'claude'|'codex'; model:string|null; epoch:number; pending:boolean;
+  requests?:DirectRuntimeRequest[]; stop?:{turn:string;requested:boolean}|null;
+  selection?:{runtime:'claude'|'codex'; model:string|null; error:string|null}|null;
+  turns?:Array<{id:string;body:string;response:string;state:string;outcome:string|null}>; queue?:DirectQueueItem[];queueBlock?:string|null; pipelineStage?:string|null };
+export const peers = {
+  list: (signal?: AbortSignal) => machineCall<MachineDto[]>('machines', undefined, signal),
+  addWorkspace: (data: {key:string;label:string;ssh:string;node:string;cli:string}) =>
+    machineCall<Pick<MachineDto, 'key'|'label'>>('machines', data),
+
+  status: (key: string, signal?: AbortSignal) => machineCall<{ version: string }>(`${machinePath(key)}/status`, undefined, signal),
+  runtimes: (key: string, signal?: AbortSignal) => machineCall<RuntimeDto[]>(`${machinePath(key)}/runtimes`, undefined, signal),
+  choices: (key: string, signal?: AbortSignal) => machineCall<RuntimeChoicesDto>(`${machinePath(key)}/runtime-choices`, undefined, signal),
+  connectMagpie: (key: string) => machineCall<{configured: boolean}>(`${machinePath(key)}/magpie`,{}),
+  editMagpie: (key: string, data: {action:'probe'|'save'; port:number; expect:number}) =>
+    machineCall<{saved:boolean; port:number; modelCount:number}>(`${machinePath(key)}/magpie-config`,data),
+  setRuntimeDefault: (key: string, data:{role:'chief'|'development'; choice:string; model:string; expect:string}) =>
+    machineCall<RuntimeChoicesDto['defaults']>(`${machinePath(key)}/runtime-default`,data),
+  selectRuntime: (key: string, goal: string, data: { profile: string; role: string; choice: string; model: string; expect: string }) =>
+    machineCall<RuntimeBindingDto>(`${peerGoal(key,goal)}/runtime-selection`,data),
+
+  directRuntime: (key:string, goal:string, signal?:AbortSignal) =>
+    machineCall<DirectRuntimeState>(`${peerGoal(key,goal)}/native-runtime`,undefined,signal),
+  selectDirectRuntime: (key:string, goal:string, data:{profile:string;runtime:'claude'|'codex';model:string;epoch:string;expectModel:string}) =>
+    machineCall<DirectRuntimeState>(`${peerGoal(key,goal)}/native-runtime`,data),
+  directMessage: (key:string, goal:string, data:{profile:string;epoch:string;turn:string;text:string}) =>
+    machineCall<{admitted:boolean}>(`${peerGoal(key,goal)}/native-runtime-message`,data),
+  answerDirectRuntime: (key:string,goal:string,data:{profile:string;request:string;kind:'allow'|'deny'|'input';answers:string}) =>
+    machineCall<{admitted:boolean}>(`${peerGoal(key,goal)}/native-runtime-answer`,data),
+  interruptDirectRuntime: (key:string,goal:string,data:{profile:string;epoch:string;turn:string}) =>
+    machineCall<{admitted:boolean}>(`${peerGoal(key,goal)}/native-runtime-interrupt`,data),
+  directQueue: (key:string, goal:string, data:DirectQueueRequest) =>
+    machineCall<{id:string;revision:number;state:string}>(`${peerGoal(key,goal)}/native-runtime-queue`,data),
+  channels: (key: string, signal?: AbortSignal) => machineCall<ChannelDto[]>(`${machinePath(key)}/channels`, undefined, signal),
+  taskOptions: (key: string, signal?: AbortSignal) => machineCall<TaskOptionsDto>(`${machinePath(key)}/task-options`, undefined, signal),
+  linkChannel: (key: string, data: ChannelDto, expected?: ChannelDto) => machineCall<ChannelDto>(`${machinePath(key)}/channels`,
+    expected ? { ...data, expectRepo: expected.repo, expectWorktreeRoot: expected.worktreeRoot } : data),
+  pipelineTemplates: (key: string, signal?: AbortSignal) =>
+    machineCall<{templates:PipelineTemplateEntry[]}>(`${machinePath(key)}/pipeline-templates`, undefined, signal),
+  writePipelineTemplate: (key: string, request: PipelineTemplateWrite) =>
+    machineCall<PipelineTemplateEntry>(`${machinePath(key)}/pipeline-templates`, request),
+  setPipelineDefault: (key: string, template: string, expect: string) =>
+    machineCall<{ defaultPipeline: string }>(`${machinePath(key)}/pipeline-default`, { template, expect }),
+  botTemplates: (key: string, signal?: AbortSignal) =>
+    machineCall<{templates:BotTemplateDto[]}>(`${machinePath(key)}/bot-templates`, undefined, signal),
+  mutateBotTemplate: (key: string, request: BotTemplateMutation) =>
+    machineCall<BotTemplateDto>(`${machinePath(key)}/bot-templates`, request),
+  botSettings: (key: string, channel: string, signal?: AbortSignal) =>
+    machineCall<BotSettingsDto>(botPath(key, channel), undefined, signal),
+  saveBotSetting: (key: string, channel: string, field: BotField, text: string, expect: string) =>
+    machineCall<BotTextDto>(botPath(key, channel), { field, text, expect }),
+  createTask: (key: string, data: {requestId:string;title:string;project:string;goal:string;acceptance:string;pipeline:string;scope:string;channel:string;bot?:string}) =>
+    machineCall<{thread:string; title:string; started:false}>(`${machinePath(key)}/tasks`,data),
+  startTask: (key: string, goal: string, profile: string) =>
+    machineCall<{state:string;reason?:string}>(`${peerGoal(key,goal)}/start-chief`,{profile}),
+  goals: (key: string, signal?: AbortSignal) => machineCall<ThreadSummary[]>(`${machinePath(key)}/goals`, undefined, signal),
+  state: (key: string, goal: string, signal?: AbortSignal) => machineCall<StateDto>(`${peerGoal(key, goal)}/state`, undefined, signal),
+  agent: (key: string, goal: string, id: string, signal?: AbortSignal) => machineCall<AgentDetailDto>(`${peerGoal(key, goal)}/agents/${encodeURIComponent(id)}`, undefined, signal),
+  artifact: (key: string, goal: string, profile: string, id: string, version: string, signal?: AbortSignal) =>
+    machineCall<ArtifactReadDto>(`${peerGoal(key, goal)}/artifacts/${[id, version, profile].map(encodeURIComponent).join('/')}`, undefined, signal),
+  answer: (key: string, goal: string, profile: string, input: AnswerDecisionInput) =>
+    machineCall(`${peerGoal(key, goal)}/decisions`, { ...input, profile }),
+  async message(key: string, goal: string, profile: string, { recipient, messageId, ...input }: PostMessageInput) {
+    const ack = await machineCall<PostMessageResult>(`${peerGoal(key, goal)}/messages`, {
+      profile, messageId, ...input, ...(recipient === '@task' ? { recipient } : {}),
+    });
+    if (ack?.messageId !== messageId || typeof ack.state !== 'string') throw new ChiefApiError('unknown', 'no matching remote receipt');
+    return ack;
+  },
+};
+
+export type PipelineStageDefinition = {id:string;title:string;acceptance:string};
+export type PipelineDefinition = {name:string;stages:PipelineStageDefinition[]};
+export type PipelineTemplateEntry = {slug:string;revision:number;draft:PipelineDefinition|null;
+  versions:(PipelineDefinition & {id:string;state:'published'|'retired'})[]};
+export type PipelineTemplateWrite = {slug:string;expect:number} & (
+  {action:'draft';definition:PipelineDefinition} | {action:'publish'} | {action:'retire';version:number}
+);

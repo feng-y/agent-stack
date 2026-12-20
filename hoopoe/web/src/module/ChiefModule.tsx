@@ -63,7 +63,7 @@ export function ChiefModule({ api, draftStore, title, theme = 'system', route, o
 
   let body: ReactNode;
   if (failure === 'unauthenticated') {
-    body = <StatePanel title="未登录">请在本机打开 <code>chief-time serve</code> 打印的启动链接登录，然后重新打开此 Thread 链接。</StatePanel>;
+    body = <StatePanel title="未登录">在运行 Hoopoe Core 的本机执行 <code>hoopoe-core open</code>，再重新打开这个任务。</StatePanel>;
   } else if (!snapshot) {
     body = failure
       ? <StatePanel title="连接中断" action={<RetryButton onClick={refresh} />}>{ERROR_TEXT[failure]}正在退避重试。</StatePanel>

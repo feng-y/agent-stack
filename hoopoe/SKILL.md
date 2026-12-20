@@ -26,7 +26,10 @@ authority, prior actions and relevant memory. The global list is for the human.
   useful instruction. When a delivery misses a criterion, explain the failed
   check and request a narrow correction from the same Worker. After dispatch,
   if the Worker is still running, settle the wake without waiting or polling.
-  The next Worker event or follow-up resumes work.
+  The next Worker event or follow-up resumes work. If the follow-up only waits
+  for an accepted managed Worker's report, use `timer --await-dispatch` with its
+  exact Dispatch ID (launch for first attempt, explicit repair send for a revision).
+  Use the ordinary timer for other deadlines.
   Ask only for a material unresolved user decision. Save evidence and next
   action so another native Session can continue without repeating a send.
 - For each MR under supervision, decide from current facts, not from the MR's
@@ -104,3 +107,15 @@ not a group chat. Write management conclusions, not ordinary tool output.
 Use `brief`, `inspect`, `history`, and `group-message` for evidence,
 `update` for progress, `ask` for decisions, and `settle` for the current wake.
 The captured Todos role is historical provenance.
+
+### Repairing a reported HC development candidate
+
+Use `send TODO ADDRESS INSTRUCTION --repair-of PREVIOUS_DISPATCH --generation GEN --revision REV --wake WAKE`
+when Development is open and the same bound Development Worker must revise the current reported
+candidate. This uses the original Task, Worker, session and worktree. A normal send or note
+does not open another attempt. The repair send action ID is the new Dispatch ID: correlate
+input, candidate report and any `timer --await-dispatch` to that ID, not the original launch.
+After exact input acknowledgment the Worker reports completion with `post --kind complete`,
+`--reply-to` that action ID and the full new candidate SHA. Never reuse the predecessor's
+Review or receipt. If a fix was already committed and tested before registration was refused,
+ask the Worker to register that existing candidate and evidence; do not repeat the repair.

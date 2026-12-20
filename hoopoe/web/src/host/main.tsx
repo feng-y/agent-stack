@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { API_BASE } from '../api/http.ts';
 import './host.css';
+import './apple.css';
 import { StandaloneHost } from './StandaloneHost.tsx';
 
 async function main() {

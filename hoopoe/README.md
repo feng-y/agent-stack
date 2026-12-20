@@ -282,6 +282,22 @@ Driver 每完成一次事实对账写入 `driver.heartbeat`；`doctor` 的 `driv
 最近一次成功对账判断是否仍在观测，而不是只看 PID 或锁。系统服务与 native hc
 的无人值守恢复须在目标机器实际验证；生成配置不启用服务。
 
+对于同一数据库版本的 Workbench 更新，目标安装包的
+`hoopoe-cli --goal NAME rollout-driver` 只处理指定的 **native Task Driver**。
+目标包在旧 Driver 可确认时登记有时限的切换请求。旧 Driver 完成当前一轮对账后，
+仅在没有未结唤醒、未确认动作和启动意图时，保留现有 Driver 锁并用目标版本替换
+自己的进程。即使请求命令退出，也不需要另一个命令来完成交接；请求过期则继续
+运行旧 Driver。可加 `--wait 60` 有界等待（未验收则非零退出），或用 `--retry` 重启已过期或明确失败的切换请求。只有目标包写入首个成功对账心跳后才
+返回 `verified`。此命令不退出 Chief/Worker，也不迁移仍有旧 Driver 持锁的数据库。
+没有版本心跳的旧版 Driver 返回 `unconfirmed_driver`，不能自动切换；需要经原有
+维护流程迁移一次。SuperAgent Host 生命周期不归此命令。
+
+实现参考：[systemd.service](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html)
+的服务准备确认与 [Temporal Worker Versioning](https://docs.temporal.io/production-deployment/worker-deployments/worker-versioning)
+对运行中版本和排空的区分。这里沿用 Task 自己的锁与 SQLite，不新增服务管理器；
+反例是 Core 已更新但旧 Driver 正在处理未结唤醒：不得报告成功、抢锁、重派或结束
+Worker，即使旧 Driver 看起来仍然健康。
+
 - [Chief Skill](SKILL.md)
 - [操作契约](references/operations.md)
 

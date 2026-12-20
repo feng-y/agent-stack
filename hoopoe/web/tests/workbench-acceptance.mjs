@@ -1,0 +1,200 @@
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { text } from 'node:stream/consumers';
+import { chromium } from 'playwright-core';
+
+const launch = (await text(process.stdin)).trim();
+const [repo, worktrees] = process.argv.slice(2);
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: ['--no-sandbox'],
+});
+try {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  let page = await context.newPage();
+  context.setDefaultTimeout(22000);
+  const api = path => '/api/chief/v1/machines/local/' + path;
+  const response = (path, method = 'GET') => page.waitForResponse(r =>
+    new URL(r.url()).pathname === api(path) && r.request().method() === method);
+  const read = async pending => {
+    const actual = await pending;
+    assert.equal(actual.status(), 200);
+    return actual.json();
+  };
+  const shot = async name => {
+    if (process.env.HOOPOE_TEST_SCREENSHOTS) {
+      await page.screenshot({ path: join(process.env.HOOPOE_TEST_SCREENSHOTS, name + '.png') });
+    }
+  };
+
+  await page.goto(launch);
+  await page.waitForFunction(() => !location.hash);
+  await page.getByText('此工作区还没有 Channel').waitFor();
+  assert.equal(await page.getByRole('button', { name: '交办任务', exact: true }).count(), 0);
+  await shot('01-empty-workspace');
+
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('button', { name: 'Bot 与记忆', exact: true }).click();
+  await page.getByRole('region', { name: '开发 Bot 和 Memory' }).getByText('不必先连接 Magpie', {exact:false}).waitFor();
+  const readingChoices = response('runtime-choices');
+  await page.getByRole('button', { name: '配置 Runtime 与模型', exact: true }).click();
+  const choices = await read(readingChoices);
+  const provider = page.getByLabel('Magpie Provider');
+  await provider.getByText('模型目录可读').waitFor();
+  await provider.locator('summary').first().click();
+  await provider.getByText(choices.magpieProvider.endpoint, { exact: true }).waitFor();
+  assert.equal(choices.magpieProvider.models.length, 2);
+  assert.equal(choices.nativeStartup, 'not-tested');
+  const native = choices.choices.filter(c => c.source === 'native');
+  assert.deepEqual(native.map(c => c.name).sort(), ['Claude Code', 'Codex']);
+  const accounts = page.getByRole('group', { name: '原生账户' });
+  for (const choice of native) {
+    if (choice.ready) await accounts.getByText(choice.name + ' · 原生', {exact: true}).waitFor();
+    else await accounts.getByText(choice.name + ' · 未找到 CLI', {exact: true}).waitFor({state: 'attached'});
+  }
+  await shot('02-owner-core-settings');
+  await page.getByRole('button', { name: '返回工作台', exact: true }).click();
+
+  await page.getByRole('main').getByRole('button', { name: '关联已有项目', exact: true }).click();
+  await page.getByLabel('Channel 名称').fill('fixture');
+  await page.getByLabel('源 repo 路径', { exact: false }).fill(repo);
+  await page.getByLabel('worktree 根目录', { exact: false }).fill(worktrees);
+  const linking = response('channels', 'POST');
+  await page.getByRole('button', { name: '关联', exact: true }).click();
+  assert.deepEqual(await read(linking), { name: 'fixture', repo, worktreeRoot: worktrees });
+  await page.getByText('fixture 还没有任务').waitFor();
+  await page.getByRole('button', { name: '全部任务', exact: true }).click();
+  await page.getByRole('heading', {name:'任务工作台',exact:true}).waitFor();
+  assert.equal(await page.getByRole('complementary',{name:'任务详情'}).count(),0);
+  const overview=page.getByRole('region',{name:'工作区任务概览'});
+  await overview.getByRole('button',{name:/需跟进/}).click();
+  await page.getByText('筛选：需跟进',{exact:true}).waitFor();
+  await page.getByRole('button', { name: '打开 fixture 项目', exact:true }).click();
+  await page.getByRole('heading', { name: 'fixture', exact: true }).waitFor();
+
+  await shot('03-empty-channel');
+
+  const createButton = page.getByRole('button', { name: '交办任务', exact: true });
+  await context.setOffline(true);
+  await page.getByText('工作区暂不可用', { exact: false }).waitFor();
+  assert.equal(await createButton.isDisabled(), true);
+  assert.equal(await page.getByRole('button', { name: '关联已有 repo 目录' }).isDisabled(), true);
+  assert.equal(await page.getByText('fixture 还没有任务').count(), 0);
+  await shot('04-channel-offline');
+  await context.setOffline(false);
+  await page.getByRole('button', { name: '重试', exact: true }).click();
+
+  await page.getByRole('region',{name:'工作区任务概览'}).getByRole('button',{name:'全部任务',exact:true}).click();
+  await page.getByRole('heading',{name:'任务工作台',exact:true}).waitFor();
+  const readingOptions = response('task-options');
+  await page.getByRole('main').getByRole('button',{name:'交办任务',exact:true}).click();
+  const taskOptions = await read(readingOptions);
+  const dialog = page.getByRole('dialog', { name: '交办任务 · fixture' });
+  const pipeline = dialog.getByLabel('交付 Pipeline');
+  assert.equal(await pipeline.inputValue(), taskOptions.defaultPipeline);
+  assert.deepEqual(await pipeline.locator('option').evaluateAll(nodes =>
+    nodes.map(node => ({ id: node.value, label: node.textContent }))),
+  taskOptions.pipelines.map(p => ({ id: p.id, label: p.name + ' · ' + p.id })));
+  const bot = taskOptions.developmentBot;
+  await dialog.getByText(bot.id + '@' + bot.version).waitFor();
+  assert.deepEqual(Object.keys(bot).sort(), ['id', 'name', 'version']);
+  await dialog.getByLabel('任务名').fill('Workbench fixture task');
+  await dialog.getByLabel('交付目标').fill('Document the sample behavior');
+  await dialog.getByLabel('验收条件').fill('Keep the acceptance record');
+  const creating = response('tasks', 'POST');
+  await dialog.getByRole('button', { name: '创建任务（不启动）' }).click();
+  const created = await read(creating);
+  assert.equal(created.started, false);
+  assert.match(created.thread, /^task-[0-9a-f]{32}$/);
+  const statePath = `goals/${created.thread}/state`;
+  const heading = 'Workbench fixture task';
+  await page.getByRole('heading', { name: heading, exact: true }).waitFor();
+  const progress = page.getByRole('region', { name: '任务进展' });
+  await progress.locator('.peer-task-strip-line').getByText(/待开始/).waitFor();
+  assert.doesNotMatch(await progress.locator('.peer-task-strip-line').textContent(), /任务耗时|分钟/);
+  await progress.locator('.peer-task-strip-line').getByText('已登记，未启动', { exact: true }).waitFor({ timeout: 4000 });
+  await progress.locator('.peer-task-strip-next').getByText('仅登记，未授权推进。', { exact: false }).waitFor();
+  assert.equal(await progress.getByRole('button', { name: '启动 Hoopoe', exact: true }).count(), 0);
+  await progress.getByRole('button', { name: /查看 Pipeline/ }).click();
+  await page.getByRole('dialog', { name: '阶段与证据' })
+    .getByText(taskOptions.pipelines.find(p => p.id === taskOptions.defaultPipeline).name).waitFor();
+  assert.equal(await page.getByRole('button', { name: '选择执行入口' }).count(), 0);
+  await page.getByRole('button', { name: '关闭阶段与证据' }).click();
+  const right = page.getByRole('complementary', { name: '任务详情' });
+  await right.getByRole('region', { name: '运行观察' }).waitFor();
+  assert.equal(await right.getByRole('region', { name: '待我决定' }).count(), 0);
+  await right.getByText(/Worker 与运行详情/).click();
+  await right.getByText('当前没有执行中的 Agent').waitFor();
+  await right.getByText(/Worker 与运行详情/).click();
+  const route = new URL(page.url());
+  assert.equal(route.searchParams.get('machine'), 'local');
+  assert.equal(route.searchParams.get('channel'), 'fixture');
+  assert.equal(route.searchParams.get('thread'), created.thread);
+  await shot('05-task-thread');
+  for (const [width, height] of [[1512, 945], [2560, 1440], [390, 844]]) {
+    await page.setViewportSize({width, height});
+    const stage = progress.locator('.peer-task-strip-line > strong');
+    const pipelineButton = progress.getByRole('button', {name: /查看 Pipeline/});
+    assert.ok(await pipelineButton.isVisible());
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    if (width === 390) {
+      await stage.evaluate(el => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const stageBox = await stage.boundingBox();
+      const buttonBox = await pipelineButton.boundingBox();
+      assert.ok(stageBox && buttonBox && Math.abs(stageBox.y - buttonBox.y) <= 10);
+      await pipelineButton.click();
+      await page.getByRole('dialog', {name: '阶段与证据'}).waitFor();
+      await page.getByRole('button', {name: '关闭阶段与证据'}).click();
+    }
+    await shot('05-task-thread-' + width);
+  }
+  await page.setViewportSize({width: 1440, height: 900});
+
+
+  const body = 'Record this extra acceptance note.';
+  await context.setOffline(true);
+  await page.getByText('任务 Core 暂不可用', { exact: false }).waitFor();
+  await page.getByRole('textbox', { name: '任务反馈' }).fill(body);
+  assert.equal(await page.getByRole('button', { name: '发送到远端' }).isDisabled(), true);
+  assert.equal(await page.getByRole('button', { name: '选择执行入口' }).count(), 0);
+  await context.setOffline(false);
+  await page.getByRole('button', { name: '重试', exact: true }).click();
+  const sending = response(`goals/${created.thread}/messages`, 'POST');
+  await page.getByRole('button', { name: '发送到远端' }).click();
+  const receipt = await read(sending);
+  assert.equal((await sending).request().postDataJSON().recipient, '@task');
+  assert.equal(receipt.state, 'received');
+  assert.equal(receipt.target, 'Task');
+
+  await page.close();
+  page = await context.newPage();
+  const reopening = response(statePath);
+  await page.goto(route.href);
+  const state = await read(reopening);
+  const breadcrumb = page.getByRole('main').getByRole('button', { name: 'fixture', exact: true });
+  await breadcrumb.waitFor();
+  await page.getByRole('log', { name: '监管与关键进展' }).getByText(body, { exact: true }).waitFor();
+  assert.equal(state.thread.workbenchStart, 'observe');
+  await page.getByRole('region', { name: '任务进展' }).locator('.peer-task-strip-line').getByText('已登记，未启动', { exact: true }).waitFor();
+  const saved = state.messages.filter(m => m.id === 'input:' + receipt.messageId);
+  assert.equal(saved.length, 1);
+  assert.equal(state.thread.agents.length, 0);
+  assert.equal(state.thread.pipeline.id, taskOptions.defaultPipeline);
+  await shot('06-reopened-task');
+  await breadcrumb.click();
+  await page.getByRole('main').getByRole('button', { name: heading, exact: true }).waitFor();
+  const tree=page.getByRole('group',{name:'fixture 的任务',exact:true});
+  assert.equal(await tree.getByText('Threads',{exact:true}).count(),0);
+  await tree.getByRole('button',{name:heading,exact:true}).click();
+  await page.getByRole('main').getByRole('heading',{name:heading,exact:true}).waitFor();
+  await page.getByRole('textbox',{name:'任务反馈'}).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('thread'),created.thread);
+  await page.getByRole('complementary',{name:'任务详情'}).waitFor();
+  console.log(JSON.stringify({
+    browser: browser.version(), route: route.pathname + route.search, profile: state.served.profileId,
+    created, bot, pipeline: state.thread.pipeline.id, native: native.map(({ name, ready }) => ({ name, ready })),
+    provider: choices.magpieProvider.state, modelCount: choices.magpieProvider.models.length,
+    receipt, retainedFeedback: saved.length, offlineChecks: ['Channel writes disabled', 'Task writes disabled'],
+  }));
+} finally {
+  await browser.close();
+}
