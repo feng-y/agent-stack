@@ -621,8 +621,8 @@ def parser():
     p=cmd("recover-wake","wake","evidence");p.add_argument("--generation",type=int,required=True)
     p=cmd("reconcile-wake","wake","evidence");p.add_argument("--not-delivered",action="store_true",required=True)
     p=cmd("send","id","address","message");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake");p.add_argument("--intent-ref");p.add_argument("--repair-of",help="create a new same-Worker attempt from the current reported Dispatch")
-    p=cmd("launch","id");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake");p.add_argument("--cwd",required=True);p.add_argument("--on");p.add_argument("--intent-ref")
-    group=p.add_mutually_exclusive_group(required=True);group.add_argument("--argv-json");group.add_argument("--profile");group.add_argument("--runtime-role");group.add_argument("--development-bot",action="store_true")
+    p=cmd("launch","id");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake");p.add_argument("--cwd",required=True);p.add_argument("--on");p.add_argument("--intent-ref");p.add_argument("--model")
+    group=p.add_mutually_exclusive_group(required=False);group.add_argument("--argv-json");group.add_argument("--profile");group.add_argument("--runtime-role");group.add_argument("--development-bot",action="store_true")
     p=cmd("reconcile-action","action","state","evidence")
     p=cmd("resolve-effect");p.add_argument("--todo",required=True);p.add_argument("--operation",required=True)
     p.add_argument("--outcome",choices=["confirmed","absent"],required=True);p.add_argument("--evidence",required=True)
@@ -1269,9 +1269,16 @@ def main():
                 if a.repair_of:
                     intent["repair_of"]=a.repair_of
             else:
+                from . import launch_config
                 pinned=None
                 use_bot=getattr(a,"development_bot",False) or getattr(a,"runtime_role",None)=="development"
                 if use_bot:a.runtime_role="development"
+                if not getattr(a,"argv_json",None) and not getattr(a,"profile",None) and not getattr(a,"runtime_role",None):
+                    from . import runtime_catalog
+                    if runtime_catalog.bindings(s.root).get("development"):
+                        a.runtime_role="development"
+                    else:
+                        a.profile="chief"
                 if recovery_launch:
                     argv=recovery_launch["argv"]
                 elif getattr(a,"runtime_role",None):
@@ -1287,6 +1294,9 @@ def main():
                     argv=s.launch_profile(a.profile) if a.profile else json.loads(a.argv_json)
                 if not isinstance(argv,list) or not argv or any(not isinstance(v,str) for v in argv):
                     raise Conflict("argv must be a nonempty string array")
+                source=("runtime:"+pinned.get("ref", "")) if pinned else ("profile:"+a.profile if a.profile else ("argv-json" if a.argv_json else "workspace"))
+                model_override=getattr(a,"model",None)
+                argv,launch_receipt=launch_config.resolve(argv,a.cwd,source=source,model=model_override,model_source="user" if model_override else None)
                 if not a.profile and not pinned and not recovery_launch and Path(argv[0]).name not in ("claude","codex","pi"):
                     raise Conflict("use a human-configured launch profile for runtime wrappers")
                 if Path(argv[0]).name=="codex" and "--no-daemon" not in argv:
@@ -1326,13 +1336,15 @@ def main():
                     from .folder_trust import prepare
                     prepare(s, admitted)
                     r=h.launch(a.id,key,a.cwd,argv,a.on,s.profile()["id"])
+                    r={**(r or {}),**launch_receipt}
                 # A successful hc receipt establishes the dispatch operation,
                 # never the completion of the Todo. Launch binding is explicit
                 # after the new runtime reports its identity.
             except (HCError,Conflict) as e:
                 # Identity/readiness failures are before any command is sent.
                 absent=isinstance(e,Conflict) or getattr(e,"kind",None)=="not_ready_before_call"
-                s.action_result(key,"absent" if absent else "unknown",{"error":str(e)})
+                evidence=launch_config.refusal(e,launch_receipt) if c=="launch" else {"error":str(e)}
+                s.action_result(key,"absent" if absent else "unknown",evidence)
                 raise Conflict(f"action {key}: {'not sent' if absent else 'uncertain; reconcile before retry'}: {e}")
             # Persistence failures after an external invocation leave unknown,
             # never manufacture an absent receipt.

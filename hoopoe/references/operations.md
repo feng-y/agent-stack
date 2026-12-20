@@ -369,3 +369,5 @@ a claimed success or blind retry. A merge-authorized goal cannot auto-complete
 without a matching confirmed merge receipt. An unavailable or incompatible
 GitLab or GitHub API is a real blocker; do not weaken its gates. No deployment or push
 authorization is inferred.
+
+Launch inherits the workspace native entry point and effective configuration when no user or Pipeline override is present. An explicit model override is recorded with its source. The launch receipt exposes the effective entry point, cwd, model, sandbox provenance and approval provenance without credentials. Host or repository refusal errors retain their source and are not retried with changed policy.
