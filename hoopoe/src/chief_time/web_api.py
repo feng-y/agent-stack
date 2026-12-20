@@ -590,11 +590,12 @@ def query(q, allowed):
 def dispatch_list(s, todo_id=None):
     # Read-side business projection. SuperAgent remains the execution fact source;
     # this never creates a second execution ledger.
-    where = " WHERE todo_id=?" if todo_id else ""
+    where = " AND todo_id=?" if todo_id else ""
     args = (todo_id,) if todo_id else ()
     out = []
-    for a in s.rows("SELECT id,todo_id,kind,target,intent,state,receipt,worker_id,created,updated "
-                    "FROM actions WHERE kind IN ('send','launch','rook')" + where + " ORDER BY created,id", args):
+    sql = ("SELECT id,todo_id,kind,target,intent,state,receipt,worker_id,created,updated "
+           "FROM actions WHERE kind IN ('send','launch','rook')" + where + " ORDER BY created,id")
+    for a in s.rows(sql, args):
         intent = decode(a["intent"]) or {}
         receipt = decode(a["receipt"]) or {}
         mapped = {"prepared": "prepared", "confirmed": "succeeded", "unknown": "unknown",

@@ -1600,7 +1600,7 @@ class Store:
             self.db.execute("UPDATE dispatches SET todo_id=?,worker_id=?,target=?,candidate_sha=?,state=?,updated=? WHERE id=?",
                             (todo_id, worker_id, encode(target), candidate_sha, state, now(), dispatch_id))
         else:
-            previous = self.row("SELECT id,attempt FROM dispatches WHERE todo_id=? ORDER BY created DESC LIMIT 1", (todo_id,))
+            previous = self.row("SELECT id,attempt,state FROM dispatches WHERE todo_id=? ORDER BY created DESC LIMIT 1", (todo_id,))
             attempt = (previous["attempt"] + 1) if previous else 1
             retry_of = previous["id"] if previous and previous["state"] in ("failed", "unknown") else None
             self.db.execute("INSERT INTO dispatches(id,todo_id,attempt,retry_of,worker_id,target,candidate_sha,state,created,updated)"
