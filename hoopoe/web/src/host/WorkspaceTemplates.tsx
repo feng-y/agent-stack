@@ -12,7 +12,8 @@ export function PipelineSettings({ machine }: { machine: string }) {
   const [saving, setSaving] = useState(false);
   const selected = data?.pipelines.find(p => p.id === (edit?.id ?? data.defaultPipeline));
   return <section className="peer-runtime-picker" aria-label="Pipeline 模板">
-    <h3>Pipeline 模板</h3>
+    <h3>可用模板</h3>
+    {data && <p>新任务默认使用 <strong>{data.pipelines.find(p => p.id === data.defaultPipeline)?.name ?? data.defaultPipeline ?? '尚未配置'}</strong>。正在运行的任务不受影响。</p>}
     {down ? <p role="status">模板暂不可读。 <button type="button" className="ct-button" onClick={() => reload(v => v + 1)}>重试</button></p>
       : !data && <p role="status">正在读取模板…</p>}
     {data && <form onSubmit={async e => {
@@ -29,12 +30,20 @@ export function PipelineSettings({ machine }: { machine: string }) {
         setEdit(undefined);
       } finally { busy.current = false; setSaving(false); reload(v => v + 1); }
     }}>
-      <label>默认 Pipeline <select value={selected?.id ?? ''} disabled={down || saving}
-        onChange={e => { setEdit({ id: e.target.value, expect: data.defaultPipeline }); setFeedback(''); }}>
-        {data.pipelines.map(p => <option key={p.id} value={p.id}>{p.name} · {p.id}</option>)}
-      </select></label>
-      <ol aria-label="模板阶段">{selected?.stages?.map(stage =>
-        <li key={stage.id}><b>{stage.title}</b><p>{stage.acceptance}</p></li>)}</ol>
+      <div className="peer-settings-template-layout">
+        <ul className="peer-settings-template-list" aria-label="模板列表">
+          {data.pipelines.map(p => <li key={p.id}><button type="button" className="ct-button"
+            aria-pressed={selected?.id === p.id} disabled={saving}
+            onClick={() => { setEdit(p.id === data.defaultPipeline ? undefined : { id: p.id, expect: data.defaultPipeline }); setFeedback(''); }}>
+            <strong>{p.name}</strong><small>{p.id}{p.id === data.defaultPipeline ? ' · 当前默认' : ''}</small>
+          </button></li>)}
+        </ul>
+        <div className="peer-settings-preview">
+          <h4>{selected ? `${selected.name} · 阶段预览` : '没有可预览的模板'}</h4>
+          <ol aria-label="模板阶段">{selected?.stages?.map(stage =>
+            <li key={stage.id}><b>{stage.title}</b><p>{stage.acceptance}</p></li>)}</ol>
+        </div>
+      </div>
       <button type="submit" className="ct-button" disabled={down || saving || !edit || edit.id === data.defaultPipeline}>保存默认 Pipeline</button>
     </form>}
     {feedback && <p role="status">{feedback}</p>}
@@ -44,13 +53,13 @@ export function PipelineSettings({ machine }: { machine: string }) {
 export function BotSettings({ machine, onRuntimeSettings }: { machine: string; onRuntimeSettings: () => void }) {
   const [scope, pick] = useState<'soul' | 'memory'>('soul');
   return <section className="peer-runtime-picker" aria-label="开发 Bot 和 Memory">
-    <h3>开发 Bot 和 Memory</h3>
+    <h3>开发 Bot</h3>
     <p>Bot 定义职责、指令和记忆。执行入口由此工作区管理，可直接使用原生 Claude Code 或 Codex，不必先连接 Magpie。</p>
     <button type="button" className="ct-button" onClick={onRuntimeSettings}>配置 Runtime 与模型</button>
-    <label>编辑范围 <select value={scope} onChange={e => pick(e.target.value === 'memory' ? 'memory' : 'soul')}>
-      <option value="soul">Bot 模板 · SOUL.md</option>
-      <option value="memory">Bot 共用 Memory · MEMORY.md</option>
-    </select></label>
+    <div className="peer-settings-toggle" role="group" aria-label="Bot 设置范围">
+      <button type="button" className="ct-button" aria-pressed={scope === 'soul'} onClick={() => pick('soul')}>职责</button>
+      <button type="button" className="ct-button" aria-pressed={scope === 'memory'} onClick={() => pick('memory')}>共用记忆</button>
+    </div>
     <BotEditor key={scope} machine={machine} field={scope} channel=""/>
   </section>;
 }
@@ -70,6 +79,7 @@ function BotEditor({ machine, field, channel }: { machine: string; field: BotFie
   const { data, down, setData } = useRead(load, revision);
   const [edit, setEdit] = useState<{ text: string; expect: string }>();
   const [feedback, setFeedback] = useState('');
+  const [editing, setEditing] = useState(false);
   const busy = useRef(false);
   const [saving, setSaving] = useState(false);
   const current = data?.fields[field];
@@ -88,7 +98,7 @@ function BotEditor({ machine, field, channel }: { machine: string; field: BotFie
       const receipt = await peers.saveBotSetting(machine, channel, field, edit.text, edit.expect);
       if (receipt.text !== edit.text.trim()) throw Error('未收到对应版本，请重新读取。');
       setData({ ...data, fields: { ...data.fields, [field]: receipt } }); setEdit(undefined);
-      setFeedback('已保存。新 Task 创建时采用。');
+      setEditing(false); setFeedback('已保存。新 Task 创建时采用。');
     } catch (error) {
       setFeedback(error instanceof Error ? error.message : '保存结果待核对。');
     } finally { busy.current = false; setSaving(false); reload(v => v + 1); }
@@ -97,10 +107,16 @@ function BotEditor({ machine, field, channel }: { machine: string; field: BotFie
       : !data && <p role="status">正在读取 Bot 设置…</p>}
     {data && current && <>
       {field === 'soul' ? <>
-        <p>{data.bot.name} · <code>{data.bot.version}</code></p>
+        <h4>{data.bot.name} <small>{data.bot.version}</small></h4>
+        <p><strong>{current.text ? '使用工作区覆盖' : '使用 Core 内置职责'}</strong> · 仅对新 Task 生效。</p>
         <details><summary>查看内置职责</summary><pre className="peer-bot-text">{data.defaultSoul}</pre></details>
-        <p>可使用 Orca 的 SOUL.md 文本。留空沿用 Core 默认职责。</p>
-      </> : <p>{field === 'project' ? `只用于 ${channel} 的新 Task。` : '用于此工作区所有新 Task。'}</p>}
+      </> : <p><strong>{current.text ? '已配置' : '未配置'}</strong> · {field === 'project' ? `只用于 ${channel} 的新 Task。` : '用于此工作区所有新 Task。'}</p>}
+      {!editing && <>
+        {current.text && <details><summary>查看保存内容</summary><pre className="peer-bot-text">{current.text}</pre></details>}
+        <button type="button" className="ct-button" disabled={down} onClick={() => setEditing(true)}>编辑{label}</button>
+      </>}
+      {editing && <>
+      {field === 'soul' && <p>可使用 Orca 的 SOUL.md 文本。留空沿用 Core 默认职责。</p>}
       <label>{label}<textarea rows={5} value={edit?.text ?? current.text} disabled={down || saving}
         onChange={e => change(e.target.value)}/></label>
       {field !== 'project' && <label>载入 Orca Markdown<input type="file" accept=".md,text/markdown,text/plain"
@@ -114,9 +130,10 @@ function BotEditor({ machine, field, channel }: { machine: string; field: BotFie
         }}/></label>}
       <div className="peer-provider-actions">
         <button type="submit" disabled={!canSave} className="ct-button">保存{label}</button>
-        {edit && <button type="button" className="ct-button" disabled={saving}
-          onClick={() => { setEdit(undefined); setFeedback(''); }}>恢复已读值</button>}
+        <button type="button" className="ct-button" disabled={saving}
+          onClick={() => { setEditing(false); setEdit(undefined); setFeedback(''); }}>取消编辑</button>
       </div>
+      </>}
     </>}
     {feedback && <p role="status">{feedback}</p>}
   </form>;
