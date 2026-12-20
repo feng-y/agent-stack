@@ -1578,6 +1578,18 @@ class Store:
                             (dispatch_id,todo_id,attempt,retry_of,worker_id,encode(target),candidate_sha,state,now(),now()))
         return dispatch_id
 
+    def _sync_dispatch(self, action_id, state, receipt=None):
+        row = self.row("SELECT id FROM dispatches WHERE id=?", ("dispatch:" + action_id,))
+        if not row:
+            return
+        receipt = receipt or {}
+        mapped = {"confirmed": "succeeded", "absent": "failed", "unknown": "unknown",
+                  "prepared": "prepared", "cancelled": "cancelled"}.get(state, state)
+        self.db.execute("UPDATE dispatches SET state=?,run_id=?,receipt_id=?,updated=? WHERE id=?",
+                        (mapped, receipt.get("runId") or receipt.get("run_id"),
+                         receipt.get("receiptId") or receipt.get("eventId") or action_id, now(),
+                         "dispatch:" + action_id))
+
     def prepare_action(self, generation, todo_id, revision, action_id, kind, target, intent, wake_id=None, reply_to=None):
         with self.tx():
             self.check_generation(generation)
@@ -2030,6 +2042,7 @@ class Store:
                 raise Conflict("only in-flight/uncertain actions can be reconciled")
             self.db.execute("UPDATE actions SET state=?,receipt=?,updated=? WHERE id=?",
                             (state,encode(receipt),now(),action_id))
+            self._sync_dispatch(action_id, state, receipt)
 
     def settle(self, wake_id, generation, summary, defer_unknown=False, quiet=False):
         if not summary.strip():
