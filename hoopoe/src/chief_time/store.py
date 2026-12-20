@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sqlite3
+import subprocess
 import time
 import uuid
 
@@ -1097,6 +1098,34 @@ class Store:
         self._event("todo:"+todo_id+":1", todo_id, "todo.changed", payload)
         return self.todo(todo_id)
 
+    def _candidate_completion_ready(self, t):
+        phases = self.rows("SELECT status FROM phases WHERE todo_id=? ORDER BY ordinal,id", (t["id"],))
+        if not phases:
+            return
+        if any(p["status"] != "completed" for p in phases):
+            raise Conflict("completion requires every recorded Pipeline phase to be completed")
+        facts = self.rows("SELECT result FROM management_facts WHERE todo_id=? AND kind='milestone' ORDER BY created DESC,id DESC",
+                          (t["id"],))
+        sealed = None
+        for fact in facts:
+            result = fact["result"] or ""
+            if "sealed" in result.lower():
+                match = re.search(r"(?<![0-9a-f])[0-9a-f]{7,40}(?![0-9a-f])", result, re.I)
+                if match:
+                    sealed = match.group(0).lower()
+                    break
+        if not sealed:
+            raise Conflict("completion requires a sealed candidate receipt for the current Pipeline")
+        project = (t["project"] or "").strip()
+        if project and os.path.isdir(project):
+            try:
+                head = subprocess.run(["git", "-C", project, "rev-parse", "HEAD"],
+                                      capture_output=True, text=True, check=True, timeout=10).stdout.strip().lower()
+            except (OSError, subprocess.SubprocessError):
+                raise Conflict("completion cannot verify the current candidate HEAD")
+            if not (head == sealed or head.startswith(sealed) or sealed.startswith(head)):
+                raise Conflict("sealed candidate receipt does not match the current project HEAD")
+
     def change_todo(self, todo_id, expected, *, generation=None, mode=None, status=None,
                     next_action=None, evidence=None, decision=None, goal=None,
                     acceptance=None, authority=None, priority=None,project=None,spec_ref=None,depends_on=None,topic=None,
@@ -1137,6 +1166,7 @@ class Store:
                 if generation is not None:
                     from .rook import completion_ready as rook_done
                     rook_done(self,t)
+                    self._candidate_completion_ready(t)
                 if t["decision"] or t["unmet_dependencies"]:
                     raise Conflict("resolve dependencies and decisions before completion")
                 if not evidence or not all(isinstance(e,str) and e.strip() for e in evidence):
