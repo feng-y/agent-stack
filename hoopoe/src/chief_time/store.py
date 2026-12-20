@@ -156,6 +156,16 @@ CREATE TABLE IF NOT EXISTS group_native (
   relation TEXT, created REAL NOT NULL, captured REAL NOT NULL, worker_id TEXT
 );
 CREATE INDEX IF NOT EXISTS group_native_time ON group_native(created,id);
+-- Business projection only: execution truth remains SuperAgent EventLog/Effect receipts.
+CREATE TABLE IF NOT EXISTS dispatches (
+  id TEXT PRIMARY KEY, todo_id TEXT NOT NULL REFERENCES todos(id),
+  attempt INTEGER NOT NULL DEFAULT 1, retry_of TEXT,
+  worker_id TEXT, target TEXT NOT NULL, candidate_sha TEXT,
+  run_id TEXT, receipt_id TEXT,
+  state TEXT NOT NULL CHECK(state IN ('prepared','dispatched','running','succeeded','failed','unknown','cancelled')),
+  created REAL NOT NULL, updated REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS dispatches_todo_time ON dispatches(todo_id,created,id);
 CREATE TABLE IF NOT EXISTS binding_history (
   id TEXT PRIMARY KEY, member_id TEXT NOT NULL, todo_id TEXT,
   binding TEXT NOT NULL, native_session TEXT, joined_at REAL, retired_at REAL NOT NULL,
@@ -1549,6 +1559,25 @@ class Store:
             self.db.execute("UPDATE actions SET state='cancelled',receipt=?,updated=? WHERE id=? AND state='prepared'",
                             (encode({"reason":reason}),now(),action_id))
 
+    def _project_dispatch(self, action_id, todo_id, kind, target, intent, worker_id=None):
+        if kind not in ("send", "launch", "rook"):
+            return None
+        dispatch_id = "dispatch:" + action_id
+        candidate_sha = intent.get("candidateSha") or intent.get("candidate_sha")
+        state = "prepared"
+        row = self.row("SELECT id FROM dispatches WHERE id=?", (dispatch_id,))
+        if row:
+            self.db.execute("UPDATE dispatches SET todo_id=?,worker_id=?,target=?,candidate_sha=?,state=?,updated=? WHERE id=?",
+                            (todo_id, worker_id, encode(target), candidate_sha, state, now(), dispatch_id))
+        else:
+            previous = self.row("SELECT id,attempt FROM dispatches WHERE todo_id=? ORDER BY created DESC LIMIT 1", (todo_id,))
+            attempt = (previous["attempt"] + 1) if previous else 1
+            retry_of = previous["id"] if previous and previous["state"] in ("failed", "unknown") else None
+            self.db.execute("INSERT INTO dispatches(id,todo_id,attempt,retry_of,worker_id,target,candidate_sha,state,created,updated)"
+                            " VALUES(?,?,?,?,?,?,?,?,?,?)",
+                            (dispatch_id,todo_id,attempt,retry_of,worker_id,encode(target),candidate_sha,state,now(),now()))
+        return dispatch_id
+
     def prepare_action(self, generation, todo_id, revision, action_id, kind, target, intent, wake_id=None, reply_to=None):
         with self.tx():
             self.check_generation(generation)
@@ -1599,6 +1628,7 @@ class Store:
                 self.db.execute("INSERT INTO actions(id,wake_id,todo_id,generation,revision,kind,target,intent,state,updated,created,worker_id,native_session,association,rook_spec)"
                                 " VALUES(?,?,?,?,?,?,?,?,'prepared',?,?,?,?,?,?)",
                                 (action_id,wake_id,todo_id,generation,revision,kind,encode(target),encode(intent),now(),now(),wid,sid,association,spec))
+            self._project_dispatch(action_id, todo_id, kind, target, intent, wid)
 
     def grant_environment(self, todo_id, host, runtime, home, claude_dir, operation, version, fingerprint):
         if runtime!="claude-code" or operation!="install":

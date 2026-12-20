@@ -587,6 +587,27 @@ def query(q, allowed):
     return {k: v[0] for k, v in params.items()}
 
 
+def dispatch_list(s, todo_id=None):
+    # Read-side business projection. SuperAgent remains the execution fact source;
+    # this never creates a second execution ledger.
+    where = " WHERE todo_id=?" if todo_id else ""
+    args = (todo_id,) if todo_id else ()
+    out = []
+    for a in s.rows("SELECT id,todo_id,kind,target,intent,state,receipt,worker_id,created,updated "
+                    "FROM actions WHERE kind IN ('send','launch','rook')" + where + " ORDER BY created,id", args):
+        intent = decode(a["intent"]) or {}
+        receipt = decode(a["receipt"]) or {}
+        mapped = {"prepared": "prepared", "confirmed": "succeeded", "unknown": "unknown",
+                  "absent": "failed", "cancelled": "cancelled"}.get(a["state"], a["state"])
+        out.append({"id": "dispatch:" + a["id"], "todoId": a["todo_id"], "kind": a["kind"],
+                    "target": decode(a["target"]), "workerId": a["worker_id"],
+                    "candidateSha": intent.get("candidateSha") or intent.get("candidate_sha"),
+                    "runId": receipt.get("runId") or receipt.get("run_id"),
+                    "receiptId": receipt.get("receiptId") or receipt.get("eventId") or a["id"],
+                    "state": mapped, "created": a["created"], "updated": a["updated"]})
+    return out
+
+
 def get_state(s, q):
     q = query(q, {"todo", "thread", "limit", "includePatrol"})
     try:
@@ -607,6 +628,7 @@ def get_state(s, q):
             "profile": {"id": p["id"], "mode": p["mode"], "health": p["health"], "generation": p["generation"],
                         "observedAt": p["observed_at"], "frozen": bool(p["transfer_id"])},
             "members": members(s, lambda m: not m["ended"]), "todos": items,
+            "dispatches": dispatch_list(s, q.get("todo") or None),
             "messages": [message_dto(s, chat_receipt(s, r)) for r in group.timeline(s, limit, q.get("todo") or None, q.get("thread") or None, patrol == "true")],
             "messageLimit": limit, "patrolCount": group.patrol_count(s),
             "management": management(s),
@@ -614,6 +636,7 @@ def get_state(s, q):
             "thread": {**{k: m.get(k) for k in ("project", "title", "source")}, "goal": thread_goal(m),
                        "chiefStart": m.get("chiefStart"),
                        "progress": progress(s), "artifacts": state_artifacts(s, m),
+                       "dispatches": dispatch_list(s, q.get("todo") or None),
                        "phases": phases, "planState": "recorded" if phases else "none",
                        "managementFacts": management_fact_list(s),
                        "workStatus": work["status"], "stalled": work["stalled"],
