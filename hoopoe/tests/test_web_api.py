@@ -152,6 +152,23 @@ class WebApiTest(unittest.TestCase):
             runner.assert_called_once_with("call", "linux", "decision",
                                            body={"goal": "goal", **decision, "expectedRevision": "7"})
 
+    def test_versioned_template_routes_use_owning_core_and_existing_auth(self):
+        route="machines/local/pipeline-templates"
+        definition={"name":"Fixture","stages":[{"id":"check","title":"Check","acceptance":"Pin proof"}]}
+        draft={"action":"draft","slug":"fixture","expect":0,"definition":definition}
+        self.assertEqual(self.request(route)[0],401)
+        self.login()
+        self.assertEqual(self.request(route,draft,origin="https://not-local.test")[0],403)
+        self.assertEqual(self.request(route,draft)[0],200)
+        self.assertEqual(self.request(route,{"action":"publish","slug":"fixture","expect":1})[0],200)
+        status, data, _ = self.request(route)
+        self.assertEqual(status,200)
+        self.assertEqual(data["templates"][0]["versions"][0]["id"],"workspace-fixture@1")
+        bot_route="machines/local/bot-templates"
+        self.assertEqual(self.request(bot_route,{**draft,"definition":{"name":"Fixture","job":"Only inspect fixture."}})[0],200)
+        self.assertEqual(self.request(bot_route,{"action":"publish","slug":"fixture","expect":1})[0],200)
+        self.assertEqual(self.request(bot_route)[1]["templates"][0]["versions"][0]["id"],"workspace-bot-fixture@1")
+
     def test_push_routes_use_existing_auth_and_server_event_source(self):
         from unittest.mock import Mock
         service = Mock()

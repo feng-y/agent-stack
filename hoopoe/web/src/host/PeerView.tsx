@@ -530,7 +530,7 @@ const phaseLabels: Record<string, string> = { unverified: '待核验', pending: 
 const WORKBENCH_TABS = [['all','全部任务'],['attention','待我决定'],['active','正在推进'],['follow','需跟进'],['history','历史任务']] as const;
 type WorkbenchTab = typeof WORKBENCH_TABS[number][0];
 
-const EMPTY_TASK={title:'',goal:'',acceptance:'',pipeline:'',scope:'observe'};
+const EMPTY_TASK={title:'',goal:'',acceptance:'',pipeline:'',scope:'observe',bot:''};
 type TaskForm=typeof EMPTY_TASK;
 
 function TaskCreator({machine,channel,disabled,store,created,openImmediately,onClose}:{
@@ -553,7 +553,11 @@ function TaskCreator({machine,channel,disabled,store,created,openImmediately,onC
   const locked=useRef(false);
   const fields=[['title','任务名'],['goal','交付目标'],['acceptance','验收条件']] as const;
   const pipeline = queued?.form.pipeline || data.pipeline || options?.defaultPipeline || '';
-  const canSubmit = !disabled && !sending && (queued || (!down && options?.pipelines.some(p=>p.id===pipeline)));
+  const botVersions = options?.developmentBotVersions ?? [];
+  const supportsBot = pipeline === 'rook-delivery@1' && data.scope === 'develop';
+  const selectedBot = supportsBot ? data.bot ?? '' : '';
+  const botUnavailable = Boolean(selectedBot && !botVersions.some(bot => bot.id === selectedBot));
+  const canSubmit = !disabled && !sending && (queued || (!down && !botUnavailable && options?.pipelines.some(p=>p.id===pipeline)));
   return <>
     {!openImmediately && <button type="button" className="peer-create-task" disabled={disabled} aria-haspopup="dialog"
       onClick={()=>{dialog.current?.showModal();setOpen(true);}}>交办任务</button>}
@@ -564,10 +568,11 @@ function TaskCreator({machine,channel,disabled,store,created,openImmediately,onC
         e.preventDefault();
         if (locked.current || !canSubmit) return;
         locked.current=true;setSending(true);
-        const request=queued ?? {requestId:newMessageId(),form:{...data,pipeline}};
+        const request=queued ?? {requestId:newMessageId(),form:{...data,pipeline,bot:selectedBot}};
+        const {bot,...form}=request.form;
         try {
           store.set(key,JSON.stringify(request));setQueued(request);
-          const result=await peers.createTask(machine,{requestId:request.requestId,...request.form,project:channel,channel});
+          const result=await peers.createTask(machine,{requestId:request.requestId,...form,...(bot?{bot}:{}),project:channel,channel});
           if (!result?.thread) throw Error('未收到任务编号，不能确认创建结果');
           store.remove(key);setQueued(null);setData(EMPTY_TASK);setFeedback('');dialog.current?.close();created(result.thread);
         } catch(e) {
@@ -580,26 +585,44 @@ function TaskCreator({machine,channel,disabled,store,created,openImmediately,onC
             onChange={e=>setData({...data,[name]:e.target.value})}/></label>)}
         {down ? <p role="status">当前 Core 的任务模板暂不可读。 <button type="button" className="ct-button" onClick={()=>reload(v=>v+1)}>重试</button></p>
           : !options && <p role="status">正在读取任务模板…</p>}
-        <label>交付 Pipeline<select disabled={!!queued || down || !options} value={pipeline} onChange={e=>setData({...data,pipeline:e.target.value})}>
+        <label>交付 Pipeline<select disabled={!!queued || down || !options} value={pipeline} onChange={e=>setData({...data,pipeline:e.target.value,bot:''})}>
           {pipeline && !options?.pipelines.some(p=>p.id===pipeline) && <option value={pipeline}>{pipeline}</option>}
           {options?.pipelines.map(p=><option key={p.id} value={p.id}>{p.name} · {p.id}</option>)}
         </select></label>
-        {!down && options && <p className="peer-muted">开发 Bot 模板 · {options.developmentBot ?
-          <>{options.developmentBot.name} <code>{options.developmentBot.id}@{options.developmentBot.version}</code></> : '当前不可读'}</p>}
-        <label>范围<select disabled={!!queued} value={data.scope} onChange={e=>setData({...data,scope:e.target.value})}>
+        <label>范围<select disabled={!!queued} value={data.scope} onChange={e=>setData({...data,scope:e.target.value,bot:''})}>
           <option value="observe">仅登记，不授予执行权限</option>
           <option value="develop">允许独立 worktree、派发和交互，不含合入或上线</option>
         </select></label>
+        {supportsBot && (botVersions.length > 0 || selectedBot) ? <label>开发 Bot 版本<select
+          value={selectedBot} disabled={!!queued || down || !options} onChange={e=>setData({...data,bot:e.target.value})}>
+          <option value="">工作区默认{options?.developmentBot ? ' · '+options.developmentBot.name : ''}</option>
+          {botUnavailable && <option value={selectedBot}>{selectedBot} · 当前不可选</option>}
+          {botVersions.map(bot=><option key={bot.id} value={bot.id}>{bot.name} · {bot.id}</option>)}
+        </select></label> : supportsBot && !down && options?.developmentBot && <p className="peer-muted">开发 Bot · {options.developmentBot.name}（工作区默认）</p>}
+        {supportsBot && botUnavailable && !queued && <p role="status">该版本已不可选，请重新选择或改用默认 Bot。</p>}
         {feedback && <p role="status">{feedback}</p>}
         <button type="submit" className="ct-button" disabled={!canSubmit}>{queued?'核对或用原编号重试':'创建任务（不启动）'}</button>
       </form>
     </dialog>
   </>;
   function reportCreateError(e:unknown) {
-    if (e && typeof e==='object' && 'code' in e && e.code==='invalid') {
+    const code = e && typeof e==='object' && 'code' in e ? e.code : null;
+    // Core checks its idempotency record before checking version eligibility.
+    // Only a definite rejection here proves this exact Task was not created.
+    const botRetired = code === 'conflict' && e instanceof Error && e.message === 'select a published development Bot';
+    const pipelineRetired = code === 'conflict' && e instanceof Error && e.message === 'select a published Pipeline template';
+    if (code === 'invalid' || botRetired || pipelineRetired) {
       store.remove(key);setQueued(null);
     }
-    setFeedback(e instanceof Error?e.message:'未确认创建结果，请用同一任务编号核对。');
+    if (botRetired || pipelineRetired) {
+      reload(v=>v+1);
+      setData(form => ({...form, pipeline: '', bot: ''}));
+      setFeedback(botRetired
+        ? '该 Bot 版本已不可选。任务未创建，请重新选择或改用默认 Bot。'
+        : '该 Pipeline 版本已不可选。任务未创建，请重新选择或改用当前 Pipeline。');
+    } else {
+      setFeedback(e instanceof Error?e.message:'未确认创建结果，请用同一任务编号核对。');
+    }
   }
 }
 

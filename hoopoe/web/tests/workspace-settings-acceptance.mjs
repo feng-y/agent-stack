@@ -333,12 +333,56 @@ try {
   assert.deepEqual(writes, []);
   const navigation = { task: existingTask, profile: original.served.profileId, workspaces: ['local', 'fixture-host'], navigationWrites: writes.length };
 
+  // Complete one real workspace template lifecycle without touching the existing task.
+  await page.setViewportSize({width:1512,height:900});
+  await sidebar().getByRole('button',{name:'设置',exact:true}).click();
+  await button('Pipeline').click();
+  const defaultChoice = page.getByRole('button',{name:/rook-delivery@1/});
+  assert.match(await defaultChoice.textContent(), /当前默认/);
+  const catalog = page.getByRole('region',{name:'工作区 Pipeline 生命周期'});
+  await catalog.getByRole('button',{name:'新建 Pipeline'}).click();
+  const pipelineDraft = catalog.getByRole('form',{name:'Pipeline 草稿'});
+  await pipelineDraft.getByLabel('模板标识').fill('fixture-delivery');
+  await pipelineDraft.getByLabel('模板名称').fill('Fixture delivery');
+  await pipelineDraft.getByLabel('阶段标识').fill('verify');
+  await pipelineDraft.getByLabel('阶段名称').fill('Verification');
+  await pipelineDraft.getByLabel('验收条件').fill('Link verification artifact');
+  const saved = await read('pipeline-templates',()=>button('保存草稿').click());
+  assert.equal(saved.draft.name,'Fixture delivery');
+  assert.equal(saved.versions.length,0);
+  assert.equal(await page.getByRole('list',{name:'模板列表'}).getByText('Fixture delivery').count(),0);
+  await catalog.getByText('Fixture delivery · fixture-delivery',{exact:true}).click();
+  await button('发布草稿').click();
+  const published = await read('pipeline-templates',()=>button('确认发布').click());
+  const version=published.versions[0];
+  assert.equal(version.id,'workspace-fixture-delivery@1');
+  assert.equal(version.state,'published');
+  await page.getByRole('button',{name:/workspace-fixture-delivery@1/}).first().waitFor();
+  assert.match(await defaultChoice.textContent(), /当前默认/);
+  const choice = () => page.getByRole('list',{name:'模板列表'}).getByRole('button',{name:/workspace-fixture-delivery@1/});
+  await choice().click();
+  await page.getByRole('list',{name:'模板阶段'}).getByText('Link verification artifact').waitFor();
+  assert.equal((await read('pipeline-default',()=>button('保存默认 Pipeline').click())).defaultPipeline,version.id);
+  await page.reload();
+  await page.getByRole('button',{name:/workspace-fixture-delivery@1 · 当前默认/}).waitFor();
+  await defaultChoice.click();
+  assert.equal((await read('pipeline-default',()=>button('保存默认 Pipeline').click())).defaultPipeline,'rook-delivery@1');
+  await catalog.getByText('Fixture delivery · fixture-delivery',{exact:true}).click();
+  await button('停用 '+version.id).click();
+  const retired = await read('pipeline-templates',()=>button('确认停用').click());
+  assert.equal(retired.versions[0].state,'retired');
+  await choice().waitFor({state:'detached'});
+  await catalog.getByText(version.id+' · 已停用',{exact:true}).waitFor();
+  const unchanged = await page.evaluate(async id => (await fetch(`/api/chief/v1/machines/fixture-host/goals/${id}/state`)).json(),existingTask);
+  assert.equal(unchanged.thread.pipeline.id,original.thread.pipeline.id);
+  await shot('settings-05-pipeline-lifecycle');
+
   console.log(JSON.stringify({
     browser: browser.version(), channel, pipeline: state.thread.pipeline.id,
     bot: state.thread.developmentBot, runtime: state.thread.runtimeBindings,
     startup: { task: authorized.thread, receipt: started, observeDenied: denied },
     task: created.thread, profile: state.served.profileId, role, common, project,
-    navigation, provider: { port: Number(port), modelCount: probe.modelCount }, route: route.pathname + route.search,
+    navigation, templateLifecycle:{version:version.id, state:retired.versions[0].state}, provider: { port: Number(port), modelCount: probe.modelCount }, route: route.pathname + route.search,
   }));
 } finally {
   await browser.close();

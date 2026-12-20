@@ -96,16 +96,31 @@ def local_call(catalog, op, args):
         elif op == "task-options":
             if args:
                 return fail(400, "invalid arguments")
-            from . import development_bot, pipeline
+            from . import development_bot, pipeline, workspace_bots, workspace_pipelines
             try:
                 bot = development_bot.task_context(catalog)[0]
             except (Conflict, OSError, UnicodeError):
                 bot = None
             data = {
-                "pipelines": list(pipeline.TEMPLATES.values()),
+                "pipelines": list(pipeline.TEMPLATES.values()) + workspace_pipelines.choices(catalog),
                 "defaultPipeline": pipeline.default_for(catalog),
                 "developmentBot": development_bot.public(bot) if bot else None,
+                "developmentBotVersions": workspace_bots.choices(catalog),
             }
+        elif op in ("pipeline-templates", "pipeline-template-write", "bot-templates", "bot-template-write"):
+            from . import workspace_bots, workspace_pipelines
+            assets = workspace_pipelines if op.startswith("pipeline-") else workspace_bots
+            if op.endswith("-templates"):
+                if args:
+                    return fail(400,"invalid arguments")
+                data = {"templates": assets.rows(catalog)}
+            else:
+                try:
+                    if set(args)!={"payload"} or not isinstance(args["payload"],str) or len(args["payload"].encode())>16000:
+                        return fail(400,"invalid Workspace template request")
+                    data = assets.update(catalog,json.loads(args["payload"]))
+                except ValueError as exc:
+                    return fail(400,str(exc))
         elif op == "pipeline-default":
             from .pipeline import set_default
             if set(args)!={"template","expect"} or not all(isinstance(v,str) for v in args.values()):
@@ -138,7 +153,7 @@ def local_call(catalog, op, args):
                 return fail(400,str(e))
         elif op == "task-create":
             fields={"requestId","title","project","goal","acceptance","pipeline","scope"}
-            if not isinstance(args,dict) or set(args)-{"channel"}!=fields or not all(isinstance(v,str) for v in args.values()):
+            if not isinstance(args,dict) or set(args)-{"channel","bot"}!=fields or not all(isinstance(v,str) for v in args.values()):
                 return fail(400,"invalid Task request")
             data=web.register_workbench_task(catalog,args)
         elif op in ("native-runtime-state","native-runtime-select","native-runtime-submit","native-runtime-answer","native-runtime-interrupt","native-runtime-queue"):
