@@ -80,27 +80,36 @@ export async function ingestInbox(agent: SuperAgent, bridge: Bridge, poll: Poll,
   for (const row of poll.events) {
     const scope = scopeOf(poll.profile, row.todo);
     const eventId = 'hoopoe:inbox:' + row.id;
-    if (row.kind === 'native.decision' || row.kind === 'effect.resolve') {
-      const control = row.kind === 'native.decision' ? { person: row.id } : { resolve: row.id };
-      try {
-        const result = row.kind === 'native.decision'
-          ? await decideNative(agent, scope, eventId, row.payload as PersonDecision)
-          : await settleFromInbox(agent, bridge, scope, row.payload);
-        log({ todo: row.todo, ...control, ...result });
-        if ('retry' in result && result.retry) continue;
-      } catch (error) {
-        if (!isSuperAgentError(error)) throw error;
-        log({ todo: row.todo, ...control, refused: error.code });
+    try {
+      if (row.kind === 'native.decision' || row.kind === 'effect.resolve') {
+        const control = row.kind === 'native.decision' ? { person: row.id } : { resolve: row.id };
+        try {
+          const result = row.kind === 'native.decision'
+            ? await decideNative(agent, scope, eventId, row.payload as PersonDecision)
+            : await settleFromInbox(agent, bridge, scope, row.payload);
+          log({ todo: row.todo, ...control, ...result });
+          if ('retry' in result && result.retry) continue;
+        } catch (error) {
+          if (!isSuperAgentError(error)) throw error;
+          log({ todo: row.todo, ...control, refused: error.code });
+        }
+      } else {
+        await agent.submit(scope, { eventId, source: 'hoopoe', kind: row.kind, occurredAt: Math.round(row.created * 1000), payload: row });
       }
-    } else {
-      await agent.submit(scope, { eventId, source: 'hoopoe', kind: row.kind, occurredAt: Math.round(row.created * 1000), payload: row });
+      ingested.push(row);
+    } catch (error) {
+      // Park this source row by leaving it unacked, but continue later rows.
+      // A malformed event must not hold the entire profile intake hostage.
+      log({ todo: row.todo, parked: row.id, error: String(error) });
     }
-    ingested.push(row);
   }
-  if (ingested.length) {
-    const ack = await bridge({ op: 'ack', ids: ingested.map(row => row.id) });
-    if (ack.code !== 0) throw new Error('ack: ' + ack.reply.message);
-    log({ ingested: ingested.map(row => row.kind + ':' + row.id) });
+  for (const row of ingested) {
+    const ack = await bridge({ op: 'ack', ids: [row.id] });
+    if (ack.code !== 0) {
+      log({ todo: row.todo, ack_pending: row.id, error: ack.reply.message });
+      continue;
+    }
+    log({ ingested: [row.kind + ':' + row.id] });
   }
 }
 
