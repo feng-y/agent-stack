@@ -838,8 +838,25 @@ def poll(s, tr=None, force=False):
         return None
     acct = account(s)
     tr = tr or RookChat(acct)
-    seen = [_poll_one(s, tr, r) for r in s.rows(
-        "SELECT r.* FROM rook_tasks r JOIN todos t ON t.id=r.todo_id WHERE t.status<>'cancelled'")]
+    seen = []
+    # A single malformed/stale Rook task must not stop the profile poll. Keep the
+    # failure on that task and continue the rest of the batch; the next tick can
+    # retry it after the underlying task or transport is repaired.
+    rows = s.rows("SELECT r.* FROM rook_tasks r JOIN todos t ON t.id=r.todo_id WHERE t.status<>'cancelled'")
+    for r in rows:
+        try:
+            seen.append(_poll_one(s, tr, r))
+        except Exception as exc:
+            todo_id = r["todo_id"]
+            reason = "poll_error:%s:%s" % (type(exc).__name__, str(exc)[:300])
+            try:
+                with s.tx():
+                    _unavailable(s, todo_id, reason)
+            except Exception:
+                # Preserve the original task failure and keep the profile alive
+                # even when its error projection is itself unavailable.
+                pass
+            seen.append({"todo": todo_id, "error": reason})
     with s.tx():
         s.db.execute("UPDATE timers SET due=? WHERE id='rook.poll' AND cancelled=0", (stamp + acct["interval"],))
     return seen
