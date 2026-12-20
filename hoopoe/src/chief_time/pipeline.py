@@ -136,6 +136,14 @@ def project(s, binding):
         proof=pipeline_proofs.read(s,row["todo_id"],binding,d["id"],evidence) if row and typed else None
         if proof and proof.get("artifact"):
             exact=["artifact:"+proof["artifact"]]
+        elif proof and proof.get("source") == "core-review":
+            # Native Review stores the pinned proof address as the exact review
+            # record's message identity. Human Review stores a message ID instead.
+            review = s.row("SELECT message_id FROM delivery_reviews WHERE id=? AND todo_id=?",
+                           (proof["review_id"], row["todo_id"]))
+            ref = (review or {}).get("message_id") or ""
+            if ref.startswith("artifact:") and _artifact(s,row["todo_id"],ref):
+                exact=[ref]
         observed = row["status"] if row else "pending"
         # An admitted repair keeps already-open Development active while its
         # exact input remains unconfirmed; the Worker observation stays separate.
@@ -232,6 +240,23 @@ def project(s, binding):
         hc_observation=dispatch_receipts.development_observation(s,owner)
         if hc_observation:
             result["workerObservation"]=hc_observation
+    # Read-only identity used by evidence consumers. Do not derive it from
+    # Worker activity or the first proof in the timeline.
+    if typed and owner:
+        latest = attempts[0] if attempts else None
+        development = stages[0].get("receipt") if stages[0]["status"] == "completed" else None
+        observed_candidate = forge.get("candidate") if forge.get("confirmed") else None
+        sealed = bool(development and pipeline_proofs.still_current(s,owner,development)
+                      and (not latest or development.get("dispatch") == latest["id"])
+                      and (not forge or (forge.get("confirmed") and
+                           (development.get("candidate"),development.get("base")) ==
+                           (forge.get("candidate"),forge.get("base")))))
+        result["candidateIdentity"] = {
+            "todoId": owner, "attemptId": latest["id"] if latest else (development or {}).get("dispatch"),
+            "sealed": sealed,
+            "candidate": development["candidate"] if sealed else
+                         ((latest.get("report") or {}).get("candidate") if latest else observed_candidate),
+        }
     if attempts:
         result["dispatches"] = attempts
     if direct:
