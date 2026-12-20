@@ -66,9 +66,32 @@ REQUIRED_ACTIONS = {"createTask", "getTaskDetails", "updateTaskDetails", "getTas
 class RookChat:
     """One rook-chat invocation per call, locally or through an existing hc machine connection."""
 
-    def __init__(self, account, hc=None):
+    def __init__(self, account, hc=None, cwd=None):
         self.account = account
         self.hc = hc
+        self.cwd = str(Path(cwd).expanduser().resolve()) if cwd else ""
+        self.skill_root, self.load_mode, self.fallback_reason = self._discover_skill()
+
+    def _discover_skill(self):
+        if not self.cwd:
+            return "", "installed_fallback", "task_worktree_missing"
+        roots = (
+            Path(self.cwd) / ".claude" / "skills" / "rook-chat",
+            Path(self.cwd) / ".codex" / "skills" / "rook-chat",
+            Path(self.cwd) / ".agents" / "skills" / "rook-chat",
+            Path(self.cwd) / "skills" / "rook-chat",
+        )
+        for root in roots:
+            if (root / "SKILL.md").is_file():
+                return str(root), "task_local", ""
+        return "", "installed_fallback", "task_local_skill_missing"
+
+    def for_task(self, cwd):
+        return RookChat(self.account, self.hc, cwd=cwd)
+
+    def receipt(self):
+        return {"cwd": self.cwd, "skillRoot": self.skill_root,
+                "loadMode": self.load_mode, "fallbackReason": self.fallback_reason}
 
     def _run(self, argv, stdin):
         a = self.account
@@ -76,13 +99,20 @@ class RookChat:
             from .bridge import HC, HCError
             # hc exec carries no stdin; the same bytes travel as one argv value.
             script = 'printf %s "$1" | env -u ROOK_TASK_TOKEN "$2" "$3"; true' if stdin is not None else 'env -u ROOK_TASK_TOKEN "$2" "$3"; true'
+            if self.cwd:
+                script = ('cd "$4" && ' + script)
             try:
-                return (self.hc or HC()).exec_text(["sh", "-c", script, "rook-chat", stdin or "", *argv], a["machine"], timeout=60)
+                return (self.hc or HC()).exec_text(
+                    ["sh", "-c", script, "rook-chat", stdin or "", *argv, self.cwd],
+                    a["machine"], timeout=60)
             except HCError as e:
                 raise OSError(str(e)) from e
         # SSO only: a Task token in this environment must never reach management calls.
         env = {k: v for k, v in os.environ.items() if k != "ROOK_TASK_TOKEN"}
-        return subprocess.run(argv, input=stdin, capture_output=True, text=True, timeout=60, env=env).stdout
+        if self.skill_root:
+            env["ROOK_SKILL_ROOT"] = self.skill_root
+        return subprocess.run(argv, input=stdin, capture_output=True, text=True, timeout=60,
+                              env=env, cwd=self.cwd or None).stdout
 
     def __call__(self, action, **fields):
         a = self.account
@@ -90,12 +120,16 @@ class RookChat:
         try:
             raw = self._run([a["node"], a["script"]], payload)
         except (OSError, subprocess.TimeoutExpired) as e:
-            return {"error": "rook_transport_unavailable", "detail": str(e)[:300], "resultUncertain": True}
+            return {"error": "rook_transport_unavailable", "detail": str(e)[:300],
+                    "resultUncertain": True, "receipt": self.receipt()}
         try:
             result = json.loads(raw.strip().splitlines()[-1])
         except (ValueError, IndexError):
-            return {"error": "rook_chat_output_invalid", "resultUncertain": True}
-        return result if isinstance(result, dict) else {"error": "rook_chat_output_invalid", "resultUncertain": True}
+            return {"error": "rook_chat_output_invalid", "resultUncertain": True,
+                    "receipt": self.receipt()}
+        if not isinstance(result, dict):
+            result = {"error": "rook_chat_output_invalid", "resultUncertain": True}
+        return {**result, "receipt": {**(result.get("receipt") or {}), **self.receipt()}}
 
     def script_sha(self):
         a = self.account
@@ -842,7 +876,8 @@ def poll(s, tr=None, force=False):
     # A single malformed/stale Rook task must not stop the profile poll. Keep the
     # failure on that task and continue the rest of the batch; the next tick can
     # retry it after the underlying task or transport is repaired.
-    rows = s.rows("SELECT r.* FROM rook_tasks r JOIN todos t ON t.id=r.todo_id WHERE t.status<>'cancelled'")
+    rows = s.rows("SELECT r.*, COALESCE(t.project, '') AS worktree FROM rook_tasks r "
+                  "JOIN todos t ON t.id=r.todo_id WHERE t.status<>'cancelled'")
     for r in rows:
         try:
             seen.append(_poll_one(s, tr, r))
@@ -875,13 +910,19 @@ def _own_events(s, todo_id):
     return ids
 
 
+def _rook_result(tr, value):
+    return {**value, "receipt": tr.receipt()}
+
+
 def _poll_one(s, tr, r):
     todo_id, task_id = r["todo_id"], r["task_id"]
+    worktree = r["worktree"] if "worktree" in r.keys() else ""
+    tr = tr.for_task(worktree)
     t = tr("getTask", taskId=task_id)
     if t.get("error"):
         with s.tx():
             _unavailable(s, todo_id, _error(t))
-        return {"todo": todo_id, "error": _error(t)}
+        return _rook_result(tr, {"todo": todo_id, "error": _error(t)})
     cursor, items, err = _activity_end(tr, task_id, r["cursor"])
     d = None
     if not err and (t["task"]["revision"] != r["revision"] or not r["details"]):
@@ -890,13 +931,13 @@ def _poll_one(s, tr, r):
     if err:
         with s.tx():
             _unavailable(s, todo_id, err)
-        return {"todo": todo_id, "error": err}
+        return _rook_result(tr, {"todo": todo_id, "error": err})
     own = _own_events(s, todo_id)
     events = []
     with s.tx():
         latest = s.row("SELECT cursor,task_id FROM rook_tasks WHERE todo_id=?", (todo_id,))
         if not latest or latest["task_id"] != task_id or latest["cursor"] != r["cursor"]:
-            return {"todo": todo_id, "skipped": "link changed during poll"}
+            return _rook_result(tr, {"todo": todo_id, "skipped": "link changed during poll"})
         if d:
             _observe(s, todo_id, d, cursor=cursor)
         else:
@@ -911,4 +952,4 @@ def _poll_one(s, tr, r):
                       # Rook: a delivery still awaiting accept/return at read time.
                       "awaitingReview": bool(item.get("pending"))})
             events.append(item["kind"])
-    return {"todo": todo_id, "revision": t["task"]["revision"], "cursor": cursor, "events": events}
+    return _rook_result(tr, {"todo": todo_id, "revision": t["task"]["revision"], "cursor": cursor, "events": events})
