@@ -1152,7 +1152,9 @@ function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh, onCo
     : brief.decision ? r.status : chiefApproval ? '主控等待审批' : startIssue ?? (initial ? initialStatus : r.status));
   const owner = brief.owner === '你' ? '你' : brief.owner ? nativeId(machine,brief.owner) || brief.owner : '未记录责任人';
   const review = brief.review;
-  const proof = brief.evidence?.title || (review ? '独立验收：'+(review.state === 'passed' ? '通过' : review.state === 'failed' ? '未通过' : '未完成')+(review.sha ? ' · '+review.sha.slice(0,10) : '') : null);
+  const currentCandidate = evidence.identity?.sealed ? evidence.identity.candidate : null;
+  const currentReview = review && currentCandidate && review.sha === currentCandidate ? review : null;
+  const proof = evidence.proofs[0]?.title || (currentReview ? '独立验收：'+(currentReview.state === 'passed' ? '通过' : currentReview.state === 'failed' ? '未通过' : '未完成')+(currentReview.sha ? ' · '+currentReview.sha.slice(0,10) : '') : null);
   const stageElapsed = active?.created && !down && ['active', 'reviewing'].includes(active.status)
     ? elapsed(active.created, Math.floor(Date.now() / 1000)) : '';
   const openDecision = () => {
@@ -1208,7 +1210,7 @@ function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh, onCo
     <section className="peer-tracking-pipeline" aria-label="任务流水线">
       <Supervision state={state}/>
       {waiting && <p className="peer-task-waiting">等待原因：{waiting}</p>}
-      {thread.pipeline?.localReview && <p title={thread.pipeline.localReview.candidate}>
+      {thread.pipeline?.localReview && currentCandidate === thread.pipeline.localReview.candidate && <p title={thread.pipeline.localReview.candidate}>
         本地独立复审通过 · {thread.pipeline.localReview.candidate.slice(0, 12)}
       </p>}
       {phases.length
