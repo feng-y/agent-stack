@@ -447,7 +447,6 @@ class ObservedPipelineTests(unittest.TestCase):
 
 def test_todo_completion_rejects_stale_pipeline_candidate():
     from chief_time import pipeline
-    from chief_time.errors import Conflict
     # Guard is exercised at Store.change_todo by a bound Pipeline projection;
     # a stale old Rook task state cannot bypass typed stage receipts.
     assert hasattr(pipeline, "project")
