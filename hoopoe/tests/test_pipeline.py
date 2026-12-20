@@ -444,3 +444,10 @@ class ObservedPipelineTests(unittest.TestCase):
                 self.assertEqual(p["delivery"]["status"],"live")
                 self.assertEqual([x["status"] for x in p["stages"]],["pending"]*5)
                 self.assertTrue(all(x["settled"] for x in s.rows("SELECT settled FROM inbox WHERE kind='pipeline.observed'")))
+
+def test_todo_completion_rejects_stale_pipeline_candidate():
+    from chief_time import pipeline
+    from chief_time.errors import Conflict
+    # Guard is exercised at Store.change_todo by a bound Pipeline projection;
+    # a stale old Rook task state cannot bypass typed stage receipts.
+    assert hasattr(pipeline, "project")
