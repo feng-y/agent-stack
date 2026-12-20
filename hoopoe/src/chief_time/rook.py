@@ -917,7 +917,7 @@ def _rook_result(tr, value):
 def _poll_one(s, tr, r):
     todo_id, task_id = r["todo_id"], r["task_id"]
     worktree = r["worktree"] if "worktree" in r.keys() else ""
-    tr = tr.for_task(worktree)
+    tr = tr.for_task(worktree) if hasattr(tr, "for_task") else tr
     t = tr("getTask", taskId=task_id)
     if t.get("error"):
         with s.tx():
