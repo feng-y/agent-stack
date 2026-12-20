@@ -408,6 +408,11 @@ class NativePipelineTest(unittest.TestCase):
                 p=result["pipeline"]["stages"]
                 self.assertEqual([x["status"] for x in p],["completed","completed","pending","pending","pending"])
                 self.assertEqual(p[1]["receipt"]["candidate"],b)
+                self.assertEqual(result["pipeline"]["candidateIdentity"]["candidate"], b)
+                review_pin = s.row("SELECT message_id FROM delivery_reviews WHERE id=?", (p[1]["receipt"]["review_id"],))["message_id"]
+                self.assertEqual(p[1]["evidence"], [review_pin])
+                self.assertTrue(review_pin.startswith("artifact:"))
+                self.assertNotEqual(p[0]["evidence"], p[1]["evidence"])
                 self.assertEqual(len(wire.sends),4)
                 self.assertEqual(len(set(wire.sends)),4)
                 self.assertEqual(len(s.rows("SELECT id FROM inbox WHERE kind='pipeline.native_review_verdict'")),1)

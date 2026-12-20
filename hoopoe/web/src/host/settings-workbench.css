@@ -44,14 +44,3 @@
 @media (max-width: 620px) {
   .peer-settings-v4 .peer-settings-grid, .peer-settings-v4 .peer-settings-template-layout { grid-template-columns: minmax(0, 1fr); }
 }
-
-.peer-settings-v4 .peer-pipeline-catalog fieldset {
-  min-inline-size: 0; margin-block: 10px; padding: 10px;
-  border: 1px solid color-mix(in srgb, currentColor 12%, transparent); border-radius: 8px;
-}
-.peer-settings-v4 .peer-pipeline-catalog form label {
-  display: grid; gap: 3px; margin-block: 8px;
-}
-.peer-settings-v4 .peer-pipeline-catalog details { margin-block-start: 12px; }
-.peer-settings-v4 .peer-pipeline-catalog summary { cursor: pointer; }
-.peer-settings-v4 .peer-pipeline-catalog .ct-button + .ct-button { margin-inline-start: 6px; }

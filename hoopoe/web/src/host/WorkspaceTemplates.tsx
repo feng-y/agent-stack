@@ -1,8 +1,6 @@
 import { useRef, useState } from 'react';
 import { peers, type BotField } from '../api/http.ts';
-import { PipelineCatalog } from './PipelineCatalog.tsx';
 import { useRead } from './useRead.ts';
-import { BotLifecycleSettings } from './BotLifecycleSettings.tsx';
 
 export function PipelineSettings({ machine }: { machine: string }) {
   const [load] = useState(() => (signal: AbortSignal) => peers.taskOptions(machine, signal));
@@ -49,8 +47,6 @@ export function PipelineSettings({ machine }: { machine: string }) {
       <button type="submit" className="ct-button" disabled={down || saving || !edit || edit.id === data.defaultPipeline}>保存默认 Pipeline</button>
     </form>}
     {feedback && <p role="status">{feedback}</p>}
-    <PipelineCatalog key={machine} machine={machine} defaultPipeline={data?.defaultPipeline}
-      onPublished={() => { setEdit(undefined); reload(v => v + 1); }}/>
   </section>;
 }
 
@@ -58,10 +54,8 @@ export function BotSettings({ machine, onRuntimeSettings }: { machine: string; o
   const [scope, pick] = useState<'soul' | 'memory'>('soul');
   return <section className="peer-runtime-picker" aria-label="开发 Bot 和 Memory">
     <h3>开发 Bot</h3>
-    <p>Bot 定义开发职责，Runtime 决定由 Claude Code 还是 Codex 执行，不必先连接 Magpie。启用 Bot 不会更改默认 Runtime。</p>
+    <p>Bot 定义职责、指令和记忆。执行入口由此工作区管理，可直接使用原生 Claude Code 或 Codex，不必先连接 Magpie。</p>
     <button type="button" className="ct-button" onClick={onRuntimeSettings}>配置 Runtime 与模型</button>
-    <BotLifecycleSettings key={machine} machine={machine}/>
-    <h4>默认开发 Bot 的职责与 Memory</h4>
     <div className="peer-settings-toggle" role="group" aria-label="Bot 设置范围">
       <button type="button" className="ct-button" aria-pressed={scope === 'soul'} onClick={() => pick('soul')}>职责</button>
       <button type="button" className="ct-button" aria-pressed={scope === 'memory'} onClick={() => pick('memory')}>共用记忆</button>
@@ -116,9 +110,7 @@ function BotEditor({ machine, field, channel }: { machine: string; field: BotFie
         <h4>{data.bot.name} <small>{data.bot.version}</small></h4>
         <p><strong>{current.text ? '使用工作区覆盖' : '使用 Core 内置职责'}</strong> · 仅对新 Task 生效。</p>
         <details><summary>查看内置职责</summary><pre className="peer-bot-text">{data.defaultSoul}</pre></details>
-      </> : <p><strong>{current.text ? '已配置' : '未配置'}</strong> · {field === 'project'
-        ? `只用于 ${channel} 使用默认开发 Bot 的新 Task。`
-        : '仅用于此工作区使用默认开发 Bot 的新 Task，不会注入自定义 Bot。'}</p>}
+      </> : <p><strong>{current.text ? '已配置' : '未配置'}</strong> · {field === 'project' ? `只用于 ${channel} 的新 Task。` : '用于此工作区所有新 Task。'}</p>}
       {!editing && <>
         {current.text && <details><summary>查看保存内容</summary><pre className="peer-bot-text">{current.text}</pre></details>}
         <button type="button" className="ct-button" disabled={down} onClick={() => setEditing(true)}>编辑{label}</button>

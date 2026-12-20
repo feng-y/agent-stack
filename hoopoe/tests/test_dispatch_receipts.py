@@ -192,6 +192,7 @@ class DispatchReceiptTests(unittest.TestCase):
                 view=pipeline.project(s,spec)
                 self.assertEqual(view["stages"][0]["status"],"active")
                 self.assertEqual(view["workerObservation"]["state"],"unconfirmed")
+                self.assertEqual(view["candidateIdentity"], {"todoId":"work","attemptId":repair,"candidate":None,"sealed":False})
                 # An exact report for the predecessor already exists. Waiting
                 # for the repair's own input cannot resurrect the old timer.
                 self.assertEqual(s.fire_timers(stamp=1),0)
@@ -211,6 +212,8 @@ class DispatchReceiptTests(unittest.TestCase):
                 self.assertEqual(pipeline.project(s,spec)["workerObservation"]["state"],"candidate_reported")
                 self.assertEqual([v["status"] for v in pipeline.project(s,spec)["stages"][:2]],["active","pending"])
                 self.assertEqual(dispatch_receipts.require_candidate(s,"work",p,second),repair)
+                self.assertEqual(pipeline.project(s,spec)["candidateIdentity"],
+                                 {"todoId":"work","attemptId":repair,"candidate":second,"sealed":False})
                 send("6"*40,{"message":"routine note after repair report"})
                 observed=pipeline.project(s,spec)["workerObservation"]
                 self.assertEqual((observed["dispatch"],observed["state"]),(repair,"candidate_reported"))
@@ -243,4 +246,6 @@ class DispatchReceiptTests(unittest.TestCase):
                 projected=pipeline.enter_rook_review(s,spec,"work",receipt["ref"],rev,gl,coordinator=(g,wake))["pipeline"]
                 self.assertEqual([v["status"] for v in projected["stages"][:2]],["completed","active"])
                 self.assertEqual(projected["stages"][0]["receipt"]["candidate"],third)
+                self.assertEqual(projected["candidateIdentity"],
+                                 {"todoId":"work","attemptId":repair2,"candidate":third,"sealed":True})
                 self.assertNotIn("workerObservation",projected)

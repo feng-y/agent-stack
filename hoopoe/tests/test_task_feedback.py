@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from urllib.error import HTTPError
 
-from chief_time import handoff, pipeline
+from chief_time import handoff, pipeline, task_feedback
 from chief_time.store import Store, decode
 from test_delivery_continuation import eventually, installed_core, installed_native_host, invoke
 from test_lifecycle import binding
@@ -31,6 +31,104 @@ class TaskFeedbackTest(unittest.TestCase):
                                    capture_output=True, timeout=30)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         return completed.stdout
+
+    def test_bound_hc_note_claim_and_settle_without_duplicate_or_new_authority(self):
+        with TemporaryDirectory() as d:
+            root = handoff.create(Path(d)/"goals","task","Fixture","Observe",
+                                  pipeline_id=pipeline.ROOK,owner_todo_id="work",
+                                  initial_todo={"goal":"Observe","acceptance":"Evidence","authority":[]})
+            message = "f"*32
+            carrier = task_feedback.HC_PREFIX+message
+            with closing(Store(root)) as s:
+                profile = s.activate(binding("fixture-chief",1),auto=True)
+                t = s.todo("work")
+                s.change_todo("work",t["revision"],status="active",mode="auto")
+                prior = s.todo("work")
+                first = task_feedback.accept(s,"work",NOTE,message)
+                self.assertEqual(first["state"],"feedback_chief_queued")
+                self.assertEqual(task_feedback.route(s,profile["id"],"work"),0)
+                self.assertEqual([item["id"] for item in s.pending_events() if item["id"]==carrier],[carrier])
+                self.assertFalse(s.row("SELECT 1 FROM group_inputs WHERE id=?",(message,)))
+                wake = s.prepare_wake(profile["generation"])
+                self.assertEqual(task_feedback.accept(s,"work",NOTE,message),first)
+                self.assertEqual([e["payload"]["body"] for e in s.claim(wake,profile["generation"]) if e["id"]==carrier],[NOTE])
+                self.assertEqual(task_feedback.accept(s,"work",NOTE,message)["state"],"feedback_chief_claimed")
+                s.settle(wake,profile["generation"],"Routed note checked; no stage or authority changed.")
+                self.assertEqual(s.todo("work"),prior)
+                self.assertFalse(s.rows("SELECT id FROM actions"))
+            with closing(Store(root)) as s:
+                final = task_feedback.accept(s,"work",NOTE,message)
+                self.assertEqual((final["state"],final["supervisionWake"]),("feedback_chief_settled",wake))
+                self.assertEqual(len(task_feedback.timeline(s,"work",20)),1)
+                self.assertEqual(s.pending_events(),[])
+                self.assertFalse(s.prepare_wake(profile["generation"]))
+
+    def test_hc_note_survives_unconfirmed_send_and_waits_while_paused(self):
+        with TemporaryDirectory() as d:
+            root = handoff.create(Path(d)/"goals","task","Fixture","Observe",
+                                  pipeline_id=pipeline.ROOK,owner_todo_id="work",
+                                  initial_todo={"goal":"Observe","acceptance":"Evidence","authority":[]})
+            message = "7"*32
+            event_id = task_feedback.HC_PREFIX+message
+            with closing(Store(root)) as s:
+                profile=s.activate(binding("fixture-chief",1),auto=True)
+                t=s.todo("work")
+                s.change_todo("work",t["revision"],status="active",mode="paused")
+                task_feedback.accept(s,"work",NOTE,message)
+                self.assertNotIn(event_id,[e["id"] for e in s.pending_events()])
+                t=s.todo("work")
+                s.change_todo("work",t["revision"],mode="auto")
+                wake=s.prepare_wake(profile["generation"])
+                s.delivery(wake,"uncertain",{"reason":"transport busy"})
+                note=task_feedback.accept(s,"work",NOTE,message)
+                self.assertEqual(note["state"],"feedback_chief_queued")
+                self.assertIsNone(s.prepare_wake(profile["generation"]))
+                self.assertEqual(s.row("SELECT count(*) AS count FROM inbox WHERE id=?",(event_id,))["count"],1)
+                self.assertFalse(s.rows("SELECT id FROM actions"))
+
+    def test_direct_pipeline_claims_its_own_note_even_with_a_bound_chief(self):
+        with TemporaryDirectory() as d:
+            root = handoff.create(Path(d)/"goals","task","Fixture","Observe",
+                                  pipeline_id=pipeline.ROOK,owner_todo_id="work",
+                                  initial_todo={"goal":"Observe","acceptance":"Evidence","authority":[]})
+            with closing(Store(root)) as s:
+                profile=s.activate(binding("fixture-chief",1),auto=True)
+                message="e"*32
+                s.event("native-pipeline:work","work","pipeline.native_plan",{})
+                self.assertEqual(task_feedback.accept(s,"work",NOTE,message)["state"],"received")
+                self.assertFalse(s.row("SELECT 1 FROM inbox WHERE id=?",(task_feedback.HC_PREFIX+message,)))
+                self.assertEqual(task_feedback.route(s,profile["id"],"work"),1)
+                self.assertEqual(task_feedback.accept(s,"work",NOTE,message)["state"],"feedback_waiting")
+
+    def test_http_hc_note_progress_does_not_imply_worker_or_stage_completion(self):
+        with TemporaryDirectory() as d:
+            path = Path(d)
+            root = handoff.create(path/"goals","task","Fixture","Observe",
+                                  pipeline_id=pipeline.ROOK,owner_todo_id="work",
+                                  initial_todo={"goal":"Observe","acceptance":"Evidence","authority":[]})
+            with closing(Store(root)) as s:
+                profile=s.activate(binding("fixture-chief",1),auto=True)
+                t=s.todo("work")
+                s.change_todo("work",t["revision"],status="active",mode="auto")
+            msg={"recipient":"@task","profile":profile["id"],"messageId":"8"*32,"body":NOTE}
+            with installed_core(self.env(root,path)) as (_,read):
+                accepted=read("messages",msg)
+                self.assertEqual(accepted["state"],"feedback_chief_queued")
+                with closing(Store(root)) as s:
+                    wake=s.prepare_wake(profile["generation"])
+                    s.claim(wake,profile["generation"])
+                def shown():
+                    rows=[r for r in read()["messages"] if r["id"]=="input:"+msg["messageId"]]
+                    self.assertEqual(len(rows),1)
+                    return rows[0]["feedbackReceipt"]
+                self.assertEqual(shown()["state"],"feedback_chief_claimed")
+                with closing(Store(root)) as s:
+                    s.settle(wake,profile["generation"],"Supervision reconciled; development still in progress.")
+                    self.assertFalse(s.rows("SELECT id FROM actions"))
+                done=shown()
+                self.assertEqual((done["state"],done["supervisionWake"]),("feedback_chief_settled",wake))
+                self.assertNotIn("verification",done)
+                self.assertEqual(read("messages",msg),done)
 
     def test_unbound_task_intake_and_scope(self):
         with TemporaryDirectory() as d:
