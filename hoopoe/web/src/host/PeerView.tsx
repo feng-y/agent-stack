@@ -608,12 +608,16 @@ function TaskCreator({machine,channel,disabled,store,created,openImmediately,onC
     // Core checks its idempotency record before checking version eligibility.
     // Only a definite rejection here proves this exact Task was not created.
     const botRetired = code === 'conflict' && e instanceof Error && e.message === 'select a published development Bot';
-    if (code === 'invalid' || botRetired) {
+    const pipelineRetired = code === 'conflict' && e instanceof Error && e.message === 'select a published Pipeline template';
+    if (code === 'invalid' || botRetired || pipelineRetired) {
       store.remove(key);setQueued(null);
     }
-    if (botRetired) {
+    if (botRetired || pipelineRetired) {
       reload(v=>v+1);
-      setFeedback('该 Bot 版本已不可选。任务未创建，请重新选择或改用默认 Bot。');
+      setData(form => ({...form, pipeline: '', bot: ''}));
+      setFeedback(botRetired
+        ? '该 Bot 版本已不可选。任务未创建，请重新选择或改用默认 Bot。'
+        : '该 Pipeline 版本已不可选。任务未创建，请重新选择或改用当前 Pipeline。');
     } else {
       setFeedback(e instanceof Error?e.message:'未确认创建结果，请用同一任务编号核对。');
     }
