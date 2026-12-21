@@ -192,7 +192,7 @@ def prepare(s, admitted):
     from .lifecycle import checkout_facts, _listed
     target, runtime = admitted["target"], admitted["intent"].get("runtime") or {}
     todo, aid, cwd = admitted["todo_id"], admitted["id"], target.get("cwd")
-    if (target.get("machine") or runtime.get("kind") != "claude-code"
+    if (target.get("machine") or runtime.get("kind") not in {"claude-code", "codex"}
             or runtime.get("role") != "development"):
         return None
     catalog = s.root.parent
