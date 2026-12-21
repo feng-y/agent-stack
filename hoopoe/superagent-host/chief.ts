@@ -15,11 +15,12 @@ import type { BridgeReply } from './host.ts';
 
 export type Bridge = (request: Record<string, unknown>) => Promise<BridgeReply>;
 
-type ActionKind = 'send' | 'check' | 'update' | 'ask' | 'followup' | 'repair' | 'permission';
+type ActionKind = 'send' | 'check' | 'update' | 'ask' | 'followup' | 'repair' | 'permission' | 'pipeline';
 export type Action = {
   kind: ActionKind; target: string | null; text: string | null; argv: string[] | null; status: string | null;
   nextAction: string | null; evidence: string[] | null; delivery: string | null; question: string | null; basis: string | null;
-  options: string[] | null; seconds: number | null;
+  options: string[] | null; seconds: number | null; operation?: string | null; phaseKey?: string | null;
+  phaseTitle?: string | null; phaseOrdinal?: number | null;
 };
 export type Decision = { summary: string; actions: Action[] };
 
@@ -31,13 +32,15 @@ export const DECISION_SCHEMA = {
     summary: { type: 'string' },
     actions: { type: 'array', items: {
       type: 'object', additionalProperties: false,
-      required: ['kind', 'target', 'text', 'argv', 'status', 'nextAction', 'evidence', 'delivery', 'question', 'basis', 'options', 'seconds'],
+      required: ['kind', 'target', 'text', 'argv', 'status', 'nextAction', 'evidence', 'delivery', 'question', 'basis', 'options', 'seconds', 'operation', 'phaseKey', 'phaseTitle', 'phaseOrdinal'],
       properties: {
-        kind: { type: 'string', enum: ['send', 'check', 'update', 'ask', 'followup', 'repair', 'permission'] },
+        kind: { type: 'string', enum: ['send', 'check', 'update', 'ask', 'followup', 'repair', 'permission', 'pipeline'] },
         target: nullable({ type: 'string' }), text: nullable({ type: 'string' }), argv: nullable(strings),
         status: nullable({ type: 'string', enum: ['active', 'reviewing', 'blocked', 'completed'] }),
         nextAction: nullable({ type: 'string' }), evidence: nullable(strings), delivery: nullable({ type: 'string' }), question: nullable({ type: 'string' }),
         basis: nullable({ type: 'string' }), options: nullable(strings), seconds: nullable({ type: 'number' }),
+        operation: nullable({ type: 'string' }), phaseKey: nullable({ type: 'string' }),
+        phaseTitle: nullable({ type: 'string' }), phaseOrdinal: nullable({ type: 'number' }),
       },
     } },
   },
@@ -179,6 +182,11 @@ export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () =
       } else if (action.kind === 'ask' && action.question && action.basis) {
         intents.push({ operationId, kind: 'hoopoe.ask', target: todo, authorization,
           input: { todo, revision, question: action.question, basis: action.basis, options: action.options ?? [] } });
+      } else if (action.kind === 'pipeline' && action.operation) {
+        intents.push({ operationId, kind: 'hoopoe.pipeline', target: todo, authorization,
+          input: { todo, revision, operation: action.operation, target: action.target, text: action.text, argv: action.argv,
+            evidence: action.evidence, phaseKey: action.phaseKey, phaseTitle: action.phaseTitle, phaseOrdinal: action.phaseOrdinal,
+            status: action.status } });
       } else if (action.kind === 'followup' && action.seconds) {
         await input.followUp({ scheduleId: `chief:${eventDigest}:${index}`, workRef: todo,
           dueAt: Date.now() + Math.max(30, action.seconds) * 1000, payload: { reason: action.text ?? 'Chief follow-up' } });
@@ -279,6 +287,7 @@ export function hoopoeExecutors(bridge: Bridge, agent: () => SuperAgent): Record
     [NATIVE]: nativeDecisionExecutor(nativePort(bridge), authorize),
     'hoopoe.update': { idempotent: true, authorize, execute: viaBridge(bridge, 'update') },
     'hoopoe.ask': { idempotent: true, authorize, execute: viaBridge(bridge, 'ask') },
+    'hoopoe.pipeline': { idempotent: true, authorize, execute: viaBridge(bridge, 'pipeline'), status: probe(bridge, 'pipeline_status') },
     'hoopoe.check': { idempotent: true, authorize, execute: viaBridge(bridge, 'check') },
   };
 }

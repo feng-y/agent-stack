@@ -280,6 +280,12 @@ def authorize(req):
             return {"decision": "deny", "reason": "Todo does not grant environment repair"}
         if not store.row("SELECT id FROM environment_grants WHERE id=? AND todo_id=? AND revoked IS NULL", (req["target"], t["id"])):
             return {"decision": "deny", "reason": "no active user grant " + req["target"]}
+    if req["kind"] == "hoopoe.pipeline":
+        operation = req.get("operation")
+        if operation == "merge" and "merge" not in t["authority"]:
+            return {"decision": "deny", "reason": "Todo does not grant merge"}
+        if operation in {"review", "phase", "reconcile"} and not ({"merge", "accept"} & set(t["authority"])):
+            return {"decision": "deny", "reason": "Todo does not grant Pipeline delivery control"}
     if req["kind"] == "hoopoe.native":
         if store.row("SELECT 1 FROM inbox WHERE todo_id=? AND kind='native.decision' AND settled=0 LIMIT 1", (t["id"],)):
             return {"decision": "defer", "reason": "native decision awaits host intake"}
@@ -577,6 +583,51 @@ def ask(req):
     return {"status": "confirmed", "receipt": {"revision": t["revision"], "decision": t["decision"]}}
 
 
+def pipeline(req):
+    """Execute one existing Pipeline operation through the Core ledger.
+
+    SuperAgent owns the effect/retry envelope; Core owns review, merge and
+    phase semantics. No second Pipeline state machine is introduced here.
+    """
+    from . import delivery, web_api
+    from . import handoff, pipeline as pipeline_mod
+    from contextlib import closing
+    op = req.get("operation")
+    if op not in {"phase", "review", "merge", "reconcile"}:
+        return {"status": "failed", "retryable": False, "error": "unsupported Pipeline operation"}
+    with closing(web_api.open_store(Path(req["root"]), write=True)) as store:
+        todo = req["todo"]
+        generation = store.profile()["generation"]
+        if op == "phase":
+            row = store.upsert_phase(
+                todo, req.get("phaseKey") or "", req.get("phaseTitle") or "",
+                req.get("phaseOrdinal", 0), req.get("status") or "pending",
+                req.get("acceptance") or "", req.get("evidence") or [],
+                generation=generation, expected_revision=req.get("revision"))
+            return {"status": "confirmed", "receipt": {"operation": "phase", "phase": row}}
+        transport = delivery.Transport()
+        if op == "review":
+            reviewer = req.get("target") or req.get("reviewer")
+            if not reviewer:
+                return {"status": "failed", "retryable": False, "error": "reviewer is required"}
+            review = delivery.open_review(store, transport, todo, reviewer)
+            return {"status": "confirmed", "receipt": {"operation": "review", "review": review}}
+        if op == "merge":
+            result = delivery.merge(store, transport, generation, todo,
+                                    wake_id=req.get("wake_id"), expected=req.get("revision"))
+            return {"status": "confirmed", "receipt": {"operation": "merge", "result": result}}
+        result = delivery.reconcile_merge(store, transport, req.get("actionId") or req.get("operationId"))
+        return {"status": "confirmed", "receipt": {"operation": "reconcile", "result": result}}
+
+
+def pipeline_status(req):
+    from . import pipeline as pipeline_mod, handoff, web_api
+    with web_api.open_store(Path(req["root"])) as store:
+        bound = handoff.meta(store.root).get("pipeline") or {}
+        return {"status": "confirmed", "receipt": pipeline_mod.project(store, bound)}
+
+
+
 def check(req):
     store = managed_store(req["root"])
     if paused(store):
@@ -597,7 +648,7 @@ OPS = {"poll": poll, "ack": ack, "brief": brief, "authorize": authorize, "send":
        "native_request": native_request, "native_decide": native_decide,
        "native_receipt": native_receipt, "worker_inbox_reconcile": worker_inbox_reconcile,
        "delivery_reconcile": delivery_reconcile, "pipeline_followup": pipeline_followup,
-       "update": update, "ask": ask, "check": check}
+       "update": update, "ask": ask, "pipeline": pipeline, "pipeline_status": pipeline_status, "check": check}
 
 
 def main():

@@ -135,3 +135,27 @@ test('an inbox resolution is validated before it reaches the effect store', asyn
   assert.equal(await resolveFromInbox(agent, todoA, { operationId: humanIntent(human).operationId, outcome: 'absent', evidence: 'worker has no such message' }), undefined);
   store.close();
 });
+
+
+test('Pipeline actions use the existing Core bridge under a durable SuperAgent effect', async () => {
+  const calls: string[] = [];
+  const bridge: Bridge = async request => {
+    if (request.op === 'authorize') return { code: 0, reply: { decision: 'allow' } };
+    if (request.op === 'pipeline') {
+      calls.push(String(request.operation));
+      return { code: 0, reply: { status: 'confirmed', receipt: { operation: request.operation } } };
+    }
+    if (request.op === 'pipeline_status') return { code: 0, reply: { status: 'confirmed', receipt: {} } };
+    return { code: 2, reply: { message: 'unexpected ' + request.op } };
+  };
+  const store = new SqliteDocumentStore(join(dir, 'pipeline-effect.db'));
+  const agent: SuperAgent = new SuperAgent({ store, instanceId: 'hoopoe-pipeline', scopes: [todoA], definition,
+    effects: hoopoeExecutors(bridge, () => agent) });
+  try {
+    await agent.effects.record(todoA, { operationId: 'pipeline-phase', kind: 'hoopoe.pipeline', target: 'todo-a',
+      input: { operation: 'phase', phaseKey: 'review' }, authorization: {}, maxAttempts: 1 });
+    await agent.dispatchEffects();
+    assert.deepEqual(calls, ['phase']);
+    assert.equal((await agent.effects.get(todoA, 'pipeline-phase'))?.state, 'confirmed');
+  } finally { store.close(); }
+});
