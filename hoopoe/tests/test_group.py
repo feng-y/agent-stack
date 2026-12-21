@@ -265,7 +265,12 @@ class GroupTests(unittest.TestCase):
              rec(5,"user","[Request interrupted by user]"),
              rec(6,"assistant",[{"type":"text","text":"after interrupt"}])]
         rs=[r for r in (g.parse_record(x,"claude") for x in raw) if r]
-        g.capture_records(self.s,m,"claude","session",rs)
+        # Two syncs, split right after the slash command: the boundary must survive in the stored stream.
+        stream={"format":"claude","session_id":"session","path":"/fixture.jsonl","cursor":3,"inode":1}
+        g.capture_records(self.s,m,"claude","session",rs[:3],None,stream)
+        kept=self.s.row("SELECT relation FROM group_streams WHERE member=?",(m["key"],))["relation"]
+        self.assertIsNone(kept)
+        g.capture_records(self.s,m,"claude","session",rs[3:],kept,{**stream,"cursor":6})
         got={r["body"]:r["relation"] for r in self.s.rows("SELECT body,relation FROM group_native WHERE kind='native_reply'")}
         self.assertEqual({"sent reply":marker,"slash command reply":None,"after interrupt":None},got)
 
