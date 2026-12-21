@@ -164,6 +164,21 @@ class SuperAgentBridgeTests(unittest.TestCase):
                              (0,{"status":"confirmed","receipt":{"operation":"merge","result":settled}}))
         self.assertEqual(read_back.call_args.args[2],"m1")
 
+    def test_a_paused_or_native_profile_runs_no_pipeline_operation(self):
+        from chief_time import delivery
+        with mock.patch.object(delivery,"merge",side_effect=AssertionError("merged while fenced")):
+            self.store.set_mode("manual")
+            self.assertEqual(self.pipeline("pipeline","merge"),(0,{"status":"deferred"}))
+            self.store.set_mode("auto")
+            (Path(self.root)/"engine.json").write_text(json.dumps({"engine":"native"}))
+            self.assertEqual(self.pipeline("pipeline","merge")[0],2)
+            self.assertEqual(self.pipeline("pipeline_status","merge")[0],2)
+
+    def test_a_null_phase_ordinal_writes_and_reads_back_as_zero(self):
+        phase={"phaseKey":"build","phaseTitle":"Build","phaseOrdinal":None,"status":"active"}
+        self.assertEqual(self.pipeline("pipeline","phase",**phase)[1]["receipt"]["phase"]["ordinal"],0)
+        self.assertEqual(self.pipeline("pipeline_status","phase",**phase)[1]["status"],"confirmed")
+
     def test_pipeline_status_reads_the_core_row_of_its_own_operation(self):
         from chief_time import delivery
         phase={"phaseKey":"build","phaseTitle":"Build","phaseOrdinal":1,"status":"active"}

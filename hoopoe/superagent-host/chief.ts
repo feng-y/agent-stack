@@ -16,10 +16,11 @@ import type { BridgeReply } from './host.ts';
 export type Bridge = (request: Record<string, unknown>) => Promise<BridgeReply>;
 
 type ActionKind = 'send' | 'check' | 'update' | 'ask' | 'followup' | 'repair' | 'permission' | 'pipeline';
+const PIPELINE_OPERATIONS = ['phase', 'review', 'merge', 'reconcile'] as const;
 export type Action = {
   kind: ActionKind; target: string | null; text: string | null; argv: string[] | null; status: string | null;
   nextAction: string | null; evidence: string[] | null; delivery: string | null; question: string | null; basis: string | null;
-  options: string[] | null; seconds: number | null; operation?: string | null; phaseKey?: string | null;
+  options: string[] | null; seconds: number | null; operation?: typeof PIPELINE_OPERATIONS[number] | null; phaseKey?: string | null;
   phaseTitle?: string | null; phaseOrdinal?: number | null;
 };
 export type Decision = { summary: string; actions: Action[] };
@@ -39,8 +40,8 @@ export const DECISION_SCHEMA = {
         status: nullable({ type: 'string', enum: ['active', 'reviewing', 'blocked', 'completed'] }),
         nextAction: nullable({ type: 'string' }), evidence: nullable(strings), delivery: nullable({ type: 'string' }), question: nullable({ type: 'string' }),
         basis: nullable({ type: 'string' }), options: nullable(strings), seconds: nullable({ type: 'number' }),
-        operation: nullable({ type: 'string' }), phaseKey: nullable({ type: 'string' }),
-        phaseTitle: nullable({ type: 'string' }), phaseOrdinal: nullable({ type: 'number' }),
+        operation: nullable({ type: 'string', enum: PIPELINE_OPERATIONS }), phaseKey: nullable({ type: 'string' }),
+        phaseTitle: nullable({ type: 'string' }), phaseOrdinal: nullable({ type: 'integer' }),
       },
     } },
   },

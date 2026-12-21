@@ -616,7 +616,7 @@ def ask(req):
 
 
 def phase_args(req):
-    return (req.get("phaseKey") or "", req.get("phaseTitle") or "", req.get("phaseOrdinal", 0),
+    return (req.get("phaseKey") or "", req.get("phaseTitle") or "", req.get("phaseOrdinal") or 0,
             req.get("status") or "pending", req.get("acceptance") or "", req.get("evidence") or [])
 
 
@@ -665,11 +665,13 @@ def pipeline(req):
     SuperAgent owns the effect/retry envelope; Core owns review, merge and
     phase semantics. No second Pipeline state machine is introduced here.
     """
-    from . import delivery, web_api
+    from . import delivery
     op = req.get("operation")
     if op not in PIPELINE_AUTHORITY:
         return {"status": "failed", "retryable": False, "error": "unsupported Pipeline operation"}
-    with closing(web_api.open_store(Path(req["root"]), write=True)) as store:
+    with closing(managed_store(req["root"])) as store:
+        if paused(store):
+            return DEFERRED
         todo = req["todo"]
         generation = store.profile()["generation"]
         if op == "phase":
@@ -703,9 +705,9 @@ def pipeline(req):
 
 def pipeline_status(req):
     """Settle one unknown Pipeline effect from the Core row its operation writes."""
-    from . import delivery, web_api
+    from . import delivery
     op, todo = req.get("operation"), req["todo"]
-    with closing(web_api.open_store(Path(req["root"]), write=True)) as store:
+    with closing(managed_store(req["root"])) as store:
         if op == "phase":
             row = phase_row(store, todo, req)
             return {"status": "confirmed", "receipt": {"operation": "phase", "phase": row}} if row else {"status": "unknown"}

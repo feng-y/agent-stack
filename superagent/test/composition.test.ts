@@ -279,3 +279,21 @@ test('X06: follow-up inherits the session, a new session reads scope memory, and
   assert.equal((await agent.memory.context(other)).entries.length, 0);
   assert.notEqual(sessions.second, sessions.first);
 });
+
+test('X07: onOutcome gets the live Run lease, so a business write it fences stops once the lease is lost', async () => {
+  let now = 1_000_000;
+  const checks: boolean[] = [];
+  let agent: SuperAgent;
+  agent = new SuperAgent({ store: new MemoryDocumentStore(), instanceId: 'x07', scopes: [scope], clock: () => now,
+    claimLeaseMs: 100, runLeaseMs: 100, definition: {
+      ...definition(async () => ({ state: 'completed' })),
+      async onOutcome(target, _event, _outcome, lease) {
+        checks.push(await agent.runs.assertLease(target, lease));
+        now += 101;
+        checks.push(await agent.runs.assertLease(target, lease));
+      },
+    } });
+  await agent.submit(scope, event('e1'));
+  await agent.drain(scope);
+  assert.deepEqual(checks, [true, false]);
+});
