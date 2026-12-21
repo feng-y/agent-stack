@@ -55,7 +55,7 @@ Shared by both options:
 
 The settled event goes to a model-free handler that calls `resume_plan`. The SuperAgent Chief starts a plan with a new `hoopoe.pipeline` op `start`, replacing `ct native-pipeline`.
 
-- SuperAgent Core change: let `control` receive non-timer events that carry `payload.control`. This is generic: any consumer can route a receipt to a deterministic handler. Today `run.ts:349-352` allows only `timer.due`.
+- SuperAgent Core change: a Host-only entry, `submitControl(scope, event, control)`, puts any event on the control lane. This is generic: any consumer can route a receipt to a deterministic handler. Today `run.ts:349-352` allows only `timer.due`, and it trusts event fields that any caller of `submit` can set.
 - Hoopoe change: plan start op, receipt reader, delete `host.ts` `deliveryControl` and the `resume_review` path.
 - Keeps `native_pipeline._step` and its 13 tests (`test_native_pipeline.py`).
 - Cost: it keeps a second state machine (inbox markers) next to SuperAgent's Effects. The boundary rule asks for an exit path. Candidate exit: a generic SuperAgent step-workflow component, if a second consumer needs one.
@@ -79,6 +79,7 @@ Each must fail on the wrong design and pass on the right one. Both options must 
 8. **Stale candidate.** A Review turn passes candidate SHA A after a repair produced B. The pass does not certify B, and no MR is opened or merged for A.
 5. **Lost launch.** The host restarts after spawning a Worker and before association. The launch Effect is unknown; no second Worker starts; `reconcile_launches` associates the original exactly once.
 6. **Lost dispatch.** A dispatch row exists and the host has no turn. State stays `waiting_native_receipt`; nothing is resent (`native_pipeline.py:226-229`).
+9. **Forged control event.** Application code calls the generic `submit` with `source:'control'` and `payload.control`, or with a forged `timer.due`. The event starts a Run, and the control handler is not called.
 
 ## Decision
 
@@ -126,14 +127,14 @@ Readers to migrate: `pipeline.py:215-299`, `task_feedback.py:64-161`, `web_api.p
 
 ### Generic SuperAgent changes
 
-- `control` accepts any event that carries `payload.control`, not only `timer.due` (`run.ts:349-352`).
+- The control lane trusts only a field on the stored record, `EventRecord.control`. Only `submitControl` and timer delivery for a timer with `control` write it. Generic `submit` drops a `control` key from the event, so an application event never reaches the lane, whatever its `source`, `kind` or payload.
 - The native host's long-poll reader belongs with whatever owns the native host. See the open question below.
 
 ## Order
 
 Phase A:
 
-1. Receipt push. Native host `wait` op, reader, settled event, and `control` for non-timer events in SuperAgent. The fallback timer becomes a deadline. Counterexamples 1-4, 6 and 7.
+1. Receipt push. Native host `wait` op, reader, settled event, and the Host-only `submitControl` entry in SuperAgent. The fallback timer becomes a deadline. Counterexamples 1-4, 6, 7 and 9.
 2. `hoopoe.dispatch` Effect and the deterministic decider. Migrate the dispatch and repair markers and delete them, with all their readers. Counterexamples 2-4 and 6-8 again on the Effect path.
 3. `hoopoe.open_mr` and `hoopoe.launch` Effects. Counterexample 5.
 4. Plan start from the SuperAgent Chief. Then delete `ct native-pipeline`, `host.ts` `deliveryControl` and `resume_review`, under the condition below.
@@ -158,7 +159,7 @@ The Chief changes no state. It returns a structured `StageDecision`:
 | `reason` | Why |
 | `requestedEffect` | The `EffectIntent` to run |
 
-Hoopoe checks stage legality, authority, evidence, idempotency and the owner gate, and makes the final write. The deterministic decider is then deleted. Counterexamples 1-8 pass unchanged. A boundary question about B stops at a design gate with evidence.
+Hoopoe checks stage legality, authority, evidence, idempotency and the owner gate, and makes the final write. The deterministic decider is then deleted. Counterexamples 1-9 pass unchanged. A boundary question about B stops at a design gate with evidence.
 
 Native host retire is not in this design. First prove, by real process runs or official documentation, whether a `claude -p` Worker and a Codex app-server Worker stay alive after acceptance. A one-shot Worker gets close or archive. Only a persistent session gets retire.
 
