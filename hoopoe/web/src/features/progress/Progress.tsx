@@ -49,6 +49,8 @@ export function Progress() {
   const { state, go } = useChief();
   const steps = order(state.todos);
   const phases = orderedPhases(state.thread.phases);
+  const pipeline = state.thread.pipeline;
+  const currentPipelineStage = pipeline?.stages.find(stage => stage.id === pipeline.currentId) ?? null;
   const current = steps.filter(t => t.status === 'active' || t.status === 'reviewing');
   const blocked = steps.filter(t => t.status === 'blocked');
   const pending = steps.filter(t => t.status === 'pending');
@@ -135,6 +137,25 @@ export function Progress() {
           ))}
         </div>
       ) : <p className="ct-meta">尚未记录计划。Chief 记录阶段后才会显示；没有虚构阶段。</p>}
+      {pipeline ? (
+        <section className="ct-pipeline-observation" data-pipeline={pipeline.id} aria-label="Pipeline 当前证据">
+          <h2 className="ct-h2">Pipeline 当前证据</h2>
+          <p className="ct-meta">当前阶段：<b>{currentPipelineStage?.title ?? '未开始'}</b> · {currentPipelineStage?.status ?? 'pending'}</p>
+          {pipeline.observed?.blockedReason ? <p className="ct-warn-text">阻塞原因：{pipeline.observed.blockedReason}</p> : null}
+          {pipeline.candidateIdentity ? (
+            <p className="ct-meta">候选：<code>{pipeline.candidateIdentity.candidate ?? '未封存'}</code> · {pipeline.candidateIdentity.sealed ? '已封存' : '未封存'}</p>
+          ) : null}
+          {pipeline.workerObservation ? (
+            <p className="ct-meta">Worker：{pipeline.workerObservation.runtime} · {pipeline.workerObservation.state} · {pipeline.workerObservation.dispatch}</p>
+          ) : null}
+          {pipeline.localReview ? (
+            <p className="ct-meta">本地 Review：<code>{pipeline.localReview.candidate}</code> · 证据 {pipeline.localReview.artifact}</p>
+          ) : null}
+          {currentPipelineStage?.receipt ? (
+            <p className="ct-meta">阶段回执：{currentPipelineStage.receipt.source} · <code>{currentPipelineStage.receipt.ref}</code></p>
+          ) : null}
+        </section>
+      ) : null}
       <h2 className="ct-h2">工作项（Todo）</h2>
       {steps.length ? (
         <>
