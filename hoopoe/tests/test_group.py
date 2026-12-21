@@ -226,6 +226,29 @@ class GroupTests(unittest.TestCase):
         self.assertEqual("<actual response>",thread[1]["body"])
         self.assertEqual("t2",thread[1]["speaker"])
 
+    def test_claude_turn_started_by_slash_command_or_interrupt_is_not_the_sent_reply(self):
+        aid=self.s.queue_human_send("a",self.a,1,"do actual work")
+        self.assertTrue(self.s.admit_human_send(aid))
+        m=self.member();marker="chief-msg:"+aid
+        def rec(n,typ,content,**extra):
+            role="assistant" if typ=="assistant" else "user"
+            msg={"role":role,"content":content}
+            if role=="assistant":msg["stop_reason"]="end_turn"
+            return {"timestamp":"2099-01-01T00:00:%02dZ"%n,"sessionId":"session","uuid":"u%d"%n,"type":typ,"message":msg,**extra}
+        for opener in ("<command-name>/review</command-name>","[Request interrupted by user]"):
+            with self.subTest(opener=opener):
+                self.assertEqual("boundary",g.parse_record(rec(0,"user",opener),"claude")["kind"])
+        raw=[rec(1,"user",g.marked("do actual work","chief-msg",aid)),
+             rec(2,"assistant",[{"type":"text","text":"sent reply"}]),
+             rec(3,"user","<command-name>/review</command-name>"),
+             rec(4,"assistant",[{"type":"text","text":"slash command reply"}]),
+             rec(5,"user","[Request interrupted by user]"),
+             rec(6,"assistant",[{"type":"text","text":"after interrupt"}])]
+        rs=[r for r in (g.parse_record(x,"claude") for x in raw) if r]
+        g.capture_records(self.s,m,"claude","session",rs)
+        got={r["body"]:r["relation"] for r in self.s.rows("SELECT body,relation FROM group_native WHERE kind='native_reply'")}
+        self.assertEqual({"sent reply":marker,"slash command reply":None,"after interrupt":None},got)
+
     def test_released_member_cannot_append_late_reply(self):
         m=self.member()
         self.s.unbind("a","t2")
