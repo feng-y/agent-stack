@@ -76,3 +76,15 @@ class FolderTrustTests(TestCase):
         with self.assertRaises(OSError):
             folder_trust._write_claude(src, self.tree)
         self.assertEqual(before, self.cfg.read_bytes())
+
+    def test_codex_trust_updates_only_exact_project(self):
+        base = self.cfg.parent / "codex-home"
+        base.mkdir(mode=0o700)
+        cfg = base / "config.toml"
+        cfg.write_text("[other]\nkeep = true\n")
+        cfg.chmod(0o600)
+        self.assertEqual("granted", folder_trust._write_codex(cfg, self.tree))
+        text = cfg.read_text()
+        self.assertIn("[other]\nkeep = true", text)
+        self.assertIn("[projects.\"" + self.tree + "\"]\ntrust_level = \"trusted\"", text)
+        self.assertEqual("already-trusted", folder_trust._write_codex(cfg, self.tree))

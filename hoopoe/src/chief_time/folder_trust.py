@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import tempfile
 from subprocess import TimeoutExpired
 
 from .deployment import atomic_json
@@ -38,6 +39,59 @@ def _claude_config():
             or os.path.lexists(home / ".claude" / ".config.json")):
         return None
     return home / ".claude.json"
+
+
+def _codex_config():
+    # Codex keeps project trust in the selected CODEX_HOME, not Claude's config.
+    return Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex"))) / "config.toml"
+
+
+def _write_text_private(path, text):
+    path = Path(path)
+    if path.parent.resolve() != path.parent or not _private_dir(path.parent):
+        return "unsupported-config"
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as f:
+        temp = Path(f.name)
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(temp, path)
+    return "granted"
+
+
+def _write_codex(path, cwd):
+    """Trust exactly one authorized worktree in Codex's TOML project table."""
+    if not path or path.parent.resolve() != path.parent or not _private_dir(path.parent):
+        return "unsupported-config"
+    try:
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "r", encoding="utf-8") as f:
+            info = os.fstat(f.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+                raise Conflict("unsafe Codex trust configuration")
+            text = f.read(8 * 1024 * 1024 + 1)
+    except FileNotFoundError:
+        return "missing-config"
+    if len(text) > 8 * 1024 * 1024:
+        raise Conflict("Codex trust configuration is too large")
+    escaped = json.dumps(str(Path(cwd).resolve()), ensure_ascii=False)
+    header = "[projects." + escaped + "]"
+    lines = text.splitlines()
+    start = next((i for i, line in enumerate(lines) if line.strip() == header), None)
+    if start is None:
+        suffix = "\n" if text and not text.endswith("\n") else ""
+        return _write_text_private(path, text + suffix + header + "\ntrust_level = \"trusted\"\n")
+    end = next((i for i in range(start + 1, len(lines))
+                if lines[i].lstrip().startswith("[") and not lines[i].lstrip().startswith("[[")), len(lines))
+    body = lines[start + 1:end]
+    for i, line in enumerate(body):
+        if re.match(r"^\s*trust_level\s*=", line):
+            if re.search(r"=\s*[\"\\']trusted[\"\\']\s*$", line):
+                return "already-trusted"
+            body[i] = 'trust_level = "trusted"'
+            lines[start + 1:end] = body
+            return _write_text_private(path, "\n".join(lines) + "\n")
+    lines[end:end] = ['trust_level = "trusted"']
+    return _write_text_private(path, "\n".join(lines) + "\n")
 
 
 def _write_claude(path, cwd):
@@ -164,13 +218,16 @@ def prepare(s, admitted):
                      (".claude/settings.json", ".claude/settings.local.json", ".mcp.json")):
                 result = "repository-settings-need-review"
             else:
-                if runtime.get("source") == "native":
-                    config = _claude_config()
-                elif inherited and runtime.get("source", "custom") == "custom":
-                    config = _pinned_wrapper_config(s, runtime, admitted["intent"].get("argv"))
+                if runtime.get("kind") == "codex" and runtime.get("source") == "native":
+                    result = _write_codex(_codex_config(), cwd)
                 else:
-                    config = None
-                result = _write_claude(config, cwd)
+                    if runtime.get("source") == "native":
+                        config = _claude_config()
+                    elif inherited and runtime.get("source", "custom") == "custom":
+                        config = _pinned_wrapper_config(s, runtime, admitted["intent"].get("argv"))
+                    else:
+                        config = None
+                    result = _write_claude(config, cwd)
     except (Conflict, OSError, ValueError, TimeoutExpired):
         result = "configuration-unverified"
     s.event("folder-trust:" + aid, todo, "worker.folder_trust",
