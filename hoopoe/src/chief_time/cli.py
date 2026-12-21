@@ -1273,14 +1273,13 @@ def main():
             else:
                 from . import launch_config
                 pinned=None
+                if not recovery_launch and not getattr(a,"argv_json",None) and not getattr(a,"profile",None) and not getattr(a,"runtime_role",None) and not getattr(a,"development_bot",False):
+                    from . import runtime_catalog
+                    if not runtime_catalog.bindings(s.root).get("development"):
+                        raise Conflict("launch needs --argv-json, --profile or --runtime-role: no development runtime is bound")
+                    a.runtime_role="development"
                 use_bot=getattr(a,"development_bot",False) or getattr(a,"runtime_role",None)=="development"
                 if use_bot:a.runtime_role="development"
-                if not getattr(a,"argv_json",None) and not getattr(a,"profile",None) and not getattr(a,"runtime_role",None):
-                    from . import runtime_catalog
-                    if runtime_catalog.bindings(s.root).get("development"):
-                        a.runtime_role="development"
-                    else:
-                        a.profile="chief"
                 if recovery_launch:
                     argv=recovery_launch["argv"]
                 elif getattr(a,"runtime_role",None):
@@ -1296,7 +1295,7 @@ def main():
                     argv=s.launch_profile(a.profile) if a.profile else json.loads(a.argv_json)
                 if not isinstance(argv,list) or not argv or any(not isinstance(v,str) for v in argv):
                     raise Conflict("argv must be a nonempty string array")
-                source=("runtime:"+pinned.get("ref", "")) if pinned else ("profile:"+a.profile if a.profile else ("argv-json" if a.argv_json else "workspace"))
+                source="recovery" if recovery_launch else ("runtime:"+pinned.get("ref", "")) if pinned else ("profile:"+a.profile if a.profile else ("argv-json" if a.argv_json else "workspace"))
                 model_override=getattr(a,"model",None)
                 argv,launch_receipt=launch_config.resolve(argv,a.cwd,source=source,model=model_override,model_source="user" if model_override else None)
                 if not a.profile and not pinned and not recovery_launch and Path(argv[0]).name not in ("claude","codex","pi"):
