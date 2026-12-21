@@ -206,6 +206,26 @@ class GroupTests(unittest.TestCase):
         self.assertFalse(self.s.admit_human_send(y))
         self.assertEqual("prepared",self.s.row("SELECT state FROM actions WHERE id=?",(y,))["state"])
 
+    def test_only_a_person_settles_an_unknown_send_by_hand(self):
+        from chief_time import cli
+        class FakeHC:
+            def checked(self,b):return {"status":{"state":"idle"}}
+            def send(self,b,m):raise HCError("timeout")
+        with patch.dict("os.environ",{"HC_TERMINAL_ID":""}):
+            x=g.say(self.s,FakeHC(),"@a","first")["action"]
+        g.deliver_queued(self.s,FakeHC())
+        argv=["chief-time","--root",self.temp.name,"reconcile-action",x,"absent","screen shows no message"]
+        def run(term):
+            with patch.dict("os.environ",{"HC_TERMINAL_ID":term}),patch.object(cli,"HC",FakeHC),patch.object(sys,"argv",argv),\
+                 contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()):
+                return cli.main()
+        for managed in ("t1","t2"):
+            with self.subTest(terminal=managed):
+                self.assertEqual(2,run(managed))
+                self.assertEqual("unknown",self.s.row("SELECT state FROM actions WHERE id=?",(x,))["state"])
+        self.assertEqual(0,run(""))
+        self.assertEqual("absent",self.s.row("SELECT state FROM actions WHERE id=?",(x,))["state"])
+
     def test_exact_native_marker_and_reply_reconciliation(self):
         aid=self.s.queue_human_send("a",self.a,1,"do actual work")
         self.assertTrue(self.s.admit_human_send(aid))
@@ -225,6 +245,34 @@ class GroupTests(unittest.TestCase):
         self.assertEqual("replied",thread[0]["state"])
         self.assertEqual("<actual response>",thread[1]["body"])
         self.assertEqual("t2",thread[1]["speaker"])
+
+    def test_claude_turn_started_by_slash_command_or_interrupt_is_not_the_sent_reply(self):
+        aid=self.s.queue_human_send("a",self.a,1,"do actual work")
+        self.assertTrue(self.s.admit_human_send(aid))
+        m=self.member();marker="chief-msg:"+aid
+        def rec(n,typ,content,**extra):
+            role="assistant" if typ=="assistant" else "user"
+            msg={"role":role,"content":content}
+            if role=="assistant":msg["stop_reason"]="end_turn"
+            return {"timestamp":"2099-01-01T00:00:%02dZ"%n,"sessionId":"session","uuid":"u%d"%n,"type":typ,"message":msg,**extra}
+        for opener in ("<command-name>/review</command-name>","[Request interrupted by user]"):
+            with self.subTest(opener=opener):
+                self.assertEqual("boundary",g.parse_record(rec(0,"user",opener),"claude")["kind"])
+        raw=[rec(1,"user",g.marked("do actual work","chief-msg",aid)),
+             rec(2,"assistant",[{"type":"text","text":"sent reply"}]),
+             rec(3,"user","<command-name>/review</command-name>"),
+             rec(4,"assistant",[{"type":"text","text":"slash command reply"}]),
+             rec(5,"user","[Request interrupted by user]"),
+             rec(6,"assistant",[{"type":"text","text":"after interrupt"}])]
+        rs=[r for r in (g.parse_record(x,"claude") for x in raw) if r]
+        # Two syncs, split right after the slash command: the boundary must survive in the stored stream.
+        stream={"format":"claude","session_id":"session","path":"/fixture.jsonl","cursor":3,"inode":1}
+        g.capture_records(self.s,m,"claude","session",rs[:3],None,stream)
+        kept=self.s.row("SELECT relation FROM group_streams WHERE member=?",(m["key"],))["relation"]
+        self.assertIsNone(kept)
+        g.capture_records(self.s,m,"claude","session",rs[3:],kept,{**stream,"cursor":6})
+        got={r["body"]:r["relation"] for r in self.s.rows("SELECT body,relation FROM group_native WHERE kind='native_reply'")}
+        self.assertEqual({"sent reply":marker,"slash command reply":None,"after interrupt":None},got)
 
     def test_released_member_cannot_append_late_reply(self):
         m=self.member()

@@ -104,9 +104,11 @@ def reconcile_launches(s,h):
         from .store import native_key
         expected=(decode(a["intent"]) or {}).get("expected_native_session")
         if expected and native_key(b.get("session"))!=expected:
-            try:marker=(h.session_directory(machine) or {}).get(address,{})
-            except HCError:marker={}
-            if marker.get("native_session")==expected and marker.get("app")==b.get("app") and marker.get("cwd")==t.get("cwd"):
+            try:directory=h.session_directory(machine) or {}
+            except HCError:directory={}
+            try:exact=identity.native_identity(b,t,directory,h)
+            except identity.Ambiguous:exact=None
+            if exact==expected:
                 b={**b,"session":expected}
         try:s.associate_launch(a["id"],b,t["cwd"],native_status=(t.get("status") or {}).get("state"))
         except Conflict as e:
@@ -1376,6 +1378,8 @@ def main():
             group_chat.human_only(s)
             out(s.queue_native_decision(a.todo,a.worker,h.herdr_read("card",a.worker),"revoke"))
         elif c=="reconcile-action":
+            # A managed agent reads only its screen; settling an unknown effect by hand is the person's call.
+            group_chat.human_only(s)
             if s.row("SELECT id FROM actions WHERE id=? AND kind='merge'",(a.action,)):
                 raise Conflict("use delivery-reconcile for actual remote merge evidence")
             if s.row("SELECT id FROM actions WHERE id=? AND kind='push'",(a.action,)):

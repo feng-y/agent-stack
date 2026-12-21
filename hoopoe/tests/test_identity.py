@@ -22,7 +22,7 @@ def binding(address,pid=1,app="claude-code"):
 
 class FakeHC:
     def __init__(self):
-        self.terminals={};self.directory={};self.disconnected=False
+        self.terminals={};self.directory={};self.disconnected=False;self.native={}
     def add(self,b,cwd="/repo",labels=None,sid=None):
         self.terminals[b["address"]]={"state":"live","address":b["address"],"reported":True,
             "status":{"state":"idle","app":b["app"]},"cwd":cwd,
@@ -41,6 +41,11 @@ class FakeHC:
         if t["state"]!="live" or not same_identity(b,t["binding"]):raise Conflict("identity changed")
         return t
     def session_directory(self,machine=None):return self.directory
+    def herdr_read(self,op,address,*args):
+        assert op=="inspect",op
+        b=self.read(address)["binding"]
+        native=self.native.get(address) or {"state":"unresolved","reason":"no evidence"}
+        return {"identity":{k:b[k] for k in ("core","created_ms","pid","foreground_pid","app")},"native":native}
     def call(self,*args):
         if args[0]=="ls":return {"terminals":[{"address":a,"state":t["state"]} for a,t in self.terminals.items()]}
         if args[0]=="label":
@@ -94,15 +99,118 @@ class IdentityTests(unittest.TestCase):
 
     def test_codex_title_heuristic_does_not_adopt(self):
         self.s.create_todo("b","other","proof",["send"],auto=True)
-        old=binding("t3",3,"codex");self.h.add(old)
-        self.s.bind("b",old,"/repo")
+        self.h.add(binding("t3",3,"codex"))
+        old=self.s.bind("b",binding("t3",3,"codex"),"/repo")
         wid=self.s.row("SELECT worker_id FROM workers WHERE todo_id='b'")["worker_id"]
         cs=SID.replace("claude:","codex:")
-        self.s.remember_native(wid,old,cs)
+        self.assertTrue(self.s.remember_native(wid,old,cs))
         self.h.terminals.pop("t3")
         self.h.add(binding("t9",9,"codex"),sid=cs)
         self.assertEqual([],identity.reconcile(self.s,self.h))
         self.assertEqual("t3",self.s.row("SELECT address FROM workers WHERE todo_id='b'")["address"])
+
+    def codex_worker(self):
+        self.s.create_todo("b","other","proof",["send"],auto=True)
+        self.h.add(binding("t3",3,"codex"))
+        old=self.s.bind("b",binding("t3",3,"codex"),"/repo")
+        return old,self.s.row("SELECT worker_id FROM workers WHERE todo_id='b'")["worker_id"]
+
+    def test_codex_exact_native_evidence_records_and_recovers_session(self):
+        old,wid=self.codex_worker()
+        uid=SID.split(":")[2];cs="codex:id:"+uid
+        self.h.native["t3"]={"state":"resolved","session":uid,"source":"open_file","binding":"x"}
+        identity.reconcile(self.s,self.h)
+        self.assertEqual(cs,self.s.row("SELECT native_session FROM workers WHERE worker_id=?",(wid,))["native_session"])
+        self.h.terminals.pop("t3")
+        self.h.add(binding("t9",9,"codex"))
+        self.h.native["t9"]={"state":"resolved","session":uid,"source":"open_file","binding":"y"}
+        events=identity.reconcile(self.s,self.h)
+        self.assertEqual([("t9",cs)],[(e["address"],e["native_session"]) for e in events])
+        self.assertEqual("t9",self.s.row("SELECT address FROM workers WHERE worker_id=?",(wid,))["address"])
+
+    def test_codex_rollout_start_is_discovery_not_identity(self):
+        old,wid=self.codex_worker()
+        uid=SID.split(":")[2];cs="codex:id:"+uid
+        self.assertTrue(self.s.remember_native(wid,old,cs))
+        self.h.terminals.pop("t3")
+        # Another Codex in the same cwd may have written the only new rollout.
+        self.h.add(binding("t9",9,"codex"))
+        self.h.native["t9"]={"state":"resolved","session":uid,"source":"codex_rollout_start","binding":"y"}
+        self.assertEqual([],identity.reconcile(self.s,self.h))
+        self.assertEqual("t3",self.s.row("SELECT address FROM workers WHERE worker_id=?",(wid,))["address"])
+
+    def test_codex_evidence_for_a_different_process_is_ignored(self):
+        old,wid=self.codex_worker()
+        uid=SID.split(":")[2]
+        self.s.remember_native(wid,old,"codex:id:"+uid)
+        self.h.terminals.pop("t3")
+        self.h.add(binding("t9",9,"codex"))
+        self.h.native["t9"]={"state":"resolved","session":uid,"source":"open_file","binding":"y"}
+        real=self.h.herdr_read
+        def stale(op,address,*args):
+            data=real(op,address,*args);data["identity"]=dict(data["identity"],pid=99);return data
+        self.h.herdr_read=stale
+        self.assertEqual([],identity.reconcile(self.s,self.h))
+        self.assertEqual("t3",self.s.row("SELECT address FROM workers WHERE worker_id=?",(wid,))["address"])
+
+    def ambiguous_events(self):
+        return len(self.s.rows("SELECT id FROM inbox WHERE kind='identity.ambiguous'"))
+
+    def test_codex_new_session_with_the_old_title_is_not_the_old_worker(self):
+        old,wid=self.codex_worker()
+        a=SID.split(":")[2];b=SID2.split(":")[2]
+        self.assertTrue(self.s.remember_native(wid,old,"codex:id:"+a))
+        self.h.terminals.pop("t3")
+        # Same title and cwd; hc-session's title row even names the old thread.
+        self.h.add(binding("t9",9,"codex"),sid="codex:id:"+a)
+        self.h.native["t9"]={"state":"resolved","session":b,"source":"open_file","binding":"y"}
+        self.assertEqual([],identity.reconcile(self.s,self.h))
+        self.assertEqual("t3",self.s.row("SELECT address FROM workers WHERE worker_id=?",(wid,))["address"])
+
+    def test_codex_conflicting_evidence_is_ambiguous_and_blocks_rebind(self):
+        old,wid=self.codex_worker()
+        a=SID.split(":")[2]
+        self.assertTrue(self.s.remember_native(wid,old,"codex:id:"+a))
+        self.h.terminals.pop("t3")
+        self.h.add(binding("t8",8,"codex"));self.h.add(binding("t9",9,"codex"))
+        self.h.native["t8"]={"state":"resolved","session":a,"source":"open_file","binding":"y"}
+        self.h.native["t9"]={"state":"ambiguous","reason":"native session evidence disagrees"}
+        self.assertEqual([],identity.reconcile(self.s,self.h))
+        self.assertEqual("t3",self.s.row("SELECT address FROM workers WHERE worker_id=?",(wid,))["address"])
+        self.assertEqual(1,self.ambiguous_events())
+
+    def test_two_codex_terminals_proving_one_session_are_ambiguous(self):
+        old,wid=self.codex_worker()
+        a=SID.split(":")[2]
+        self.assertTrue(self.s.remember_native(wid,old,"codex:id:"+a))
+        self.h.terminals.pop("t3")
+        for addr,pid in (("t8",8),("t9",9)):
+            self.h.add(binding(addr,pid,"codex"))
+            self.h.native[addr]={"state":"resolved","session":a,"source":"open_file","binding":addr}
+        self.assertEqual([],identity.reconcile(self.s,self.h))
+        self.assertEqual("t3",self.s.row("SELECT address FROM workers WHERE worker_id=?",(wid,))["address"])
+        self.assertEqual(1,self.ambiguous_events())
+
+    def test_codex_bound_terminal_with_conflicting_evidence_keeps_its_session(self):
+        old,wid=self.codex_worker()
+        a=SID.split(":")[2]
+        self.assertTrue(self.s.remember_native(wid,old,"codex:id:"+a))
+        self.h.native["t3"]={"state":"ambiguous","reason":"native session evidence disagrees"}
+        self.h.add(binding("t9",9,"codex"),labels={"chief.profile":self.s.profile()["id"],"chief.role":"worker",
+                                                  "chief.member":wid,"chief.todo":"b"})
+        self.assertEqual([],identity.reconcile(self.s,self.h))
+        w=self.s.row("SELECT address,native_session FROM workers WHERE worker_id=?",(wid,))
+        self.assertEqual(("t3","codex:id:"+a),(w["address"],w["native_session"]))
+        self.assertEqual(1,self.ambiguous_events())
+
+    def test_attach_refuses_a_codex_terminal_with_conflicting_evidence(self):
+        old,wid=self.codex_worker()
+        with self.s.tx():self.s.db.execute("UPDATE workers SET route_state='detached' WHERE worker_id=?",(wid,))
+        self.h.terminals.pop("t3")
+        self.h.add(binding("t9",9,"codex"))
+        self.h.native["t9"]={"state":"ambiguous","reason":"native session evidence disagrees"}
+        with self.assertRaisesRegex(Conflict,"ambiguous"):identity.attach(self.s,self.h,wid,"t9")
+        self.assertEqual("t3",self.s.row("SELECT address FROM workers WHERE worker_id=?",(wid,))["address"])
 
     def test_recovered_controller_requeues_wake_fences_old_generation(self):
         w=self.s.prepare_wake(self.g);self.s.claim(w,self.g)

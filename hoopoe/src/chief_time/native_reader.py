@@ -40,7 +40,10 @@ def parse_record(d,fmt):
             origin=d.get("origin") or {}
             if d.get("promptSource")=="system" or (isinstance(origin,dict) and origin.get("kind") not in (None,"human")):
                 return {"kind":"boundary","body":"","native_id":rid,"session_id":sid,"created":created,"cwd":d.get("cwd")}
-            if not body or body.startswith(("<local-command","<system-reminder","<task-notification","<command-","<agent-message","[Request interrupted")):return None
+            # A slash command starts a turn and an interrupt ends one, so neither reply may inherit the last sent input.
+            if body.startswith(("<command-","[Request interrupted")):
+                return {"kind":"boundary","body":"","native_id":rid,"session_id":sid,"created":created,"cwd":d.get("cwd")}
+            if not body or body.startswith(("<local-command","<system-reminder","<task-notification","<agent-message")):return None
             return {"kind":"input","body":body,"native_id":rid,"session_id":sid,"created":created,"cwd":d.get("cwd")}
         if typ=="assistant" and m.get("role")=="assistant" and m.get("stop_reason") in ("end_turn","stop_sequence"):
             body=text_of(content)
