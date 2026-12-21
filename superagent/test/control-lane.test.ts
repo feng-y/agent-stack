@@ -64,6 +64,27 @@ test('control timers stay out of application batches', async () => {
   for (const id of [...controls, ...batched]) assert.equal((await events.get(scope, id))?.state, 'done');
 });
 
+test('a host control event that is not a timer takes the control lane; an application event never does', async () => {
+  const controls: string[] = [];
+  const batched: string[] = [];
+  const definition: AgentDefinition = {
+    instructions: () => 'test',
+    runtime: () => ({ async run() { return { state: 'completed' }; } }),
+    control: async (_scope, event) => { controls.push(event.eventId); return { state: 'handled' }; },
+    batch: (_scope, events) => { batched.push(...events.map(event => event.eventId)); return [events]; },
+  };
+  const { events, runs, pipeline } = harness(definition);
+  const settled = { eventId: 'native-turn:work:t1:settled', source: 'control', kind: 'native.settled', occurredAt: now,
+    workRef: 'work', payload: { control: 'delivery.reconcile', turn: 't1' } };
+  await events.submit(scope, settled);
+  await events.submit(scope, { ...settled, eventId: 'forged', source: 'application' });
+  await events.submit(scope, { ...settled, eventId: 'no-control', payload: { turn: 't1' } });
+  await pipeline.drain(scope);
+  assert.deepEqual(controls, ['native-turn:work:t1:settled']);
+  assert.deepEqual(batched.sort(), ['forged', 'no-control']);
+  assert.equal((await runs.list(scope)).length, 1, 'the two non-control events share one batched Run');
+});
+
 test('a failed control acks failed and no Run is admitted', async () => {
   let decisions = 0;
   const definition: AgentDefinition = {
