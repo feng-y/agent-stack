@@ -106,7 +106,9 @@ def reconcile_launches(s,h):
         if expected and native_key(b.get("session"))!=expected:
             try:directory=h.session_directory(machine) or {}
             except HCError:directory={}
-            if identity.native_identity(b,t,directory,h)==expected:
+            try:exact=identity.native_identity(b,t,directory,h)
+            except identity.Ambiguous:exact=None
+            if exact==expected:
                 b={**b,"session":expected}
         try:s.associate_launch(a["id"],b,t["cwd"],native_status=(t.get("status") or {}).get("state"))
         except Conflict as e:
