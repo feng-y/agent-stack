@@ -81,7 +81,8 @@ class DeliveryPipelineTests(unittest.TestCase):
                 req={"root":str(root),"todo":"work","target":"t-dev","revision":revision,"operationId":"first",
                      "text":"Start work"}
                 with patch.object(superagent_bridge,"managed_store",return_value=s), patch.object(superagent_bridge,"HC",return_value=fake), patch.object(superagent_bridge,"paused",return_value=False):
-                    response=superagent_bridge.send(req)
+                    pin=superagent_bridge.worker_binding(req)
+                    response=superagent_bridge.send({**req,"worker_id":pin["workerId"],"route_epoch":pin["routeEpoch"]})
                 self.assertEqual(response["status"],"confirmed",response)
                 self.assertEqual(len(sent),1)
                 for value in ("hoopoe-development@"+intent["bot"]["version"],"Fix the fixture","One local check passes","Start work"):

@@ -178,10 +178,11 @@ def worker_binding(req):
     return {"workerId": row["worker_id"], "routeEpoch": route_epoch(decode(row["binding"])), "address": row["address"]}
 
 
-def bound_exact(store, todo_id, address, worker_id=None, epoch=None):
+def bound_exact(store, todo_id, address, worker_id, epoch):
     """A send pinned when the Chief decided must still reach that Worker route."""
     if not worker_id:
-        return bound(store, todo_id, address)  # effects recorded before sends were pinned
+        # The current binding may be a later process; the Chief decides an unpinned send again.
+        raise Rejected("send has no Worker route pin")
     row = store.row("SELECT * FROM workers WHERE todo_id=? AND worker_id=? AND route_state='bound'",
                     (todo_id, worker_id))
     if not row or row["address"] != address:
@@ -712,9 +713,8 @@ def pipeline_status(req):
             row = phase_row(store, todo, req)
             return {"status": "confirmed", "receipt": {"operation": "phase", "phase": row}} if row else {"status": "unknown"}
         if op == "review":
-            row = store.row("SELECT * FROM delivery_reviews WHERE todo_id=? AND reviewer=? AND state IN ('open','passed')",
-                            (todo, req.get("target") or req.get("reviewer")))
-            return {"status": "confirmed", "receipt": {"operation": "review", "review": row}} if row else {"status": "unknown"}
+            # A live review may bind an older candidate; open_review is idempotent and rechecks it on requeue.
+            return {"status": "unknown"}
         if op == "merge":
             result = merge_outcome(store, delivery.Transport(), todo, req.get("revision"))
             if not result or result["state"] == "unknown":

@@ -123,6 +123,8 @@ export function claudeChief(dir: string, bin = process.env.CHIEF_CLAUDE_BIN ?? '
 }
 
 const OPEN = new Set(['pending', 'claimed', 'unknown']);
+// Effects whose receipt may move the Todo revision; a later effect of the same run chains on their fences.
+const FENCED = new Set(['hoopoe.update', 'hoopoe.ask', 'hoopoe.pipeline']);
 /** `seq` is the effect's place in its decision's execution order. */
 type Basis = { todo: string; revision: number; run: string; seq?: number };
 type Fence = { from: number; to: number };
@@ -309,8 +311,15 @@ export function hoopoeExecutors(bridge: Bridge, agent: () => SuperAgent): Record
   const authorize = async (effect: EffectRecord): Promise<EffectAuthorization> => {
     // A person's queued message is authorized by its own action row in human_send.
     if (effect.kind === 'hoopoe.human') return 'allow';
+    const others = (await agent().effects.list(effect.scope)).filter(other => other.operationId !== effect.operationId);
+    const basis = effect.authorization as Basis | undefined;
+    // The fence chain reads only settled receipts: wait until every earlier write of this run has one.
+    if (FENCED.has(effect.kind) && typeof basis?.seq === 'number' && others.some(other => {
+      const b = other.authorization as Basis | undefined;
+      return FENCED.has(other.kind) && OPEN.has(other.state) && b?.run === basis.run && typeof b.seq === 'number' && b.seq < basis.seq!;
+    })) return 'defer';
     const completionBlocked = effect.kind === 'hoopoe.update' && (effect.input as { status?: string }).status === 'completed'
-      && (await agent().effects.list(effect.scope)).some(other => other.operationId !== effect.operationId && OPEN.has(other.state));
+      && others.some(other => OPEN.has(other.state));
     const { code, reply } = await bridge({ op: 'authorize', kind: effect.kind, todo: effect.scope.workRef, target: effect.target,
       input: effect.input, ...(effect.wait ? { request: nativeRequestOf(effect.wait.operation) } : {}) });
     if (code === 3) throw new Error('authorize unknown: ' + reply.message);

@@ -230,3 +230,33 @@ test("a decision's later effects expect the revision its own earlier writes prov
     } finally { store.close(); }
   }
 });
+
+test("a decision's later write waits for its earlier write's unknown outcome instead of using the old revision", async () => {
+  let now = 1_000_000;
+  const updates: Array<[string, unknown]> = [];
+  let lost = true;
+  const bridge: Bridge = async request => {
+    if (request.op === 'authorize') return { code: 0, reply: { decision: 'allow' } };
+    if (request.op !== 'update') return { code: 2, reply: { message: 'unexpected ' + request.op } };
+    updates.push([String(request.operationId), request.revision]);
+    if (request.operationId === 'first' && lost) { lost = false; return { code: 3, reply: { message: 'receipt lost' } }; }
+    const revision = request.revision as number;
+    return { code: 0, reply: { status: 'confirmed', receipt: { revision: revision + 1, fence: { from: revision, to: revision + 1 } } } };
+  };
+  const store = new SqliteDocumentStore(join(dir, 'fence-wait.db'));
+  const agent: SuperAgent = new SuperAgent({ store, instanceId: 'hoopoe-fence-wait', scopes: [todoA], definition, clock: () => now,
+    effects: hoopoeExecutors(bridge, () => agent) });
+  const basis = (seq: number) => ({ todo: 'todo-a', revision: 5, run: 'r1', seq });
+  try {
+    await agent.effects.record(todoA, { operationId: 'first', kind: 'hoopoe.update', target: 'todo-a',
+      input: { todo: 'todo-a', revision: 5, status: 'active' }, authorization: basis(0), maxAttempts: 3 });
+    await agent.effects.record(todoA, { operationId: 'second', kind: 'hoopoe.update', target: 'todo-a',
+      input: { todo: 'todo-a', revision: 5, status: 'reviewing' }, authorization: basis(1), maxAttempts: 3 });
+    await agent.dispatchEffects();
+    assert.deepEqual(updates, [['first', 5]], 'the second write did not run behind an unknown first write');
+    now += 60_000;
+    await agent.dispatchEffects();
+    assert.deepEqual(updates, [['first', 5], ['first', 5], ['second', 6]]);
+    assert.equal((await agent.effects.get(todoA, 'second'))?.state, 'confirmed');
+  } finally { store.close(); }
+});
