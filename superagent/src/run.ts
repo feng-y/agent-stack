@@ -66,7 +66,7 @@ export type AgentDefinition = {
   approve?(scope: Scope, event: AgentEvent, operation: DeferredOperation): Promise<'allow' | 'deny'> | 'allow' | 'deny';
   runtime(scope: Scope): RuntimeAdapter;
   /** The application writes its own business state here; the component never interprets it. */
-  onOutcome?(scope: Scope, event: AgentEvent, outcome: RuntimeOutcome): Promise<void> | void;
+  onOutcome?(scope: Scope, event: AgentEvent, outcome: RuntimeOutcome, lease?: RunLease): Promise<void> | void;
   /** Host-scheduled control timers bypass Runs. The handler must tolerate replay after a lost ack. */
   control?(scope: Scope, event: AgentEvent): Promise<ControlOutcome> | ControlOutcome;
 };
@@ -516,7 +516,7 @@ export class RunPipeline {
     // attempt, and let release() revalidate in the terminal transaction.
     await this.fence(scope, lease);
     if (outcome.state === 'completed') {
-      await this.options.definition.onOutcome?.(scope, first, outcome);
+      await this.options.definition.onOutcome?.(scope, first, outcome, lease);
       await this.options.store.transaction(async db => {
         for (const fact of outcome.memory ?? []) {
           await this.options.memory.remember(scope, fact, { sessionId: lease.sessionId, runId: lease.runId, messageId: first.eventId }, db);
@@ -547,7 +547,7 @@ export class RunPipeline {
       return;
     }
     if (outcome.state === 'deferred') {
-      await this.options.definition.onOutcome?.(scope, first, outcome);
+      await this.options.definition.onOutcome?.(scope, first, outcome, lease);
       await this.options.store.transaction(async db => {
         const waitId = await this.options.deferred.open(scope, {
           runId: lease.runId, eventId: first.eventId, sessionId: lease.sessionId, question: outcome.question,
@@ -562,7 +562,7 @@ export class RunPipeline {
       });
       return;
     }
-    await this.options.definition.onOutcome?.(scope, first, outcome);
+    await this.options.definition.onOutcome?.(scope, first, outcome, lease);
     await this.options.store.transaction(async db => {
       await this.options.runs.release(scope, lease, 'failed', outcome.error, db);
       for (const record of records) {
