@@ -15,6 +15,8 @@ from .resources import skill_path
 from .store import Conflict, decode, encode, now
 
 KIND = "pipeline.followup_checked"
+# Checkpoint states that end only with a native turn receipt; its reader, not a timer, triggers the check.
+NATIVE_WAIT = ("dispatched", "running", "waiting_native_receipt")
 
 
 def target(s, todo):
@@ -33,7 +35,7 @@ def target(s, todo):
         return None
     checkpoint = plan.get("checkpoint",{}) if plan else {}
     fast = plan and (task_feedback.has_repair(s,todo) or (
-        checkpoint.get("state") not in ("verified","blocked")
+        checkpoint.get("state") not in ("verified","blocked",*NATIVE_WAIT)
         and (checkpoint.get("state") != "awaiting_forge_review" or mr or plan["config"].get("open_mr"))))
     return {"todo":todo,"intervalMs":3000 if fast else 60000,"plan":plan,"mr":mr}
 
@@ -52,6 +54,20 @@ def targets(s):
         feedback = todo in pending and not s.transferred_out(todo)
         if work or feedback:
             result.append({"todo":todo,"intervalMs":3000 if feedback else work["intervalMs"]})
+    return result
+
+
+def waits(s):
+    """The native task each followed plan on this Workspace's socket is waiting on."""
+    configured = native_execution.configured_socket()
+    path = str(Path(configured).expanduser().absolute()) if configured else None
+    result = []
+    for item in targets(s):
+        work = target(s,item["todo"])
+        plan = (work or {}).get("plan") or {}
+        checkpoint = plan.get("checkpoint") or {}
+        if path and plan.get("socket") == path and checkpoint.get("state") in NATIVE_WAIT and checkpoint.get("nativeTask"):
+            result.append({"todo":item["todo"],"task":checkpoint["nativeTask"],"socket":path})
     return result
 
 
@@ -210,7 +226,8 @@ def _read_release(s,todo,facts,transport):
     return {"stage":stage,"run":read["run"],"revision":read["revision"],"status":read["status"]}
 
 
-def tick(catalog,stop):
+def tick(catalog,stop,receipts=()):
+    """Run due follow-up timers and hand over settled receipts; return the native turns to read next."""
     from .views import goal_roots
     from .web_api import ApiError, open_store
     entry = supervisor_entry()
@@ -220,22 +237,24 @@ def tick(catalog,stop):
         if path:
             path = str(Path(path).expanduser().absolute())
             native_pipeline.resume_workspace(catalog,path,lambda req:native_execution.local_request(path,req),stop)
-        return
-    batch = []
+        return []
+    batch, watched = [], []
     for root in goal_roots(catalog):
         if stop.is_set():
-            return
+            return watched
         if root.is_symlink() or (root/"chief.db").is_symlink():
             continue
         try:
             with closing(open_store(root)) as s:
                 due = targets(s)
                 if due:
-                    batch.append({"root":str(root),"profile":s.profile()["id"],"tasks":due})
+                    batch.append({"root":str(root),"profile":s.profile()["id"],"tasks":due,
+                                  "receipts":[{"todo":r["todo"],"eventId":r["eventId"]} for r in receipts if r["root"]==str(root)]})
+                    watched += [{"root":str(root),**w} for w in waits(s)]
         except (OSError,sqlite3.Error,Conflict,ValueError,TypeError,KeyError,ApiError):
             continue
     if not batch:
-        return
+        return watched
     try:
         with subprocess.Popen([os.environ.get("CHIEF_SUPERAGENT_NODE","node"),"--disable-warning=ExperimentalWarning",str(entry)],
                               stdin=subprocess.PIPE,text=True,stdout=subprocess.DEVNULL,start_new_session=True,
@@ -249,8 +268,9 @@ def tick(catalog,stop):
                     data = None
                     if stop.is_set():
                         os.killpg(child.pid,signal.SIGKILL)
-                        return
+                        return watched
             if child.returncode:
                 raise subprocess.CalledProcessError(child.returncode,child.args)
     except (OSError,subprocess.CalledProcessError) as exc:
         print("Hoopoe SuperAgent follow-up unavailable: "+str(exc),file=sys.stderr)
+    return watched

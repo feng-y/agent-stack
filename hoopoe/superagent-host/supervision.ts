@@ -6,7 +6,9 @@ import { openSqliteDocumentReader, SqliteDocumentStore } from '@superagent/core/
 import { bridgeFor } from './bridge.ts';
 
 export type FollowupTask = { todo: string; intervalMs: number };
-type Profile = { root: string; profile: string; tasks: FollowupTask[] };
+/** A settled native turn, identified as `native-turn:<task>:<turn>:settled`, that should check its Todo now. */
+export type SettledReceipt = { todo: string; eventId: string };
+type Profile = { root: string; profile: string; tasks: FollowupTask[]; receipts?: SettledReceipt[] };
 const scheduleId = 'hoopoe.followup';
 const scopeFor = (owner: string, todo: string): Scope => ({ module: 'hoopoe-followup', owner, workRef: todo });
 
@@ -22,7 +24,7 @@ export async function readFollowupTimer(root: string, profile: string, todo: str
   }
 }
 
-export async function supervise({ root, profile, tasks }: Profile, now = Date.now()) {
+export async function supervise({ root, profile, tasks, receipts = [] }: Profile, now = Date.now()) {
   if (!tasks.length) return;
   const bridge = bridgeFor(root);
   const directory = join(root, 'superagent');
@@ -60,6 +62,13 @@ export async function supervise({ root, profile, tasks }: Profile, now = Date.no
           dueAt: Math.min(prior?.dueAt ?? now, now + task.intervalMs),
         }, db);
       });
+    }
+    const watched = new Set(tasks.map(task => task.todo));
+    for (const receipt of receipts) {
+      // The timer above is the fallback for a Todo that is not followed; its handler needs that timer.
+      if (!watched.has(receipt.todo) || !receipt.eventId.startsWith('native-turn:')) continue;
+      await agent.submit(scopeFor(profile, receipt.todo), { eventId: receipt.eventId, source: 'control', kind: 'native.settled',
+        occurredAt: now, workRef: receipt.todo, payload: { control: 'delivery.reconcile' } });
     }
     await agent.tick(now);
   } finally {

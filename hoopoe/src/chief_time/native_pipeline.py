@@ -643,21 +643,66 @@ def resume_plan(s,todo,plan,socket_path,request,*,transport=None):
     return step(s,todo,plan["config"],request,socket_path=socket_path,transport=transport,background=True)
 
 
+WAIT_MS = 60_000
+
+
 class Runner:
-    def __init__(self, catalog, interval=3):
+    """Runs due follow-up timers, and holds one long-poll per native turn a plan waits on.
+
+    A settled turn becomes a `native-turn:<task>:<turn>:settled` receipt and starts the next
+    tick at once; the follow-up timer is then only the fallback check."""
+
+    def __init__(self, catalog, interval=3, request=None):
         self.catalog, self.interval = catalog, interval
-        self.stop_event = threading.Event()
+        self.request = request or native_execution.local_request
+        self.stop_event, self.wake, self.lock = threading.Event(), threading.Event(), threading.Lock()
+        self.receipts, self.readers, self.wanted = [], {}, set()
         self.thread = threading.Thread(target=self._serve, name="hoopoe-native-pipeline", daemon=True)
 
     def _serve(self):
         from . import followup
         while not self.stop_event.is_set():
-            followup.tick(self.catalog,self.stop_event)
-            self.stop_event.wait(self.interval)
+            with self.lock:
+                receipts, self.receipts = self.receipts, []
+            self.follow(followup.tick(self.catalog,self.stop_event,receipts) or [])
+            self.wake.wait(self.interval)
+            self.wake.clear()
+
+    def follow(self, waits):
+        keys = {(w["root"],w["todo"],w["socket"],w["task"]) for w in waits}
+        with self.lock:
+            self.wanted = keys
+            for key in keys - set(self.readers):
+                self.readers[key] = threading.Thread(target=self._read, args=(key,), daemon=True, name="hoopoe-native-receipt")
+                self.readers[key].start()
+
+    def _read(self, key):
+        root, todo, socket_path, task = key
+        # From 0 the first wait returns the newest receipt at once, covering a turn that settled while Core was down.
+        after = 0
+        try:
+            while not self.stop_event.is_set() and key in self.wanted:
+                try:
+                    got = self.request(socket_path,{"op":"wait","task":task,"after":after,"timeoutMs":WAIT_MS})
+                except Conflict:
+                    # Host unavailable: the follow-up timer still checks; retry the wait later.
+                    self.stop_event.wait(5)
+                    continue
+                settled = (got or {}).get("settled")
+                if not settled:
+                    continue
+                after = settled["sequence"]
+                with self.lock:
+                    self.receipts.append({"root":root,"todo":todo,"eventId":"native-turn:%s:%s:settled" % (task,settled["turn"])})
+                self.wake.set()
+        finally:
+            with self.lock:
+                self.readers.pop(key,None)
 
     def start(self):
         self.thread.start()
 
     def stop(self):
         self.stop_event.set()
+        self.wake.set()
         self.thread.join(timeout=2)

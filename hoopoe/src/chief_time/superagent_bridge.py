@@ -155,7 +155,7 @@ def pipeline_followup(req):
     from contextlib import closing
     from . import followup, web_api
     event, next_due = req["event"], req["nextDue"]
-    if (not isinstance(event,str) or not event.startswith("timer:hoopoe.followup:")
+    if (not isinstance(event,str) or not event.startswith(("timer:hoopoe.followup:","native-turn:"))
             or type(next_due) is not int or not 0 < next_due < 253402300799000):
         raise Rejected("invalid SuperAgent follow-up occurrence")
     with closing(web_api.open_store(Path(req["root"]),write=True)) as store:
