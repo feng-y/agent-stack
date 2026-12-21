@@ -49,6 +49,11 @@ async function call(host:NativeRuntimeHost,m:Record<string,unknown>) {
     case 'queue_cancel': return host.changeFollowup(task,str(m,'turn'),num(m,'revision'),'cancel');
     case 'queue_resume': return host.changeFollowup(task,str(m,'turn'),num(m,'revision'),'resume');
     case 'state': return host.inspect(task,num(m,'after',0));
+    case 'wait': {
+      const timeoutMs=num(m,'timeoutMs');
+      if (timeoutMs>120_000) throw new Error('native_invalid_timeoutMs');
+      return host.wait(task,num(m,'after'),timeoutMs);
+    }
     case 'interrupt': return host.interrupt(task,m.turn!==undefined || m.epoch!==undefined ? {turn:str(m,'turn'),epoch:num(m,'epoch')} : undefined);
     case 'reconcile': return host.reconcile(task,str(m,'turn'));
     case 'answer': {
@@ -111,6 +116,8 @@ export async function serveNativeSocket(host:NativeRuntimeHost, value:string) {
     throw error;
   }
   const closing=()=>{
+    // server.close waits for open connections; an open long-poll must not hold it.
+    host.releaseWaits();
     server.close(()=>{
       void host.close().then(()=>{try{unlinkSync(socket);}catch{}},()=>{process.exitCode=1;});
     });
