@@ -252,7 +252,9 @@ test('lost inbox ACK survives a real store reopen without running the event twic
   const poll = { profile:'local-profile', mode:'auto', events:[event], todos:['todo-a'] };
   try {
     let agent = start('before');
-    await assert.rejects(ingestInbox(agent, async () => ({code:3,reply:{message:'ack interrupted'}}),poll,()=>{}), /ack interrupted/);
+    const logs: object[] = [];
+    await ingestInbox(agent, async () => ({code:3,reply:{message:'ack interrupted'}}),poll,entry => logs.push(entry));
+    assert.deepEqual(logs,[{todo:'todo-a',ack_pending:'reply:stable',error:'ack interrupted'}]);
     assert.equal((await agent.events.get(scope, 'hoopoe:inbox:reply:stable'))?.state, 'pending');
     await agent.drain();
     store.close();

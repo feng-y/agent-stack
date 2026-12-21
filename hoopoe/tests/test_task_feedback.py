@@ -173,7 +173,7 @@ class TaskFeedbackTest(unittest.TestCase):
             with closing(Store(root)) as s:
                 profile = s.engage_superagent()
                 todo = s.change_todo("work",s.todo("work")["revision"],status="active")
-                s.bind("work",target)
+                target = s.bind("work",target)
                 s.prepare_action(profile["generation"],"work",todo["revision"],"existing-send","send",
                                  target,{"message":"Run the existing check"})
                 action = s.row("SELECT * FROM actions WHERE id='existing-send'")
