@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { SuperAgent } from '@superagent/core';
 import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
@@ -66,7 +66,7 @@ else:
     print(json.dumps(fixture['jobs']))
 `;
 
-test('the periodic timer catches a missed CI notification once and recovers a failed read', async t => {
+async function goal(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'hoopoe-delivery-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const env = { ...process.env };
@@ -99,6 +99,11 @@ test('the periodic timer catches a missed CI notification once and recovers a fa
       head_pipeline: { id: 50, sha: candidate } },
     jobs: [{ name: 'test', id: 91, status, pipeline: { id: 50 }, commit: { id: candidate } }],
   }));
+  return { dir, root, projection, bridge, poll, scope, profile, candidate, updateForge };
+}
+
+test('the periodic timer catches a missed CI notification once and recovers a failed read', async t => {
+  const { dir, root, projection, bridge, poll, scope, profile, candidate, updateForge } = await goal(t);
   updateForge('running');
   await supervise(profile);
   const store = new SqliteDocumentStore(join(root, 'superagent', 'superagent.db'));
@@ -161,4 +166,50 @@ test('the periodic timer catches a missed CI notification once and recovers a fa
   assert.equal(projection().supervision.nextCheckAt, undefined);
   t.diagnostic('WALKTHROUGH_CORE=' + JSON.stringify({ running, passed, unavailable, restored }));
   t.diagnostic('WALKTHROUGH_UI=' + JSON.stringify(ui));
+});
+
+test('a settled native turn runs the follow-up check at once, not at the next timer tick, and only once', async t => {
+  const { root, projection, scope, profile, updateForge } = await goal(t);
+  updateForge('running');
+  const start = Date.now();
+  await supervise(profile, start);
+  const store = new SqliteDocumentStore(join(root, 'superagent', 'superagent.db'));
+  t.after(() => store.close());
+  const agent = new SuperAgent({ store, instanceId: 'receipt-test', scopes: [scope], definition: {
+    instructions: () => '', runtime: () => { throw new Error('unexpected Chief Run'); },
+  } });
+  const { dueAt } = (await agent.timers.list(scope))['hoopoe.followup']!;
+  assert.ok(dueAt >= start + 59_000, 'the fallback timer is a minute away');
+  const receipt = { todo: 'work', eventId: 'native-turn:dev-task:turn-1:settled' };
+  await supervise({ ...profile, receipts: [receipt] }, start + 1000);
+  assert.equal((await agent.events.get(scope, receipt.eventId))?.state, 'done', JSON.stringify((await agent.events.get(scope, receipt.eventId))?.ack));
+  assert.equal(projection().check.event, receipt.eventId, 'the receipt, not the timer, ran this check');
+  assert.equal(await agent.events.get(scope, 'timer:hoopoe.followup:' + dueAt), undefined, 'the timer has not fired');
+  const checked = projection().check.lastCheckedAt;
+  await supervise({ ...profile, receipts: [receipt, { todo: 'other', eventId: 'native-turn:x:y:settled' }] }, start + 2000);
+  assert.equal(projection().check.lastCheckedAt, checked, 'a replayed receipt runs no second check');
+  assert.deepEqual(await agent.runs.list(scope), []);
+});
+
+test('a receipt and the fallback timer claimed in one batch both settle with no Chief Run and one forge read each', async t => {
+  const { dir, root, projection, scope, profile, updateForge } = await goal(t);
+  updateForge('running');
+  const start = Date.now();
+  await supervise(profile, start);
+  const store = new SqliteDocumentStore(join(root, 'superagent', 'superagent.db'));
+  t.after(() => store.close());
+  const agent = new SuperAgent({ store, instanceId: 'batch-test', scopes: [scope], definition: {
+    instructions: () => '', runtime: () => { throw new Error('unexpected Chief Run'); },
+  } });
+  const { dueAt } = (await agent.timers.list(scope))['hoopoe.followup']!;
+  const reads = () => readFileSync(join(dir, 'requests'), 'utf8').trim().split('\n').length;
+  const before = reads();
+  const receipt = { todo: 'work', eventId: 'native-turn:dev-task:turn-2:settled' };
+  await supervise({ ...profile, receipts: [receipt] }, dueAt);
+  assert.equal((await agent.events.get(scope, receipt.eventId))?.state, 'done');
+  assert.equal((await agent.events.get(scope, 'timer:hoopoe.followup:' + dueAt))?.state, 'done');
+  assert.equal(reads() - before, 4, 'each check reads the MR and its jobs once');
+  assert.deepEqual(projection().check.advanced, []);
+  assert.deepEqual(await agent.runs.list(scope), []);
+  assert.deepEqual(await agent.effects.list(scope), []);
 });

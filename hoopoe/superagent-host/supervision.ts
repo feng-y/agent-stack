@@ -6,7 +6,9 @@ import { openSqliteDocumentReader, SqliteDocumentStore } from '@superagent/core/
 import { bridgeFor } from './bridge.ts';
 
 export type FollowupTask = { todo: string; intervalMs: number };
-type Profile = { root: string; profile: string; tasks: FollowupTask[] };
+/** A settled native turn, identified as `native-turn:<task>:<turn>:settled`, that should check its Todo now. */
+export type SettledReceipt = { todo: string; eventId: string };
+type Profile = { root: string; profile: string; tasks: FollowupTask[]; receipts?: SettledReceipt[] };
 const scheduleId = 'hoopoe.followup';
 const scopeFor = (owner: string, todo: string): Scope => ({ module: 'hoopoe-followup', owner, workRef: todo });
 
@@ -22,7 +24,7 @@ export async function readFollowupTimer(root: string, profile: string, todo: str
   }
 }
 
-export async function supervise({ root, profile, tasks }: Profile, now = Date.now()) {
+export async function supervise({ root, profile, tasks, receipts = [] }: Profile, now = Date.now()) {
   if (!tasks.length) return;
   const bridge = bridgeFor(root);
   const directory = join(root, 'superagent');
@@ -33,7 +35,7 @@ export async function supervise({ root, profile, tasks }: Profile, now = Date.no
       instructions: () => '',
       runtime: () => { throw new Error('Pipeline follow-up cannot start a model Run'); },
       control: async (scope, event) => {
-        if (event.workRef !== scope.workRef || (event.payload as { control?: string }).control !== 'delivery.reconcile')
+        if (event.workRef !== scope.workRef || event.control !== 'delivery.reconcile')
           return { state: 'failed', detail: 'unknown_followup_control' };
         const timer = (await agent.timers.list(scope))[scheduleId];
         if (!timer) return { state: 'failed', detail: 'followup_timer_missing' };
@@ -60,6 +62,13 @@ export async function supervise({ root, profile, tasks }: Profile, now = Date.no
           dueAt: Math.min(prior?.dueAt ?? now, now + task.intervalMs),
         }, db);
       });
+    }
+    const watched = new Set(tasks.map(task => task.todo));
+    for (const receipt of receipts) {
+      // The timer above is the fallback for a Todo that is not followed; its handler needs that timer.
+      if (!watched.has(receipt.todo) || !receipt.eventId.startsWith('native-turn:')) continue;
+      await agent.submitControl(scopeFor(profile, receipt.todo), { eventId: receipt.eventId, source: 'native', kind: 'native.settled',
+        occurredAt: now, workRef: receipt.todo, payload: {} }, 'delivery.reconcile');
     }
     await agent.tick(now);
   } finally {

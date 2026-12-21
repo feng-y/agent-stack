@@ -232,3 +232,35 @@ test('owner socket protocol inventories only executable files without opening a 
   assert.deepEqual(JSON.parse(reply),{id:'inventory-check',ok:true,data:{claude:cli,codex:null}});
   assert.deepEqual(calls,[]);
 });
+
+test('wait returns on the settled receipt itself, not on a poll, and times out without one', async t => {
+  const {calls,openers}=fake();
+  const root=mkdtempSync(join(tmpdir(),'hoopoe-native-wait-'));
+  const host=new NativeRuntimeHost(join(root,'exec.db'),{claude:{executable:'claude'},codex:{executable:'codex'}},openers);
+  t.after(async()=>{await host.close();rmSync(root,{recursive:true,force:true});});
+  host.register('dev',root,{runtime:'claude'});
+  await host.submit('dev','a','Develop',1);
+  const emit=calls[0].emit;
+  emit({kind:'input',turnId:'a'});
+  const cursor=Math.max(0,...host.inspect('dev').events.map(e=>e.sequence));
+  assert.deepEqual(await host.wait('dev',cursor,30),{settled:null},'no receipt: the wait times out');
+  const started=Date.now();
+  const waiting=host.wait('dev',cursor,10_000);
+  setTimeout(()=>emit({kind:'settled',turnId:'a',outcome:'succeeded'}),20);
+  const {settled}=await waiting;
+  assert.ok(Date.now()-started<1000,'woken by the receipt, not by the 10 s deadline');
+  assert.equal(settled.turn,'a');
+  assert.ok(settled.sequence>cursor);
+  assert.deepEqual(await host.wait('dev',cursor,10_000),{settled},'a receipt already after the cursor returns at once');
+  assert.deepEqual(await host.wait('dev',settled.sequence,0),{settled:null});
+  await host.submit('dev','b','Repair',1);
+  emit({kind:'input',turnId:'b'});
+  emit({kind:'settled',turnId:'b',outcome:'succeeded'});
+  assert.equal((await host.wait('dev',cursor,0)).settled.turn,'b','one wake reports the newest receipt after the cursor');
+  const pending=host.wait('dev',Number.MAX_SAFE_INTEGER,60_000);
+  const stopping=Date.now();
+  host.releaseWaits();
+  assert.deepEqual(await pending,{settled:null},'a stopping host answers its open long-poll');
+  assert.deepEqual(await host.wait('dev',Number.MAX_SAFE_INTEGER,60_000),{settled:null},'and holds no new one');
+  assert.ok(Date.now()-stopping<1000);
+});

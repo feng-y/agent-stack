@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { DeferredRequests, operationDigest, type DeferredChoice, type DeferredDecision, type DeferredDelivery, type DeferredOperation,
   type DeferredQuestion } from './deferred.js';
 import { SuperAgentError } from './errors.js';
-import type { AckOutcome, AgentEvent, EventLog, EventRecord } from './event-log.js';
+import type { AckOutcome, AgentEvent, ControlEvent, EventLog, EventRecord } from './event-log.js';
 import type { Clock, DocumentStore, Logger, TransactionContext } from './ports.js';
 import { checkedScope, scopeId, type Scope } from './scope.js';
 import type { EffectIntent, EffectStore } from './effects.js';
@@ -71,8 +71,8 @@ export type AgentDefinition = {
    * `runs.assertLease(scope, lease, db)` inside the write's own transaction.
    */
   onOutcome?(scope: Scope, event: AgentEvent, outcome: RuntimeOutcome, lease: RunLease): Promise<void> | void;
-  /** Host-scheduled control timers bypass Runs. The handler must tolerate replay after a lost ack. */
-  control?(scope: Scope, event: AgentEvent): Promise<ControlOutcome> | ControlOutcome;
+  /** Events the host submitted with `submitControl`, or a timer with `control`, bypass Runs. The handler must tolerate replay after a lost ack. */
+  control?(scope: Scope, event: ControlEvent): Promise<ControlOutcome> | ControlOutcome;
 };
 
 export type RunLease = { runId: string; sessionId: string; resumed: boolean; claimId: string; until: number };
@@ -346,9 +346,9 @@ export type RunPipelineOptions = {
   claimLeaseMs?: number;
 };
 
-function isControlTimer(event: AgentEvent): boolean {
-  return event.source === 'timer' && event.kind === 'timer.due' &&
-    typeof (event.payload as { control?: unknown } | null)?.control === 'string';
+/** Trust comes from the record, which only `submitControl` and control timers mark; event fields are never trusted. */
+function isControl(record: EventRecord): record is ControlEvent {
+  return typeof record.control === 'string';
 }
 
 export class RunPipeline {
@@ -360,12 +360,12 @@ export class RunPipeline {
       instance: this.options.instance, limit, leaseMs: this.options.claimLeaseMs ?? 60_000,
     });
     if (!claimed.length) return 0;
-    const normal = claimed.filter(record => !isControlTimer(record));
+    const normal = claimed.filter(record => !isControl(record));
     const batches = normal.length ? (this.options.definition.batch?.(scope, normal) ?? normal.map(record => [record])) : [];
     const groups = batches
       .flatMap(group => group.some(event => event.kind === 'deferred.answer') ? group.map(event => [event]) : [group]);
     const byId = new Map(claimed.map(record => [record.eventId, record]));
-    groups.unshift(...claimed.filter(isControlTimer).map(record => [record]));
+    groups.unshift(...claimed.filter(isControl).map(record => [record]));
     const used = new Set<string>();
     let ran = 0;
     for (const group of groups) {
@@ -400,7 +400,7 @@ export class RunPipeline {
     }
     if (!held.length) return;
     const event = held[0]!;
-    if (isControlTimer(event)) {
+    if (isControl(event)) {
       await this.runControl(scope, event);
       return;
     }
@@ -492,7 +492,7 @@ export class RunPipeline {
     }
   }
 
-  private async runControl(scope: Scope, event: EventRecord): Promise<void> {
+  private async runControl(scope: Scope, event: ControlEvent): Promise<void> {
     let outcome: ControlOutcome;
     const leaseMs = this.options.claimLeaseMs ?? 60_000;
     const heartbeat = setInterval(() => {

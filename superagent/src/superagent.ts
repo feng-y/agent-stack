@@ -163,6 +163,13 @@ export class SuperAgent {
     return result;
   }
 
+  /** Host-only entry for the model-free control lane; application events go through `submit`. */
+  async submitControl(scope: Scope, event: AgentEvent, control: string) {
+    const result = await this.events.submitControl(scope, event, control);
+    this.runScheduler.wake();
+    return result;
+  }
+
   async schedule(scope: Scope, timer: TimerSpec): Promise<void> {
     checkedScope(scope);
     await this.timers.put(scope, timer);

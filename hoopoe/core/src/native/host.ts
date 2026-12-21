@@ -47,6 +47,8 @@ export class NativeRuntimeHost {
   private lock: string | null = null;
   private claudeReceipts?: string;
   private recoveryTimers = new Map<string, NodeJS.Timeout>();
+  private settledWaiters = new Map<string, Set<() => void>>();
+  private waitsReleased = false;
   private recoveryAttempts = new Map<string, number>();
   constructor(path: string, private programs: Record<NativeKind, Program>,
               private openers: Record<NativeKind, NativeOpener>, private requireQueueScope=false) {
@@ -418,6 +420,7 @@ export class NativeRuntimeHost {
       }
     });
     if (raw.kind==='settled') {
+      for (const wake of [...(this.settledWaiters.get(taskId) ?? [])]) wake();
       const t=this.task(taskId);
       if(raw.outcome==='unknown' && t.epoch===epoch)this.scheduleRecovery(taskId);
       if(t.runtime==='claude' && t.epoch===epoch && this.claudeReceipts){
@@ -600,6 +603,31 @@ export class NativeRuntimeHost {
     const row=this.db.prepare("SELECT e.data FROM runtime_request r JOIN runtime_event e ON e.task=r.task AND e.turn=r.turn AND e.dedup=r.task||':'||r.epoch||':'||r.turn||':request:'||r.id WHERE r.id=?").get(id);
     return row ? JSON.parse(String(row.data)) : {};
   }
+  /** Blocks until a turn of this task settles after `after` (a `runtime_event` sequence) or `timeoutMs` passes; returns the newest such receipt. */
+  async wait(id: string, after: number, timeoutMs: number) {
+    this.task(id);
+    const deadline=Date.now()+timeoutMs;
+    for (;;) {
+      if (this.closed || this.waitsReleased) return {settled:null};
+      const row=this.db.prepare("SELECT sequence,turn FROM runtime_event WHERE task=? AND sequence>? AND json_extract(data,'$.kind')='settled' ORDER BY sequence DESC LIMIT 1").get(id,after);
+      if (row) return {settled:{sequence:Number(row.sequence),turn:String(row.turn)}};
+      const left=deadline-Date.now();
+      if (left<=0) return {settled:null};
+      // Single-threaded: no receipt can commit between the read above and registering here.
+      await new Promise<void>(resolve=>{
+        const waiters=this.settledWaiters.get(id) ?? new Set();
+        this.settledWaiters.set(id,waiters);
+        const wake=()=>{ clearTimeout(timer); waiters.delete(wake); if (!waiters.size) this.settledWaiters.delete(id); resolve(); };
+        const timer=setTimeout(wake,left);
+        waiters.add(wake);
+      });
+    }
+  }
+  /** Answers every open long-poll now and holds no new one, so a socket server can finish closing. */
+  releaseWaits() {
+    this.waitsReleased=true;
+    for (const waiters of [...this.settledWaiters.values()]) for (const wake of [...waiters]) wake();
+  }
   inspect(id: string, after=0) {
     const task=this.task(id);
     const pending=this.db.prepare("SELECT id,epoch,model,state,outcome FROM runtime_turn WHERE task=? AND state<>'settled' ORDER BY rowid").all(id);
@@ -625,6 +653,7 @@ export class NativeRuntimeHost {
     if (this.busy.size) throw new Error('native_task_busy');
     for (const [id,h] of this.live) { await h.connection.close(); this.live.delete(id); }
     this.closed=true;
+    this.releaseWaits();
     for(const timer of this.recoveryTimers.values())clearTimeout(timer);
     this.recoveryTimers.clear();
     this.db.close();
