@@ -195,3 +195,38 @@ test('an unknown merge stays unknown until the status probe reads its Core row',
     assert.equal((await agent.effects.get(todoA, 'pipeline-merge'))?.state, 'confirmed');
   } finally { store.close(); }
 });
+
+test("a decision's later effects expect the revision its own earlier writes proved, never another run's", async () => {
+  const seen: Array<[string, unknown]> = [];
+  let phaseFence: object | undefined = { from: 5, to: 6 };
+  const bridge: Bridge = async request => {
+    if (request.op === 'authorize') return { code: 0, reply: { decision: 'allow' } };
+    seen.push([String(request.operationId), request.revision]);
+    if (request.operationId === 'other-update') return { code: 0, reply: { status: 'confirmed', receipt: { revision: 9, fence: { from: 5, to: 9 } } } };
+    if (request.op === 'pipeline') return { code: 0, reply: { status: 'confirmed', receipt: { operation: 'phase', ...(phaseFence ? { fence: phaseFence } : {}) } } };
+    if (request.op === 'send') return { code: 0, reply: { status: 'confirmed', receipt: { action: 'a1' } } };
+    if (request.op === 'update') return { code: 0, reply: { status: 'confirmed', receipt: { revision: 7, fence: { from: 6, to: 7 } } } };
+    return { code: 2, reply: { message: 'unexpected ' + request.op } };
+  };
+  for (const [name, fence] of [['fenced', { from: 5, to: 6 }], ['unfenced', undefined]] as const) {
+    seen.length = 0;
+    phaseFence = fence;
+    const store = new SqliteDocumentStore(join(dir, `fence-${name}.db`));
+    const agent: SuperAgent = new SuperAgent({ store, instanceId: 'hoopoe-fence-' + name, scopes: [todoA], definition,
+      effects: hoopoeExecutors(bridge, () => agent) });
+    const basis = (run: string, seq: number) => ({ todo: 'todo-a', revision: 5, run, seq });
+    try {
+      await agent.effects.record(todoA, { operationId: 'other-update', kind: 'hoopoe.update', target: 'todo-a',
+        input: { todo: 'todo-a', revision: 5, status: 'active' }, authorization: basis('r0', 0), maxAttempts: 1 });
+      await agent.effects.record(todoA, { operationId: 'phase', kind: 'hoopoe.pipeline', target: 'todo-a',
+        input: { todo: 'todo-a', revision: 5, operation: 'phase' }, authorization: basis('r1', 0), maxAttempts: 1 });
+      await agent.effects.record(todoA, { operationId: 'send', kind: 'hoopoe.send', target: 't1',
+        input: { todo: 'todo-a', revision: 5, text: 'go' }, authorization: basis('r1', 1), maxAttempts: 1 });
+      await agent.effects.record(todoA, { operationId: 'update', kind: 'hoopoe.update', target: 'todo-a',
+        input: { todo: 'todo-a', revision: 5, status: 'reviewing' }, authorization: basis('r1', 2), maxAttempts: 1 });
+      await agent.dispatchEffects();
+      const expected = fence ? 6 : 5;
+      assert.deepEqual(seen, [['other-update', 5], ['phase', 5], ['send', expected], ['update', expected]], name);
+    } finally { store.close(); }
+  }
+});

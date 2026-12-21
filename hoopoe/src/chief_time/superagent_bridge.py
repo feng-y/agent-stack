@@ -363,6 +363,11 @@ def native_receipt(req):
 
 
 
+def fence(before, after):
+    """Proof that this call's own write moved the Todo revision; the decision's next effect expects `to`."""
+    return {"fence": {"from": before, "to": after}} if type(before) is int and after == before + 1 else {}
+
+
 def action_id(operation_id):
     return hashlib.sha256(operation_id.encode()).hexdigest()[:40]
 
@@ -595,7 +600,7 @@ def update(req):
         if paused(store):
             return DEFERRED
         return {"status": "failed", "retryable": False, "error": str(e)}
-    return {"status": "confirmed", "receipt": {"revision": t["revision"], "status": t["status"]}}
+    return {"status": "confirmed", "receipt": {"revision": t["revision"], "status": t["status"], **fence(req["revision"], t["revision"])}}
 
 
 def ask(req):
@@ -607,12 +612,28 @@ def ask(req):
         if paused(store):
             return DEFERRED
         return {"status": "failed", "retryable": False, "error": str(e)}
-    return {"status": "confirmed", "receipt": {"revision": t["revision"], "decision": t["decision"]}}
+    return {"status": "confirmed", "receipt": {"revision": t["revision"], "decision": t["decision"], **fence(req["revision"], t["revision"])}}
 
 
 def phase_args(req):
     return (req.get("phaseKey") or "", req.get("phaseTitle") or "", req.get("phaseOrdinal", 0),
             req.get("status") or "pending", req.get("acceptance") or "", req.get("evidence") or [])
+
+
+def phase_row(store, todo, req):
+    """The stored phase this request names, or None when it differs from what the request writes."""
+    key, title, ordinal, status_, acceptance, evidence = phase_args(req)
+    row = store.row("SELECT * FROM phases WHERE todo_id=? AND phase_key=?", (todo, key))
+    if not row or (row["title"], row["ordinal"], row["status"], row["acceptance"],
+                   decode(row["evidence"])) != (title, ordinal, status_, acceptance, list(evidence)):
+        return None
+    return {**row, "evidence": decode(row["evidence"])}
+
+
+def todo_merge(store, todo):
+    """This Todo's merge action to read back: the unknown one if any, else the latest."""
+    return store.row("SELECT id FROM actions WHERE todo_id=? AND kind='merge'"
+                     " ORDER BY state='unknown' DESC,created DESC,rowid DESC LIMIT 1", (todo,))
 
 
 def merge_outcome(store, transport, todo, revision):
@@ -652,8 +673,10 @@ def pipeline(req):
         todo = req["todo"]
         generation = store.profile()["generation"]
         if op == "phase":
+            unchanged = phase_row(store, todo, req)
             row = store.upsert_phase(todo, *phase_args(req), generation=generation, expected_revision=req.get("revision"))
-            return {"status": "confirmed", "receipt": {"operation": "phase", "phase": row}}
+            written = {} if unchanged else fence(req.get("revision"), store.todo(todo)["revision"])
+            return {"status": "confirmed", "receipt": {"operation": "phase", "phase": row, **written}}
         transport = delivery.Transport()
         if op == "review":
             reviewer = req.get("target") or req.get("reviewer")
@@ -669,8 +692,13 @@ def pipeline(req):
             if not result or result["state"] not in ("confirmed", "unknown"):
                 result = delivery.merge(store, transport, generation, todo, wake_id=req.get("wake_id"), expected=revision)
             return merge_result("merge", result)
-        result = delivery.reconcile_merge(store, transport, req.get("actionId") or req.get("operationId"))
-        return merge_result("reconcile", result)
+        a = todo_merge(store, todo)
+        if not a:
+            return {"status": "failed", "retryable": False, "error": "this Todo has no merge action to reconcile"}
+        result = delivery.reconcile_merge(store, transport, a["id"])
+        if result["state"] == "unknown":
+            raise HCError("merge action " + a["id"] + ": remote outcome is still unknown", "merge_unknown")
+        return {"status": "confirmed", "receipt": {"operation": "reconcile", "result": result}}
 
 
 def pipeline_status(req):
@@ -679,29 +707,23 @@ def pipeline_status(req):
     op, todo = req.get("operation"), req["todo"]
     with closing(web_api.open_store(Path(req["root"]), write=True)) as store:
         if op == "phase":
-            key, title, ordinal, status_, acceptance, evidence = phase_args(req)
-            row = store.row("SELECT * FROM phases WHERE todo_id=? AND phase_key=?", (todo, key))
-            if not row or (row["title"], row["ordinal"], row["status"], row["acceptance"],
-                           decode(row["evidence"])) != (title, ordinal, status_, acceptance, list(evidence)):
-                return {"status": "unknown"}
-            return {"status": "confirmed", "receipt": {"operation": "phase", "phase": {**row, "evidence": decode(row["evidence"])}}}
+            row = phase_row(store, todo, req)
+            return {"status": "confirmed", "receipt": {"operation": "phase", "phase": row}} if row else {"status": "unknown"}
         if op == "review":
             row = store.row("SELECT * FROM delivery_reviews WHERE todo_id=? AND reviewer=? AND state IN ('open','passed')",
                             (todo, req.get("target") or req.get("reviewer")))
             return {"status": "confirmed", "receipt": {"operation": "review", "review": row}} if row else {"status": "unknown"}
         if op == "merge":
             result = merge_outcome(store, delivery.Transport(), todo, req.get("revision"))
-        elif op == "reconcile":
-            aid = req.get("actionId") or req.get("operationId")
-            if not store.row("SELECT 1 FROM actions WHERE id=? AND kind='merge'", (aid,)):
+            if not result or result["state"] == "unknown":
+                return {"status": "unknown"}
+            return {"status": "confirmed", "receipt": {"operation": op, "result": result}} if result["state"] == "confirmed" else {"status": "absent"}
+        if op == "reconcile":
+            a = todo_merge(store, todo)
+            if not a:
                 return {"status": "absent"}
-            result = delivery.reconcile_merge(store, delivery.Transport(), aid)
-        else:
-            return {"status": "absent"}
-        if not result or result["state"] == "unknown":
-            return {"status": "unknown"}
-        if result["state"] == "confirmed":
-            return {"status": "confirmed", "receipt": {"operation": op, "result": result}}
+            result = delivery.reconcile_merge(store, delivery.Transport(), a["id"])
+            return {"status": "unknown"} if result["state"] == "unknown" else {"status": "confirmed", "receipt": {"operation": op, "result": result}}
         return {"status": "absent"}
 
 

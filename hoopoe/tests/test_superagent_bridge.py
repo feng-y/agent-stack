@@ -167,6 +167,7 @@ class SuperAgentBridgeTests(unittest.TestCase):
     def test_pipeline_status_reads_the_core_row_of_its_own_operation(self):
         from chief_time import delivery
         phase={"phaseKey":"build","phaseTitle":"Build","phaseOrdinal":1,"status":"active"}
+        self.assertEqual(self.pipeline("pipeline_status","reconcile"),(0,{"status":"absent"}))
         self.assertEqual(self.pipeline("pipeline_status","phase",**phase),(0,{"status":"unknown"}))
         self.assertEqual(self.pipeline("pipeline","phase",**phase)[1]["status"],"confirmed")
         self.assertEqual(self.pipeline("pipeline_status","phase",**phase)[1]["status"],"confirmed")
@@ -182,7 +183,32 @@ class SuperAgentBridgeTests(unittest.TestCase):
         self.assertEqual(self.pipeline("pipeline_status","merge"),(0,{"status":"absent"}))
         self.merge_action("confirmed")
         self.assertEqual(self.pipeline("pipeline_status","merge")[1]["status"],"confirmed")
-        self.assertEqual(self.pipeline("pipeline_status","reconcile",actionId="m9"),(0,{"status":"absent"}))
+        self.assertEqual(self.pipeline("pipeline_status","reconcile")[1]["status"],"confirmed")
+
+    def test_reconcile_reads_back_this_todos_unknown_merge(self):
+        from chief_time import delivery
+        self.assertEqual(self.pipeline("pipeline","reconcile"),
+                         (0,{"status":"failed","retryable":False,"error":"this Todo has no merge action to reconcile"}))
+        self.merge_action("unknown")
+        absent={"action":"m1","state":"absent","receipt":{"remote":"MR state","state":"closed"}}
+        with mock.patch.object(delivery,"reconcile_merge",return_value=absent) as read_back:
+            self.assertEqual(self.pipeline("pipeline","reconcile"),
+                             (0,{"status":"confirmed","receipt":{"operation":"reconcile","result":absent}}))
+        self.assertEqual(read_back.call_args.args[2],"m1")
+        with mock.patch.object(delivery,"reconcile_merge",return_value={**absent,"state":"unknown"}):
+            code,reply=self.pipeline("pipeline","reconcile")
+        self.assertEqual((code,reply["kind"]),(3,"merge_unknown"))
+
+    def test_only_a_fresh_write_proves_the_revision_it_moved(self):
+        r=self.revision()
+        update={"op":"update","root":self.root,"todo":"todo-a","operationId":"op-u","revision":r,"next_action":"verify"}
+        self.assertEqual(call(update)[1]["receipt"]["fence"],{"from":r,"to":r+1})
+        self.assertNotIn("fence",call(update)[1]["receipt"])
+        phase={"phaseKey":"build","phaseTitle":"Build","phaseOrdinal":1,"status":"active"}
+        self.assertEqual(self.pipeline("pipeline","phase",**phase)[1]["receipt"]["fence"],{"from":r+1,"to":r+2})
+        self.assertNotIn("fence",self.pipeline("pipeline","phase",**phase)[1]["receipt"])
+        ask={"op":"ask","root":self.root,"todo":"todo-a","operationId":"op-a","revision":r+2,"question":"Ship it?","basis":"tests pass"}
+        self.assertEqual(call(ask)[1]["receipt"]["fence"],{"from":r+2,"to":r+3})
 
     def test_a_busy_target_is_absent_and_the_retry_reuses_the_action(self):
         with mock.patch.object(superagent_bridge.HC,"send",side_effect=HCError("busy","not_ready_before_call")):
