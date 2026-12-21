@@ -75,7 +75,7 @@ def collect(s,h,project=None):
         if machine not in directory:
             try:directory[machine]=h.session_directory(machine)
             except HCError:directory[machine]={}
-        sid=native_identity(b,t,directory[machine]);fmt=format_for(b)
+        sid=native_identity(b,t,directory[machine],h);fmt=format_for(b)
         row["native_session"]=sid
         if sid and fmt:
             try:

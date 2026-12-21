@@ -156,6 +156,37 @@ class ProductTests(unittest.TestCase):
         self.assertEqual(1,len(self.s.rows("SELECT id FROM inbox WHERE kind='worker.ready'")))
         self.assertEqual("confirmed",self.s.row("SELECT state FROM actions WHERE id='trust-launch'")["state"])
 
+    def test_codex_resume_launch_needs_exact_session_not_a_title_match(self):
+        self.add("a")
+        w,_=self.claim()
+        uid="33333333-3333-4333-8333-333333333333";expected="codex:id:"+uid
+        self.s.prepare_action(self.g,"a",1,"resume-launch","launch",{"cwd":"/repo","machine":None},
+                              {"argv":["codex","resume",uid],"expected_native_session":expected},w)
+        self.s.begin_action("resume-launch",self.g)
+        self.s.action_result("resume-launch","confirmed",{"address":"t2"})
+        profile=self.s.profile()["id"]
+        class HC:
+            native={"state":"unresolved","reason":"no evidence"}
+            def read(self,address):
+                return {"state":"live","cwd":"/repo","status":{"state":"idle"},
+                        "labels":{"chief.profile":profile,"chief.todo":"a","chief.action":"resume-launch"}}
+            def identify(self,address,t):
+                return {**binding(address,2),"app":"codex"}
+            def screen(self,address,*,lines):
+                return {"text":"","complete":True}
+            def session_directory(self,machine=None):
+                # hc-session matched the Codex thread by terminal title and cwd only.
+                return {"t2":{"app":"codex","native_session":expected,"cwd":"/repo"}}
+            def herdr_read(self,op,address,*args):
+                b=self.identify(address,None)
+                return {"identity":{k:b[k] for k in ("core","created_ms","pid","foreground_pid","app")},"native":self.native}
+        h=HC()
+        reconcile_launches(self.s,h)
+        self.assertFalse(self.s.workers())
+        h.native={"state":"resolved","session":uid,"source":"open_file","binding":"x"}
+        reconcile_launches(self.s,h)
+        self.assertEqual([expected],[w["native_session"] for w in self.s.workers()])
+
     def test_startup_prompt_requires_controls_and_separates_hook_review(self):
         from chief_time.launch_readiness import classify
         self.assertIsNone(classify("The old trace mentioned Quick safety check and directory trust."))

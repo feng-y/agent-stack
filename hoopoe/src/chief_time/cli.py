@@ -104,9 +104,9 @@ def reconcile_launches(s,h):
         from .store import native_key
         expected=(decode(a["intent"]) or {}).get("expected_native_session")
         if expected and native_key(b.get("session"))!=expected:
-            try:marker=(h.session_directory(machine) or {}).get(address,{})
-            except HCError:marker={}
-            if marker.get("native_session")==expected and marker.get("app")==b.get("app") and marker.get("cwd")==t.get("cwd"):
+            try:directory=h.session_directory(machine) or {}
+            except HCError:directory={}
+            if identity.native_identity(b,t,directory,h)==expected:
                 b={**b,"session":expected}
         try:s.associate_launch(a["id"],b,t["cwd"],native_status=(t.get("status") or {}).get("state"))
         except Conflict as e:

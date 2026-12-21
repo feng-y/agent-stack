@@ -1,7 +1,8 @@
-"""Logical Chief/Worker ownership; resolve physical endpoints through hc-session.
+"""Logical Chief/Worker ownership; resolve physical endpoints through hc-session and herdr-tools.
 
 This layer stores the membership contract, not a second native session registry.
-hc-session's Claude registry match is exact. Its Codex title match alone is not.
+hc-session's Claude registry match is exact. Its Codex title match alone is not;
+a Codex session is exact only through herdr-tools open_file or pid_bound_label evidence.
 A persistent member label can identify a replacement conversation; only exact
 native session evidence identifies an unchanged conversation.
 """
@@ -15,7 +16,13 @@ def machine_of(address):
     return address.split("/",1)[0] if "/" in address else None
 
 
-def native_identity(binding,terminal,directory):
+# herdr-tools also resolves codex_rollout_start (the only rollout in this cwd
+# since the terminal started), but another Codex in that cwd may have written it.
+CODEX_EXACT=("open_file","pid_bound_label")
+IDENTITY_KEYS=("core","created_ms","pid","foreground_pid","app")
+
+
+def native_identity(binding,terminal,directory,h=None):
     row=directory.get(binding["address"]) or {}
     label=canonical(binding.get("session"))
     if label:
@@ -26,7 +33,14 @@ def native_identity(binding,terminal,directory):
         if cwd in ((terminal.get("foreground") or {}).get("cwd"),terminal.get("cwd")):
             return canonical(row.get("native_session"))
     # A Codex title match is discovery information, not an authority proof.
-    return None
+    reader=getattr(h,"herdr_read",None)
+    if binding["app"]!="codex" or not reader:return None
+    try:data=reader("inspect",binding["address"],"--limit","1")
+    except HCError:return None
+    ident=data.get("identity") or {};native=data.get("native") or {}
+    if any(ident.get(k)!=binding.get(k) for k in IDENTITY_KEYS):return None
+    if native.get("state")!="resolved" or native.get("source") not in CODEX_EXACT:return None
+    return canonical("codex:id:"+str(native.get("session")))
 
 
 def logical_members(s):
@@ -89,7 +103,7 @@ def attach(s,h,member_id,address):
     if other and other["worker_id"]!=member_id:raise Conflict("target already belongs to another Worker")
     try:d=h.session_directory(machine_of(b["address"]))
     except HCError:d={}
-    sid=native_identity(b,t,d)
+    sid=native_identity(b,t,d,h)
     cwd=(t.get("foreground") or {}).get("cwd") or t.get("cwd") or ""
     tag(h,s,m,b,t)
     if not s.rebind_worker(member_id,decode(w["binding"]),b,sid,"explicit migrated Worker attachment",cwd):
@@ -125,7 +139,7 @@ def recover_detached(s,h):
             if owner_conflict(labels,s.profile()["id"],m):continue
             cwd=(t.get("foreground") or {}).get("cwd") or t.get("cwd") or ""
             if w["worktree"] and cwd!=w["worktree"]:continue
-            sid=native_identity(b,t,dirs[host])
+            sid=native_identity(b,t,dirs[host],h)
             if labels_match(labels,s.profile()["id"],m) or (sid and sid==w["native_session"]):
                 candidates.append((b,t,sid,cwd))
         if len(candidates)!=1:continue
@@ -172,7 +186,7 @@ def _reconcile(s,h):
         if live(t):
             try:actual=h.identify(address,t)
             except (HCError,Conflict):pass
-        actual_sid=native_identity(actual,t,d) if actual else None
+        actual_sid=native_identity(actual,t,d,h) if actual else None
         old_ok=actual and same_identity(old,actual)
         # An exact resolver may reveal a new conversation in the same process.
         if old_ok and (not m["native_session"] or not actual_sid or actual_sid==m["native_session"]):
@@ -202,7 +216,7 @@ def _reconcile(s,h):
             if owner_conflict(labels,profile,m):continue
             cwd={(ct.get("foreground") or {}).get("cwd"),ct.get("cwd")}
             if m["worktree"] and m["worktree"] not in cwd:continue
-            sid=native_identity(b,ct,d)
+            sid=native_identity(b,ct,d,h)
             exact=bool(sid and sid==m["native_session"])
             managed=labels_match(labels,profile,m)
             if exact or managed:

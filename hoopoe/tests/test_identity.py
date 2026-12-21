@@ -22,7 +22,7 @@ def binding(address,pid=1,app="claude-code"):
 
 class FakeHC:
     def __init__(self):
-        self.terminals={};self.directory={};self.disconnected=False
+        self.terminals={};self.directory={};self.disconnected=False;self.native={}
     def add(self,b,cwd="/repo",labels=None,sid=None):
         self.terminals[b["address"]]={"state":"live","address":b["address"],"reported":True,
             "status":{"state":"idle","app":b["app"]},"cwd":cwd,
@@ -41,6 +41,11 @@ class FakeHC:
         if t["state"]!="live" or not same_identity(b,t["binding"]):raise Conflict("identity changed")
         return t
     def session_directory(self,machine=None):return self.directory
+    def herdr_read(self,op,address,*args):
+        assert op=="inspect",op
+        b=self.read(address)["binding"]
+        native=self.native.get(address) or {"state":"unresolved","reason":"no evidence"}
+        return {"identity":{k:b[k] for k in ("core","created_ms","pid","foreground_pid","app")},"native":native}
     def call(self,*args):
         if args[0]=="ls":return {"terminals":[{"address":a,"state":t["state"]} for a,t in self.terminals.items()]}
         if args[0]=="label":
@@ -103,6 +108,50 @@ class IdentityTests(unittest.TestCase):
         self.h.add(binding("t9",9,"codex"),sid=cs)
         self.assertEqual([],identity.reconcile(self.s,self.h))
         self.assertEqual("t3",self.s.row("SELECT address FROM workers WHERE todo_id='b'")["address"])
+
+    def codex_worker(self):
+        self.s.create_todo("b","other","proof",["send"],auto=True)
+        old=binding("t3",3,"codex");self.h.add(old)
+        self.s.bind("b",old,"/repo")
+        return old,self.s.row("SELECT worker_id FROM workers WHERE todo_id='b'")["worker_id"]
+
+    def test_codex_exact_native_evidence_records_and_recovers_session(self):
+        old,wid=self.codex_worker()
+        uid=SID.split(":")[2];cs="codex:id:"+uid
+        self.h.native["t3"]={"state":"resolved","session":uid,"source":"open_file","binding":"x"}
+        identity.reconcile(self.s,self.h)
+        self.assertEqual(cs,self.s.row("SELECT native_session FROM workers WHERE worker_id=?",(wid,))["native_session"])
+        self.h.terminals.pop("t3")
+        self.h.add(binding("t9",9,"codex"))
+        self.h.native["t9"]={"state":"resolved","session":uid,"source":"open_file","binding":"y"}
+        events=identity.reconcile(self.s,self.h)
+        self.assertEqual([("t9",cs)],[(e["address"],e["native_session"]) for e in events])
+        self.assertEqual("t9",self.s.row("SELECT address FROM workers WHERE worker_id=?",(wid,))["address"])
+
+    def test_codex_rollout_start_is_discovery_not_identity(self):
+        old,wid=self.codex_worker()
+        uid=SID.split(":")[2];cs="codex:id:"+uid
+        self.s.remember_native(wid,old,cs)
+        self.h.terminals.pop("t3")
+        # Another Codex in the same cwd may have written the only new rollout.
+        self.h.add(binding("t9",9,"codex"))
+        self.h.native["t9"]={"state":"resolved","session":uid,"source":"codex_rollout_start","binding":"y"}
+        self.assertEqual([],identity.reconcile(self.s,self.h))
+        self.assertEqual("t3",self.s.row("SELECT address FROM workers WHERE worker_id=?",(wid,))["address"])
+
+    def test_codex_evidence_for_a_different_process_is_ignored(self):
+        old,wid=self.codex_worker()
+        uid=SID.split(":")[2]
+        self.s.remember_native(wid,old,"codex:id:"+uid)
+        self.h.terminals.pop("t3")
+        self.h.add(binding("t9",9,"codex"))
+        self.h.native["t9"]={"state":"resolved","session":uid,"source":"open_file","binding":"y"}
+        real=self.h.herdr_read
+        def stale(op,address,*args):
+            data=real(op,address,*args);data["identity"]=dict(data["identity"],pid=99);return data
+        self.h.herdr_read=stale
+        self.assertEqual([],identity.reconcile(self.s,self.h))
+        self.assertEqual("t3",self.s.row("SELECT address FROM workers WHERE worker_id=?",(wid,))["address"])
 
     def test_recovered_controller_requeues_wake_fences_old_generation(self):
         w=self.s.prepare_wake(self.g);self.s.claim(w,self.g)
