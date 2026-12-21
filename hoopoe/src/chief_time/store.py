@@ -197,6 +197,12 @@ CREATE TABLE IF NOT EXISTS memory (
   body TEXT NOT NULL, source TEXT NOT NULL, updated REAL NOT NULL,
   active INTEGER NOT NULL DEFAULT 1
 );
+-- The latest keyed write of each Todo and the revision it produced (an idempotency key's stored outcome).
+-- Additive: a Store that predates it ignores it, so it needs no schema version.
+CREATE TABLE IF NOT EXISTS todo_writes (
+  todo_id TEXT PRIMARY KEY REFERENCES todos(id) ON DELETE CASCADE,
+  write_key TEXT NOT NULL, revision INTEGER NOT NULL
+);
 """
 
 
@@ -460,6 +466,18 @@ class Store:
         r["rook"]=summary(self.row("SELECT * FROM rook_tasks WHERE todo_id=?",(todo_id,)))
         return r
 
+    def _keyed(self,todo_id,write_key):
+        if write_key:
+            self.db.execute("INSERT INTO todo_writes(todo_id,write_key,revision) SELECT id,?,revision FROM todos WHERE id=?"
+                            " ON CONFLICT(todo_id) DO UPDATE SET write_key=excluded.write_key,revision=excluded.revision",
+                            (write_key,todo_id))
+
+    def wrote(self,todo_id,write_key):
+        """True when the write keyed write_key produced this Todo's current revision."""
+        return bool(write_key) and bool(self.row(
+            "SELECT 1 FROM todo_writes w JOIN todos t ON t.id=w.todo_id WHERE w.todo_id=? AND w.write_key=? AND w.revision=t.revision",
+            (todo_id,write_key)))
+
     def transferred_out(self,todo_id):
         """The source kept this Todo as history; another Profile owns its execution."""
         return bool(self.row("SELECT 1 FROM transfers WHERE todo_id=? AND direction='out'"
@@ -710,7 +728,7 @@ class Store:
         return v["id"]
 
     def upsert_phase(self,todo_id,phase_key,title,ordinal,status,acceptance="",evidence=(),
-                     generation=None,expected_revision=None):
+                     generation=None,expected_revision=None,write_key=None):
         from .schema11 import PHASE_STATUS
         if generation is None:raise Conflict("phase write requires a Chief generation")
         if not isinstance(phase_key,str) or not phase_key.strip() or len(phase_key)>100:
@@ -724,9 +742,9 @@ class Store:
             raise Conflict("phase evidence must be a list of texts")
         with self.tx():
             self.check_generation(generation)
-            return self._upsert_phase_row(todo_id,phase_key,title,ordinal,status,acceptance,evidence,expected_revision)
+            return self._upsert_phase_row(todo_id,phase_key,title,ordinal,status,acceptance,evidence,expected_revision,write_key)
 
-    def _upsert_phase_row(self,todo_id,phase_key,title,ordinal,status,acceptance,evidence,expected_revision):
+    def _upsert_phase_row(self,todo_id,phase_key,title,ordinal,status,acceptance,evidence,expected_revision,write_key=None):
         """Internal Core phase write; actor provenance for takeover lives in its Inbox event."""
         if not self.db.in_transaction:
             raise Conflict("phase write must be in the enclosing transaction")
@@ -754,6 +772,7 @@ class Store:
         # The revision is the phase contract's fence: a write with the old
         # value must not land after this one. No gate or dispatch is replayed.
         self.db.execute("UPDATE todos SET revision=revision+1,updated=? WHERE id=?",(stamp,todo_id))
+        self._keyed(todo_id,write_key)
         r=self.row("SELECT * FROM phases WHERE id=?",(row["id"],))
         r["evidence"]=decode(r["evidence"])
         return r
@@ -1198,7 +1217,7 @@ class Store:
                     acceptance=None, authority=None, priority=None,project=None,spec_ref=None,depends_on=None,topic=None,
                     delivery=None,supersede_decision=False,decision_reason="superseded by the current assessment",decision_kind=None,
                     supersede_decision_id=None,delivery_evidence=None,confirmed_by=None,
-                    confirmation_basis=None,confirmed=None):
+                    confirmation_basis=None,confirmed=None,write_key=None):
         with self.tx():
             t = self.todo(todo_id)
             if t["revision"] != expected:
@@ -1301,6 +1320,7 @@ class Store:
                  new["next_action"], encode(new["evidence"]), new["decision"], new["revision"], now(),new["priority"],
                  new["project"],new["spec_ref"],encode(new["depends_on"]),new["decision_id"],new["decision_basis"],
                  encode(new["decision_answer"]) if new["decision_answer"] else None,new["topic_id"],todo_id))
+            self._keyed(todo_id,write_key)
             self.db.execute("UPDATE actions SET state='cancelled',updated=? WHERE todo_id=? AND state='prepared'",
                             (now(), todo_id))
             if status=="completed" and generation is not None and "retire" in t["authority"]:

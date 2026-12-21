@@ -369,6 +369,12 @@ def fence(before, after):
     return {"fence": {"from": before, "to": after}} if type(before) is int and after == before + 1 else {}
 
 
+def own_fence(store, req):
+    """The fence of the revision this effect's keyed write produced, also when the write is replayed."""
+    t = store.todo(req["todo"])
+    return fence(req.get("revision"), t["revision"]) if store.wrote(req["todo"], req.get("operationId")) else {}
+
+
 def action_id(operation_id):
     return hashlib.sha256(operation_id.encode()).hexdigest()[:40]
 
@@ -593,15 +599,16 @@ def update(req):
     store = managed_store(req["root"])
     wanted = {k: req[k] for k in ("status", "next_action", "evidence", "delivery") if req.get(k) is not None}
     try:
-        t = store.change_todo(req["todo"], req["revision"], generation=store.profile()["generation"], **wanted)
+        t = store.change_todo(req["todo"], req["revision"], generation=store.profile()["generation"],
+                              write_key=req.get("operationId"), **wanted)
     except Conflict as e:
         t = store.todo(req["todo"])
         if all(t[k] == v for k, v in wanted.items() if k != "delivery"):
-            return {"status": "confirmed", "receipt": {"revision": t["revision"], "applied": "earlier"}}
+            return {"status": "confirmed", "receipt": {"revision": t["revision"], "applied": "earlier", **own_fence(store, req)}}
         if paused(store):
             return DEFERRED
         return {"status": "failed", "retryable": False, "error": str(e)}
-    return {"status": "confirmed", "receipt": {"revision": t["revision"], "status": t["status"], **fence(req["revision"], t["revision"])}}
+    return {"status": "confirmed", "receipt": {"revision": t["revision"], "status": t["status"], **own_fence(store, req)}}
 
 
 def ask(req):
@@ -676,10 +683,9 @@ def pipeline(req):
         todo = req["todo"]
         generation = store.profile()["generation"]
         if op == "phase":
-            unchanged = phase_row(store, todo, req)
-            row = store.upsert_phase(todo, *phase_args(req), generation=generation, expected_revision=req.get("revision"))
-            written = {} if unchanged else fence(req.get("revision"), store.todo(todo)["revision"])
-            return {"status": "confirmed", "receipt": {"operation": "phase", "phase": row, **written}}
+            row = store.upsert_phase(todo, *phase_args(req), generation=generation, expected_revision=req.get("revision"),
+                                     write_key=req.get("operationId"))
+            return {"status": "confirmed", "receipt": {"operation": "phase", "phase": row, **own_fence(store, req)}}
         transport = delivery.Transport()
         if op == "review":
             reviewer = req.get("target") or req.get("reviewer")
@@ -711,7 +717,7 @@ def pipeline_status(req):
     with closing(managed_store(req["root"])) as store:
         if op == "phase":
             row = phase_row(store, todo, req)
-            return {"status": "confirmed", "receipt": {"operation": "phase", "phase": row}} if row else {"status": "unknown"}
+            return {"status": "confirmed", "receipt": {"operation": "phase", "phase": row, **own_fence(store, req)}} if row else {"status": "unknown"}
         if op == "review":
             # A live review may bind an older candidate; open_review is idempotent and rechecks it on requeue.
             return {"status": "unknown"}

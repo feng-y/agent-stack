@@ -232,20 +232,34 @@ class SuperAgentBridgeTests(unittest.TestCase):
             code,reply=self.pipeline("pipeline","reconcile")
         self.assertEqual((code,reply["kind"]),(3,"merge_unknown"))
 
-    def test_only_a_fresh_write_proves_the_revision_it_moved(self):
+    def test_a_replayed_write_keeps_the_fence_only_its_own_key_proves(self):
         r=self.revision()
         update={"op":"update","root":self.root,"todo":"todo-a","operationId":"op-u","revision":r,"next_action":"verify"}
         self.assertEqual(call(update)[1]["receipt"]["fence"],{"from":r,"to":r+1})
-        self.assertNotIn("fence",call(update)[1]["receipt"])
-        phase={"phaseKey":"build","phaseTitle":"Build","phaseOrdinal":1,"status":"active"}
-        self.assertEqual(self.pipeline("pipeline","phase",**phase)[1]["receipt"]["fence"],{"from":r+1,"to":r+2})
-        self.assertNotIn("fence",self.pipeline("pipeline","phase",**phase)[1]["receipt"])
-        ask={"op":"ask","root":self.root,"todo":"todo-a","operationId":"op-a","revision":r+2,"question":"Ship it?","basis":"tests pass"}
-        self.assertEqual(call(ask)[1]["receipt"]["fence"],{"from":r+2,"to":r+3})
+        self.assertEqual(call(update)[1]["receipt"]["fence"],{"from":r,"to":r+1},"a replay after a lost receipt")
+        phase={"phaseKey":"build","phaseTitle":"Build","phaseOrdinal":1,"status":"active","revision":r+1}
+        for op in ("pipeline","pipeline","pipeline_status"):
+            self.assertEqual(self.pipeline(op,"phase",**phase)[1]["receipt"]["fence"],{"from":r+1,"to":r+2},op)
+        self.store.change_todo("todo-a",r+2,next_action="verify")
+        self.assertNotIn("fence",call(update)[1]["receipt"],"a person wrote after it")
+        for op in ("pipeline","pipeline_status"):
+            self.assertNotIn("fence",self.pipeline(op,"phase",**phase)[1]["receipt"],op)
+        ask={"op":"ask","root":self.root,"todo":"todo-a","operationId":"op-a","revision":r+3,"question":"Ship it?","basis":"tests pass"}
+        self.assertEqual(call(ask)[1]["receipt"]["fence"],{"from":r+3,"to":r+4})
         # The ask_key proves the replayed Ask is this effect's own write.
-        self.assertEqual(call(ask)[1]["receipt"]["fence"],{"from":r+2,"to":r+3})
-        self.store.change_todo("todo-a",r+3,next_action="a person's note")
+        self.assertEqual(call(ask)[1]["receipt"]["fence"],{"from":r+3,"to":r+4})
+        self.store.change_todo("todo-a",r+4,next_action="a person's note")
         self.assertNotIn("fence",call(ask)[1]["receipt"])
+
+    def test_a_phase_already_in_place_proves_no_write_after_a_person_moved_the_revision(self):
+        r=self.revision()
+        phase={"phaseKey":"build","phaseTitle":"Build","phaseOrdinal":1,"status":"active"}
+        call({"op":"pipeline","root":self.root,"todo":"todo-a","operationId":"op-earlier","operation":"phase","revision":r,**phase})
+        self.store.change_todo("todo-a",r+1,next_action="a person's note")
+        for op in ("pipeline","pipeline_status"):
+            code,reply=self.pipeline(op,"phase",**phase,revision=r+1)
+            self.assertEqual((code,reply["status"]),(0,"confirmed"),op)
+            self.assertNotIn("fence",reply["receipt"],op)
 
     def test_a_busy_target_is_absent_and_the_retry_reuses_the_action(self):
         with mock.patch.object(superagent_bridge.HC,"send",side_effect=HCError("busy","not_ready_before_call")):
