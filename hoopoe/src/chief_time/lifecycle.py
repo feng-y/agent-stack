@@ -364,7 +364,7 @@ def recovery_plan(s,h,worker_id,profile=None):
     blockers=[]
     if t["status"] in TERMINAL:blockers.append("Todo has ended; release the binding: chief-time unbind "+shlex.join([t["id"],w["address"]]))
     if s.row("SELECT id FROM actions WHERE todo_id=? AND state IN ('prepared','unknown') LIMIT 1",(t["id"],)):
-        blockers.append("Reconcile unresolved effects on this Todo (chief-time reconcile-action) before any relaunch.")
+        blockers.append("An effect on this Todo is unresolved; wait for its native receipt or ask the person to run chief-time reconcile-action before any relaunch.")
     if any(x["todo_id"]==t["id"] for x in s.pending_launches()):
         blockers.append("A confirmed launch is still being associated; do not launch again.")
     used=s.row("SELECT COUNT(*) AS n FROM actions WHERE todo_id=? AND kind='launch' AND state IN ('confirmed','unknown') AND intent LIKE ?",

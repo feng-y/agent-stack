@@ -206,6 +206,26 @@ class GroupTests(unittest.TestCase):
         self.assertFalse(self.s.admit_human_send(y))
         self.assertEqual("prepared",self.s.row("SELECT state FROM actions WHERE id=?",(y,))["state"])
 
+    def test_only_a_person_settles_an_unknown_send_by_hand(self):
+        from chief_time import cli
+        class FakeHC:
+            def checked(self,b):return {"status":{"state":"idle"}}
+            def send(self,b,m):raise HCError("timeout")
+        with patch.dict("os.environ",{"HC_TERMINAL_ID":""}):
+            x=g.say(self.s,FakeHC(),"@a","first")["action"]
+        g.deliver_queued(self.s,FakeHC())
+        argv=["chief-time","--root",self.temp.name,"reconcile-action",x,"absent","screen shows no message"]
+        def run(term):
+            with patch.dict("os.environ",{"HC_TERMINAL_ID":term}),patch.object(cli,"HC",FakeHC),patch.object(sys,"argv",argv),\
+                 contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()):
+                return cli.main()
+        for managed in ("t1","t2"):
+            with self.subTest(terminal=managed):
+                self.assertEqual(2,run(managed))
+                self.assertEqual("unknown",self.s.row("SELECT state FROM actions WHERE id=?",(x,))["state"])
+        self.assertEqual(0,run(""))
+        self.assertEqual("absent",self.s.row("SELECT state FROM actions WHERE id=?",(x,))["state"])
+
     def test_exact_native_marker_and_reply_reconciliation(self):
         aid=self.s.queue_human_send("a",self.a,1,"do actual work")
         self.assertTrue(self.s.admit_human_send(aid))

@@ -1376,6 +1376,8 @@ def main():
             group_chat.human_only(s)
             out(s.queue_native_decision(a.todo,a.worker,h.herdr_read("card",a.worker),"revoke"))
         elif c=="reconcile-action":
+            # A managed agent reads only its screen; settling an unknown effect by hand is the person's call.
+            group_chat.human_only(s)
             if s.row("SELECT id FROM actions WHERE id=? AND kind='merge'",(a.action,)):
                 raise Conflict("use delivery-reconcile for actual remote merge evidence")
             if s.row("SELECT id FROM actions WHERE id=? AND kind='push'",(a.action,)):
