@@ -13,7 +13,7 @@ import uuid
 
 from .store import Conflict,now,encode,decode
 from .bridge import HCError
-from .identity import machine_of,native_identity
+from .identity import Ambiguous,machine_of,native_identity
 from .native_reader import format_for
 from .group import native_request
 from .deployment import atomic_json
@@ -75,7 +75,9 @@ def collect(s,h,project=None):
         if machine not in directory:
             try:directory[machine]=h.session_directory(machine)
             except HCError:directory[machine]={}
-        sid=native_identity(b,t,directory[machine]);fmt=format_for(b)
+        try:sid=native_identity(b,t,directory[machine],h)
+        except Ambiguous:sid=None;row["limits"].append("native session evidence ambiguous")
+        fmt=format_for(b)
         row["native_session"]=sid
         if sid and fmt:
             try:
