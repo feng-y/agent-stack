@@ -65,8 +65,12 @@ export type AgentDefinition = {
   /** Rechecks an approval against current permission before the resume Run consumes it. */
   approve?(scope: Scope, event: AgentEvent, operation: DeferredOperation): Promise<'allow' | 'deny'> | 'allow' | 'deny';
   runtime(scope: Scope): RuntimeAdapter;
-  /** The application writes its own business state here; the component never interprets it. */
-  onOutcome?(scope: Scope, event: AgentEvent, outcome: RuntimeOutcome, lease?: RunLease): Promise<void> | void;
+  /**
+   * The application writes its own business state here; the component never interprets it.
+   * The Run may lose its lease while this callback works: fence each business write with
+   * `runs.assertLease(scope, lease, db)` inside the write's own transaction.
+   */
+  onOutcome?(scope: Scope, event: AgentEvent, outcome: RuntimeOutcome, lease: RunLease): Promise<void> | void;
   /** Host-scheduled control timers bypass Runs. The handler must tolerate replay after a lost ack. */
   control?(scope: Scope, event: AgentEvent): Promise<ControlOutcome> | ControlOutcome;
 };

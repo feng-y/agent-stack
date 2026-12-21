@@ -26,7 +26,7 @@ class LocalGoal(unittest.TestCase):
         self.ref=self.base/"worker.ref"
         self.b={"address":"t2","created_ms":42,"core":"core","pid":10,"foreground_pid":10,
                 "app":"pi","pi_id":"sid","pi_file":str(self.native),"pi_ref":str(self.ref)}
-        self.s.bind("work",self.b)
+        self.b=self.s.bind("work",self.b)
         self.member=group.resolve(self.s,"t2")
         self.action="a"*40
         self.s.prepare_action(self.g,"work",1,self.action,"send",self.b,{"message":"verify"})

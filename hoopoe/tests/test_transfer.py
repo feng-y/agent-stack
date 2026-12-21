@@ -22,13 +22,13 @@ class TransferTests(unittest.TestCase):
         self.addCleanup(self.source.close)
         self.addCleanup(self.target.close)
         self.h = FakeHC()
-        self.worker_binding = binding("t9", 9)
+        raw = binding("t9", 9)
         self.source_generation = self.source.activate(binding("c1", 1), auto=True)["generation"]
         self.target.activate(binding("c2", 2), auto=True)
         self.source.create_todo("t", "ship the thing", "proof", ["send"], auto=True)
-        self.source.bind("t", self.worker_binding, "/work")
+        self.worker_binding = self.source.bind("t", raw, "/work")
         self.worker = self.source.rows("SELECT * FROM workers WHERE todo_id='t'")[0]
-        self.h.add(self.worker_binding, "/work", {
+        self.h.add(raw, "/work", {
             "chief.profile": self.source.profile()["id"], "chief.role": "worker",
             "chief.member": self.worker["worker_id"], "chief.todo": "t"})
         self.source.db.execute(

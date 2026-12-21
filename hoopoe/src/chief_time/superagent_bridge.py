@@ -11,16 +11,19 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from .bridge import HC, HCError
-from .store import Conflict, Store, decode, engine, environment_evidence_matches, native_prompt
+from .store import Conflict, Store, decode, engine, environment_evidence_matches, native_prompt, route_epoch
 
 CHECKS = (("git", "diff"), ("git", "log"), ("git", "status"), ("git", "show"), ("python3", "-m", "pytest"),
           ("python3", "-m", "unittest"), ("pytest",), ("node", "--test"), ("npm", "test"))
 TAIL = 6000
 ENVIRONMENT_CLI, ENVIRONMENT_GUARD = "agent_environment.py", "rm-root-guard.py"
+# Each Pipeline operation and the Todo authorities that admit it.
+PIPELINE_AUTHORITY = {"merge": {"merge"}, "review": {"merge", "accept"}, "phase": {"merge", "accept"},
+                      "reconcile": {"merge", "accept"}}
 
 
 class Rejected(Exception):
@@ -172,27 +175,22 @@ def worker_binding(req):
                     (req["todo"], req["target"]))
     if not row:
         raise Rejected("worker is not bound to this Todo")
-    binding = decode(row["binding"]) or {}
-    epoch = binding.get("route_epoch")
-    if not row["worker_id"] or not epoch:
-        raise Rejected("Worker binding has no route_epoch")
-    return {"workerId": row["worker_id"], "routeEpoch": epoch, "address": row["address"]}
+    return {"workerId": row["worker_id"], "routeEpoch": route_epoch(decode(row["binding"])), "address": row["address"]}
 
 
-def bound_exact(store, todo_id, address, worker_id=None, route_epoch=None):
-    if worker_id:
-        row = store.row("SELECT * FROM workers WHERE todo_id=? AND worker_id=? AND route_state='bound'",
-                        (todo_id, worker_id))
-        if not row or row["address"] != address:
-            raise Rejected("Worker binding no longer matches this Todo")
-        binding = decode(row["binding"]) or {}
-        if route_epoch and binding.get("route_epoch") != route_epoch:
-            raise Rejected("Worker route_epoch changed; reconcile before retry")
-        if not route_epoch:
-            raise Rejected("Worker route_epoch is required for a new send")
-        return row
-    return bound(store, todo_id, address)
-
+def bound_exact(store, todo_id, address, worker_id, epoch):
+    """A send pinned when the Chief decided must still reach that Worker route."""
+    if not worker_id:
+        # The current binding may be a later process; the Chief decides an unpinned send again.
+        raise Rejected("send has no Worker route pin")
+    row = store.row("SELECT * FROM workers WHERE todo_id=? AND worker_id=? AND route_state='bound'",
+                    (todo_id, worker_id))
+    if not row or row["address"] != address:
+        raise Rejected("Worker binding no longer matches this Todo")
+    binding = decode(row["binding"])
+    if not epoch or route_epoch(binding) != epoch:
+        raise Rejected("Worker route_epoch changed; reconcile before retry")
+    return {**row, "binding": binding}
 
 
 def cwd_of(address):
@@ -300,21 +298,22 @@ def authorize(req):
                 return {"decision": "deny", "reason": "the pending native request is not the one the person decided"}
             return {"decision": "defer", "reason": "Todo is not ready; the person's decision waits"}
         return {"decision": "deny", "reason": "Todo is not automatically managed or awaits a decision"}
+    effect = req.get("input") or {}
     if req["kind"] == "hoopoe.send":
         if "send" not in t["authority"]:
             return {"decision": "deny", "reason": "Todo does not grant automatic send"}
-        bound_exact(store, t["id"], req["target"], req.get("worker_id"), req.get("route_epoch"))
+        bound_exact(store, t["id"], req["target"], effect.get("worker_id"), effect.get("route_epoch"))
     if req["kind"] == "hoopoe.environment":
         if "environment" not in t["authority"]:
             return {"decision": "deny", "reason": "Todo does not grant environment repair"}
         if not store.row("SELECT id FROM environment_grants WHERE id=? AND todo_id=? AND revoked IS NULL", (req["target"], t["id"])):
             return {"decision": "deny", "reason": "no active user grant " + req["target"]}
     if req["kind"] == "hoopoe.pipeline":
-        operation = req.get("operation")
-        if operation == "merge" and "merge" not in t["authority"]:
-            return {"decision": "deny", "reason": "Todo does not grant merge"}
-        if operation in {"review", "phase", "reconcile"} and not ({"merge", "accept"} & set(t["authority"])):
-            return {"decision": "deny", "reason": "Todo does not grant Pipeline delivery control"}
+        operation = effect.get("operation")
+        if operation not in PIPELINE_AUTHORITY:
+            return {"decision": "deny", "reason": "unsupported Pipeline operation"}
+        if not PIPELINE_AUTHORITY[operation] & set(t["authority"]):
+            return {"decision": "deny", "reason": "Todo does not grant Pipeline " + operation}
     if req["kind"] == "hoopoe.native":
         if store.row("SELECT 1 FROM inbox WHERE todo_id=? AND kind='native.decision' AND settled=0 LIMIT 1", (t["id"],)):
             return {"decision": "defer", "reason": "native decision awaits host intake"}
@@ -363,6 +362,17 @@ def native_receipt(req):
     return {"receipt": {"request": req["request"], "outcome": data.get("native_outcome") if trusted else None,
                         "answerMatch": trusted and data.get("native_answer_match") is True if expected == "question" else None}}
 
+
+
+def fence(before, after):
+    """Proof that this call's own write moved the Todo revision; the decision's next effect expects `to`."""
+    return {"fence": {"from": before, "to": after}} if type(before) is int and after == before + 1 else {}
+
+
+def own_fence(store, req):
+    """The fence of the revision this effect's keyed write produced, also when the write is replayed."""
+    t = store.todo(req["todo"])
+    return fence(req.get("revision"), t["revision"]) if store.wrote(req["todo"], req.get("operationId")) else {}
 
 
 def action_id(operation_id):
@@ -589,15 +599,16 @@ def update(req):
     store = managed_store(req["root"])
     wanted = {k: req[k] for k in ("status", "next_action", "evidence", "delivery") if req.get(k) is not None}
     try:
-        t = store.change_todo(req["todo"], req["revision"], generation=store.profile()["generation"], **wanted)
+        t = store.change_todo(req["todo"], req["revision"], generation=store.profile()["generation"],
+                              write_key=req.get("operationId"), **wanted)
     except Conflict as e:
         t = store.todo(req["todo"])
         if all(t[k] == v for k, v in wanted.items() if k != "delivery"):
-            return {"status": "confirmed", "receipt": {"revision": t["revision"], "applied": "earlier"}}
+            return {"status": "confirmed", "receipt": {"revision": t["revision"], "applied": "earlier", **own_fence(store, req)}}
         if paused(store):
             return DEFERRED
         return {"status": "failed", "retryable": False, "error": str(e)}
-    return {"status": "confirmed", "receipt": {"revision": t["revision"], "status": t["status"]}}
+    return {"status": "confirmed", "receipt": {"revision": t["revision"], "status": t["status"], **own_fence(store, req)}}
 
 
 def ask(req):
@@ -609,7 +620,51 @@ def ask(req):
         if paused(store):
             return DEFERRED
         return {"status": "failed", "retryable": False, "error": str(e)}
-    return {"status": "confirmed", "receipt": {"revision": t["revision"], "decision": t["decision"]}}
+    return {"status": "confirmed", "receipt": {"revision": t["revision"], "decision": t["decision"], **fence(req["revision"], t["revision"])}}
+
+
+def phase_args(req):
+    return (req.get("phaseKey") or "", req.get("phaseTitle") or "", req.get("phaseOrdinal") or 0,
+            req.get("status") or "pending", req.get("acceptance") or "", req.get("evidence") or [])
+
+
+def phase_row(store, todo, req):
+    """The stored phase this request names, or None when it differs from what the request writes."""
+    key, title, ordinal, status_, acceptance, evidence = phase_args(req)
+    row = store.row("SELECT * FROM phases WHERE todo_id=? AND phase_key=?", (todo, key))
+    if not row or (row["title"], row["ordinal"], row["status"], row["acceptance"],
+                   decode(row["evidence"])) != (title, ordinal, status_, acceptance, list(evidence)):
+        return None
+    return {**row, "evidence": decode(row["evidence"])}
+
+
+def todo_merge(store, todo):
+    """This Todo's merge action to read back: the unknown one if any, else the latest."""
+    return store.row("SELECT id FROM actions WHERE todo_id=? AND kind='merge'"
+                     " ORDER BY state='unknown' DESC,created DESC,rowid DESC LIMIT 1", (todo,))
+
+
+def merge_outcome(store, transport, todo, revision):
+    """The Core merge action at this effect's Todo revision; an unknown one is read back from the remote MR."""
+    from . import delivery
+    a = store.row("SELECT id,state,receipt FROM actions WHERE todo_id=? AND kind='merge' AND revision=?"
+                  " ORDER BY created DESC,rowid DESC LIMIT 1", (todo, revision))
+    if not a:
+        return None
+    if a["state"] == "prepared":
+        store.cancel_action(a["id"], "SuperAgent found no merge call in flight")
+        return None
+    if a["state"] == "unknown":
+        return delivery.reconcile_merge(store, transport, a["id"])
+    return {"action": a["id"], "state": a["state"], "receipt": decode(a["receipt"])}
+
+
+def merge_result(operation, result):
+    if result["state"] == "confirmed":
+        return {"status": "confirmed", "receipt": {"operation": operation, "result": result}}
+    if result["state"] == "unknown":
+        raise HCError("merge action " + result["action"] + ": remote outcome is unknown", "merge_unknown")
+    return {"status": "failed", "retryable": False, "error": "merge " + result["state"], "action": result["action"]}
 
 
 def pipeline(req):
@@ -618,22 +673,19 @@ def pipeline(req):
     SuperAgent owns the effect/retry envelope; Core owns review, merge and
     phase semantics. No second Pipeline state machine is introduced here.
     """
-    from . import delivery, web_api
-    from . import handoff, pipeline as pipeline_mod
-    from contextlib import closing
+    from . import delivery
     op = req.get("operation")
-    if op not in {"phase", "review", "merge", "reconcile"}:
+    if op not in PIPELINE_AUTHORITY:
         return {"status": "failed", "retryable": False, "error": "unsupported Pipeline operation"}
-    with closing(web_api.open_store(Path(req["root"]), write=True)) as store:
+    with closing(managed_store(req["root"])) as store:
+        if paused(store):
+            return DEFERRED
         todo = req["todo"]
         generation = store.profile()["generation"]
         if op == "phase":
-            row = store.upsert_phase(
-                todo, req.get("phaseKey") or "", req.get("phaseTitle") or "",
-                req.get("phaseOrdinal", 0), req.get("status") or "pending",
-                req.get("acceptance") or "", req.get("evidence") or [],
-                generation=generation, expected_revision=req.get("revision"))
-            return {"status": "confirmed", "receipt": {"operation": "phase", "phase": row}}
+            row = store.upsert_phase(todo, *phase_args(req), generation=generation, expected_revision=req.get("revision"),
+                                     write_key=req.get("operationId"))
+            return {"status": "confirmed", "receipt": {"operation": "phase", "phase": row, **own_fence(store, req)}}
         transport = delivery.Transport()
         if op == "review":
             reviewer = req.get("target") or req.get("reviewer")
@@ -642,19 +694,45 @@ def pipeline(req):
             review = delivery.open_review(store, transport, todo, reviewer)
             return {"status": "confirmed", "receipt": {"operation": "review", "review": review}}
         if op == "merge":
-            result = delivery.merge(store, transport, generation, todo,
-                                    wake_id=req.get("wake_id"), expected=req.get("revision"))
-            return {"status": "confirmed", "receipt": {"operation": "merge", "result": result}}
-        result = delivery.reconcile_merge(store, transport, req.get("actionId") or req.get("operationId"))
+            revision = req.get("revision")
+            if type(revision) is not int:
+                return {"status": "failed", "retryable": False, "error": "merge requires the decided Todo revision"}
+            result = merge_outcome(store, transport, todo, revision)
+            if not result or result["state"] not in ("confirmed", "unknown"):
+                result = delivery.merge(store, transport, generation, todo, wake_id=req.get("wake_id"), expected=revision)
+            return merge_result("merge", result)
+        a = todo_merge(store, todo)
+        if not a:
+            return {"status": "failed", "retryable": False, "error": "this Todo has no merge action to reconcile"}
+        result = delivery.reconcile_merge(store, transport, a["id"])
+        if result["state"] == "unknown":
+            raise HCError("merge action " + a["id"] + ": remote outcome is still unknown", "merge_unknown")
         return {"status": "confirmed", "receipt": {"operation": "reconcile", "result": result}}
 
 
 def pipeline_status(req):
-    from . import pipeline as pipeline_mod, handoff, web_api
-    with web_api.open_store(Path(req["root"])) as store:
-        bound = handoff.meta(store.root).get("pipeline") or {}
-        return {"status": "confirmed", "receipt": pipeline_mod.project(store, bound)}
-
+    """Settle one unknown Pipeline effect from the Core row its operation writes."""
+    from . import delivery
+    op, todo = req.get("operation"), req["todo"]
+    with closing(managed_store(req["root"])) as store:
+        if op == "phase":
+            row = phase_row(store, todo, req)
+            return {"status": "confirmed", "receipt": {"operation": "phase", "phase": row, **own_fence(store, req)}} if row else {"status": "unknown"}
+        if op == "review":
+            # A live review may bind an older candidate; open_review is idempotent and rechecks it on requeue.
+            return {"status": "unknown"}
+        if op == "merge":
+            result = merge_outcome(store, delivery.Transport(), todo, req.get("revision"))
+            if not result or result["state"] == "unknown":
+                return {"status": "unknown"}
+            return {"status": "confirmed", "receipt": {"operation": op, "result": result}} if result["state"] == "confirmed" else {"status": "absent"}
+        if op == "reconcile":
+            a = todo_merge(store, todo)
+            if not a:
+                return {"status": "absent"}
+            result = delivery.reconcile_merge(store, delivery.Transport(), a["id"])
+            return {"status": "unknown"} if result["state"] == "unknown" else {"status": "confirmed", "receipt": {"operation": op, "result": result}}
+        return {"status": "absent"}
 
 
 def check(req):

@@ -139,13 +139,16 @@ test('an inbox resolution is validated before it reaches the effect store', asyn
 
 test('Pipeline actions use the existing Core bridge under a durable SuperAgent effect', async () => {
   const calls: string[] = [];
+  const authorized: unknown[] = [];
   const bridge: Bridge = async request => {
-    if (request.op === 'authorize') return { code: 0, reply: { decision: 'allow' } };
+    if (request.op === 'authorize') {
+      authorized.push(request.input);
+      return { code: 0, reply: { decision: 'allow' } };
+    }
     if (request.op === 'pipeline') {
       calls.push(String(request.operation));
       return { code: 0, reply: { status: 'confirmed', receipt: { operation: request.operation } } };
     }
-    if (request.op === 'pipeline_status') return { code: 0, reply: { status: 'confirmed', receipt: {} } };
     return { code: 2, reply: { message: 'unexpected ' + request.op } };
   };
   const store = new SqliteDocumentStore(join(dir, 'pipeline-effect.db'));
@@ -156,6 +159,104 @@ test('Pipeline actions use the existing Core bridge under a durable SuperAgent e
       input: { operation: 'phase', phaseKey: 'review' }, authorization: {}, maxAttempts: 1 });
     await agent.dispatchEffects();
     assert.deepEqual(calls, ['phase']);
+    assert.deepEqual(authorized, [{ operation: 'phase', phaseKey: 'review' }]);
     assert.equal((await agent.effects.get(todoA, 'pipeline-phase'))?.state, 'confirmed');
+  } finally { store.close(); }
+});
+
+test('an unknown merge stays unknown until the status probe reads its Core row', async () => {
+  const probes: unknown[] = [];
+  let remote = 'unknown';
+  let executed = 0;
+  const bridge: Bridge = async request => {
+    if (request.op === 'authorize') return { code: 0, reply: { decision: 'allow' } };
+    if (request.op === 'pipeline') {
+      executed += 1;
+      return { code: 3, reply: { error: 'unknown', message: 'merge action m1: remote outcome is unknown' } };
+    }
+    if (request.op === 'pipeline_status') {
+      probes.push({ operationId: request.operationId, operation: request.operation, revision: request.revision });
+      return { code: 0, reply: remote === 'merged' ? { status: 'confirmed', receipt: { action: 'm1' } } : { status: 'unknown' } };
+    }
+    return { code: 2, reply: { message: 'unexpected ' + request.op } };
+  };
+  const store = new SqliteDocumentStore(join(dir, 'pipeline-merge.db'));
+  const agent: SuperAgent = new SuperAgent({ store, instanceId: 'hoopoe-merge', scopes: [todoA], definition,
+    effects: hoopoeExecutors(bridge, () => agent) });
+  try {
+    await agent.effects.record(todoA, { operationId: 'pipeline-merge', kind: 'hoopoe.pipeline', target: 'todo-a',
+      input: { operation: 'merge', revision: 7 }, authorization: {}, maxAttempts: 1 });
+    await agent.dispatchEffects();
+    assert.equal((await agent.effects.get(todoA, 'pipeline-merge'))?.state, 'unknown');
+    remote = 'merged';
+    await agent.dispatchEffects();
+    const probe = { operationId: 'pipeline-merge', operation: 'merge', revision: 7 };
+    assert.deepEqual({ executed, probes }, { executed: 1, probes: [probe, probe] });
+    assert.equal((await agent.effects.get(todoA, 'pipeline-merge'))?.state, 'confirmed');
+  } finally { store.close(); }
+});
+
+test("a decision's later effects expect the revision its own earlier writes proved, never another run's", async () => {
+  const seen: Array<[string, unknown]> = [];
+  let phaseFence: object | undefined = { from: 5, to: 6 };
+  const bridge: Bridge = async request => {
+    if (request.op === 'authorize') return { code: 0, reply: { decision: 'allow' } };
+    seen.push([String(request.operationId), request.revision]);
+    if (request.operationId === 'other-update') return { code: 0, reply: { status: 'confirmed', receipt: { revision: 9, fence: { from: 5, to: 9 } } } };
+    if (request.op === 'pipeline') return { code: 0, reply: { status: 'confirmed', receipt: { operation: 'phase', ...(phaseFence ? { fence: phaseFence } : {}) } } };
+    if (request.op === 'send') return { code: 0, reply: { status: 'confirmed', receipt: { action: 'a1' } } };
+    if (request.op === 'update') return { code: 0, reply: { status: 'confirmed', receipt: { revision: 7, fence: { from: 6, to: 7 } } } };
+    return { code: 2, reply: { message: 'unexpected ' + request.op } };
+  };
+  for (const [name, fence] of [['fenced', { from: 5, to: 6 }], ['unfenced', undefined]] as const) {
+    seen.length = 0;
+    phaseFence = fence;
+    const store = new SqliteDocumentStore(join(dir, `fence-${name}.db`));
+    const agent: SuperAgent = new SuperAgent({ store, instanceId: 'hoopoe-fence-' + name, scopes: [todoA], definition,
+      effects: hoopoeExecutors(bridge, () => agent) });
+    const basis = (run: string, seq: number) => ({ todo: 'todo-a', revision: 5, run, seq });
+    try {
+      await agent.effects.record(todoA, { operationId: 'other-update', kind: 'hoopoe.update', target: 'todo-a',
+        input: { todo: 'todo-a', revision: 5, status: 'active' }, authorization: basis('r0', 0), maxAttempts: 1 });
+      await agent.effects.record(todoA, { operationId: 'phase', kind: 'hoopoe.pipeline', target: 'todo-a',
+        input: { todo: 'todo-a', revision: 5, operation: 'phase' }, authorization: basis('r1', 0), maxAttempts: 1 });
+      await agent.effects.record(todoA, { operationId: 'send', kind: 'hoopoe.send', target: 't1',
+        input: { todo: 'todo-a', revision: 5, text: 'go' }, authorization: basis('r1', 1), maxAttempts: 1 });
+      await agent.effects.record(todoA, { operationId: 'update', kind: 'hoopoe.update', target: 'todo-a',
+        input: { todo: 'todo-a', revision: 5, status: 'reviewing' }, authorization: basis('r1', 2), maxAttempts: 1 });
+      await agent.dispatchEffects();
+      const expected = fence ? 6 : 5;
+      assert.deepEqual(seen, [['other-update', 5], ['phase', 5], ['send', expected], ['update', expected]], name);
+    } finally { store.close(); }
+  }
+});
+
+test("a decision's later write waits for its earlier write's unknown outcome instead of using the old revision", async () => {
+  let now = 1_000_000;
+  const updates: Array<[string, unknown]> = [];
+  let lost = true;
+  const bridge: Bridge = async request => {
+    if (request.op === 'authorize') return { code: 0, reply: { decision: 'allow' } };
+    if (request.op !== 'update') return { code: 2, reply: { message: 'unexpected ' + request.op } };
+    updates.push([String(request.operationId), request.revision]);
+    if (request.operationId === 'first' && lost) { lost = false; return { code: 3, reply: { message: 'receipt lost' } }; }
+    const revision = request.revision as number;
+    return { code: 0, reply: { status: 'confirmed', receipt: { revision: revision + 1, fence: { from: revision, to: revision + 1 } } } };
+  };
+  const store = new SqliteDocumentStore(join(dir, 'fence-wait.db'));
+  const agent: SuperAgent = new SuperAgent({ store, instanceId: 'hoopoe-fence-wait', scopes: [todoA], definition, clock: () => now,
+    effects: hoopoeExecutors(bridge, () => agent) });
+  const basis = (seq: number) => ({ todo: 'todo-a', revision: 5, run: 'r1', seq });
+  try {
+    await agent.effects.record(todoA, { operationId: 'first', kind: 'hoopoe.update', target: 'todo-a',
+      input: { todo: 'todo-a', revision: 5, status: 'active' }, authorization: basis(0), maxAttempts: 3 });
+    await agent.effects.record(todoA, { operationId: 'second', kind: 'hoopoe.update', target: 'todo-a',
+      input: { todo: 'todo-a', revision: 5, status: 'reviewing' }, authorization: basis(1), maxAttempts: 3 });
+    await agent.dispatchEffects();
+    assert.deepEqual(updates, [['first', 5]], 'the second write did not run behind an unknown first write');
+    now += 60_000;
+    await agent.dispatchEffects();
+    assert.deepEqual(updates, [['first', 5], ['first', 5], ['second', 6]]);
+    assert.equal((await agent.effects.get(todoA, 'second'))?.state, 'confirmed');
   } finally { store.close(); }
 });

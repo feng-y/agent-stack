@@ -943,7 +943,7 @@ class WebApiTest(unittest.TestCase):
                 return {**binding}
             def screen(self, address):
                 with closing(Store(root)) as s:
-                    s.rebind_worker(worker, binding, {**binding, "address": "t-next"}, None, "test rebind")
+                    s.rebind_worker(worker, s.workers()[0]["binding"], {**binding, "address": "t-next"}, None, "test rebind")
                 return {"text": "stale screen", "complete": True, "truncated": False}
         with patch.object(web_api, "HC", RebindingHC):
             status, body, _ = self.request(path)

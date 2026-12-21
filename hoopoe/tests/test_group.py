@@ -26,8 +26,8 @@ class GroupTests(unittest.TestCase):
         self.gen=self.s.activate(binding("t1"),auto=True)["generation"]
         self.s.create_todo("a","deliver","proof",["send"],auto=True)
         self.s.create_todo("b","other","proof",["send"],auto=True)
-        self.a=binding("t2");self.s.bind("a",self.a)
-        self.b=binding("t3","codex");self.s.bind("b",self.b)
+        self.a=self.s.bind("a",binding("t2"))
+        self.b=self.s.bind("b",binding("t3","codex"))
 
     def tearDown(self):
         self.s.close();self.temp.cleanup()

@@ -612,7 +612,7 @@ class DeliveryTests(DeliveryCase):
         self.assertEqual("auto", self.s.todo("next")["mode"])
         n = {"address": "t-next", "core": "fixture", "created_ms": 1, "pid": 3, "foreground_pid": 3,
              "app": "claude-code", "session": None}
-        self.s.bind("next", n)
+        n = self.s.bind("next", n)
         self.s.prepare_action(self.g, "next", self.s.todo("next")["revision"], "n1", "send", n,
                               {"message": "read-only evidence request"}, wake_id=wake)
         self.s.begin_action("n1", self.g)

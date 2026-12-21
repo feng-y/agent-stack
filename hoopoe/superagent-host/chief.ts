@@ -16,10 +16,11 @@ import type { BridgeReply } from './host.ts';
 export type Bridge = (request: Record<string, unknown>) => Promise<BridgeReply>;
 
 type ActionKind = 'send' | 'check' | 'update' | 'ask' | 'followup' | 'repair' | 'permission' | 'pipeline';
+const PIPELINE_OPERATIONS = ['phase', 'review', 'merge', 'reconcile'] as const;
 export type Action = {
   kind: ActionKind; target: string | null; text: string | null; argv: string[] | null; status: string | null;
   nextAction: string | null; evidence: string[] | null; delivery: string | null; question: string | null; basis: string | null;
-  options: string[] | null; seconds: number | null; operation?: string | null; phaseKey?: string | null;
+  options: string[] | null; seconds: number | null; operation?: typeof PIPELINE_OPERATIONS[number] | null; phaseKey?: string | null;
   phaseTitle?: string | null; phaseOrdinal?: number | null;
 };
 export type Decision = { summary: string; actions: Action[] };
@@ -39,8 +40,8 @@ export const DECISION_SCHEMA = {
         status: nullable({ type: 'string', enum: ['active', 'reviewing', 'blocked', 'completed'] }),
         nextAction: nullable({ type: 'string' }), evidence: nullable(strings), delivery: nullable({ type: 'string' }), question: nullable({ type: 'string' }),
         basis: nullable({ type: 'string' }), options: nullable(strings), seconds: nullable({ type: 'number' }),
-        operation: nullable({ type: 'string' }), phaseKey: nullable({ type: 'string' }),
-        phaseTitle: nullable({ type: 'string' }), phaseOrdinal: nullable({ type: 'number' }),
+        operation: nullable({ type: 'string', enum: PIPELINE_OPERATIONS }), phaseKey: nullable({ type: 'string' }),
+        phaseTitle: nullable({ type: 'string' }), phaseOrdinal: nullable({ type: 'integer' }),
       },
     } },
   },
@@ -122,6 +123,11 @@ export function claudeChief(dir: string, bin = process.env.CHIEF_CLAUDE_BIN ?? '
 }
 
 const OPEN = new Set(['pending', 'claimed', 'unknown']);
+// Effects whose receipt may move the Todo revision; a later effect of the same run chains on their fences.
+const FENCED = new Set(['hoopoe.update', 'hoopoe.ask', 'hoopoe.pipeline']);
+/** `seq` is the effect's place in its decision's execution order. */
+type Basis = { todo: string; revision: number; run: string; seq?: number };
+type Fence = { from: number; to: number };
 const brief = (effect: EffectRecord) => ({ operationId: effect.operationId, kind: effect.kind, target: effect.target,
   state: effect.state, input: effect.input, receipt: effect.receipt, error: effect.error, settledBy: effect.settledBy,
   personEvidence: effect.personEvidence });
@@ -201,7 +207,8 @@ export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () =
         dropped.push(`${action.kind} dropped: required fields missing`);
       }
     }
-    const ordered = [...intents.filter(intent => intent.kind !== 'hoopoe.update'), ...intents.filter(intent => intent.kind === 'hoopoe.update')];
+    const ordered = [...intents.filter(intent => intent.kind !== 'hoopoe.update'), ...intents.filter(intent => intent.kind === 'hoopoe.update')]
+      .map((intent, seq) => ({ ...intent, authorization: { ...(intent.authorization as Basis), seq } }));
     return { state: 'completed', summary: [decision.summary, ...dropped].join(' | '), effects: ordered, waits };
   }
   return {
@@ -257,44 +264,76 @@ function nativePort(bridge: Bridge): NativeInteractionPort {
   };
 }
 
-function viaBridge(bridge: Bridge, op: string) {
+type Input = (effect: EffectRecord) => Promise<object>;
+
+/**
+ * If-Match chaining (RFC 9110 conditional requests): a decision's later effect expects the revision its own
+ * earlier writes produced, proved by their receipt fences. A write by anyone else still fails the fence.
+ */
+function fenced(agent: () => SuperAgent): Input {
+  return async effect => {
+    const input = effect.input as { revision?: unknown };
+    const basis = effect.authorization as Basis | undefined;
+    if (typeof input?.revision !== 'number' || typeof basis?.seq !== 'number') return input as object;
+    const earlier = (await agent().effects.list(effect.scope))
+      .map(other => ({ other, b: other.authorization as Basis | undefined }))
+      .filter(({ other, b }) => other.state === 'confirmed' && b?.run === basis.run && typeof b.seq === 'number' && b.seq < basis.seq!)
+      .sort((x, y) => x.b!.seq! - y.b!.seq!);
+    let revision = input.revision;
+    for (const { other } of earlier) {
+      const fence = (other.receipt as { fence?: Fence } | undefined)?.fence;
+      if (fence?.from === revision) revision = fence.to;
+    }
+    return { ...input, revision };
+  };
+}
+
+function viaBridge(bridge: Bridge, op: string, input: Input) {
   return async (effect: EffectRecord) => {
     const { code, reply } = await bridge({ op, operationId: effect.operationId, target: effect.target,
-      attempts: effect.attempts, maxAttempts: effect.maxAttempts, ...(effect.input as object) });
+      attempts: effect.attempts, maxAttempts: effect.maxAttempts, ...(await input(effect)) });
     if (code !== 0 && code !== 2) throw new Error(`${op} outcome unknown: ${reply.message ?? 'bridge exited ' + code}`);
     if (code !== 0) return { status: 'failed' as const, retryable: false, error: reply.message as string };
     return reply as EffectResult;
   };
 }
 
-function probe(bridge: Bridge, op: string) {
+function probe(bridge: Bridge, op: string, input: Input) {
   return async (effect: EffectRecord): Promise<EffectProbe> => {
-    const { code, reply } = await bridge({ op, operationId: effect.operationId, ...(effect.input as object) });
+    const { code, reply } = await bridge({ op, operationId: effect.operationId, ...(await input(effect)) });
     if (code !== 0) throw new Error(`${op} unavailable: ${reply.message}`);
     return reply as EffectProbe;
   };
 }
 
 export function hoopoeExecutors(bridge: Bridge, agent: () => SuperAgent): Record<string, EffectExecutor> {
+  const input = fenced(agent);
   const authorize = async (effect: EffectRecord): Promise<EffectAuthorization> => {
     // A person's queued message is authorized by its own action row in human_send.
     if (effect.kind === 'hoopoe.human') return 'allow';
+    const others = (await agent().effects.list(effect.scope)).filter(other => other.operationId !== effect.operationId);
+    const basis = effect.authorization as Basis | undefined;
+    // The fence chain reads only settled receipts: wait until every earlier write of this run has one.
+    if (FENCED.has(effect.kind) && typeof basis?.seq === 'number' && others.some(other => {
+      const b = other.authorization as Basis | undefined;
+      return FENCED.has(other.kind) && OPEN.has(other.state) && b?.run === basis.run && typeof b.seq === 'number' && b.seq < basis.seq!;
+    })) return 'defer';
     const completionBlocked = effect.kind === 'hoopoe.update' && (effect.input as { status?: string }).status === 'completed'
-      && (await agent().effects.list(effect.scope)).some(other => other.operationId !== effect.operationId && OPEN.has(other.state));
+      && others.some(other => OPEN.has(other.state));
     const { code, reply } = await bridge({ op: 'authorize', kind: effect.kind, todo: effect.scope.workRef, target: effect.target,
-      ...(effect.wait ? { request: nativeRequestOf(effect.wait.operation) } : {}) });
+      input: effect.input, ...(effect.wait ? { request: nativeRequestOf(effect.wait.operation) } : {}) });
     if (code === 3) throw new Error('authorize unknown: ' + reply.message);
     if (code === 0 && reply.decision === 'defer') return 'defer';
     return code === 0 && reply.decision === 'allow' && !completionBlocked ? 'allow' : 'deny';
   };
   return {
-    'hoopoe.send': { idempotent: false, authorize, execute: viaBridge(bridge, 'send'), status: probe(bridge, 'status') },
-    'hoopoe.human': { idempotent: false, authorize, execute: viaBridge(bridge, 'human_send'), status: probe(bridge, 'human_status') },
-    'hoopoe.environment': { idempotent: true, authorize, execute: viaBridge(bridge, 'repair'), status: probe(bridge, 'repair_status') },
+    'hoopoe.send': { idempotent: false, authorize, execute: viaBridge(bridge, 'send', input), status: probe(bridge, 'status', input) },
+    'hoopoe.human': { idempotent: false, authorize, execute: viaBridge(bridge, 'human_send', input), status: probe(bridge, 'human_status', input) },
+    'hoopoe.environment': { idempotent: true, authorize, execute: viaBridge(bridge, 'repair', input), status: probe(bridge, 'repair_status', input) },
     [NATIVE]: nativeDecisionExecutor(nativePort(bridge), authorize),
-    'hoopoe.update': { idempotent: true, authorize, execute: viaBridge(bridge, 'update') },
-    'hoopoe.ask': { idempotent: true, authorize, execute: viaBridge(bridge, 'ask') },
-    'hoopoe.pipeline': { idempotent: true, authorize, execute: viaBridge(bridge, 'pipeline'), status: probe(bridge, 'pipeline_status') },
-    'hoopoe.check': { idempotent: true, authorize, execute: viaBridge(bridge, 'check') },
+    'hoopoe.update': { idempotent: true, authorize, execute: viaBridge(bridge, 'update', input) },
+    'hoopoe.ask': { idempotent: true, authorize, execute: viaBridge(bridge, 'ask', input) },
+    'hoopoe.pipeline': { idempotent: true, authorize, execute: viaBridge(bridge, 'pipeline', input), status: probe(bridge, 'pipeline_status', input) },
+    'hoopoe.check': { idempotent: true, authorize, execute: viaBridge(bridge, 'check', input) },
   };
 }

@@ -238,7 +238,7 @@ class RecoveryTests(unittest.TestCase):
         lifecycle.create_worktree(self.s,"t",str(self.repo),self.base,"w1",authorization="ok")
         self.s.save_launch_profile("claude",["claude","--model","x"])
         self.h=FakeHC();self.b=binding("t5",5);self.h.add(self.b,str(self.path))
-        self.s.bind("t",self.b,str(self.path))
+        self.b=self.s.bind("t",self.b,str(self.path))
         self.wid=self.s.workers()[0]["worker_id"]
     def tearDown(self):self.s.close();self.tmp.cleanup()
 
@@ -292,9 +292,9 @@ class RecoveryTests(unittest.TestCase):
         wrong="claude:id:22222222-2222-4222-8222-222222222222"
         gen=self.s.activate(binding("c",1),auto=True)["generation"]
         rev=self.s.todo("t")["revision"]
-        original={**self.b,"session":sid}
+        original={**binding("t5",5),"session":sid}
         self.h.terminals["t5"]["binding"]=original
-        self.s.bind("t",original,str(self.path))
+        original=self.s.bind("t",original,str(self.path))
         with patch("chief_time.execution_choices.executable",return_value=str(fake)):
             pinned=execution_choices.ensure_choice(catalog,"native:claude-code","sonnet")
             next_pin=execution_choices.ensure_choice(catalog,"native:claude-code","opus")

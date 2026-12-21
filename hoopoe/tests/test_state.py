@@ -23,7 +23,7 @@ class ChiefStateTests(unittest.TestCase):
         self.g=self.s.activate(self.b,auto=True)["generation"]
         self.t=self.s.create_todo("a","deliver","actual artifact",["send","launch"],auto=True)
         self.w=binding("t2",200)
-        self.s.bind("a",self.w)
+        self.w=self.s.bind("a",self.w)
 
     def tearDown(self):
         self.s.close()
@@ -121,7 +121,7 @@ class ChiefStateTests(unittest.TestCase):
 
     def test_unknown_one_todo_does_not_block_another(self):
         self.s.create_todo("b","other","evidence",["send"],auto=True)
-        b=binding("t3",300);self.s.bind("b",b)
+        b=self.s.bind("b",binding("t3",300))
         w=self.wake();self.prepare(w);self.s.begin_action("act",self.g)
         with self.assertRaises(Conflict):self.prepare(w,key="another")
         self.prepare(w,key="b-act",todo="b",target=b)

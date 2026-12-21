@@ -51,6 +51,7 @@ class DispatchReceiptTests(unittest.TestCase):
                 self.assertEqual(pipeline.project(s,spec)["stages"][0]["status"],"pending")
                 self.assertNotIn("workerObservation",pipeline.project(s,spec))
                 m=next(v for v in group.members(s) if v["address"]=="t-dev")
+                w=m["binding"]
                 aid="a"*40
                 rev=s.todo("work")["revision"]
                 s.prepare_action(gen,"work",rev,aid,"send",w,{"message":"Implement fixture"},wake)
@@ -123,10 +124,11 @@ class DispatchReceiptTests(unittest.TestCase):
                         {"argv":["claude"],"dispatch_receipts":1,"intent_ref":name})
                     s.begin_action(name,g); s.action_result(name,"confirmed",{"address":wid})
                     s.associate_launch(name,worker,"/same",native_status="idle")
+                    member=next(m for m in group.members(s) if m["address"]==wid)
                     aid=str(attempt)*40
-                    s.prepare_action(g,"work",s.todo("work")["revision"],aid,"send",worker,{"message":"work"})
+                    s.prepare_action(g,"work",s.todo("work")["revision"],aid,"send",member["binding"],{"message":"work"})
                     s.begin_action(aid,g);s.action_result(aid,"confirmed",{"started":True})
-                    return next(m for m in group.members(s) if m["address"]==wid),aid
+                    return member,aid
                 old,old_send=launch("old","t2",2)
                 current,current_send=launch("fresh","t3",3)
                 s.post_worker(old,"old-report","Late, exact old attempt","complete",old_send,"a"*40)
@@ -170,6 +172,7 @@ class DispatchReceiptTests(unittest.TestCase):
                 s.action_result("launch","confirmed",{"address":"t2"})
                 s.associate_launch("launch",w,p,native_status="idle")
                 m=next(v for v in group.members(s) if v["address"]=="t2")
+                w=m["binding"]
                 def send(aid, intent, confirmed=True):
                     s.prepare_action(g,"work",rev,aid,"send",w,intent)
                     s.begin_action(aid,g)

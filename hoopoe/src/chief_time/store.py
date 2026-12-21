@@ -2,6 +2,7 @@
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -37,6 +38,16 @@ def now():
 
 def encode(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True)
+
+
+def without_route(binding):
+    return {k: v for k, v in binding.items() if k != "route_epoch"}
+
+
+def route_epoch(binding):
+    # Rows bound before first binds carried an epoch get a derived one: rewriting their
+    # binding would cancel queued sends that pin it, and every route change stores a new epoch.
+    return binding.get("route_epoch") or "legacy:" + hashlib.sha256(encode(binding).encode()).hexdigest()[:32]
 
 
 def native_prompt(card):
@@ -185,6 +196,12 @@ CREATE TABLE IF NOT EXISTS memory (
   id TEXT PRIMARY KEY, kind TEXT NOT NULL, scope TEXT NOT NULL,
   body TEXT NOT NULL, source TEXT NOT NULL, updated REAL NOT NULL,
   active INTEGER NOT NULL DEFAULT 1
+);
+-- The latest keyed write of each Todo and the revision it produced (an idempotency key's stored outcome).
+-- Additive: a Store that predates it ignores it, so it needs no schema version.
+CREATE TABLE IF NOT EXISTS todo_writes (
+  todo_id TEXT PRIMARY KEY REFERENCES todos(id) ON DELETE CASCADE,
+  write_key TEXT NOT NULL, revision INTEGER NOT NULL
 );
 """
 
@@ -449,6 +466,18 @@ class Store:
         r["rook"]=summary(self.row("SELECT * FROM rook_tasks WHERE todo_id=?",(todo_id,)))
         return r
 
+    def _keyed(self,todo_id,write_key):
+        if write_key:
+            self.db.execute("INSERT INTO todo_writes(todo_id,write_key,revision) SELECT id,?,revision FROM todos WHERE id=?"
+                            " ON CONFLICT(todo_id) DO UPDATE SET write_key=excluded.write_key,revision=excluded.revision",
+                            (write_key,todo_id))
+
+    def wrote(self,todo_id,write_key):
+        """True when the write keyed write_key produced this Todo's current revision."""
+        return bool(write_key) and bool(self.row(
+            "SELECT 1 FROM todo_writes w JOIN todos t ON t.id=w.todo_id WHERE w.todo_id=? AND w.write_key=? AND w.revision=t.revision",
+            (todo_id,write_key)))
+
     def transferred_out(self,todo_id):
         """The source kept this Todo as history; another Profile owns its execution."""
         return bool(self.row("SELECT 1 FROM transfers WHERE todo_id=? AND direction='out'"
@@ -699,7 +728,7 @@ class Store:
         return v["id"]
 
     def upsert_phase(self,todo_id,phase_key,title,ordinal,status,acceptance="",evidence=(),
-                     generation=None,expected_revision=None):
+                     generation=None,expected_revision=None,write_key=None):
         from .schema11 import PHASE_STATUS
         if generation is None:raise Conflict("phase write requires a Chief generation")
         if not isinstance(phase_key,str) or not phase_key.strip() or len(phase_key)>100:
@@ -713,9 +742,9 @@ class Store:
             raise Conflict("phase evidence must be a list of texts")
         with self.tx():
             self.check_generation(generation)
-            return self._upsert_phase_row(todo_id,phase_key,title,ordinal,status,acceptance,evidence,expected_revision)
+            return self._upsert_phase_row(todo_id,phase_key,title,ordinal,status,acceptance,evidence,expected_revision,write_key)
 
-    def _upsert_phase_row(self,todo_id,phase_key,title,ordinal,status,acceptance,evidence,expected_revision):
+    def _upsert_phase_row(self,todo_id,phase_key,title,ordinal,status,acceptance,evidence,expected_revision,write_key=None):
         """Internal Core phase write; actor provenance for takeover lives in its Inbox event."""
         if not self.db.in_transaction:
             raise Conflict("phase write must be in the enclosing transaction")
@@ -743,6 +772,7 @@ class Store:
         # The revision is the phase contract's fence: a write with the old
         # value must not land after this one. No gate or dispatch is replayed.
         self.db.execute("UPDATE todos SET revision=revision+1,updated=? WHERE id=?",(stamp,todo_id))
+        self._keyed(todo_id,write_key)
         r=self.row("SELECT * FROM phases WHERE id=?",(row["id"],))
         r["evidence"]=decode(r["evidence"])
         return r
@@ -1187,7 +1217,7 @@ class Store:
                     acceptance=None, authority=None, priority=None,project=None,spec_ref=None,depends_on=None,topic=None,
                     delivery=None,supersede_decision=False,decision_reason="superseded by the current assessment",decision_kind=None,
                     supersede_decision_id=None,delivery_evidence=None,confirmed_by=None,
-                    confirmation_basis=None,confirmed=None):
+                    confirmation_basis=None,confirmed=None,write_key=None):
         with self.tx():
             t = self.todo(todo_id)
             if t["revision"] != expected:
@@ -1290,6 +1320,7 @@ class Store:
                  new["next_action"], encode(new["evidence"]), new["decision"], new["revision"], now(),new["priority"],
                  new["project"],new["spec_ref"],encode(new["depends_on"]),new["decision_id"],new["decision_basis"],
                  encode(new["decision_answer"]) if new["decision_answer"] else None,new["topic_id"],todo_id))
+            self._keyed(todo_id,write_key)
             self.db.execute("UPDATE actions SET state='cancelled',updated=? WHERE todo_id=? AND state='prepared'",
                             (now(), todo_id))
             if status=="completed" and generation is not None and "retire" in t["authority"]:
@@ -1390,8 +1421,10 @@ class Store:
         if p["binding"] and p["binding"]["address"]==binding["address"]:raise Conflict("Chief cannot bind itself as worker")
         current=self.row("SELECT * FROM workers WHERE address=?",(binding["address"],))
         if current and current["todo_id"]!=todo_id:raise Conflict("worker belongs to another Todo; explicitly unbind first")
-        if current and decode(current["binding"])==binding and current["worktree"]==worktree:return False
+        binding=without_route(binding)
+        if current and without_route(decode(current["binding"]))==binding and current["worktree"]==worktree:return False
         wid=current["worker_id"] if current else "w-"+uuid.uuid4().hex
+        binding={**binding,"route_epoch":uuid.uuid4().hex}
         if current:self._archive_binding(wid,todo_id,decode(current["binding"]),current["native_session"],current["joined_at"],"explicit rebind")
         self.db.execute("INSERT INTO workers(todo_id,address,binding,progress_at,worktree,joined_at,worker_id,native_session) VALUES(?,?,?,?,?,?,?,?)"
                         " ON CONFLICT(todo_id,address) DO UPDATE SET binding=excluded.binding,observed=NULL,progress_at=excluded.progress_at,worktree=excluded.worktree,joined_at=excluded.joined_at,native_session=excluded.native_session",
@@ -1400,7 +1433,10 @@ class Store:
         return True
 
     def bind(self,todo_id,binding,worktree=""):
-        with self.tx():self._bind(todo_id,binding,worktree)
+        """Returns the binding as stored, with the route_epoch later pins compare against."""
+        with self.tx():
+            self._bind(todo_id,binding,worktree)
+            return decode(self.row("SELECT binding FROM workers WHERE todo_id=? AND address=?",(todo_id,binding["address"]))["binding"])
 
     def unbind(self,todo_id,address):
         with self.tx():
