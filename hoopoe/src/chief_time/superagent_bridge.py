@@ -166,6 +166,35 @@ def bound(store, todo_id, address):
     raise Rejected("worker is not bound to this Todo")
 
 
+def worker_binding(req):
+    store = managed_store(req["root"])
+    row = store.row("SELECT * FROM workers WHERE todo_id=? AND address=? AND route_state='bound'",
+                    (req["todo"], req["target"]))
+    if not row:
+        raise Rejected("worker is not bound to this Todo")
+    binding = decode(row["binding"]) or {}
+    epoch = binding.get("route_epoch")
+    if not row["worker_id"] or not epoch:
+        raise Rejected("Worker binding has no route_epoch")
+    return {"workerId": row["worker_id"], "routeEpoch": epoch, "address": row["address"]}
+
+
+def bound_exact(store, todo_id, address, worker_id=None, route_epoch=None):
+    if worker_id:
+        row = store.row("SELECT * FROM workers WHERE todo_id=? AND worker_id=? AND route_state='bound'",
+                        (todo_id, worker_id))
+        if not row or row["address"] != address:
+            raise Rejected("Worker binding no longer matches this Todo")
+        binding = decode(row["binding"]) or {}
+        if route_epoch and binding.get("route_epoch") != route_epoch:
+            raise Rejected("Worker route_epoch changed; reconcile before retry")
+        if not route_epoch:
+            raise Rejected("Worker route_epoch is required for a new send")
+        return row
+    return bound(store, todo_id, address)
+
+
+
 def cwd_of(address):
     t = HC().read(address)
     return (t.get("foreground") or {}).get("cwd") or t.get("cwd")
@@ -274,7 +303,7 @@ def authorize(req):
     if req["kind"] == "hoopoe.send":
         if "send" not in t["authority"]:
             return {"decision": "deny", "reason": "Todo does not grant automatic send"}
-        bound(store, t["id"], req["target"])
+        bound_exact(store, t["id"], req["target"], req.get("worker_id"), req.get("route_epoch"))
     if req["kind"] == "hoopoe.environment":
         if "environment" not in t["authority"]:
             return {"decision": "deny", "reason": "Todo does not grant environment repair"}
@@ -345,7 +374,7 @@ def send(req):
     store = managed_store(req["root"])
     if paused(store):
         return DEFERRED
-    w = bound(store, req["todo"], req["target"])
+    w = bound_exact(store, req["todo"], req["target"], req.get("worker_id"), req.get("route_epoch"))
     aid, generation = action_id(req["operationId"]), store.profile()["generation"]
     try:
         from .development_bot import instruction
@@ -645,6 +674,7 @@ def check(req):
 OPS = {"poll": poll, "ack": ack, "brief": brief, "authorize": authorize, "send": send, "status": status,
        "human_send": human_send, "human_status": human_status, "human_settle": human_settle,
        "repair": repair, "repair_status": repair_status,
+       "worker_binding": worker_binding,
        "native_request": native_request, "native_decide": native_decide,
        "native_receipt": native_receipt, "worker_inbox_reconcile": worker_inbox_reconcile,
        "delivery_reconcile": delivery_reconcile, "pipeline_followup": pipeline_followup,

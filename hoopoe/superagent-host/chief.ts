@@ -154,7 +154,14 @@ export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () =
           dropped.push(`send to ${action.target} dropped: an earlier send is unresolved`);
           continue;
         }
-        intents.push({ operationId, kind: 'hoopoe.send', target: action.target, input: { todo, revision, text: action.text }, authorization });
+        const worker = await bridge({ op: 'worker_binding', todo, target: action.target });
+        if (worker.code !== 0 || !worker.reply.workerId || !worker.reply.routeEpoch) {
+          dropped.push(`send to ${action.target} dropped: Worker binding is not pinned`);
+          continue;
+        }
+        intents.push({ operationId, kind: 'hoopoe.send', target: action.target,
+          input: { todo, revision, text: action.text, worker_id: worker.reply.workerId, route_epoch: worker.reply.routeEpoch },
+          authorization });
       } else if (action.kind === 'check' && action.target && action.argv?.length) {
         intents.push({ operationId, kind: 'hoopoe.check', target: action.target, input: { todo, argv: action.argv }, authorization });
       } else if (action.kind === 'repair' && action.target) {
