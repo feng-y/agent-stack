@@ -661,10 +661,12 @@ class Runner:
 
     def _serve(self):
         from . import followup
+        catch_up = self.request
         while not self.stop_event.is_set():
             with self.lock:
                 receipts, self.receipts = self.receipts, []
-            self.follow(followup.tick(self.catalog,self.stop_event,receipts) or [])
+            self.follow(followup.tick(self.catalog,self.stop_event,receipts,catch_up=catch_up) or [])
+            catch_up = None
             self.wake.wait(self.interval)
             self.wake.clear()
 
@@ -677,6 +679,7 @@ class Runner:
                 self.readers[key].start()
 
     def _read(self, key):
+        from . import followup
         root, todo, socket_path, task = key
         # From 0 the first wait returns the newest receipt at once, covering a turn that settled while Core was down.
         after = 0
@@ -693,7 +696,7 @@ class Runner:
                     continue
                 after = settled["sequence"]
                 with self.lock:
-                    self.receipts.append({"root":root,"todo":todo,"eventId":"native-turn:%s:%s:settled" % (task,settled["turn"])})
+                    self.receipts.append({"root":root,"todo":todo,"eventId":followup.receipt_id(task,settled["turn"])})
                 self.wake.set()
         finally:
             with self.lock:

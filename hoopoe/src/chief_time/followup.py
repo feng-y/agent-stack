@@ -226,8 +226,15 @@ def _read_release(s,todo,facts,transport):
     return {"stage":stage,"run":read["run"],"revision":read["revision"],"status":read["status"]}
 
 
-def tick(catalog,stop,receipts=()):
-    """Run due follow-up timers and hand over settled receipts; return the native turns to read next."""
+def receipt_id(task,turn):
+    return "native-turn:%s:%s:settled" % (task,turn)
+
+
+def tick(catalog,stop,receipts=(),catch_up=None):
+    """Run due follow-up timers and hand over settled receipts; return the native turns to read next.
+
+    With `catch_up`, read each waited turn's newest receipt without holding a long-poll. After a restart
+    that puts a turn that settled while Core was down in the same batch as any overdue timer, ahead of it."""
     from .views import goal_roots
     from .web_api import ApiError, open_store
     entry = supervisor_entry()
@@ -248,9 +255,14 @@ def tick(catalog,stop,receipts=()):
             with closing(open_store(root)) as s:
                 due = targets(s)
                 if due:
-                    batch.append({"root":str(root),"profile":s.profile()["id"],"tasks":due,
-                                  "receipts":[{"todo":r["todo"],"eventId":r["eventId"]} for r in receipts if r["root"]==str(root)]})
-                    watched += [{"root":str(root),**w} for w in waits(s)]
+                    pending = waits(s)
+                    found = [{"todo":r["todo"],"eventId":r["eventId"]} for r in receipts if r["root"]==str(root)]
+                    for w in pending if catch_up else ():
+                        try:settled = (catch_up(w["socket"],{"op":"wait","task":w["task"],"after":0,"timeoutMs":0}) or {}).get("settled")
+                        except Conflict:settled = None
+                        if settled:found.append({"todo":w["todo"],"eventId":receipt_id(w["task"],settled["turn"])})
+                    batch.append({"root":str(root),"profile":s.profile()["id"],"tasks":due,"receipts":found})
+                    watched += [{"root":str(root),**w} for w in pending]
         except (OSError,sqlite3.Error,Conflict,ValueError,TypeError,KeyError,ApiError):
             continue
     if not batch:

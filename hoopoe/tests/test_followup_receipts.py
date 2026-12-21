@@ -98,6 +98,44 @@ class FollowupReceiptTest(unittest.TestCase):
                              [(root,[{"todo":"work","intervalMs":60000}],[{"todo":"work","eventId":receipt["eventId"]}])])
             self.assertEqual(waits,[{"root":root,"todo":"work","task":"plan:dev","socket":d+"/native.sock"}])
 
+    def test_after_a_restart_an_existing_receipt_is_in_the_first_batch_with_the_overdue_timer(self):
+        with TemporaryDirectory() as d, patch("chief_time.native_execution.configured_socket",return_value=d+"/native.sock"):
+            with closing(goal(d)) as s:
+                plan(s,d+"/native.sock","running")
+                root = str(s.root)
+            seen = Path(d)/"stdin.json"
+            node = Path(d)/"node"
+            node.write_text(f"#!{sys.executable}\nimport sys\nopen({str(seen)!r},'w').write(sys.stdin.read())\n")
+            node.chmod(0o700)
+            entry = Path(d)/"supervision.ts"
+            entry.write_text("")
+            asked = []
+
+            def request(path, req):
+                asked.append((path,req))
+                return {"settled":{"sequence":4,"turn":"turn-1"}}
+
+            with patch.dict(os.environ,{"CHIEF_SUPERAGENT_NODE":str(node),"CHIEF_SUPERAGENT_FOLLOWUP":str(entry)}):
+                followup.tick(Path(d)/"goals",threading.Event(),catch_up=request)
+            self.assertEqual(asked,[(d+"/native.sock",{"op":"wait","task":"plan:dev","after":0,"timeoutMs":0})],
+                             "the catch-up read does not hold a long-poll")
+            self.assertEqual(json.loads(seen.read_text())[0]["receipts"],
+                             [{"todo":"work","eventId":"native-turn:plan:dev:turn-1:settled"}])
+
+    def test_only_the_first_tick_after_start_catches_up(self):
+        calls = []
+
+        def tick(catalog, stop, receipts=(), catch_up=None):
+            calls.append(catch_up)
+            if len(calls) == 2:
+                stop.set()
+            return []
+
+        runner = native_pipeline.Runner("/goals",interval=0,request=lambda p,r:None)
+        with patch.object(followup,"tick",tick):
+            runner._serve()
+        self.assertEqual([c is runner.request for c in calls],[True,False])
+
     def test_a_real_native_host_turn_reaches_the_reader_as_its_own_receipt(self):
         with TemporaryDirectory() as d:
             path = Path(d)
