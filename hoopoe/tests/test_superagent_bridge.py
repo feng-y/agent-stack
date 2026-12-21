@@ -81,6 +81,109 @@ class SuperAgentBridgeTests(unittest.TestCase):
         self.assertEqual(sent.call_args.args[1],"go\n\n[chief-msg:"+aid+"]")
         self.assertEqual((self.action("op-1"),self.status("op-1")),("confirmed","confirmed"))
 
+    def pin(self):
+        return call({"op":"worker_binding","root":self.root,"todo":"todo-a","target":"t1"})
+
+    def pinned_send(self,operation,pin):
+        return call({"op":"send","root":self.root,"todo":"todo-a","target":"t1","operationId":operation,
+                     "revision":self.revision(),"text":"go","worker_id":pin["workerId"],"route_epoch":pin["routeEpoch"]})
+
+    def stored_binding(self):
+        return json.loads(self.store.row("SELECT binding FROM workers WHERE address='t1'")["binding"])
+
+    def test_first_bind_persists_the_route_epoch_that_pins_a_send(self):
+        binding=self.stored_binding()
+        epoch=binding.pop("route_epoch")
+        self.assertRegex(epoch,"^[0-9a-f]{32}$")
+        self.store.bind("todo-a",binding)
+        self.assertEqual(self.stored_binding()["route_epoch"],epoch)
+        worker=self.store.row("SELECT worker_id FROM workers WHERE address='t1'")["worker_id"]
+        self.assertEqual(self.pin(),(0,{"workerId":worker,"routeEpoch":epoch,"address":"t1"}))
+        aid=superagent_bridge.action_id("op-pin")
+        with mock.patch.object(superagent_bridge.HC,"send",return_value={"started":True,"turn":2}) as sent:
+            self.assertEqual(self.pinned_send("op-pin",self.pin()[1]),
+                             (0,{"status":"confirmed","receipt":{"action":aid,"turn":2,"address":"t1"}}))
+        self.assertEqual(sent.call_args.args[0]["route_epoch"],epoch)
+
+    def test_a_send_pinned_before_a_rebind_is_refused_without_calling_hc(self):
+        pin=self.pin()[1]
+        old=self.stored_binding()
+        self.assertTrue(self.store.rebind_worker(pin["workerId"],old,{**old,"pid":2},None,"test"))
+        refused=(2,{"error":"Rejected","message":"Worker route_epoch changed; reconcile before retry"})
+        self.assertEqual(call({"op":"authorize","root":self.root,"kind":"hoopoe.send","todo":"todo-a","target":"t1",
+                               "input":{"worker_id":pin["workerId"],"route_epoch":pin["routeEpoch"]}}),refused)
+        with mock.patch.object(superagent_bridge.HC,"send") as sent:
+            self.assertEqual(self.pinned_send("op-stale",pin),refused)
+        sent.assert_not_called()
+        self.assertNotEqual(self.pin()[1]["routeEpoch"],pin["routeEpoch"])
+
+    def test_a_binding_from_before_route_epochs_still_pins_a_send(self):
+        self.store.db.execute("UPDATE workers SET binding=json_remove(binding,'$.route_epoch') WHERE address='t1'")
+        pin=self.pin()[1]
+        self.assertRegex(pin["routeEpoch"],"^legacy:[0-9a-f]{32}$")
+        with mock.patch.object(superagent_bridge.HC,"send",return_value={"started":True}):
+            self.assertEqual(self.pinned_send("op-legacy",pin)[1]["status"],"confirmed")
+
+    def authorize_pipeline(self,*operations):
+        return [call({"op":"authorize","root":self.root,"kind":"hoopoe.pipeline","todo":"todo-a","target":"todo-a",
+                      "input":{"operation":op}})[1]["decision"] for op in operations]
+
+    def test_pipeline_authority_is_read_from_the_effect_operation(self):
+        operations=("merge","review","phase","reconcile","deploy",None)
+        self.assertEqual(self.authorize_pipeline(*operations),["deny"]*6)
+        self.store.change_todo("todo-a",self.revision(),authority=["send","accept"])
+        self.assertEqual(self.authorize_pipeline(*operations),["deny","allow","allow","allow","deny","deny"])
+        self.store.change_todo("todo-a",self.revision(),authority=["merge"])
+        self.assertEqual(self.authorize_pipeline(*operations),["allow","allow","allow","allow","deny","deny"])
+
+    def pipeline(self,op,operation,**extra):
+        return call({"op":op,"root":self.root,"todo":"todo-a","target":"todo-a","operationId":"op-"+operation,
+                     "operation":operation,"revision":self.revision(),**extra})
+
+    def merge_action(self,state):
+        self.store.db.execute("INSERT INTO actions(id,generation,todo_id,revision,kind,target,intent,state,created,updated,sender)"
+                              " VALUES('m1',0,'todo-a',?,'merge','{}','{}',?,0,0,'chief')"
+                              " ON CONFLICT(id) DO UPDATE SET state=excluded.state",(self.revision(),state))
+
+    def test_a_merge_reports_its_core_outcome_instead_of_a_blanket_confirmation(self):
+        from chief_time import delivery
+        outcomes={}
+        for state in ("unknown","absent","confirmed"):
+            with mock.patch.object(delivery,"merge",return_value={"action":"m0","state":state,"receipt":{}}):
+                code,reply=self.pipeline("pipeline","merge")
+            outcomes[state]=(code,reply.get("status") or reply.get("kind"))
+        self.assertEqual(outcomes,{"unknown":(3,"merge_unknown"),"absent":(0,"failed"),"confirmed":(0,"confirmed")})
+
+    def test_an_unknown_merge_is_read_back_instead_of_merged_again(self):
+        from chief_time import delivery
+        self.merge_action("unknown")
+        settled={"action":"m1","state":"confirmed","receipt":{"remote":"MR state"}}
+        with mock.patch.object(delivery,"reconcile_merge",return_value=settled) as read_back, \
+                mock.patch.object(delivery,"merge",side_effect=AssertionError("merged twice")):
+            self.assertEqual(self.pipeline("pipeline","merge"),
+                             (0,{"status":"confirmed","receipt":{"operation":"merge","result":settled}}))
+        self.assertEqual(read_back.call_args.args[2],"m1")
+
+    def test_pipeline_status_reads_the_core_row_of_its_own_operation(self):
+        from chief_time import delivery
+        phase={"phaseKey":"build","phaseTitle":"Build","phaseOrdinal":1,"status":"active"}
+        self.assertEqual(self.pipeline("pipeline_status","phase",**phase),(0,{"status":"unknown"}))
+        self.assertEqual(self.pipeline("pipeline","phase",**phase)[1]["status"],"confirmed")
+        self.assertEqual(self.pipeline("pipeline_status","phase",**phase)[1]["status"],"confirmed")
+        self.assertEqual(self.pipeline("pipeline_status","phase",**{**phase,"status":"completed"}),(0,{"status":"unknown"}))
+        self.assertEqual(self.pipeline("pipeline_status","merge"),(0,{"status":"unknown"}))
+        self.merge_action("prepared")
+        self.assertEqual(self.pipeline("pipeline_status","merge"),(0,{"status":"unknown"}))
+        self.assertEqual(self.store.row("SELECT state FROM actions WHERE id='m1'")["state"],"cancelled")
+        self.merge_action("unknown")
+        with mock.patch.object(delivery,"reconcile_merge",return_value={"action":"m1","state":"unknown","receipt":{}}):
+            self.assertEqual(self.pipeline("pipeline_status","merge"),(0,{"status":"unknown"}))
+        self.merge_action("absent")
+        self.assertEqual(self.pipeline("pipeline_status","merge"),(0,{"status":"absent"}))
+        self.merge_action("confirmed")
+        self.assertEqual(self.pipeline("pipeline_status","merge")[1]["status"],"confirmed")
+        self.assertEqual(self.pipeline("pipeline_status","reconcile",actionId="m9"),(0,{"status":"absent"}))
+
     def test_a_busy_target_is_absent_and_the_retry_reuses_the_action(self):
         with mock.patch.object(superagent_bridge.HC,"send",side_effect=HCError("busy","not_ready_before_call")):
             self.assertEqual(self.send("op-1")[1]["retryable"],True)

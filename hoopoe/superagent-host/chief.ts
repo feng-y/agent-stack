@@ -282,7 +282,7 @@ export function hoopoeExecutors(bridge: Bridge, agent: () => SuperAgent): Record
     const completionBlocked = effect.kind === 'hoopoe.update' && (effect.input as { status?: string }).status === 'completed'
       && (await agent().effects.list(effect.scope)).some(other => other.operationId !== effect.operationId && OPEN.has(other.state));
     const { code, reply } = await bridge({ op: 'authorize', kind: effect.kind, todo: effect.scope.workRef, target: effect.target,
-      ...(effect.wait ? { request: nativeRequestOf(effect.wait.operation) } : {}) });
+      input: effect.input, ...(effect.wait ? { request: nativeRequestOf(effect.wait.operation) } : {}) });
     if (code === 3) throw new Error('authorize unknown: ' + reply.message);
     if (code === 0 && reply.decision === 'defer') return 'defer';
     return code === 0 && reply.decision === 'allow' && !completionBlocked ? 'allow' : 'deny';

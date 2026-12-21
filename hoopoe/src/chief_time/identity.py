@@ -6,7 +6,7 @@ A persistent member label can identify a replacement conversation; only exact
 native session evidence identifies an unchanged conversation.
 """
 import fcntl
-from .store import Conflict, decode, encode, native_key
+from .store import Conflict, decode, encode, native_key, without_route
 from .bridge import HCError, same_identity
 
 canonical=native_key
@@ -252,7 +252,7 @@ def adopt_worker(s, h, todo_id, address, pi_ref=None):
         if "retire" in s.todo(todo_id)["authority"] and not b.get("pi_ref"):
             raise Conflict("normal retirement requires bind --pi-ref for a local Pi Worker")
         previous=s.row("SELECT binding FROM workers WHERE todo_id=? AND address=?",(todo_id,b["address"]))
-        if previous and decode(previous["binding"])!=b:
+        if previous and without_route(decode(previous["binding"]))!=b:
             raise Conflict("release the previous Worker identity before binding a replacement")
         s.bind(todo_id,b,(t.get("foreground") or {}).get("cwd") or t.get("cwd") or "")
         member=s.row("SELECT worker_id FROM workers WHERE address=?",(b["address"],))["worker_id"]

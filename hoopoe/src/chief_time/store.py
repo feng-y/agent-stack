@@ -2,6 +2,7 @@
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -37,6 +38,16 @@ def now():
 
 def encode(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True)
+
+
+def without_route(binding):
+    return {k: v for k, v in binding.items() if k != "route_epoch"}
+
+
+def route_epoch(binding):
+    # Rows bound before first binds carried an epoch get a derived one: rewriting their
+    # binding would cancel queued sends that pin it, and every route change stores a new epoch.
+    return binding.get("route_epoch") or "legacy:" + hashlib.sha256(encode(binding).encode()).hexdigest()[:32]
 
 
 def native_prompt(card):
@@ -1390,8 +1401,10 @@ class Store:
         if p["binding"] and p["binding"]["address"]==binding["address"]:raise Conflict("Chief cannot bind itself as worker")
         current=self.row("SELECT * FROM workers WHERE address=?",(binding["address"],))
         if current and current["todo_id"]!=todo_id:raise Conflict("worker belongs to another Todo; explicitly unbind first")
-        if current and decode(current["binding"])==binding and current["worktree"]==worktree:return False
+        binding=without_route(binding)
+        if current and without_route(decode(current["binding"]))==binding and current["worktree"]==worktree:return False
         wid=current["worker_id"] if current else "w-"+uuid.uuid4().hex
+        binding={**binding,"route_epoch":uuid.uuid4().hex}
         if current:self._archive_binding(wid,todo_id,decode(current["binding"]),current["native_session"],current["joined_at"],"explicit rebind")
         self.db.execute("INSERT INTO workers(todo_id,address,binding,progress_at,worktree,joined_at,worker_id,native_session) VALUES(?,?,?,?,?,?,?,?)"
                         " ON CONFLICT(todo_id,address) DO UPDATE SET binding=excluded.binding,observed=NULL,progress_at=excluded.progress_at,worktree=excluded.worktree,joined_at=excluded.joined_at,native_session=excluded.native_session",
@@ -1400,7 +1413,10 @@ class Store:
         return True
 
     def bind(self,todo_id,binding,worktree=""):
-        with self.tx():self._bind(todo_id,binding,worktree)
+        """Returns the binding as stored, with the route_epoch later pins compare against."""
+        with self.tx():
+            self._bind(todo_id,binding,worktree)
+            return decode(self.row("SELECT binding FROM workers WHERE todo_id=? AND address=?",(todo_id,binding["address"]))["binding"])
 
     def unbind(self,todo_id,address):
         with self.tx():

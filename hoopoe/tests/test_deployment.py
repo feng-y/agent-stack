@@ -16,7 +16,7 @@ class MigrationTests(unittest.TestCase):
         self.a=binding("t2",2)
         self.s.activate(binding("t1",1),auto=True,worktree="/chief")
         self.s.create_todo("a","repair","proof",["send"],auto=True)
-        self.s.bind("a",self.a,"/repo")
+        self.a=self.s.bind("a",self.a,"/repo")
         self.wid=self.s.workers()[0]["worker_id"]
         self.s.remember_native(self.wid,self.a,SID)
         self.s.note("memory","preference","global","keep","test")

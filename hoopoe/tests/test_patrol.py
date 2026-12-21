@@ -16,7 +16,7 @@ class PatrolTests(unittest.TestCase):
         self.s=Store(self.tmp.name)
         self.gen=self.s.activate(binding("t1"),auto=True)["generation"]
         self.s.create_todo("a","ship","proof",["send"],auto=True)
-        self.s.bind("a",binding("t2"))
+        self.w=self.s.bind("a",binding("t2"))
         self.s.change_todo("a",1,status="blocked",next_action="external validation")
         self.s.observe("a","t2",{"status":"done","turn":1})
         w=self.claim()
@@ -72,7 +72,7 @@ class PatrolTests(unittest.TestCase):
         self.assertEqual(1,self.s.fire_timers())
         w=self.claim()
         head="cc548551e71de45bd6b8294dd40aefd31d650987"
-        self.s.prepare_action(self.gen,"a",self.s.todo("a")["revision"],"ci-read","send",binding("t2"),
+        self.s.prepare_action(self.gen,"a",self.s.todo("a")["revision"],"ci-read","send",self.w,
                               {"instruction":"read run 48961010840 back from the repository"},wake_id=w)
         self.s.begin_action("ci-read",self.gen)
         self.s.action_result("ci-read","confirmed",{"started":True,"run":48961010840,"head":head})
@@ -92,19 +92,19 @@ class PatrolTests(unittest.TestCase):
         self.s.change_todo("a",self.s.todo("a")["revision"],generation=self.gen,status="active",
                            next_action="advance with the authorized next step")
         self.assertEqual("active",self.s.todo("a")["status"])
-        self.s.prepare_action(self.gen,"a",self.s.todo("a")["revision"],"advance","send",binding("t2"),
+        self.s.prepare_action(self.gen,"a",self.s.todo("a")["revision"],"advance","send",self.w,
                               {"instruction":"continue the authorized work"})
         self.s.begin_action("advance",self.gen)
         self.s.action_result("advance","confirmed",{"started":True})
         # The same green evidence cannot send a second advance.
         with self.assertRaisesRegex(Conflict,"same logical action"):
-            self.s.prepare_action(self.gen,"a",self.s.todo("a")["revision"],"advance-again","send",binding("t2"),
+            self.s.prepare_action(self.gen,"a",self.s.todo("a")["revision"],"advance-again","send",self.w,
                                   {"instruction":"continue the authorized work"})
         # A separate real blocker still stops the advance.
         self.s.ask("a",self.s.todo("a")["revision"],self.gen,"Merge PR #212?",
                    "The maintainer must decide the merge.",kind="merge")
         with self.assertRaises(Conflict):
-            self.s.prepare_action(self.gen,"a",self.s.todo("a")["revision"],"advance-2","send",binding("t2"),
+            self.s.prepare_action(self.gen,"a",self.s.todo("a")["revision"],"advance-2","send",self.w,
                                   {"instruction":"continue with the merge"})
 
     def test_unchanged_quiescent_blocker_does_not_rearm(self):

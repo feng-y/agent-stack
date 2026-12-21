@@ -153,7 +153,7 @@ class DeliveryPipelineTests(unittest.TestCase):
                 self.assertEqual(launch["launch"]["runtime"]["ref"],ref)
                 self.assertEqual(launch["launch"]["expected_native_session"],sid)
                 resume_intent={**launch_intent,"argv":launch["launch"]["argv"],"expected_native_session":sid,
-                               "recover_worker":wid,"previous_binding":worker}
+                               "recover_worker":wid,"previous_binding":s.workers()[0]["binding"]}
                 s.prepare_action(g,"work",s.todo("work")["revision"],"fixture-recovery","launch",target,resume_intent)
                 s.begin_action("fixture-recovery",g)
                 s.action_result("fixture-recovery","confirmed",{"address":"t-resumed"})

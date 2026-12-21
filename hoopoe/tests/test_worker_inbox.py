@@ -19,7 +19,7 @@ class WorkerInboxTest(unittest.TestCase):
         self.s.create_todo("test","Improve application","Independent verification",[],auto=True)
         self.s.create_todo("other","Another task","Not the same",[],auto=True)
         self.binding={"address":"t1","core":"c","created_ms":1,"pid":1,"foreground_pid":1,"app":"claude-code","session":None}
-        self.s.bind("test",self.binding)
+        self.binding=self.s.bind("test",self.binding)
         self.card={"state":"ready","binding":"a"*64,"request_id":"b"*64,
                    "prompt":{"kind":"approval","tool":"Bash","command":"npm test","native_call_id":"call-test"}}
 

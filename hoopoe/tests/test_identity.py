@@ -60,7 +60,7 @@ class IdentityTests(unittest.TestCase):
         self.h.add(self.a,sid=SID)
         self.g=self.s.activate(self.c,auto=True,worktree="/chief")["generation"]
         self.s.create_todo("a","deliver","proof",["send"],auto=True)
-        self.s.bind("a",self.a,"/repo")
+        self.a=self.s.bind("a",self.a,"/repo")
         identity.reconcile(self.s,self.h)
         self.wid=self.s.workers()[0]["worker_id"]
     def tearDown(self):self.s.close();self.tmp.cleanup()

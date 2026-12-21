@@ -139,13 +139,16 @@ test('an inbox resolution is validated before it reaches the effect store', asyn
 
 test('Pipeline actions use the existing Core bridge under a durable SuperAgent effect', async () => {
   const calls: string[] = [];
+  const authorized: unknown[] = [];
   const bridge: Bridge = async request => {
-    if (request.op === 'authorize') return { code: 0, reply: { decision: 'allow' } };
+    if (request.op === 'authorize') {
+      authorized.push(request.input);
+      return { code: 0, reply: { decision: 'allow' } };
+    }
     if (request.op === 'pipeline') {
       calls.push(String(request.operation));
       return { code: 0, reply: { status: 'confirmed', receipt: { operation: request.operation } } };
     }
-    if (request.op === 'pipeline_status') return { code: 0, reply: { status: 'confirmed', receipt: {} } };
     return { code: 2, reply: { message: 'unexpected ' + request.op } };
   };
   const store = new SqliteDocumentStore(join(dir, 'pipeline-effect.db'));
@@ -156,6 +159,39 @@ test('Pipeline actions use the existing Core bridge under a durable SuperAgent e
       input: { operation: 'phase', phaseKey: 'review' }, authorization: {}, maxAttempts: 1 });
     await agent.dispatchEffects();
     assert.deepEqual(calls, ['phase']);
+    assert.deepEqual(authorized, [{ operation: 'phase', phaseKey: 'review' }]);
     assert.equal((await agent.effects.get(todoA, 'pipeline-phase'))?.state, 'confirmed');
+  } finally { store.close(); }
+});
+
+test('an unknown merge stays unknown until the status probe reads its Core row', async () => {
+  const probes: unknown[] = [];
+  let remote = 'unknown';
+  let executed = 0;
+  const bridge: Bridge = async request => {
+    if (request.op === 'authorize') return { code: 0, reply: { decision: 'allow' } };
+    if (request.op === 'pipeline') {
+      executed += 1;
+      return { code: 3, reply: { error: 'unknown', message: 'merge action m1: remote outcome is unknown' } };
+    }
+    if (request.op === 'pipeline_status') {
+      probes.push({ operationId: request.operationId, operation: request.operation, revision: request.revision });
+      return { code: 0, reply: remote === 'merged' ? { status: 'confirmed', receipt: { action: 'm1' } } : { status: 'unknown' } };
+    }
+    return { code: 2, reply: { message: 'unexpected ' + request.op } };
+  };
+  const store = new SqliteDocumentStore(join(dir, 'pipeline-merge.db'));
+  const agent: SuperAgent = new SuperAgent({ store, instanceId: 'hoopoe-merge', scopes: [todoA], definition,
+    effects: hoopoeExecutors(bridge, () => agent) });
+  try {
+    await agent.effects.record(todoA, { operationId: 'pipeline-merge', kind: 'hoopoe.pipeline', target: 'todo-a',
+      input: { operation: 'merge', revision: 7 }, authorization: {}, maxAttempts: 1 });
+    await agent.dispatchEffects();
+    assert.equal((await agent.effects.get(todoA, 'pipeline-merge'))?.state, 'unknown');
+    remote = 'merged';
+    await agent.dispatchEffects();
+    const probe = { operationId: 'pipeline-merge', operation: 'merge', revision: 7 };
+    assert.deepEqual({ executed, probes }, { executed: 1, probes: [probe, probe] });
+    assert.equal((await agent.effects.get(todoA, 'pipeline-merge'))?.state, 'confirmed');
   } finally { store.close(); }
 });
