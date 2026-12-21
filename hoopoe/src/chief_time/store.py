@@ -1226,7 +1226,8 @@ class Store:
                     # candidate before changing the authoritative Todo state.
                     from . import handoff, pipeline as pipeline_mod
                     bound = (handoff.meta(self.root).get("pipeline") or {})
-                    if bound.get("ownerTodoId") == t["id"]:
+                    if (bound.get("ownerTodoId") == t["id"] and
+                            bound.get("id") == pipeline_mod.ROOK):
                         projected = pipeline_mod.project(self, bound)
                         identity = projected.get("candidateIdentity") or {}
                         if (not identity.get("sealed") or not identity.get("candidate") or
@@ -1234,7 +1235,8 @@ class Store:
                             raise Conflict("completion requires every Pipeline stage sealed against the current candidate")
                     from .rook import completion_ready as rook_done
                     rook_done(self,t)
-                    self._candidate_completion_ready(t)
+                    if bound.get("id") == pipeline_mod.ROOK:
+                        self._candidate_completion_ready(t)
                 if t["decision"] or t["unmet_dependencies"]:
                     raise Conflict("resolve dependencies and decisions before completion")
                 if not evidence or not all(isinstance(e,str) and e.strip() for e in evidence):

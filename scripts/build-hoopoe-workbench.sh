@@ -24,6 +24,8 @@ mkdir -p "$component"
 (cd superagent && npm run build -- --outDir "$component/dist")
 cp superagent/package.json "$component/"
 cp hoopoe/superagent-host/{package.json,host.ts,chief.ts,chief.md,supervision.ts,bridge.ts} "$host/"
+# The Python follow-up loop must fail the build if the bundled SuperAgent host cannot import its actual core.
+(cd "$host" && node --disable-warning=ExperimentalWarning --input-type=module -e "await import('./supervision.ts')")
 # Install only committed sources and the just-built Web bundle. Old setuptools build/
 # trees can otherwise reinsert a previous version's hashed assets into a new wheel.
 git archive "$commit" hoopoe | tar -x -C "$build/source"
