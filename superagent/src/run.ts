@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { DeferredRequests, operationDigest, type DeferredChoice, type DeferredDecision, type DeferredDelivery, type DeferredOperation,
   type DeferredQuestion } from './deferred.js';
 import { SuperAgentError } from './errors.js';
-import type { AckOutcome, AgentEvent, EventLog, EventRecord } from './event-log.js';
+import type { AckOutcome, AgentEvent, ControlEvent, EventLog, EventRecord } from './event-log.js';
 import type { Clock, DocumentStore, Logger, TransactionContext } from './ports.js';
 import { checkedScope, scopeId, type Scope } from './scope.js';
 import type { EffectIntent, EffectStore } from './effects.js';
@@ -71,8 +71,8 @@ export type AgentDefinition = {
    * `runs.assertLease(scope, lease, db)` inside the write's own transaction.
    */
   onOutcome?(scope: Scope, event: AgentEvent, outcome: RuntimeOutcome, lease: RunLease): Promise<void> | void;
-  /** Host control events (a `timer.due` or a `source: 'control'` event, each with `payload.control`) bypass Runs. The handler must tolerate replay after a lost ack. */
-  control?(scope: Scope, event: AgentEvent): Promise<ControlOutcome> | ControlOutcome;
+  /** Events the host submitted with `submitControl`, or a timer with `control`, bypass Runs. The handler must tolerate replay after a lost ack. */
+  control?(scope: Scope, event: ControlEvent): Promise<ControlOutcome> | ControlOutcome;
 };
 
 export type RunLease = { runId: string; sessionId: string; resumed: boolean; claimId: string; until: number };
@@ -346,10 +346,9 @@ export type RunPipelineOptions = {
   claimLeaseMs?: number;
 };
 
-/** Only the host submits these two sources, so an application payload with `control` still starts a Run. */
-function isControl(event: AgentEvent): boolean {
-  return ((event.source === 'timer' && event.kind === 'timer.due') || event.source === 'control') &&
-    typeof (event.payload as { control?: unknown } | null)?.control === 'string';
+/** Trust comes from the record, which only `submitControl` and control timers mark; event fields are never trusted. */
+function isControl(record: EventRecord): record is ControlEvent {
+  return typeof record.control === 'string';
 }
 
 export class RunPipeline {
@@ -493,7 +492,7 @@ export class RunPipeline {
     }
   }
 
-  private async runControl(scope: Scope, event: EventRecord): Promise<void> {
+  private async runControl(scope: Scope, event: ControlEvent): Promise<void> {
     let outcome: ControlOutcome;
     const leaseMs = this.options.claimLeaseMs ?? 60_000;
     const heartbeat = setInterval(() => {

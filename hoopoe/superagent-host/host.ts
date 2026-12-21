@@ -64,7 +64,7 @@ export async function settleFromInbox(agent: SuperAgent, bridge: Bridge, scope: 
 
 export function deliveryControl(bridge: Bridge): NonNullable<AgentDefinition['control']> {
   return async (scope, event) => {
-    if ((event.payload as { control?: string }).control !== 'delivery.reconcile' ||
+    if (event.control !== 'delivery.reconcile' ||
         !scope.workRef || event.workRef !== scope.workRef) {
       return { state: 'failed', detail: 'unknown_delivery_control' };
     }

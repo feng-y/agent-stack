@@ -21,6 +21,8 @@ export type EventClaim = { id: string; instance: string; until: number };
 
 export type EventRecord = AgentEvent & {
   scope: Scope;
+  /** Set only by `submitControl`/`submitControlWithin`, never from event fields: the record takes the model-free control lane. */
+  control?: string;
   state: EventState;
   attempts: number;
   claim?: EventClaim;
@@ -29,6 +31,9 @@ export type EventRecord = AgentEvent & {
   createdAt: number;
   updatedAt: number;
 };
+
+/** A record the host marked for the control lane. */
+export type ControlEvent = EventRecord & { control: string };
 
 export type AckOutcome = 'done' | 'failed' | 'deferred';
 export type ClaimOptions = { instance: string; limit?: number; leaseMs?: number };
@@ -56,8 +61,10 @@ function eventDocumentId(scope: Scope, eventId: string) {
   return scopeId(scope) + ':' + createHash('sha256').update(eventId).digest('hex').slice(0, 40);
 }
 
-function sameEvent(record: EventRecord, event: AgentEvent) {
-  return record.source === event.source && record.kind === event.kind &&
+const controlName = /^[a-z][a-z0-9.-]{0,63}$/;
+
+function sameEvent(record: EventRecord, event: AgentEvent, control: string | undefined) {
+  return (record.control ?? '') === (control ?? '') && record.source === event.source && record.kind === event.kind &&
     (record.workRef ?? '') === (event.workRef ?? '') &&
     JSON.stringify(record.payload) === JSON.stringify(event.payload);
 }
@@ -75,20 +82,39 @@ export class EventLog {
     return this.documents.transaction(db => this.submitWithin(db, scope, event));
   }
 
-  /** Same transaction as the caller, used by timer delivery. */
+  /** Same transaction as the caller. */
   async submitWithin(db: TransactionContext, scope: Scope, event: AgentEvent): Promise<{ duplicate: boolean; record: EventRecord }> {
+    return this.write(db, scope, event, undefined);
+  }
+
+  /** Host entry for the control lane. Application ingress uses `submit`, which can never mark a record as control. */
+  async submitControl(scope: Scope, event: AgentEvent, control: string): Promise<{ duplicate: boolean; record: EventRecord }> {
+    checkedScope(scope);
+    checkedEvent(event);
+    return this.documents.transaction(db => this.submitControlWithin(db, scope, event, control));
+  }
+
+  /** Same transaction as the caller, used by timer delivery. */
+  async submitControlWithin(db: TransactionContext, scope: Scope, event: AgentEvent, control: string): Promise<{ duplicate: boolean; record: EventRecord }> {
+    if (typeof control !== 'string' || !controlName.test(control)) throw new SuperAgentError(400, 'invalid_control');
+    return this.write(db, scope, event, control);
+  }
+
+  private async write(db: TransactionContext, scope: Scope, event: AgentEvent, control: string | undefined) {
     checkedScope(scope);
     checkedEvent(event);
     const id = eventDocumentId(scope, event.eventId);
     const index = await this.documents.readForUpdate<string[]>(indexScope, scopeId(scope), scope.owner, () => [], db);
     const existing = await this.documents.readForUpdate<EventRecord | null>(eventScope, id, scope.owner, () => null, db);
     if (existing.value) {
-      if (!sameEvent(existing.value, event)) throw new SuperAgentError(409, 'event_id_conflict');
+      if (!sameEvent(existing.value, event, control)) throw new SuperAgentError(409, 'event_id_conflict');
       return { duplicate: true, record: existing.value };
     }
     const now = this.clock();
+    // An extra `control` key on the event is dropped, so only the host entries can set it.
+    const { control: _forged, ...fields } = event as AgentEvent & { control?: unknown };
     const record: EventRecord = {
-      ...event, scope, state: 'pending', attempts: 0, createdAt: now, updatedAt: now,
+      ...fields, scope, state: 'pending', attempts: 0, createdAt: now, updatedAt: now, ...(control ? { control } : {}),
     };
     await this.documents.write(eventScope, id, scope.owner, 0, record, db, { clearPrevious: true });
     if (!index.value.includes(event.eventId)) {

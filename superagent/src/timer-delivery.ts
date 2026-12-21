@@ -145,7 +145,7 @@ export class TimerStore {
           scheduleId, occurrenceId: occurrenceId(scheduleId, timer.dueAt), dueAt: timer.dueAt,
           missed, payload: timer.payload, ...(timer.workRef ? { workRef: timer.workRef } : {}),
         };
-        await events.submitWithin(db, scope, {
+        const event = {
           eventId: 'timer:' + scheduleId + ':' + timer.dueAt,
           source: 'timer',
           kind: 'timer.due',
@@ -153,7 +153,9 @@ export class TimerStore {
           payload: { timer: true, ...occurrence, ...(timer.control ? { control: timer.control } : {}) },
           ...(timer.workRef ? { workRef: timer.workRef } : {}),
           ...(timer.sessionId ? { sessionId: timer.sessionId } : {}),
-        });
+        };
+        if (timer.control) await events.submitControlWithin(db, scope, event, timer.control);
+        else await events.submitWithin(db, scope, event);
         delivered.push(occurrence);
         if (timer.intervalMs) {
           value[scheduleId] = { ...timer, dueAt: timer.dueAt + (Math.floor((now - timer.dueAt) / timer.intervalMs) + 1) * timer.intervalMs, missed };

@@ -35,7 +35,7 @@ export async function supervise({ root, profile, tasks, receipts = [] }: Profile
       instructions: () => '',
       runtime: () => { throw new Error('Pipeline follow-up cannot start a model Run'); },
       control: async (scope, event) => {
-        if (event.workRef !== scope.workRef || (event.payload as { control?: string }).control !== 'delivery.reconcile')
+        if (event.workRef !== scope.workRef || event.control !== 'delivery.reconcile')
           return { state: 'failed', detail: 'unknown_followup_control' };
         const timer = (await agent.timers.list(scope))[scheduleId];
         if (!timer) return { state: 'failed', detail: 'followup_timer_missing' };
@@ -67,8 +67,8 @@ export async function supervise({ root, profile, tasks, receipts = [] }: Profile
     for (const receipt of receipts) {
       // The timer above is the fallback for a Todo that is not followed; its handler needs that timer.
       if (!watched.has(receipt.todo) || !receipt.eventId.startsWith('native-turn:')) continue;
-      await agent.submit(scopeFor(profile, receipt.todo), { eventId: receipt.eventId, source: 'control', kind: 'native.settled',
-        occurredAt: now, workRef: receipt.todo, payload: { control: 'delivery.reconcile' } });
+      await agent.submitControl(scopeFor(profile, receipt.todo), { eventId: receipt.eventId, source: 'native', kind: 'native.settled',
+        occurredAt: now, workRef: receipt.todo, payload: {} }, 'delivery.reconcile');
     }
     await agent.tick(now);
   } finally {
