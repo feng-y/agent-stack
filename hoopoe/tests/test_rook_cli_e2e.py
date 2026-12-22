@@ -112,6 +112,7 @@ class RookCliEndToEnd(unittest.TestCase):
         self.assertEqual(["增量导出与全量结果一致", "旧格式可读", "用户追加：先补回归测试"], changed["spec"]["criteria"])
         self.assertIn("read it again", self.run_cli("rook-confirm-spec", todo, shown["spec_version"], "--generation", str(g), chief=True, ok=False))
         self.run_cli("rook-confirm-spec", todo, changed["spec_version"], "--generation", str(g), chief=True)
+        rev = self.run_cli("inspect", todo)["todo"]["revision"]
         launched = self.run_cli("launch", todo, "--profile", "sleeper", "--cwd", self.tmp.name, "--generation", str(g),
                                 "--revision", str(rev), chief=True)
         self.assertEqual("confirmed", launched["state"], launched)

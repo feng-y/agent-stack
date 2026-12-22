@@ -306,6 +306,21 @@ def gate(s, t, kind):
     return version(r)
 
 
+def hold(s, todo_id):
+    """Why Core may not dispatch a native turn for this Todo now, or None.
+
+    The poll belongs to the Chief's loop, and a native plan also runs without a Chief: an observation that is
+    too old to carry the dispatch is read again here."""
+    try:
+        r = s.row("SELECT * FROM rook_tasks WHERE todo_id=?", (todo_id,))
+        if r and not fresh(s, r):
+            refresh(s, todo_id, transport(s))
+        gate(s, s.todo(todo_id), "launch")
+    except Conflict as exc:
+        return str(exc)
+    return None
+
+
 def gated(kind, intent):
     """Effects that dispatch, merge or judge a review run only against a confirmed current Rook Spec."""
     return kind in ("send", "launch", "merge", "retire") or (kind == "rook" and intent.get("op") in REVIEW_OPS)
@@ -368,8 +383,8 @@ def _observe(s, todo_id, d, *, cursor=None, confirm=False):
     """Inside a tx. The single cache update for poll, refresh and own writes.
 
     Revisions only move forward. A changed Spec gets a new version (sha@revision), voids live
-    reviews, and wakes the Chief. `confirm` puts only the first Spec of a Todo in force: a readback after a
-    write also holds what others changed before it, so any later Spec needs rook-confirm-spec.
+    reviews, and wakes the Chief. `confirm` puts only the first Spec of a Todo in force, by whoever linked or
+    created it; any later Spec needs rook-confirm-spec.
     """
     r = s.row("SELECT * FROM rook_tasks WHERE todo_id=?", (todo_id,))
     if d["revision"] < r["revision"]:
@@ -392,7 +407,7 @@ def _observe(s, todo_id, d, *, cursor=None, confirm=False):
     if changed:
         from .delivery import _invalidate
         _invalidate(s, todo_id, None, "Rook Spec changed")
-        if not confirm:
+        if r["confirmed"]:  # before that, rook-advance itself says what changed
             s._event("rook-spec:%s:%s" % (r["task_id"], d["revision"]), todo_id, "rook.spec_changed",
                      {"task": "RK-%s" % r["task_id"], "revision": d["revision"], "spec_version": "%s@%s" % (sha, rev),
                       "effect": "dispatch and review acceptance are blocked until rook-confirm-spec"})
@@ -416,8 +431,8 @@ def _confirm(s, todo_id):
     return True
 
 
-def refresh(s, todo_id, tr, confirm_target=None):
-    """Live read of the linked Task. confirm_target: details this caller wrote; a full matching readback confirms a first Spec."""
+def refresh(s, todo_id, tr):
+    """Live read of the linked Task."""
     r = link(s, todo_id)
     if not r:
         raise Conflict("this Todo has no Rook Task")
@@ -426,7 +441,7 @@ def refresh(s, todo_id, tr, confirm_target=None):
         if d.get("error"):
             _unavailable(s, todo_id, _error(d))
         else:
-            _observe(s, todo_id, d, confirm=confirm_target is not None and holds(d, confirm_target))
+            _observe(s, todo_id, d)
     return show(s, todo_id)
 
 
@@ -556,7 +571,7 @@ def _write(s, generation, todo_id, wake_id, op, request, tr):
         receipt["reconcile"] = "rook-reconcile " + key
     _settle(s, key, state, receipt)
     if state == "confirmed":
-        refresh(s, todo_id, tr, confirm_target=request if op == "updateTaskDetails" else None)
+        refresh(s, todo_id, tr)
     return key, {"action": key, "state": state, "receipt": receipt}
 
 
@@ -590,15 +605,14 @@ def _readback(s, key, todo_id, op, request, tr, first=None):
     _settle(s, key, state, receipt)
     with s.tx():
         if s.row("SELECT 1 FROM rook_tasks WHERE todo_id=?", (todo_id,)):
-            _observe(s, todo_id, d, confirm=reached and op == "updateTaskDetails")
+            _observe(s, todo_id, d)
     return {"action": key, "state": state, "receipt": receipt}
 
 
 def update(s, generation, todo_id, changes, tr, wake_id=None):
     """Full-DTO read-modify-write of Rook details at the current revision, then full readback.
 
-    An automatic Chief records progress (plan, evidence). It cannot edit the user's Spec fields:
-    the confirm-on-readback would let it approve its own change to the goal. Ask the user instead.
+    An automatic Chief records progress (plan, evidence). It cannot edit the user's Spec fields. Ask the user instead.
     """
     if generation is not None and set(changes) & set(USER_SPEC):
         raise Conflict("an automatic Chief cannot change the user's Rook Spec fields (%s); ask the user"
@@ -858,7 +872,7 @@ def advance(s, generation, intent_id, tr, wake_id=None):
             _observe(s, todo_id, d)
         r = link(s, todo_id)
         # The desired Spec, or a Spec the Chief explicitly read and confirmed at this version.
-        if not holds(d, target) and r["confirmed"] != version(r):
+        if not (holds(d, target) and d["task"]["title"].strip() == i["desired"]["title"].strip()) and r["confirmed"] != version(r):
             if d["revision"] != i["created_revision"]:
                 reason = "the Rook Task changed after creation; read it and confirm or update it explicitly"
                 with s.tx():

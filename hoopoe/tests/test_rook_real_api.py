@@ -234,6 +234,27 @@ class RookRealApi(unittest.TestCase):
         self.assertEqual(("blocked", "the Rook Task changed after creation; read it and confirm or update it explicitly"),
                          (done["state"], done["reason"]))
         self.assertIn("用户先改验收", rook.show(self.s, first["todo"])["spec"]["criteria"], "the user's edit stands")
+        with self.as_user(self.chief):
+            rook.update(self.s, self.g, first["todo"], {"plan": "Chief 的进度"}, self.tr)
+            self.assertEqual("blocked", rook.advance(self.s, self.g, first["intent"], self.tr)["state"], "writing progress is not reading the Spec")
+            rook.confirm_spec(self.s, self.g, first["todo"], rook.show(self.s, first["todo"])["spec_version"])
+            self.assertEqual("ready", rook.advance(self.s, self.g, first["intent"], self.tr)["state"])
+
+    def test_a_title_the_user_changed_during_creation_is_read_first(self):
+        renamed, real = [], self.tr
+
+        def tr(action, **fields):
+            got = real(action, **fields)
+            if action == "confirmTaskPlan":
+                renamed.append(1)  # the user renames the Task right after the plan was confirmed
+            if renamed and action == "getTaskDetails" and "task" in got:
+                got = {**got, "task": {**got["task"], "title": "用户改名"}, "revision": got["revision"] + 1}
+            return got
+
+        with self.as_user(self.chief):
+            done = rook.create(self.s, self.g, self.spec("Chief 改名 " + uuid.uuid4().hex[:6]), tr)
+        self.assertEqual("blocked", done["state"], done)
+        self.assertFalse(rook.show(self.s, done["todo"])["spec_confirmed"])
 
     def test_over_long_delegation_is_rejected_before_any_rook_effect(self):
         with self.assertRaisesRegex(Conflict, "delegation is 2001 chars; a Rook activity message is limited to 2000"):

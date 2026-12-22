@@ -39,7 +39,7 @@ def target(s, todo):
         "SELECT 1 FROM inbox i JOIN goal_revisions g ON g.todo_id=i.todo_id AND g.revision=? "
         "WHERE i.todo_id=? AND i.kind=? AND i.created>=g.confirmed_at",(t["work_revision"],todo,KIND))
     fast = plan and (task_feedback.has_repair(s,todo) or changed or (
-        checkpoint.get("state") not in ("verified","blocked",*NATIVE_WAIT)
+        checkpoint.get("state") not in ("verified","blocked","waiting_rook",*NATIVE_WAIT)
         and (checkpoint.get("state") != "awaiting_forge_review" or mr or plan["config"].get("open_mr"))))
     return {"todo":todo,"intervalMs":3000 if fast else 60000,"plan":plan,"mr":mr}
 

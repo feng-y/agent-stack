@@ -124,7 +124,10 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
             prior_plan = {}
             stale_revision = True
         if t["rook"] and not t["rook"]["spec_confirmed"]:
-            raise Conflict("the Rook Spec changed; the Chief reads it and runs rook-confirm-spec, then this starts over on it")
+            unread = "the Rook Spec changed; the Chief reads it and runs rook-confirm-spec, then this starts over on it"
+            if not prior:
+                raise Conflict(unread)
+            return {"state":"waiting_rook", "reason":unread}
         if prior_plan and prior_plan.get("identity") != ident:
             raise Conflict("native Pipeline is already pinned to another contract or plan")
         lane = s.row("SELECT 1 FROM inbox WHERE id=?", ("direct-runtime:" + todo,))
@@ -264,7 +267,8 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
                                     "unconfirmed" if outcome == "unknown" else "failed")
             seen.update(turn=turn_id, task=runtime_task, observation=observation)
             if outcome in ("pending", "claimed"):
-                return {"state": "dispatched", "stage": stage["id"], "turn": turn_id}
+                held = rook.hold(s, todo) if outcome == "pending" else None
+                return {"state": "dispatched", "stage": stage["id"], "turn": turn_id, **({"reason": held} if held else {})}
             if outcome == "unknown":
                 return unconfirmed
             return {"state": "blocked", "stage": stage["id"], "turn": turn_id,
@@ -294,6 +298,9 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
             return unconfirmed
         if snap["turns"] or snap["pending"] or actual["runtime"] != pick["runtime"] or actual["model"] != pick.get("model"):
             raise Conflict("native Pipeline cannot send into a reused or changed session")
+        held = rook.hold(s, todo)
+        if held:
+            return {"state": "waiting_rook", "stage": stage["id"], "reason": held}
         if read_only:
             patch = lifecycle.git(cwd,"diff","--no-ext-diff","--no-textconv",proof["base"],candidate,"--")
             if patch.returncode or len(patch.stdout.encode()) > 128_000:
@@ -746,6 +753,10 @@ def authorize_dispatch(s, effect):
             lifecycle._read(pinned["cwd"],"rev-parse","HEAD") != repair["candidate"]
             or lifecycle._read(pinned["cwd"],"status","--porcelain") != "")):
         return "defer"
+    try:
+        rook.gate(s, t, "launch")
+    except Conflict:
+        return "defer"  # the next check reads Rook again and shows why it waits
     return "allow"
 
 
