@@ -1962,6 +1962,8 @@ class Store:
             raise Conflict("an effect operation id is required")
         if not isinstance(evidence,str) or not evidence.strip() or len(evidence)>8000:
             raise Conflict("effect resolution requires concrete evidence")
+        if operation_id.startswith("hoopoe.dispatch:"):
+            return self._resolve_dispatch(todo_id,operation_id,outcome,evidence)
         if engine(self.root)!="superagent":
             raise Conflict("effect resolution applies to the SuperAgent engine")
         event_id="effect-resolve:"+uuid.uuid4().hex
@@ -1970,6 +1972,23 @@ class Store:
             self.todo(todo_id)
             self._event(event_id,todo_id,"effect.resolve",payload,force_pending=True)
         return {"queued":event_id,"todo":todo_id,**payload}
+
+    def _resolve_dispatch(self, todo_id, operation_id, outcome, evidence):
+        """Record a person's word for `native_pipeline.dispatch_status`, which uses it only once another host answers for the pinned one."""
+        from . import superagent_effects
+        if outcome!="absent":
+            raise Conflict("the Runtime confirms a dispatch by itself; a person can only say that it is not running")
+        self.todo(todo_id)
+        unknown=[e["operationId"] for e in superagent_effects.dispatches(self,todo_id) if e["state"]=="unknown"]
+        if operation_id not in unknown:
+            raise Conflict("this Todo has no unknown dispatch "+operation_id+"; its unknown dispatches: "+(", ".join(unknown) or "none"))
+        payload={"operationId":operation_id,"outcome":outcome,"evidence":evidence.strip()}
+        event_id="dispatch-resolve:"+uuid.uuid4().hex
+        with self.tx():
+            self._event(event_id,todo_id,"dispatch.resolve",payload)
+            # Evidence for the next probe, never a wake for the Chief.
+            self.db.execute("UPDATE inbox SET settled=1,disposition='evidence' WHERE id=?",(event_id,))
+        return {"recorded":event_id,"todo":todo_id,**payload}
 
     def recheck_environment(self, action_id, generation, evidence):
         with self.tx():

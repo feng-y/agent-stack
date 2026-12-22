@@ -133,7 +133,7 @@ def active_pipeline_lane(s,todo):
     if not binding or binding.get("ownerTodoId")!=todo:
         raise Conflict("native Pipeline owner changed")
     from . import superagent_effects
-    from .native_pipeline import OPERATION, _latest_repair
+    from .native_pipeline import OPERATION, _latest_repair, current_attempt
     sent={e["operationId"]:e for e in superagent_effects.dispatches(s,todo)}
     p=pipeline.project(s,binding)
     dev, review, *_=p["stages"]
@@ -155,7 +155,7 @@ def active_pipeline_lane(s,todo):
     is_review = is_formal or (dev["status"]=="completed" and local_review)
     stage=review if is_review else dev
     if not is_review and not repair:
-        turn="pipeline-"+ident+"-"+dev["id"]
+        turn=current_attempt(sent,"pipeline-"+ident+"-"+dev["id"])
         return dispatched(turn) if revision>1 and OPERATION+turn in sent else {"stage":dev["id"]}
     if is_review:
         role="local-review" if local_review and OPERATION+"pipeline-"+active_ident+"-"+review["id"] not in sent else "review"
@@ -163,7 +163,7 @@ def active_pipeline_lane(s,todo):
     else:
         role="repair"
         cwd=plan["config"]["worktree"]
-    turn="pipeline-"+active_ident+"-"+(role if role=="local-review" else stage["id"])
+    turn=current_attempt(sent,"pipeline-"+active_ident+"-"+(role if role=="local-review" else stage["id"]))
     dispatch=sent.get(OPERATION+turn)
     if not dispatch:
         return {"stage":stage["id"]}

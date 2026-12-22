@@ -22,6 +22,23 @@ DEVELOPMENT = {"launch", "send", "worktree"}
 FENCE = ("instance", "task", "epoch", "cwd", "readOnly", "permissionMode")
 
 
+ATTEMPTS = 3
+
+
+def attempts(turn):
+    """The ids one turn may be dispatched under; a stage id holds no dot."""
+    return [turn, *(turn + ".a" + str(n) for n in range(2, ATTEMPTS + 1))]
+
+
+def current_attempt(sent, turn):
+    """The newest dispatch of `turn`. One that provably never ran gives way to the next attempt."""
+    for ident in attempts(turn):
+        effect = sent.get(OPERATION + ident)
+        if not effect or effect["state"] != "failed" or effect.get("settledBy") != "status":
+            break
+    return ident
+
+
 class Unconfirmed(Exception):
     """The submit may have reached the host. Not a Conflict: nothing proves the turn was not sent."""
 
@@ -223,6 +240,7 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
         if stage["status"] == "pending" and not local_review:
             pipeline.write_stage(s, binding, todo, stage["id"], "active")
     turn_id = "pipeline-" + active_ident + "-" + ("local-review" if local_review else stage["id"])
+    turn_id, base_turn = current_attempt(sent, turn_id), turn_id
     effect = sent.get(OPERATION + turn_id)
     pinned = effect["input"] if effect else {}
     observation = {"stage":stage["id"],"runtime":pick["runtime"],"state":"dispatched"}
@@ -283,6 +301,12 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
         if repair and stage is first and (lifecycle._read(root,"rev-parse","HEAD")!=repair["candidate"] or
                 lifecycle._read(root,"status","--porcelain")!=""):
             raise Conflict("repair requires the exact rejected candidate in the clean owned worktree")
+        for earlier in attempts(base_turn):
+            for message in sent.get(OPERATION + earlier, {}).get("input", {}).get("feedback", ()):
+                # A withdrawn dispatch took its notes with it: they go into this one.
+                with s.tx():
+                    s.db.execute("UPDATE inbox SET disposition=? WHERE id=? AND todo_id=? AND disposition='bound'"
+                                 " AND json_extract(payload,'$.kind')='note'", (task_feedback.ROUTED, "task-feedback:"+message, todo))
         note_ids, note_text = _feedback_notes(s,todo,contract,context_proof)
         if stage is first and task_metadata.get("developmentBot"):
             from . import development_bot
@@ -520,7 +544,7 @@ def _feedback_repair(s,todo,binding,p,ident,active_ident,round_no,root,contract,
                 s.db.execute("UPDATE inbox SET disposition='stale' WHERE id=?", (row["id"],))
             continue
         for role in ("local-review",review["id"]):
-            turn = "pipeline-"+active_ident+"-"+role
+            turn = current_attempt(sent, "pipeline-"+active_ident+"-"+role)
             old = sent.get(OPERATION+turn)
             if not old:
                 continue
@@ -615,7 +639,8 @@ def authorize_dispatch(s, effect):
             or t["work_revision"] != basis.get("goal_revision")
             or decode(row["payload"])["identity"] != basis["plan"]
             or delivery.contract(t) != basis.get("contract")
-            or pinned["turn"] not in ("pipeline-"+active+"-"+name for name in ("local-review", pinned["stage"]))):
+            or pinned["turn"] not in (turn for name in ("local-review", pinned["stage"])
+                                      for turn in attempts("pipeline-"+active+"-"+name))):
         return "deny"
     if not s.ready(t) or not auto_profile(p) or not DEVELOPMENT <= set(t["authority"]) or (pinned["role"] == "repair" and (
             lifecycle._read(pinned["cwd"],"rev-parse","HEAD") != repair["candidate"]
@@ -644,16 +669,20 @@ def dispatch(effect, request):
     return {"instance": pinned["instance"], "task": task, "turn": pinned["turn"], "epoch": pinned["epoch"]}
 
 
-def dispatch_status(effect, request):
-    """The host's turn for an unknown dispatch, or None. A missing turn is not proof: the submit may still land."""
+def dispatch_status(effect, request, ruled_out=False):
+    """What the pinned host says of an unknown dispatch: it has the turn, or it withdrew it and will refuse it.
+
+    No host proves nothing. Another host means the pinned one's database is gone; only then does a person's
+    word that no Worker of it is running (`ruled_out`) settle the dispatch."""
     pinned = effect["input"]
     try:
-        snap = request({"op": "state", "task": pinned["task"]})
-    except Conflict:
-        return None
-    if snap["task"]["epoch"] != pinned["epoch"] or not any(turn["id"] == pinned["turn"] for turn in snap["turns"]):
-        return None
-    return {"instance": snap.get("instance"), "task": pinned["task"], "turn": pinned["turn"], "epoch": pinned["epoch"]}
+        withdrawn = request({"op": "withdraw", "task": pinned["task"], "turn": pinned["turn"],
+                             "instance": pinned["instance"]})["withdrawn"]
+    except Conflict as exc:
+        return {"status": "absent" if ruled_out and str(exc) == "native_instance_changed" else "unknown"}
+    if withdrawn:
+        return {"status": "absent"}
+    return {"status": "confirmed", "receipt": {k: pinned[k] for k in ("instance", "task", "turn", "epoch")}}
 
 
 def step(s, todo, config, request, *, transport=None, socket_path=None, review_only=False, operator=False,

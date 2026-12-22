@@ -27,7 +27,7 @@ export async function readFollowupTimer(root: string, profile: string, todo: str
 
 const DISPATCH = 'hoopoe.dispatch';
 
-/** One turn for a native Worker. It has one attempt: an unknown outcome waits for the host to show the turn. */
+/** One turn for a native Worker. It has one attempt: for an unknown outcome the host shows the turn or withdraws it. */
 export function dispatchExecutor(bridge: Bridge): EffectExecutor {
   const input: Input = async effect => ({ todo: effect.scope.workRef, input: effect.input, authorization: effect.authorization });
   return {
@@ -62,9 +62,9 @@ export async function supervise({ root, profile, tasks, receipts = [] }: Profile
         try {
           // The decider needs each dispatch's state, pins and the plan that authorized it, not its prompt.
           const effects = (await agent.effects.list(scope)).filter(effect => effect.kind === DISPATCH)
-            .map(({ operationId, state, input, authorization, receipt, error }) => {
+            .map(({ operationId, state, input, authorization, receipt, error, settledBy }) => {
               const { text: _text, ...pins } = input as Record<string, unknown>;
-              return { operationId, state, receipt, error, authorization, input: pins };
+              return { operationId, state, receipt, error, settledBy, authorization, input: pins };
             });
           const { code, reply } = await bridge({ op: 'pipeline_followup', profile, todo: scope.workRef,
             event: event.eventId, nextDue: timer.dueAt, effects });

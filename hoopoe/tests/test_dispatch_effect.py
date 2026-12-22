@@ -7,14 +7,14 @@ import time
 import unittest
 from unittest.mock import patch
 
-from chief_time import delivery, followup, handoff, native_execution, native_pipeline, pipeline, superagent_bridge
+from chief_time import delivery, followup, handoff, native_execution, native_pipeline, pipeline, superagent_bridge, task_feedback
 from chief_time.store import Conflict, Store
 from test_delivery import FakeGitLab, HOST, IID, PROJECT
 import test_native_pipeline as native
 
 
 # What superagent-host/supervision.ts sends of each dispatch; dispatch.test.ts holds it to this list.
-WIRE = ("operationId", "state", "receipt", "error", "authorization", "input")
+WIRE = ("operationId", "state", "receipt", "error", "settledBy", "authorization", "input")
 
 
 def on_the_wire(effects):
@@ -166,7 +166,169 @@ class DispatchEffectTest(unittest.TestCase):
             self.assertFalse(s.rows("SELECT id FROM inbox WHERE kind='pipeline.native_verified'"))
             self.assertEqual((len(self.wire.sends), len(self.agent.records)), (1, 1))
 
-    def test_a_lost_dispatch_stays_unknown_is_probed_and_is_never_resent(self):
+    def lost_dispatch(self, d):
+        """A plan whose Development submit got no answer; returns the submit that may still arrive."""
+        self.agent = native.SuperAgent(self)
+        s, sha, plan = native.NativePipelineTest().fixture(d, pipeline.DEFAULT)
+        self.addCleanup(s.close)
+        self.socket, self.wire = str(Path(d)/"native.sock"), native.Wire(sha)
+        late = []
+
+        def lost(req):
+            if req["op"] == "submit":
+                late.append(req)
+                raise Conflict("native command result unconfirmed; inspect before acting again")
+            return self.wire(req)
+
+        self.assertEqual(native_pipeline.step(s, "work", plan, lost, socket_path=self.socket)["state"], "dispatch_pending")
+        self.assertEqual([r["state"] for r in self.agent.records], ["unknown"])
+        for name, double in (("configured_socket", lambda: self.socket), ("local_request", lambda _, req: self.wire(req))):
+            patcher = patch.object(native_execution, name, double)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return s, plan, late[0]
+
+    def test_a_dispatch_that_never_arrived_is_withdrawn_and_dispatched_under_a_new_id(self):
+        with TemporaryDirectory() as d:
+            s, plan, late = self.lost_dispatch(d)
+            first, = self.agent.records
+            self.agent.dispatch_effects(s, self.wire)
+            self.assertEqual((first["state"], first["settledBy"]), ("failed", "status"))
+            with self.assertRaisesRegex(Conflict, "native_turn_withdrawn"):
+                self.wire(late)
+            got = self.check(s, "effect:" + first["operationId"] + ":1:failed")
+            self.assertEqual(got["intent"]["input"]["turn"], first["input"]["turn"] + ".a2")
+            self.assertEqual("allow", native_pipeline.authorize_dispatch(s, self.agent.records[1]))
+            self.agent.dispatch_effects(s, self.wire)
+            self.assertEqual(len(self.wire.sends), 1)
+            self.assertEqual(native_execution.active_pipeline_lane(s, "work")["stage"], "implementation")
+            self.assertEqual(self.check(s, self.settled())["advanced"], ["implementation"])
+
+    def test_a_dispatch_the_host_refused_is_not_dispatched_again(self):
+        with TemporaryDirectory() as d:
+            s, plan, _ = self.lost_dispatch(d)
+            self.agent.records[0].update(state="failed", error="native Pipeline cannot send into a reused or changed session")
+            self.assertEqual("blocked", self.step(s, plan)["state"])
+            self.assertEqual(1, len(self.agent.records))
+
+    def withdrawn_review(self, d):
+        """The first Review dispatch never arrived; the second one runs."""
+        s, sha, plan = self.goal(d)
+        self.check(s, self.settled())
+        first = self.agent.records[-1]
+        first["state"] = "unknown"
+        self.agent.dispatch_effects(s, self.wire)
+        self.check(s, "effect:review")
+        self.agent.dispatch_effects(s, self.wire)
+        second = self.agent.records[-1]["input"]["turn"]
+        self.assertEqual(first["input"]["turn"] + ".a2", second)
+        return s, sha, second
+
+    def test_the_user_reaches_the_attempt_that_runs(self):
+        with TemporaryDirectory() as d:
+            s, _, second = self.withdrawn_review(d)
+            self.assertEqual(second, native_execution.active_pipeline_lane(s, "work")["receipt"]["turn"])
+        with TemporaryDirectory() as d:
+            s, _, _ = self.goal(d)
+            s.change_todo("work", s.todo("work")["revision"], goal="A different goal", acceptance="Another")
+            self.check(s, "timer:hoopoe.followup:1")
+            first = self.agent.records[-1]
+            first["state"] = "unknown"
+            self.agent.dispatch_effects(s, self.wire)
+            self.check(s, "timer:hoopoe.followup:2")
+            self.agent.dispatch_effects(s, self.wire)
+            self.assertEqual(first["input"]["turn"] + ".a2",
+                             native_execution.active_pipeline_lane(s, "work")["receipt"]["turn"])
+
+    def test_feedback_waits_for_the_review_attempt_that_ran(self):
+        with TemporaryDirectory() as d:
+            s, sha, _ = self.withdrawn_review(d)
+            development = self.agent.records[0]["input"]["turn"]
+            task_feedback.accept(s, "work", "Correct it", "2" * 32, kind="repair", action=development, candidate=sha)
+            self.check(s, "timer:hoopoe.followup:3")
+            self.assertEqual(1, len(s.rows("SELECT id FROM inbox WHERE kind='pipeline.native_repair_requested'")))
+
+    def test_dispatches_that_keep_failing_to_arrive_stop_after_three(self):
+        with TemporaryDirectory() as d:
+            s, plan, _ = self.lost_dispatch(d)
+            for n in range(6):
+                self.agent.dispatch_effects(s, self.wire)
+                self.check(s, "timer:hoopoe.followup:%d" % n)
+                if self.agent.records[-1]["state"] == "pending":
+                    self.agent.records[-1]["state"] = "unknown"
+            self.assertEqual([r["state"] for r in self.agent.records], ["failed"] * 3)
+            self.assertEqual(([], "blocked"), (self.wire.sends, self.step(s, plan)["state"]))
+
+    def test_an_old_dispatch_that_never_arrived_no_longer_holds_the_new_goal(self):
+        with TemporaryDirectory() as d:
+            s, _, late = self.lost_dispatch(d)
+            s.change_todo("work", s.todo("work")["revision"], goal="A different goal", acceptance="Another")
+            self.assertEqual("the previous goal revision still has a native turn in flight",
+                             self.check(s, "timer:hoopoe.followup:1")["reason"])
+            self.agent.dispatch_effects(s, self.wire)
+            got = self.check(s, "timer:hoopoe.followup:2")
+            self.assertEqual(2, got["intent"]["authorization"]["goal_revision"])
+            with self.assertRaisesRegex(Conflict, "native_turn_withdrawn"):
+                self.wire(late)
+
+    def probe(self, s, record):
+        return superagent_bridge.dispatch_status({"root": str(s.root), "todo": "work", **{
+            k: record[k] for k in ("operationId", "input", "authorization")}})["status"]
+
+    def test_another_host_proves_nothing_until_the_user_rules_the_dispatch_out(self):
+        with TemporaryDirectory() as d:
+            s, _, _ = self.lost_dispatch(d)
+            first, = self.agent.records
+            self.wire.instance = "a host with a new database"
+            self.wire.sessions.clear()
+            self.assertEqual("unknown", self.probe(s, first))
+            with self.assertRaisesRegex(Conflict, "confirms a dispatch by itself"):
+                s.queue_effect_resolution("work", first["operationId"], "confirmed", "seen")
+            with self.assertRaisesRegex(Conflict, "no unknown dispatch.*" + first["operationId"]):
+                s.queue_effect_resolution("work", "hoopoe.dispatch:other", "absent", "no process")
+            wakes = len(s.pending_events())
+            s.queue_effect_resolution("work", first["operationId"], "absent", "no Worker process is left")
+            self.assertEqual(wakes, len(s.pending_events()), "the Chief is not woken for it")
+            self.assertEqual("absent", self.probe(s, first))
+            self.assertEqual(set(), self.wire.withdrawn)
+            self.assertEqual("unknown", self.probe(s, {**first, "operationId": "hoopoe.dispatch:other"}))
+
+    def test_the_users_word_never_beats_a_turn_the_host_has(self):
+        with TemporaryDirectory() as d:
+            s, _, late = self.lost_dispatch(d)
+            first, = self.agent.records
+            self.wire(late)
+            self.turn()[1].update(state="received", outcome=None)
+            s.change_todo("work", s.todo("work")["revision"], goal="A different goal", acceptance="Another")
+            s.queue_effect_resolution("work", first["operationId"], "absent", "I saw no Worker")
+            with patch.object(native_execution, "local_request", side_effect=Conflict("host unavailable")):
+                self.assertEqual("unknown", self.probe(s, first))
+            self.assertEqual("confirmed", self.probe(s, first))
+            self.agent.dispatch_effects(s, self.wire)
+            got = self.check(s, "timer:hoopoe.followup:1")
+            self.assertEqual("the previous goal revision still has a native turn in flight", got["reason"])
+            self.assertNotIn("intent", got)
+
+    def test_a_note_goes_with_the_attempt_that_runs(self):
+        with TemporaryDirectory() as d:
+            s, _, _ = self.goal(d)
+            note = "3" * 32
+            task_feedback.accept(s, "work", "Mind the edge case", note)
+            self.check(s, self.settled())
+            first = self.agent.records[-1]
+            self.assertEqual([note], first["input"]["feedback"])
+            first["state"] = "unknown"
+            self.check(s, "timer:hoopoe.followup:down")
+            self.assertEqual("bound", s.row("SELECT disposition FROM inbox WHERE id=?", ("task-feedback:" + note,))["disposition"])
+            self.agent.dispatch_effects(s, self.wire)
+            self.check(s, "timer:hoopoe.followup:up")
+            second = self.agent.records[-1]
+            self.assertEqual((first["input"]["turn"] + ".a2", [note]), (second["input"]["turn"], second["input"]["feedback"]))
+            self.assertIn("Mind the edge case", second["input"]["text"])
+            row = s.row("SELECT * FROM inbox WHERE id=?", ("task-feedback:" + note,))
+            self.assertEqual(second["input"]["turn"], task_feedback.receipt(s, row)["dispatch"])
+
+    def test_a_lost_dispatch_stays_unknown_while_the_host_is_away_and_is_never_resent(self):
         with TemporaryDirectory() as d:
             self.agent = native.SuperAgent(self)
             s, sha, plan = native.NativePipelineTest().fixture(d, pipeline.DEFAULT)
@@ -184,18 +346,23 @@ class DispatchEffectTest(unittest.TestCase):
             self.assertEqual(record["state"], "unknown")
             with patch.object(native_execution, "configured_socket", lambda: self.socket), \
                     patch.object(native_execution, "local_request", lambda _, req: self.wire(req)):
-                request = {"root": str(s.root), "todo": "work", "input": record["input"], "authorization": record["authorization"]}
-                self.assertEqual(superagent_bridge.dispatch_status(request), {"status": "unknown"})
+                request = {"root": str(s.root), "todo": "work", "operationId": record["operationId"], "input": record["input"], "authorization": record["authorization"]}
+                with patch.object(native_execution, "local_request", side_effect=Conflict("host unavailable")):
+                    self.assertEqual(superagent_bridge.dispatch_status(request), {"status": "unknown"})
+
+                def away(req):
+                    raise Conflict("host unavailable")
+
                 for tick in range(3):
                     waiting = self.check(s, "timer:hoopoe.followup:%d" % tick)
                     self.assertEqual(waiting["reason"], "original native dispatch unconfirmed")
                     self.assertNotIn("intent", waiting)
-                    self.agent.dispatch_effects(s, self.wire)
+                    self.agent.dispatch_effects(s, away)
                 got = self.step(s, plan)
                 self.assertEqual((got["state"], got["reason"]), ("waiting_native_receipt", "original native dispatch unconfirmed"))
                 self.assertEqual((self.wire.sends, len(self.agent.records), record["state"]), ([], 1, "unknown"))
                 self.assertEqual(self.stages(s), ["active", "pending", "pending"])
-                # Only the host showing the original turn settles the dispatch.
+                # The submit had landed after all: the host shows the original turn.
                 session = self.wire.sessions[record["input"]["task"]]
                 session["task"]["session"] = "fixture-late"
                 session["turns"].append({"id": record["input"]["turn"], "state": "settled", "outcome": "succeeded", "response": "done"})
