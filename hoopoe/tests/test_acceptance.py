@@ -339,6 +339,7 @@ class WhoAcceptsTests(Case):
         self.start([{"text": "tests pass", "check": CHECK}], pipeline_id=plain)
         self.s.db.execute("UPDATE todos SET project=?", (str(self.repo),))
         self.check()
+        self.reviewed("r0", self.git("rev-parse", "HEAD"))
         self.assertEqual("acceptance", self.todo()["goal_state"], "everything but the grant is there")
         self.assertIsNone(self.todo()["acceptance_pipeline"])
         for binding in ({**handoff.meta(self.root)["pipeline"], "chiefAccepts": True}, pipeline.bind(granting, "work", catalog=catalog)):
