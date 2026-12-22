@@ -110,7 +110,7 @@ def guard_repair(s, todo, worker, predecessor, *, ignore=None):
 def project(s, todo):
     if not todo:
         return []
-    current_goal_revision = s.todo(todo)["goal_revision"]
+    current_goal_revision = s.todo(todo)["work_revision"]
     rows = s.rows("""
         SELECT a.id,a.state,a.association,a.target,a.receipt,a.worker_id,w.address,w.observed,
                a.created,a.rowid AS ordering

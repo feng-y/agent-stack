@@ -16,7 +16,7 @@ def _save(s, todo, stage, target, fact):
         raise RuntimeError("delivery observation requires a SQLite transaction")
     s.db.execute(DDL)
     target_ref, payload = encode(target), encode(fact)
-    goal_revision = s.todo(todo)["goal_revision"]
+    goal_revision = s.todo(todo)["work_revision"]
     prior = s.row("SELECT target,fact,updated FROM delivery_observations WHERE todo_id=? AND goal_revision=? AND stage=?",
                   (todo,goal_revision,stage))
     if prior and prior["target"] == target_ref:
@@ -34,11 +34,11 @@ def _save(s, todo, stage, target, fact):
                 raise Conflict("stale build observation cannot overwrite a production release")
         if same and stage == "merge" and previous.get("status") == "merged" and fact.get("status") != "merged":
             raise Conflict("stale forge observation cannot overwrite a merged result")
-    snapshot = {"stage":stage,"target":target,"previous":decode(prior["fact"]) if prior else None,"current":fact}
+    snapshot = {"stage":stage,"goal_revision":goal_revision,"target":target,"previous":decode(prior["fact"]) if prior else None,"current":fact}
     # A repeated legitimate state cycle has a different predecessor; identical retries are no-ops.
     previous_at = prior["updated"] if prior else 0
     updated = max(now(),previous_at+0.000001)
-    event_id = "pipeline-observed:" + sha256(encode([todo,goal_revision,previous_at,snapshot]).encode()).hexdigest()
+    event_id = "pipeline-observed:" + sha256(encode([todo,previous_at,snapshot]).encode()).hexdigest()
     if s.row("SELECT 1 FROM inbox WHERE id=?", (event_id,)):
         return False
     s._event(event_id,todo,"pipeline.observed",snapshot)
@@ -86,7 +86,7 @@ def current(s,todo):
     if expected is None:
         return {}
     target=delivery.target(s,todo)
-    goal_revision=s.todo(todo)["goal_revision"]
+    goal_revision=s.todo(todo)["work_revision"]
     facts={r["stage"]:{**decode(r["fact"]),"updated":r["updated"]}
            for r in s.rows("SELECT * FROM delivery_observations WHERE todo_id=? AND goal_revision=? AND target=?",
                            (todo,goal_revision,encode(target)))}

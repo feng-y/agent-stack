@@ -56,7 +56,7 @@ def accept(s, todo, body, message_id, *, profile=None, action="", candidate="", 
             raise Conflict("Task has ended")
         if kind == "repair" and not {"launch","send","worktree"}.issubset(t["authority"]):
             raise Forbidden("Task has no Development authority")
-        s._event(ident, todo, KIND, {**payload, "goal_revision":t["goal_revision"],
+        s._event(ident, todo, KIND, {**payload, "goal_revision":t["work_revision"],
                                      "contract":delivery.contract(t)})
         # The canonical note and its wake carrier commit together. A bound
         # terminal Chief consumes the carrier in its usual scoped Inbox wake;
@@ -97,7 +97,7 @@ def pending(s, todo):
 
 
 def has_repair(s,todo):
-    revision=s.todo(todo)["goal_revision"]
+    revision=s.todo(todo)["work_revision"]
     return any((payload := decode(row["payload"]))["kind"] == "repair" and
                payload.get("goal_revision") == revision for row in pending(s,todo))
 
@@ -170,7 +170,7 @@ def current_candidate(s,todo):
                 "WHERE value=json_extract(i.payload,'$.receipt')) "
                 "WHERE i.todo_id=? AND i.kind='pipeline.native_verified' AND p.ordinal=0 "
                 "AND p.status='completed' ORDER BY i.created DESC,i.rowid DESC LIMIT 1",
-                (s.todo(todo)["goal_revision"], todo))
+                (s.todo(todo)["work_revision"], todo))
 
 
 def timeline(s,todo,limit):

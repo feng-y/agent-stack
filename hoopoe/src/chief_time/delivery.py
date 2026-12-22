@@ -394,7 +394,7 @@ def _remote_mr(transport, tgt, *, owned=None):
 
 
 def _binding(t, tgt_ref, mr):
-    return {"goal_revision": t["goal_revision"], "target": tgt_ref, "head_sha": mr["sha"],
+    return {"goal_revision": t["work_revision"], "target": tgt_ref, "head_sha": mr["sha"],
             "target_branch": mr["target_branch"], "base_sha": mr["diff_refs"]["base_sha"],
             "contract": contract(t)}
 
@@ -587,7 +587,7 @@ def _collect_verdicts(s,todo=None,binding=None):
             continue
         t = s.todo(r["todo_id"])
         tgt = s.row("SELECT 1 FROM delivery_targets WHERE todo_id=?", (r["todo_id"],))
-        if (not tgt or r["goal_revision"] != t["goal_revision"] or contract(t) != r["contract"]
+        if (not tgt or r["goal_revision"] != t["work_revision"] or contract(t) != r["contract"]
                 or _target_ref(s, r["todo_id"]) != r["target"]):
             _invalidate(s, r["todo_id"], None, "contract or delivery target changed")
             continue
@@ -822,7 +822,7 @@ def completion_ready(s,t,*,delivery_evidence=None,confirmed_by=None,
     for a in s.rows("SELECT * FROM actions WHERE todo_id=? AND kind='merge' AND state='confirmed'",(t["id"],)):
         intent=decode(a["intent"]);receipt=decode(a["receipt"]) or {}
         r=s.row("SELECT * FROM delivery_reviews WHERE id=? AND state='passed'",(intent.get("review"),))
-        if (r and a["goal_revision"] == t["goal_revision"]
+        if (r and a["goal_revision"] == t["work_revision"]
                 and decode(a["target"])==ref and r["target"]==encode(tgt)
                 and r["contract"]==contract(t) and r["head_sha"]==intent.get("sha")
                 and receipt.get("sha")==r["head_sha"] and receipt.get("merge_commit_sha")):

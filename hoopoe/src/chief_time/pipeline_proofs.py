@@ -26,7 +26,7 @@ def _artifact(s,todo,version,category):
     return s.row("SELECT a.id,v.id,v.kind,v.path,v.sha256 FROM artifact_versions v "
                  "JOIN artifacts a ON a.id=v.artifact_id WHERE v.id=? AND a.todo_id=? "
                  "AND a.category=? AND v.goal_revision=? AND a.invalidated_at IS NULL AND v.invalidated_at IS NULL",
-                 (version,todo,category,s.todo(todo)["goal_revision"]))
+                 (version,todo,category,s.todo(todo)["work_revision"]))
 
 
 def attest(s,binding,todo,stage,attestation,*,coordinator=None):
@@ -44,7 +44,7 @@ def attest(s,binding,todo,stage,attestation,*,coordinator=None):
                 raise Conflict("automatic Rook receipt is limited to Development")
             pipeline.claimed_rook_wake(s,todo,*coordinator)
         t=s.todo(todo)
-        goal_revision=t["goal_revision"]
+        goal_revision=t["work_revision"]
         contract=delivery.contract(t)
         p=pipeline.project(s,binding)
         snapshot={**attestation,"goal_revision":goal_revision,"spec_contract":contract,"contract":contract}
@@ -126,7 +126,7 @@ def read(s,todo,binding,stage,refs):
     if len(refs)!=1 or not s.row("SELECT 1 FROM sqlite_master WHERE name='pipeline_stage_receipts'"):
         return None
     row=s.row("SELECT proof FROM pipeline_stage_receipts WHERE id=? AND todo_id=? AND goal_revision=? AND pipeline=? AND stage=?",
-              (refs[0],todo,s.todo(todo)["goal_revision"],binding["id"],stage))
+              (refs[0],todo,s.todo(todo)["work_revision"],binding["id"],stage))
     if not row:
         return None
     value=decode(row["proof"])
@@ -138,7 +138,7 @@ def read(s,todo,binding,stage,refs):
 def still_current(s,todo,receipt):
     from .delivery import contract
     current=s.todo(todo)
-    if receipt.get("goal_revision")!=current["goal_revision"] or receipt.get("spec_contract") not in (None,contract(current)):
+    if receipt.get("goal_revision")!=current["work_revision"] or receipt.get("spec_contract") not in (None,contract(current)):
         return False
     if receipt.get("dispatch"):
         from .dispatch_receipts import require_candidate

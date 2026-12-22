@@ -156,7 +156,7 @@ CREATE TABLE artifact_versions (
   source_kind TEXT NOT NULL CHECK(source_kind IN ('worker_post','review_report','chief_cite','user_attach')),
   source_id TEXT,
   pinned_by TEXT NOT NULL CHECK(pinned_by IN ('chief','user','reviewer')),
-  goal_revision INTEGER NOT NULL,
+  goal_revision INTEGER,
   created REAL NOT NULL,
   invalidated_at REAL,
   invalidated_reason TEXT,
