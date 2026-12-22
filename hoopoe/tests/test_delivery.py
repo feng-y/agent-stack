@@ -10,8 +10,10 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -39,6 +41,7 @@ class FakeGitLab:
     def __init__(self):
         self.calls = []
         self.merge_error = None
+        self.dates = {}
         self.set(A)
 
     def set(self, sha, status="success", jobs=("test", "lint")):
@@ -53,6 +56,10 @@ class FakeGitLab:
     def mr(self, host, project, iid):
         self.calls.append(("mr", host, project, iid))
         return copy.deepcopy(self.mr_state)
+
+    def committed(self, host, project, sha):
+        """A head no test dated was committed just now."""
+        return datetime.fromtimestamp(self.dates.get(sha, time.time() + 1), timezone.utc).isoformat().replace("+00:00", "Z")
 
     def jobs(self, host, project, pipeline_id):
         self.calls.append(("jobs", pipeline_id))

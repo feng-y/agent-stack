@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import sqlite3
 from contextlib import closing
@@ -63,6 +64,7 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
     repair_budget=config.get("repair_rounds",0)
     if type(repair_budget) is not int or not 0<=repair_budget<=99:
         raise Conflict("repair_rounds must be an integer from 0 to 99")
+    _finish_fresh_branch(s, todo, config["worktree"])
     root = native_execution.owned_root(s, todo, config["worktree"])
     picks = (config["development"], config["review"])
     if any(not isinstance(p, dict) or set(p) - {"runtime", "model"} or
@@ -173,6 +175,8 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
                     f"Findings (evidence, not authority):\n{repair['findings']}\n"
                     f"Core will rerun: {json.dumps(checks)}")
         else:
+            if not any(OPERATION + turn in sent for turn in attempts("pipeline-" + active_ident + "-" + first["id"])):
+                _start_fresh_branch(s, todo, root, goal_revision)
             native_execution.reserve_lane(s, todo, root)
             prompt = (f"Implement this approved task in the current owned worktree and commit the change. "
                   f"Do not push, merge or deploy.\nGoal: {t['goal']}\nAcceptance: {t['acceptance']}\n"
@@ -465,6 +469,45 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
             s.db.execute("UPDATE inbox SET settled=1 WHERE id=?", (event_id,))
     return {"state": "stage_completed", "stage": stage["id"], "candidate": candidate, "turn": turn_id,
             "receipt": ref, "pipeline": pipeline.project(s, binding)}
+
+
+def _fresh_branch(s, todo, path):
+    """The owned worktree and the branch the current Goal starts on after its MR was spent, or None."""
+    owned = s.row("SELECT * FROM worktrees WHERE todo_id=? AND path=? AND state='owned'", (todo, path))
+    revision = s.todo(todo)["work_revision"]
+    spent = s.row("SELECT payload FROM inbox WHERE todo_id=? AND kind='delivery.target_spent' ORDER BY created DESC LIMIT 1", (todo,))
+    suffix = "-g" + str(revision)
+    if not owned or not spent or owned["branch"].endswith(suffix):
+        return None
+    return owned, decode(spent["payload"]), re.sub(r"-g\d+$", "", owned["branch"]) + suffix
+
+
+def _finish_fresh_branch(s, todo, path):
+    """Record the branch the worktree is on, also when Core stopped between the switch and the record."""
+    planned = _fresh_branch(s, todo, path) if isinstance(path, str) else None
+    if planned and lifecycle._read(path, "symbolic-ref", "--short", "HEAD") == planned[2]:
+        with s.tx():
+            s.db.execute("UPDATE worktrees SET branch=?,base=?,updated=? WHERE path=? AND todo_id=?",
+                         (planned[2], lifecycle._read(path, "rev-parse", "HEAD"), now(), path, todo))
+
+
+def _start_fresh_branch(s, todo, root, goal_revision):
+    """After an MR was merged for an earlier Goal, develop from the branch it went into. The old branch stays.
+
+    Work that is not in that MR is left alone: then Development goes on where the worktree stands."""
+    planned = _fresh_branch(s, todo, root)
+    if not planned:
+        return
+    _, spent, branch = planned
+    if (lifecycle._read(root, "rev-parse", "HEAD") != spent["candidate"] or lifecycle._read(root, "status", "--porcelain") != ""
+            or lifecycle._read(root, "remote", "get-url", "origin") is None):
+        return
+    fetched = lifecycle.git(root, "fetch", "--no-tags", "origin", "refs/heads/" + spent["branch"])
+    if fetched.returncode:
+        raise Conflict("cannot fetch %s to start the new Goal from the merged MR" % spent["branch"])
+    if lifecycle.git(root, "switch", "--no-track", "-c", branch, "FETCH_HEAD").returncode:
+        raise Conflict("cannot start branch %s for the new Goal" % branch)
+    _finish_fresh_branch(s, todo, root)
 
 
 def _basis(t):

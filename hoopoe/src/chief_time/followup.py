@@ -156,7 +156,9 @@ def _reconcile(s, profile, todo, event, next_due, effects):
             facts = pipeline_observed.current(s,todo)
             forge = facts.get("merge",{})
             candidate = forge.get("candidate") or candidate
-            if not forge.get("confirmed"):
+            if not s.row("SELECT 1 FROM delivery_targets WHERE todo_id=?",(todo,)):
+                candidate = report.get("candidate")  # the MR was spent on an earlier Goal
+            elif not forge.get("confirmed"):
                 reason = forge.get("reason") or "MR readback is unconfirmed"
             elif forge["status"] != "opened":
                 reason = "bound MR is " + forge["status"]
