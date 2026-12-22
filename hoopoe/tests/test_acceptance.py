@@ -117,7 +117,11 @@ class CriterionEvidenceTests(Case):
         self.assertRegex(self.failure(), "未通过 .*命令没有得出结果")
         self.check(op="writes", touch="left-behind")
         self.assertRegex(self.failure(), "未通过 .*命令改动了工作区")
-        self.assertIn("clean committed", self.check(op="dirty")["evidence"])
+        (self.repo / "left-behind").unlink()
+        self.check(op="passes-again")
+        (self.repo / "left-behind").write_text("x")
+        self.check(op="dirty")
+        self.assertRegex(self.failure(), "未通过 .*工作区有未提交的改动")
         self.assertEqual({"c1": "failed", "c2": None}, self.results())
         (self.repo / "left-behind").unlink()
         self.assertEqual("asked", self.complete()["receipt"]["acceptance"], "a failed check is the user's to judge")
@@ -137,7 +141,18 @@ class CriterionEvidenceTests(Case):
     def test_a_passed_check_does_not_cover_later_uncommitted_changes(self):
         self.check()
         (self.repo / "file").write_text("uncommitted")
-        self.assertIn("c1「tests pass」", self.complete()["error"])
+        self.assertRegex(self.failure(), "未通过 .*工作区有未提交的改动")
+        self.assertEqual("asked", self.complete()["receipt"]["acceptance"], "the user can still judge it")
+
+    def test_a_check_that_commits_fails_on_the_commit_it_made(self):
+        def runner(argv, cwd):
+            self.commit("made by the check")
+            return {"exit": 0, "tail": ""}
+        acceptance.run_check(self.s, "work", CHECK, str(self.repo), "op", runner)
+        self.assertRegex(self.failure(), "@" + self.git("rev-parse", "HEAD")[:12] + ".*命令改动了工作区")
+
+    def test_output_that_is_not_text_does_not_lose_the_result(self):
+        self.assertEqual({"exit": 0, "tail": "\ufffd"}, superagent_bridge.run(["printf", "\\377"], str(self.repo)))
 
     def test_a_repeated_check_is_recorded_once(self):
         self.check()

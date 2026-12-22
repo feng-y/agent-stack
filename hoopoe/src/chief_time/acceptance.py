@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS criterion_evidence (
 CREATE INDEX IF NOT EXISTS criterion_evidence_goal ON criterion_evidence(todo_id,goal_revision);
 CREATE INDEX IF NOT EXISTS inbox_todo_kind ON inbox(todo_id,kind);
 """
+DIRTY = "工作区有未提交的改动"
 ACCEPT, REJECT = "验收通过", "暂不通过"
 RECEIPTS = ("pipeline.native_verified", "pipeline.native_local_review", "pipeline.native_review_verdict")
 
@@ -50,11 +51,12 @@ def chief_may_accept(s, t):
 
 
 def _reviews(s, t):
-    from .delivery import contract
+    from .delivery import MERGED_AFTER_PASS, contract
     basis = (t["work_revision"], contract(t))
-    out = [{"candidate": r["head_sha"], "verdict": r["state"], "created": r["updated"], "workspace": None, "repository": None, "ref": "review:" + r["id"]}
+    out = [{"candidate": r["head_sha"], "verdict": "failed" if r["state"] == "failed" else "passed", "created": r["updated"], "workspace": None, "repository": None, "ref": "review:" + r["id"]}
            for r in s.rows("SELECT id,head_sha,state,updated FROM delivery_reviews WHERE todo_id=? AND goal_revision=? AND contract=?"
-                           " AND state IN ('passed','failed') ORDER BY updated DESC,rowid DESC LIMIT 1", (t["id"], *basis))]
+                           " AND (state IN ('passed','failed') OR state='invalidated' AND reason=?) ORDER BY updated DESC,rowid DESC LIMIT 1",
+                           (t["id"], *basis, MERGED_AFTER_PASS))]
     for r in s.rows("SELECT id,payload,created FROM inbox WHERE todo_id=? AND kind IN (?,?,?)", (t["id"], *RECEIPTS)):
         p = decode(r["payload"])
         if (p.get("goal_revision"), p.get("contract")) == basis:
@@ -165,13 +167,15 @@ def current(s, t):
         path = r["workspace"]
         if path and path not in seen:
             seen[path] = _state(path)
-        if path and (seen[path][0] != r["candidate"] or r["result"] != "failed" and seen[path][1] != ""):
-            r["result"] = None
+        if path and seen[path][0] != r["candidate"]:
+            r["result"] = r["why"] = None
+        elif path and seen[path][1] != "" and r["result"] != "failed":
+            r["result"], r["why"] = "failed", DIRTY
     return rows
 
 
 def record_checks(s, t, results, candidate, workspace, source):
-    """Inside a tx: Core ran these commands on a clean `candidate`. Each criterion takes the run of its own check."""
+    """Inside a tx: Core ran these commands on `candidate`; a `why` says what keeps a run from proving it. Each criterion takes the run of its own check."""
     from .lifecycle import _common
     for c in t["criteria"]:
         for r in results:
@@ -192,17 +196,20 @@ def run_check(s, todo_id, argv, workspace, source, runner):
     top, places = _read(workspace, "rev-parse", "--show-toplevel"), home(s, t)
     if places and top not in places:
         return {**result, "evidence": "not recorded: the command must run in " + " or ".join(sorted(places))}
-    if not before[0] or before[1] != "":
-        return {**result, "evidence": "not recorded: the check needs a clean committed candidate"}
-    if result["exit"] is None:
+    if not before[0]:
+        return {**result, "evidence": "not recorded: the check needs a committed candidate"}
+    after = _state(workspace)
+    if before[1] != "":
+        result = {**result, "why": DIRTY}
+    elif result["exit"] is None:
         result = {**result, "why": "命令没有得出结果"}
-    elif _state(workspace) != before:
+    elif after != before:
         result = {**result, "why": "命令改动了工作区"}
     with s.tx():
         if s.todo(todo_id)["work_revision"] != t["work_revision"]:
             return {**result, "evidence": "not recorded: the Goal changed during the check"}
-        record_checks(s, t, [{"argv": argv, **result}], before[0], top, source)
-    return {**result, "candidate": before[0], "evidence": "recorded"}
+        record_checks(s, t, [{"argv": argv, **result}], after[0], top, source)
+    return {**result, "candidate": after[0], "evidence": "recorded"}
 
 
 def by_person(s, t, rows, proof, waive=False):

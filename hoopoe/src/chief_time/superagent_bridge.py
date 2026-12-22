@@ -228,7 +228,7 @@ def cwd_of(address):
 
 def run(argv, cwd, timeout=300):
     try:
-        p = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, errors="replace", timeout=timeout)
         return {"exit": p.returncode, "tail": (p.stdout + p.stderr)[-TAIL:]}
     except subprocess.TimeoutExpired:
         return {"exit": None, "tail": "timed out after {}s".format(timeout)}

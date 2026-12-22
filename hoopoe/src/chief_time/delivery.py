@@ -403,14 +403,19 @@ def _same(r, b):
     return all(r[k] == v for k, v in b.items())
 
 
-def _invalidate(s, todo_id, binding, reason):
+# The merge ends the Review's authority to merge again; its verdict on that head still stands as evidence.
+MERGED_AFTER_PASS = "remote MR is merged; this Review had passed its head"
+
+
+def _invalidate(s, todo_id, binding, reason, merged_head=None):
     """Inside a tx: void live reviews that do not bind `binding` (all of them when None)."""
     changed = False
     for r in s.rows("SELECT * FROM delivery_reviews WHERE todo_id=? AND state IN ('open','passed')", (todo_id,)):
         if binding and _same(r, binding):
             continue
-        s.db.execute("UPDATE delivery_reviews SET state='invalidated',reason=?,updated=? WHERE id=?", (reason, now(), r["id"]))
-        s._event("review-void:" + r["id"], todo_id, "review.invalidated", {"review": r["id"], "reason": reason})
+        why = MERGED_AFTER_PASS if r["state"] == "passed" and r["head_sha"] == merged_head else reason
+        s.db.execute("UPDATE delivery_reviews SET state='invalidated',reason=?,updated=? WHERE id=?", (why, now(), r["id"]))
+        s._event("review-void:" + r["id"], todo_id, "review.invalidated", {"review": r["id"], "reason": why})
         changed = True
     # A decision that authorized the old candidate is stale with its review. Clear only the
     # merge Ask; a product/scope decision on the same Todo is still the user's to answer.
@@ -426,7 +431,7 @@ def _apply_refresh(s, todo_id, tgt, mr):
         binding = _binding(s.todo(todo_id), encode(tgt), mr)
         _invalidate(s, todo_id, binding, "candidate head, target or contract changed")
     elif state in ("merged", "closed"):
-        _invalidate(s, todo_id, None, "remote MR is " + state)
+        _invalidate(s, todo_id, None, "remote MR is " + state, mr["sha"] if state == "merged" else None)
     from .pipeline_observed import observe_forge
     observe_forge(s,todo_id,tgt,mr)
 

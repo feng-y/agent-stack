@@ -21,6 +21,7 @@ from chief_time.store import Store, Conflict, now, encode
 from chief_time import delivery as d
 from chief_time import cli
 from chief_time import group as g
+from chief_time import acceptance
 from goal_fixture import accept
 
 HOST, PROJECT, IID = "gitlab.example.test", "team/app", 7
@@ -341,6 +342,23 @@ class DeliveryTests(DeliveryCase):
         self.assertEqual([], self.s.open_decisions("covered"))
         self.assertEqual([], self.s.rows("SELECT * FROM actions WHERE todo_id='covered' AND kind='merge'"))
         self.assertTrue(self.s.row("SELECT 1 FROM outbox WHERE id LIKE 'superseded:%'"))
+
+    def test_a_passed_review_still_proves_the_head_that_was_merged(self):
+        self.passed()
+        result = lambda: [r["result"] for r in self.s.todo("impl")["criterion_evidence"]]
+        self.assertEqual({"passed"}, set(result()))
+        self.gl.mr_state.update(state="merged", merge_commit_sha="d" * 40)
+        d.refresh(self.s, self.gl, "impl")
+        self.assertEqual("invalidated", self.s.row("SELECT state FROM delivery_reviews")["state"])
+        self.assertEqual({"passed"}, set(result()))
+        self.assertNotIn("注意", "".join(acceptance.checklist(self.s.todo("impl")["criterion_evidence"])))
+
+    def test_a_merged_head_the_review_did_not_see_is_not_proven(self):
+        self.passed()
+        self.gl.set(B)
+        self.gl.mr_state.update(state="merged", merge_commit_sha="d" * 40)
+        d.refresh(self.s, self.gl, "impl")
+        self.assertEqual({None}, {r["result"] for r in self.s.todo("impl")["criterion_evidence"]})
 
     def test_merged_remote_mr_supersedes_review_and_old_ask(self):
         self.passed()
