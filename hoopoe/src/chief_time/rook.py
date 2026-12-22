@@ -309,15 +309,20 @@ def gate(s, t, kind):
 def hold(s, todo_id):
     """Why Core may not dispatch a native turn for this Todo now, or None.
 
-    The poll belongs to the Chief's loop, and a native plan also runs without a Chief: an observation that is
-    too old to carry the dispatch is read again here."""
+    The poll belongs to the Chief's loop, and a native plan also runs without a Chief: before the last
+    observation holds a dispatch, or when it is too old to carry one, Rook is read again here."""
     try:
-        r = s.row("SELECT * FROM rook_tasks WHERE todo_id=?", (todo_id,))
-        if r and not fresh(s, r):
-            refresh(s, todo_id, transport(s))
+        gate(s, s.todo(todo_id), "launch")
+        return None
+    except Conflict:
+        pass
+    try:
+        refresh(s, todo_id, transport(s))
         gate(s, s.todo(todo_id), "launch")
     except Conflict as exc:
         return str(exc)
+    except (KeyError, TypeError, AttributeError) as exc:
+        return "blocked: Rook gave an incomplete answer (%s: %s)" % (type(exc).__name__, exc)
     return None
 
 
@@ -379,12 +384,12 @@ def _unavailable(s, todo_id, error):
                  {"error": error, "effect": "new dispatch and review acceptance are blocked until Rook is observed again"})
 
 
-def _observe(s, todo_id, d, *, cursor=None, confirm=False):
+def _observe(s, todo_id, d, *, cursor=None, confirm=False, own=False):
     """Inside a tx. The single cache update for poll, refresh and own writes.
 
     Revisions only move forward. A changed Spec gets a new version (sha@revision), voids live
     reviews, and wakes the Chief. `confirm` puts only the first Spec of a Todo in force, by whoever linked or
-    created it; any later Spec needs rook-confirm-spec.
+    created it; any later Spec needs rook-confirm-spec. `own`: this reads back the caller's own Spec write.
     """
     r = s.row("SELECT * FROM rook_tasks WHERE todo_id=?", (todo_id,))
     if d["revision"] < r["revision"]:
@@ -407,7 +412,8 @@ def _observe(s, todo_id, d, *, cursor=None, confirm=False):
     if changed:
         from .delivery import _invalidate
         _invalidate(s, todo_id, None, "Rook Spec changed")
-        if r["confirmed"]:  # before that, rook-advance itself says what changed
+        # Later on, such a write also carries what the user changed meanwhile.
+        if r["confirmed"] or not own:
             s._event("rook-spec:%s:%s" % (r["task_id"], d["revision"]), todo_id, "rook.spec_changed",
                      {"task": "RK-%s" % r["task_id"], "revision": d["revision"], "spec_version": "%s@%s" % (sha, rev),
                       "effect": "dispatch and review acceptance are blocked until rook-confirm-spec"})
@@ -431,8 +437,8 @@ def _confirm(s, todo_id):
     return True
 
 
-def refresh(s, todo_id, tr):
-    """Live read of the linked Task."""
+def refresh(s, todo_id, tr, wrote=None):
+    """Live read of the linked Task. wrote: the details this caller just wrote."""
     r = link(s, todo_id)
     if not r:
         raise Conflict("this Todo has no Rook Task")
@@ -441,7 +447,7 @@ def refresh(s, todo_id, tr):
         if d.get("error"):
             _unavailable(s, todo_id, _error(d))
         else:
-            _observe(s, todo_id, d)
+            _observe(s, todo_id, d, own=wrote is not None and holds(d, wrote))
     return show(s, todo_id)
 
 
@@ -571,7 +577,7 @@ def _write(s, generation, todo_id, wake_id, op, request, tr):
         receipt["reconcile"] = "rook-reconcile " + key
     _settle(s, key, state, receipt)
     if state == "confirmed":
-        refresh(s, todo_id, tr)
+        refresh(s, todo_id, tr, wrote=request if op == "updateTaskDetails" else None)
     return key, {"action": key, "state": state, "receipt": receipt}
 
 
@@ -605,7 +611,7 @@ def _readback(s, key, todo_id, op, request, tr, first=None):
     _settle(s, key, state, receipt)
     with s.tx():
         if s.row("SELECT 1 FROM rook_tasks WHERE todo_id=?", (todo_id,)):
-            _observe(s, todo_id, d)
+            _observe(s, todo_id, d, own=reached and op == "updateTaskDetails")
     return {"action": key, "state": state, "receipt": receipt}
 
 
@@ -859,7 +865,7 @@ def advance(s, generation, intent_id, tr, wake_id=None):
         if src.get("state") == "confirmed" and src.get("base") == i["created_revision"]:
             i["created_revision"] = src["base"] + 1
             _mark(s, intent_id, "created", created_revision=i["created_revision"])
-    for _ in range(3):
+    for _ in range(4):  # details, plan, ready, and one more when a poll came in between
         open_action = s.row("SELECT id FROM actions WHERE todo_id=? AND state IN ('prepared','unknown')", (todo_id,))
         if open_action:
             return {"intent": intent_id, "state": i["state"], "todo": todo_id, "blocked": "reconcile Rook action " + open_action["id"]}
@@ -884,7 +890,8 @@ def advance(s, generation, intent_id, tr, wake_id=None):
             step = _write(s, generation, todo_id, wake_id, "confirmTaskPlan", {"taskId": i["task_id"], "revision": d["revision"]}, tr)[1]
         else:
             with s.tx():
-                _observe(s, todo_id, d, confirm=True)
+                if not _observe(s, todo_id, d, confirm=True):
+                    continue  # a poll saw a later revision meanwhile; judge that one
                 # Dependencies gate dispatch, not the Spec setup above.
                 deps = s._dependencies(todo_id, i["desired"]["depends_on"])
                 s.db.execute("UPDATE todos SET depends_on=? WHERE id=?", (encode(deps), todo_id))
@@ -894,7 +901,7 @@ def advance(s, generation, intent_id, tr, wake_id=None):
             return {"intent": intent_id, "state": "ready", "todo": todo_id, "link": show(s, todo_id)}
         if step["state"] != "confirmed":
             return {"intent": intent_id, "state": i["state"], "todo": todo_id, "step": step}
-    return {"intent": intent_id, "state": i["state"], "todo": todo_id, "blocked": "no convergence after three steps"}
+    return {"intent": intent_id, "state": i["state"], "todo": todo_id, "blocked": "no convergence after four steps"}
 
 
 def poll(s, tr=None, force=False):

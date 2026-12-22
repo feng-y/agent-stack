@@ -305,6 +305,8 @@ class GoalRevisionDeliveryTests(unittest.TestCase):
 
         def tr(action, **fields):
             reads.append(action)
+            if error == "incomplete":
+                return {"task": task}
             return {"error": error} if error else {"task": task, "revision": 3, "details": {"criteria": ["CSV"], "relatedUrl": ""}}
         patcher = patch.object(rook, "transport", lambda s: tr)
         patcher.start()
@@ -313,7 +315,8 @@ class GoalRevisionDeliveryTests(unittest.TestCase):
 
     def test_no_turn_is_proposed_while_rook_holds_the_task(self):
         for status, error, why in (("done", None, "is done"), ("planning", None, "plan is not confirmed"),
-                                   ("in_progress", "multica_dns_unavailable", "is unavailable")):
+                                   ("in_progress", "multica_dns_unavailable", "is unavailable"),
+                                   ("in_progress", "incomplete", "incomplete answer")):
             with self.subTest(why), TemporaryDirectory() as d:
                 s = self.spec_goal(d, stop_after=1)
                 s.db.execute("UPDATE rook_tasks SET observed=0")
@@ -322,9 +325,10 @@ class GoalRevisionDeliveryTests(unittest.TestCase):
                 self.assertEqual(["implementation"], got["advanced"], "the finished turn still counts")
                 self.assertNotIn("intent", got)
                 self.assertIn(why, got["reason"])
+                with patch.object(followup.task_feedback, "has_repair", lambda *_: True):
+                    self.assertEqual(60000, followup.target(s, "work")["intervalMs"], "a queued repair waits too")
                 self.assertEqual(60000, followup.targets(s)[0]["intervalMs"])
-                s.db.execute("UPDATE rook_tasks SET observed=0")
-                self.rook_says()
+                self.rook_says()  # Rook allows it again: the next check sees that, however fresh the refusal is
                 self.assertEqual("verification", self.check(s, "timer:hoopoe.followup:back")["intent"]["input"]["stage"])
 
     def test_a_recorded_dispatch_waits_while_rook_holds_the_task(self):
@@ -344,7 +348,6 @@ class GoalRevisionDeliveryTests(unittest.TestCase):
             effect["state"] = "pending"
             self.rook_says("done")
             self.assertIn("is done", self.check(s, "timer:hoopoe.followup:1")["reason"])
-            s.db.execute("UPDATE rook_tasks SET observed=0")
             self.rook_says()
             self.assertIsNone(self.check(s, "timer:hoopoe.followup:2")["reason"])
             self.assertEqual("allow", native_pipeline.authorize_dispatch(s, effect))
