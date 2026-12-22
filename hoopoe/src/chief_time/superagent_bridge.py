@@ -670,7 +670,8 @@ def record_stage(store, req):
 
 def phase_row(store, todo, req):
     """The stored stage this request names, or None when it differs from what the request writes."""
-    row = store.row("SELECT * FROM phases WHERE todo_id=? AND phase_key=?", (todo, req.get("phaseKey")))
+    row = store.row("SELECT * FROM phases WHERE todo_id=? AND goal_revision=? AND phase_key=?",
+                    (todo, store.todo(todo)["goal_revision"], req.get("phaseKey")))
     if not row or (row["status"], decode(row["evidence"])) != (req.get("status") or "pending", req.get("evidence") or []):
         return None
     return {**row, "evidence": decode(row["evidence"])}

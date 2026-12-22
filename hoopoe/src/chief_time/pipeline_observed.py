@@ -5,9 +5,9 @@ from .store import Conflict, decode, encode, now
 from .pipeline_proofs import _artifact, _sha, _text_id
 
 DDL = """CREATE TABLE IF NOT EXISTS delivery_observations (
- todo_id TEXT NOT NULL REFERENCES todos(id), stage TEXT NOT NULL,
+ todo_id TEXT NOT NULL REFERENCES todos(id), goal_revision INTEGER, stage TEXT NOT NULL,
  target TEXT NOT NULL, fact TEXT NOT NULL, updated REAL NOT NULL,
- PRIMARY KEY(todo_id,stage))"""
+ PRIMARY KEY(todo_id,goal_revision,stage))"""
 
 
 def _save(s, todo, stage, target, fact):
@@ -16,7 +16,9 @@ def _save(s, todo, stage, target, fact):
         raise RuntimeError("delivery observation requires a SQLite transaction")
     s.db.execute(DDL)
     target_ref, payload = encode(target), encode(fact)
-    prior = s.row("SELECT target,fact,updated FROM delivery_observations WHERE todo_id=? AND stage=?", (todo,stage))
+    goal_revision = s.todo(todo)["goal_revision"]
+    prior = s.row("SELECT target,fact,updated FROM delivery_observations WHERE todo_id=? AND goal_revision=? AND stage=?",
+                  (todo,goal_revision,stage))
     if prior and prior["target"] == target_ref:
         previous = decode(prior["fact"])
         if prior["fact"] == payload:
@@ -42,9 +44,9 @@ def _save(s, todo, stage, target, fact):
     s._event(event_id,todo,"pipeline.observed",snapshot)
     # History of observed facts is not an instruction to take release actions.
     s.db.execute("UPDATE inbox SET settled=1,disposition='delivery readback' WHERE id=?", (event_id,))
-    s.db.execute("INSERT INTO delivery_observations VALUES(?,?,?,?,?) "
-                 "ON CONFLICT(todo_id,stage) DO UPDATE SET target=excluded.target,fact=excluded.fact,updated=excluded.updated",
-                 (todo,stage,target_ref,payload,updated))
+    s.db.execute("INSERT INTO delivery_observations(todo_id,goal_revision,stage,target,fact,updated) VALUES(?,?,?,?,?,?) "
+                 "ON CONFLICT(todo_id,goal_revision,stage) DO UPDATE SET target=excluded.target,fact=excluded.fact,updated=excluded.updated",
+                 (todo,goal_revision,stage,target_ref,payload,updated))
     return True
 
 
@@ -84,8 +86,10 @@ def current(s,todo):
     if expected is None:
         return {}
     target=delivery.target(s,todo)
+    goal_revision=s.todo(todo)["goal_revision"]
     facts={r["stage"]:{**decode(r["fact"]),"updated":r["updated"]}
-           for r in s.rows("SELECT * FROM delivery_observations WHERE todo_id=? AND target=?",(todo,encode(target)))}
+           for r in s.rows("SELECT * FROM delivery_observations WHERE todo_id=? AND goal_revision=? AND target=?",
+                           (todo,goal_revision,encode(target)))}
     merge=facts.get("merge",{})
     if "ci" in facts:
         if not same_check(facts["ci"],merge) or merge.get("status") not in ("opened","merged"):

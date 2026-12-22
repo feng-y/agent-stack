@@ -103,7 +103,10 @@ def phase_dto(r):
 def phase_list(s):
     if not has_table(s, "phases"):
         return []
-    return [phase_dto(r) for r in s.rows("SELECT * FROM phases ORDER BY todo_id,ordinal,id")]
+    return [phase_dto(r) for r in s.rows(
+        "SELECT p.* FROM phases p WHERE p.goal_revision=(SELECT revision FROM goal_revisions g "
+        "WHERE g.todo_id=p.todo_id AND g.confirmed_at IS NOT NULL ORDER BY g.revision DESC LIMIT 1) "
+        "ORDER BY p.todo_id,p.ordinal,p.id")]
 
 
 def management_fact_list(s):
@@ -408,7 +411,8 @@ def latest_review(s, t):
         contract_ref = delivery.contract(t)
     except Conflict:
         return rows[0]
-    return next((r for r in rows if r["target"] == target_ref and r["contract"] == contract_ref), rows[0])
+    return next((r for r in rows if r.get("goal_revision") in (None, t.get("goal_revision"))
+                 and r["target"] == target_ref and r["contract"] == contract_ref), rows[0])
 
 
 def review_dto(s, t, r):
@@ -421,7 +425,8 @@ def review_dto(s, t, r):
     forge = pipeline_observed.current(s,t["id"]).get("merge")
     current = False
     try:
-        current = r["target"] == encode(delivery.target(s, t["id"])) and r["contract"] == delivery.contract(t)
+        current = (r.get("goal_revision") in (None, t.get("goal_revision")) and
+                   r["target"] == encode(delivery.target(s, t["id"])) and r["contract"] == delivery.contract(t))
         if forge:
             current = (current and forge.get("confirmed", True) and forge["status"]=="opened" and
                        (r["head_sha"],r["base_sha"],r["target_branch"]) ==

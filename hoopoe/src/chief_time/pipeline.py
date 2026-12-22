@@ -128,6 +128,7 @@ def project(s, binding):
         return None
     # Pinned contract is authoritative; never classify a task by project name.
     owner = binding.get("ownerTodoId")
+    current_goal_revision = s.todo(owner)["goal_revision"] if owner else None
     typed=binding["id"]==ROOK
     from . import pipeline_observed
     observed_facts = {} if workspace_pipelines.valid_binding(binding) else pipeline_observed.current(s,owner)
@@ -145,8 +146,13 @@ def project(s, binding):
     direct_input=any(r["epoch"]==epoch and r["event"].get("kind")=="input" for r in direct)
     stages, prev_done, current = [], True, None
     for index, d in enumerate(binding["stages"]):
-        records = s.rows("SELECT todo_id,status,evidence,created,updated FROM phases WHERE phase_key=? "
-                         "AND (? IS NULL OR todo_id=?)", (key(binding, d["id"]), owner, owner))
+        if owner:
+            records = s.rows("SELECT todo_id,status,evidence,created,updated FROM phases WHERE phase_key=? "
+                             "AND goal_revision=? AND todo_id=?",
+                             (key(binding, d["id"]), current_goal_revision, owner))
+        else:
+            records = s.rows("SELECT todo_id,status,evidence,created,updated FROM phases WHERE phase_key=?",
+                             (key(binding, d["id"]),))
         records = [r for r in records if not s.transferred_out(r["todo_id"])]
         row = records[0] if len(records) == 1 else None
         evidence = decode(row["evidence"]) if row else []
@@ -317,7 +323,7 @@ def advance_readback(s,binding,todo,forge,ci):
         if review["status"] not in ("pending","active","reviewing"):
             return advanced
         review_row = s.row("SELECT * FROM delivery_reviews WHERE todo_id=? AND state='passed'", (todo,))
-        binding_now = {"target":encode(delivery.target(s,todo)),"contract":delivery.contract(s.todo(todo)),
+        binding_now = {"goal_revision":s.todo(todo)["goal_revision"],"target":encode(delivery.target(s,todo)),"contract":delivery.contract(s.todo(todo)),
                        "head_sha":forge["candidate"],"base_sha":forge["base"],"target_branch":forge["branch"]}
         if review_row and delivery._same(review_row,binding_now):
             receipt = pipeline_proofs.attest(s,binding,todo,"review",{"review_id":review_row["id"]})
@@ -360,9 +366,11 @@ def record(s, binding, todo, stage_id, status, evidence, generation, revision, w
     from . import delivery
     with s.tx():
         s.check_generation(generation)
-        plan = s.row("SELECT json_extract(payload,'$.contract') AS contract FROM inbox WHERE id=?",("native-pipeline:"+todo,))
-        # A plan pinned to an earlier contract never runs again, so it no longer owns its stages.
-        if (plan and plan["contract"] == delivery.contract(s.todo(todo)) and binding
+        plan = s.row("SELECT json_extract(payload,'$.goal_revision') AS goal_revision, "
+                     "json_extract(payload,'$.contract') AS contract FROM inbox WHERE id=?",("native-pipeline:"+todo,))
+        # A plan pinned to an earlier Goal revision never runs again, so it no longer owns its stages.
+        if (plan and (plan["goal_revision"] == s.todo(todo)["goal_revision"] or
+                      (plan["goal_revision"] is None and plan["contract"] == delivery.contract(s.todo(todo)))) and binding
                 and any(d["id"] == stage_id for d in binding["stages"][:NATIVE_STAGES])):
             raise Conflict("Core records this stage from its native receipt")
         return write_stage(s,binding,todo,stage_id,status,evidence,revision,write_key)
@@ -382,6 +390,11 @@ def write_stage(s, binding, todo, stage_id, status, evidence=(), revision=None, 
     if owner and owner != todo:
         raise Conflict("only the bound delivery Todo may record this Pipeline")
     i, d = definition
+    current_goal_revision = s.todo(todo)["goal_revision"]
+    if any(s.row("SELECT 1 FROM phases p, json_each(p.evidence) e "
+            "WHERE p.todo_id=? AND p.goal_revision<>? AND e.value=?",
+            (todo, current_goal_revision, ref)) for ref in evidence):
+        raise Conflict("stage evidence belongs to an earlier Goal revision")
     p = project(s,binding)
     typed=binding["id"]==ROOK
     proof=pipeline_proofs.read(s,todo,binding,stage_id,evidence) if typed else None

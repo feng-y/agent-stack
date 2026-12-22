@@ -61,14 +61,15 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
         if not typed or "adopt_development" in config:
             raise Conflict("open_mr requires native Rook Development and local Review")
         delivery.check_open_mr(config["open_mr"])
+    goal_revision = t["goal_revision"]
     contract = delivery.contract(t)
     p = pipeline.project(s, binding)
     first, review, *_ = p["stages"]
     if review_only and (not typed or s.profile()["mode"] != "auto" or first["status"] != "completed"
                         or review["status"] not in ("pending","active","reviewing")):
         raise Conflict("the authorized independent Review is no longer ready")
-    key = s.profile()["id"] + ":" + todo
-    ident = hashlib.sha256(encode([key, contract, {k:v for k,v in config.items() if k != "open_mr"}]).encode()).hexdigest()
+    key = s.profile()["id"] + ":" + todo + ((":" + str(goal_revision)) if goal_revision > 1 else "")
+    ident = hashlib.sha256(encode([key, goal_revision, {k:v for k,v in config.items() if k != "open_mr"}]).encode()).hexdigest()
     repair = _latest_repair(s,todo,ident)
     round_no = repair["round"] if repair else 0
     active_ident = ident if not repair else ident+"-r"+str(round_no)
@@ -94,7 +95,27 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
         if not auto_profile(s.profile()):
             raise Conflict("native Pipeline runs only while the Profile is in auto mode")
         prior = s.row("SELECT payload FROM inbox WHERE id=?", (marker,))
-        if prior and decode(prior["payload"])["identity"] != ident:
+        prior_plan = decode(prior["payload"]) if prior else {}
+        if prior_plan and prior_plan.get("goal_revision") != goal_revision:
+            checkpoint = prior_plan.get("checkpoint") or {}
+            old_turn = checkpoint.get("turn")
+            old_effect = next((e for e in superagent_effects.dispatches(s, todo)
+                               if (old_turn and e.get("input", {}).get("turn") == old_turn)
+                               or e.get("authorization", {}).get("plan") == prior_plan.get("identity")), None)
+            if not old_turn and old_effect:
+                old_turn = old_effect.get("input", {}).get("turn")
+            old_active = checkpoint.get("state") in ("dispatch_pending", "dispatched", "running", "waiting_native_receipt")
+            if old_effect and old_effect.get("state") == "confirmed":
+                try:
+                    old_state = request({"op":"state", "task":old_effect["input"]["task"]})
+                    old_active = any(turn.get("id") == old_turn and turn.get("state") != "settled"
+                                     for turn in old_state.get("turns", ()))
+                except Conflict:
+                    old_active = True
+            if old_active:
+                return {"state":"waiting_native_receipt", "reason":"the previous goal revision still has a native turn in flight"}
+            prior_plan = {}
+        elif prior_plan and prior_plan.get("identity") != ident:
             raise Conflict("native Pipeline is already pinned to another contract or plan")
         lane = s.row("SELECT 1 FROM inbox WHERE id=?", ("direct-runtime:" + todo,))
         if lane and not prior:
@@ -105,7 +126,6 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
                       "(state IN ('prepared','unknown') OR (state='confirmed' AND association IS NULL)) LIMIT 1",(todo,))
             ):
             raise Conflict("reconcile previous worker before adopting Rook Review")
-        prior_plan = decode(prior["payload"]) if prior else {}
         auto_development = prior_plan.get("developmentPermissionMode") == "auto" if prior else picks[0]["runtime"] == "claude"
         prior_grant = prior_plan.get("config", {}).get("open_mr")
         if prior_grant:
@@ -114,7 +134,8 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
             config = {**config, "open_mr": prior_grant}
         if prior_plan.get("socket") and socket_path and prior_plan["socket"] != socket_path:
             raise Conflict("native Pipeline is pinned to its original Workspace socket")
-        plan = {"identity": ident, "config": config, "profile": s.profile()["id"], "contract": contract,
+        plan = {"identity": ident, "goal_revision": goal_revision, "config": config, "profile": s.profile()["id"],
+                "contract": contract,
                 "socket": prior_plan.get("socket") or socket_path, **({"checkpoint":prior_plan["checkpoint"]} if "checkpoint" in prior_plan else {})}
         if auto_development:
             plan["developmentPermissionMode"] = "auto"
@@ -284,7 +305,8 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
             note_ids.append(repair["feedback"])
         return {"state": "dispatch_pending", "stage": stage["id"], "turn": turn_id, "intent": {
             "operationId": OPERATION + turn_id, "kind": "hoopoe.dispatch", "target": runtime_task,
-            "authorization": {"todo": todo, "plan": ident, "contract": contract, "profile": s.profile()["id"]},
+            "authorization": {"todo": todo, "plan": ident, "goal_revision": goal_revision,
+                              "contract": contract, "profile": s.profile()["id"]},
             "input": {"todo": todo, "stage": stage["id"], "role": role, "turn": turn_id, **pick, **exact,
                       "text": prompt, "feedback": note_ids}}}
     input_id = "native-input:" + turn_id
@@ -409,9 +431,9 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
             live=s.row("SELECT * FROM delivery_reviews WHERE todo_id=? AND state IN ('open','passed')",(todo,))
             if live and live["id"] != receipt_id:
                 raise Conflict("another reviewer already holds the Rook candidate")
-            s.db.execute("INSERT OR IGNORE INTO delivery_reviews(id,todo_id,target,head_sha,target_branch,base_sha,"
-                         "contract,reviewer,state,message_id,created,updated) VALUES(?,?,?,?,?,?,?,?,'passed',?,?,?)",
-                         (receipt_id,todo,forge_binding["target"],candidate,forge_binding["target_branch"],proof["base"],
+            s.db.execute("INSERT OR IGNORE INTO delivery_reviews(id,todo_id,goal_revision,target,head_sha,target_branch,base_sha,"
+                         "contract,reviewer,state,message_id,created,updated) VALUES(?,?,?,?,?,?,?,?,?,'passed',?,?,?)",
+                         (receipt_id,todo,current["goal_revision"],forge_binding["target"],candidate,forge_binding["target_branch"],proof["base"],
                           contract,runtime_task,ref,now(),now()))
             ref = pipeline_proofs.attest(s, binding, todo, "review", {"review_id":receipt_id})["ref"]
         pipeline.write_stage(s, binding, todo, stage["id"], "completed", [ref])
@@ -473,7 +495,8 @@ def _feedback_repair(s,todo,binding,p,ident,active_ident,round_no,root,contract,
                 s.db.execute("UPDATE inbox SET disposition='no route' WHERE id=?", (row["id"],))
             continue
         expected = (proof["turn"],proof["candidate"],contract)
-        if ((feedback["action"],feedback["candidate"],feedback["contract"]) != expected
+        if (feedback.get("goal_revision") != s.todo(todo)["goal_revision"] or
+                (feedback["action"],feedback["candidate"],feedback["contract"]) != expected
                 or any(stage["status"] != "pending" for stage in p["stages"][2:])):
             with s.tx():
                 s.db.execute("UPDATE inbox SET disposition='stale' WHERE id=?", (row["id"],))
@@ -512,12 +535,14 @@ def _feedback_repair(s,todo,binding,p,ident,active_ident,round_no,root,contract,
 
 def _feedback_notes(s,todo,contract,proof):
     ids, parts, size = [], [], 0
+    goal_revision = s.todo(todo)["goal_revision"]
     for row in task_feedback.pending(s,todo):
         note = decode(row["payload"])
         if note["kind"] != "note":
             continue
         proof = proof or {}
-        if (note["contract"] != contract or (note["action"] and note["action"] != proof.get("turn"))
+        if (note.get("goal_revision") != goal_revision or note["contract"] != contract
+                or (note["action"] and note["action"] != proof.get("turn"))
                 or (note["candidate"] and note["candidate"] != proof.get("candidate"))):
             continue
         text = note["body"] + ("\nEvidence: "+note["evidence"] if note["evidence"] else "")
@@ -569,7 +594,9 @@ def authorize_dispatch(s, effect):
     repair = _latest_repair(s,todo,basis["plan"])
     active = basis["plan"] + ("-r"+str(repair["round"]) if repair else "")
     if (p["transfer_id"] or p["id"] != basis["profile"] or t["status"] in ("completed","cancelled") or not row
-            or decode(row["payload"])["identity"] != basis["plan"] or delivery.contract(t) != basis["contract"]
+            or t["goal_revision"] != basis.get("goal_revision")
+            or decode(row["payload"])["identity"] != basis["plan"]
+            or delivery.contract(t) != basis.get("contract")
             or pinned["turn"] not in ("pipeline-"+active+"-"+name for name in ("local-review", pinned["stage"]))):
         return "deny"
     if not s.ready(t) or not auto_profile(p) or (pinned["role"] == "repair" and (
@@ -670,7 +697,7 @@ def resume_review(s,todo,observation,transport):
     path = plan.get("socket")
     configured = native_execution.configured_socket()
     if (not path or not configured or str(Path(configured).expanduser().absolute()) != path
-            or plan.get("profile") != s.profile()["id"] or plan.get("contract") != delivery.contract(s.todo(todo))
+            or plan.get("profile") != s.profile()["id"] or plan.get("goal_revision") != s.todo(todo)["goal_revision"]
             or plan.get("checkpoint",{}).get("state") in ("blocked","verified")):
         return
     try:
@@ -716,7 +743,7 @@ def resume_plan(s,todo,plan,socket_path,request,*,transport=None,effects=None):
     repair_pending = task_feedback.has_repair(s,todo)
     if (s.profile()["transfer_id"] or s.profile()["id"] != plan.get("profile") or
             plan.get("socket") != socket_path or (not repair_pending and (blocked or checkpoint.get("state") == "verified")) or
-            not s.ready(s.todo(todo)) or delivery.contract(s.todo(todo)) != plan.get("contract")):
+            not s.ready(s.todo(todo)) or s.todo(todo)["goal_revision"] != plan.get("goal_revision")):
         return None
     options = {"socket_path":socket_path,"transport":transport,"effects":effects}
     result = step(s,todo,plan["config"],request,**options)
