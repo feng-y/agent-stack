@@ -134,6 +134,11 @@ class CriterionEvidenceTests(Case):
         self.assertIn("Goal changed", acceptance.run_check(self.s, "work", CHECK, str(self.repo), "op", runner)["evidence"])
         self.assertEqual({"c1": None, "c2": None}, self.results())
 
+    def test_a_passed_check_does_not_cover_later_uncommitted_changes(self):
+        self.check()
+        (self.repo / "file").write_text("uncommitted")
+        self.assertIn("c1「tests pass」", self.complete()["error"])
+
     def test_a_repeated_check_is_recorded_once(self):
         self.check()
         self.check()
