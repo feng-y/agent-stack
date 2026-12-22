@@ -1,5 +1,6 @@
 """Core-owned, opt-in native development/verification for a bound Pipeline."""
 import hashlib
+import itertools
 import json
 from pathlib import Path
 import re
@@ -472,23 +473,29 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
 
 
 def _fresh_branch(s, todo, path):
-    """The owned worktree and the branch the current Goal starts on after its MR was spent, or None."""
+    """The owned worktree, the spent MR and the name the current Goal's branch starts with, or None once it is on it."""
     owned = s.row("SELECT * FROM worktrees WHERE todo_id=? AND path=? AND state='owned'", (todo, path))
     revision = s.todo(todo)["work_revision"]
     spent = s.row("SELECT payload FROM inbox WHERE todo_id=? AND kind='delivery.target_spent' ORDER BY created DESC LIMIT 1", (todo,))
-    suffix = "-g" + str(revision)
-    if not owned or not spent or owned["branch"].endswith(suffix):
+    if not owned or not spent:
         return None
-    return owned, decode(spent["payload"]), re.sub(r"-g\d+$", "", owned["branch"]) + suffix
+    name = re.sub(r"-g\d+(-\d+)?$", "", owned["branch"]) + "-g" + str(revision)
+    return None if _named(owned["branch"], name) else (owned, decode(spent["payload"]), name)
+
+
+def _named(branch, name):
+    """`name` itself, or `name-2` and so on when another branch already had it."""
+    return bool(branch) and re.fullmatch(re.escape(name) + r"(-\d+)?", branch) is not None
 
 
 def _finish_fresh_branch(s, todo, path):
     """Record the branch the worktree is on, also when Core stopped between the switch and the record."""
     planned = _fresh_branch(s, todo, path) if isinstance(path, str) else None
-    if planned and lifecycle._read(path, "symbolic-ref", "--short", "HEAD") == planned[2]:
+    branch = lifecycle._read(path, "symbolic-ref", "--short", "HEAD") if planned else None
+    if planned and _named(branch, planned[2]):
         with s.tx():
             s.db.execute("UPDATE worktrees SET branch=?,base=?,updated=? WHERE path=? AND todo_id=?",
-                         (planned[2], lifecycle._read(path, "rev-parse", "HEAD"), now(), path, todo))
+                         (branch, lifecycle._read(path, "rev-parse", "HEAD"), now(), path, todo))
 
 
 def _start_fresh_branch(s, todo, root):
@@ -498,7 +505,7 @@ def _start_fresh_branch(s, todo, root):
     planned = _fresh_branch(s, todo, root)
     if not planned:
         return
-    _, spent, branch = planned
+    _, spent, name = planned
     if (lifecycle._read(root, "rev-parse", "HEAD") != spent["candidate"] or lifecycle._read(root, "status", "--porcelain") != ""
             or lifecycle._read(root, "remote", "get-url", "origin") is None):
         return
@@ -517,6 +524,9 @@ def _start_fresh_branch(s, todo, root):
         git(start, "fetch", "--no-tags", "origin", "HEAD")  # a stacked MR's target branch may be gone by now
     # A fork or a lagging mirror would lose the delivered work.
     git(start + ": origin does not contain it", "merge-base", "--is-ancestor", spent["mergeCommit"] or spent["candidate"], "FETCH_HEAD")
+    # A branch of that name is someone's work, or was left by a switch that did not finish: neither is touched.
+    branch = next(b for b in itertools.chain([name], (name + "-" + str(n) for n in itertools.count(2)))
+                  if lifecycle._read(root, "rev-parse", "--verify", "--quiet", "refs/heads/" + b) is None)
     git(start, "switch", "--no-track", "--no-overwrite-ignore", "-c", branch, "FETCH_HEAD")
     _finish_fresh_branch(s, todo, root)
 

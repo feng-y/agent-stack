@@ -497,6 +497,33 @@ class SpentMergeRequestTests(unittest.TestCase):
             self.assertIn("intent", self.check(s, "timer:hoopoe.followup:1"))
             self.assertEqual(self.main, s.row("SELECT base FROM worktrees")["base"])
 
+    def test_a_taken_branch_name_is_left_alone(self):
+        with TemporaryDirectory() as d:
+            s, sha = self.delivered(d)
+            taken = self.tree["branch"] + "-g2"
+            self.git(self.root, "branch", taken, self.tree["base"])
+            self.assertIn("intent", self.check(s, "timer:hoopoe.followup:1"))
+            self.assertEqual({"branch": taken + "-2", "base": self.main}, s.row("SELECT branch,base FROM worktrees"))
+            self.assertEqual(self.tree["base"], self.git(self.root, "rev-parse", taken))
+            # The Goal after that one is numbered from the original name again.
+            new_goal(s, goal="A third goal")
+            s._event("mr-spent:next", "work", "delivery.target_spent", {"candidate": self.main, "branch": "main", "mergeCommit": None})
+            self.agent.records.pop()
+            self.assertIn("intent", self.check(s, "timer:hoopoe.followup:2"))
+            self.assertEqual(self.tree["branch"] + "-g3", s.row("SELECT branch FROM worktrees")["branch"])
+
+    def test_a_candidate_of_the_old_goal_never_reaches_the_new_goals_review(self):
+        with TemporaryDirectory() as d:
+            s, _, _ = self.goal(d)
+            got = self.check(s, self.settled())
+            self.assertEqual("review", got["intent"]["input"]["role"], "Development of the old Goal is done, its Review is due")
+            self.assertEqual(["completed", "active", "pending"], self.stages(s))
+            self.agent.records[-1]["state"] = "denied"
+            new_goal(s)
+            self.assertEqual(["pending", "pending", "pending"], self.stages(s))
+            got = self.check(s, "timer:hoopoe.followup:1")
+            self.assertEqual(("development", 2), (got["intent"]["input"]["role"], got["intent"]["authorization"]["goal_revision"]))
+
     def test_an_ignored_file_is_not_overwritten(self):
         with TemporaryDirectory() as d:
             s, _ = self.delivered(d)
