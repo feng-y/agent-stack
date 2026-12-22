@@ -785,8 +785,9 @@ def check(req):
     confirmed = [c.get("check") for c in t["criteria"]] if t["goal_revision"] is not None else []
     if argv not in confirmed and not any(tuple(argv[:len(prefix)]) == prefix for prefix in CHECKS):
         return {"status": "failed", "retryable": False, "error": "check command is not on the allowlist"}
-    w = bound(store, req["todo"], req["target"])
-    cwd = cwd_of(w["address"])
+    # A Pipeline that Core runs binds no Worker; its owned worktree is named instead.
+    owned = store.row("SELECT path FROM worktrees WHERE todo_id=? AND path=? AND state='owned'", (t["id"], req["target"]))
+    cwd = owned["path"] if owned else cwd_of(bound(store, req["todo"], req["target"])["address"])
     if paused(store):
         return DEFERRED
     from . import acceptance

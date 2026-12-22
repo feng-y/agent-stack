@@ -370,7 +370,7 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
                         "turn":turn_id,"verdict":"rejected","candidate":candidate}
             return {"state": "blocked", "stage": stage["id"], "reason": "independent Review did not return a valid verdict for this candidate", "turn": turn_id}
     results = []
-    for argv in [*checks, *(c["check"] for c in t["criteria"] if c.get("check") and c["check"] not in checks)]:
+    for argv in checks:
         try:
             result = subprocess.run(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                     text=True, errors="replace", timeout=90, check=False)

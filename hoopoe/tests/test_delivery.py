@@ -467,6 +467,7 @@ class DeliveryTests(DeliveryCase):
         self.s.change_todo("pr", rev, generation=self.g, status="completed", evidence=["merged"],
                            delivery_evidence=ref, confirmed_by=mid, confirmed=True,
                            confirmation_basis="可以结案")
+        accept(self.s, "pr")
         self.assertEqual("completed", self.s.todo("pr")["status"])
         receipt = json.loads(self.s.row("SELECT payload FROM inbox WHERE id=?", ("confirm:" + mid,))["payload"])
         self.assertEqual((ref, "24340e9", "第一版已完成，可以结案。"),
@@ -528,6 +529,7 @@ class DeliveryTests(DeliveryCase):
         self.s.change_todo("pr", rev, generation=self.g, status="completed", evidence=["merged"],
                            delivery_evidence=ref, confirmed_by=mid, confirmed=True,
                            confirmation_basis="可以结案")
+        accept(self.s, "pr")
         self.assertEqual("completed", self.s.todo("pr")["status"])
 
     def test_the_cli_refuses_to_close_on_the_users_own_refusal_words(self):
@@ -569,6 +571,8 @@ class DeliveryTests(DeliveryCase):
         self.s.change_todo("release", self.s.todo("release")["revision"], generation=self.g, status="completed",
                            evidence=["merged"], delivery_evidence=ref, confirmed_by=mid, confirmed=True,
                            confirmation_basis="已完成并确认")
+        self.assertEqual("accept", self.s.todo("release")["decision_kind"], "a message is not the user's acceptance")
+        accept(self.s, "release")
         self.s.settle(wake, self.g, "first release closed; follow-up registered")
         self.assertEqual(1, self.s.row("SELECT count(*) n FROM outbox WHERE kind='wake' AND body=?",
                                        ("first release closed; follow-up registered",))["n"])
@@ -607,6 +611,7 @@ class DeliveryTests(DeliveryCase):
                    "--delivery-evidence", ref, "--confirmed-by", mid, "--confirmed",
                    "--confirmation-basis", "已完成并确认"]
         self.assertEqual(0, run(closing))
+        accept(self.s, "release")
         self.assertEqual("completed", self.s.todo("release")["status"])
         follow = ["chief-time", "--root", self.tmp.name, "add", "next", "follow-up", "--acceptance", "proof",
                   "--auto", "--allow", "send", "--delegated-allow", "send", "--project", "/code/b/skill",

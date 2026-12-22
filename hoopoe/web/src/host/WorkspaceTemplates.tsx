@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { peers, type BotField } from '../api/http.ts';
+import { PipelineCatalog } from './PipelineCatalog.tsx';
 import { useRead } from './useRead.ts';
 
 export function PipelineSettings({ machine }: { machine: string }) {
@@ -48,6 +49,7 @@ export function PipelineSettings({ machine }: { machine: string }) {
       <button type="submit" className="ct-button" disabled={down || saving || !edit || edit.id === data.defaultPipeline}>保存默认 Pipeline</button>
     </form>}
     {feedback && <p role="status">{feedback}</p>}
+    <PipelineCatalog machine={machine} defaultPipeline={data?.defaultPipeline} onPublished={() => reload(v => v + 1)}/>
   </section>;
 }
 

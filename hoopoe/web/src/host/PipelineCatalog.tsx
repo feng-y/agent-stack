@@ -97,8 +97,9 @@ export function PipelineCatalog({machine, defaultPipeline, onPublished}: {
             placeholder="例如 team-delivery" onChange={e=>setForm({...form,slug:e.target.value})}/></label>
           <label>模板名称<input value={form.name} required maxLength={100} disabled={saving}
             onChange={e=>setForm({...form,name:e.target.value})}/></label>
-          <label><input type="checkbox" checked={Boolean(form.chiefAccepts)} disabled={saving}
-            onChange={e=>setForm({...form,chiefAccepts:e.target.checked})}/> 允许 Chief 代为验收（每条验收条件仍须有合格证据；不勾选则由你验收）</label>
+          <label style={{display:'flex',alignItems:'center',gap:6}}><input type="checkbox" style={{width:'auto'}} checked={Boolean(form.chiefAccepts)} disabled={saving}
+            onChange={e=>setForm({...form,chiefAccepts:e.target.checked})}/> 允许 Chief 代为验收</label>
+          <p>勾选后，每条验收条件仍须有合格证据。不勾选则由你验收。</p>
           {form.stages.map((s,i)=><fieldset key={i} disabled={saving}>
             <legend>阶段 {i+1}</legend>
             <label>阶段标识<input required maxLength={32} value={s.id} onChange={e=>changeStage(i,'id',e.target.value)}/></label>

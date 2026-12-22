@@ -115,6 +115,9 @@ def local_call(catalog, op, args):
                     return fail(400,"invalid arguments")
                 data = {"templates": assets.rows(catalog)}
             else:
+                if assets is workspace_pipelines:
+                    from .group import human_only_in
+                    human_only_in(catalog)
                 try:
                     if set(args)!={"payload"} or not isinstance(args["payload"],str) or len(args["payload"].encode())>16000:
                         return fail(400,"invalid Workspace template request")
@@ -125,6 +128,8 @@ def local_call(catalog, op, args):
             from .pipeline import set_default
             if set(args)!={"template","expect"} or not all(isinstance(v,str) for v in args.values()):
                 return fail(400,"invalid Pipeline default request")
+            from .group import human_only_in
+            human_only_in(catalog)
             data={"defaultPipeline":set_default(catalog,args["template"],args["expect"])}
         elif op in ("bot-settings", "bot-save"):
             from . import development_bot

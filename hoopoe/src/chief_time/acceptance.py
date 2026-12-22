@@ -36,8 +36,10 @@ def grant(s, todo_id):
 
 
 def chief_may_accept(s, t):
-    """Pinned by the confirmed Goal and still bound: a later Pipeline cannot widen it."""
-    return t["acceptance_pipeline"] is not None and t["acceptance_pipeline"] == grant(s, t["id"])
+    """The grant was pinned by the confirmed Goal and is still bound: a later Pipeline cannot widen it.
+    It covers only a fully proven Goal whose work Core can place; anything else is the user's to judge."""
+    return (t["acceptance_pipeline"] is not None and t["acceptance_pipeline"] == grant(s, t["id"])
+            and bool(home(s, t)) and all(map(met, current(s, t))))
 
 
 def _reviews(s, t):
@@ -55,27 +57,39 @@ def _reviews(s, t):
 
 
 def read(s, t):
-    """One row per criterion of the Goal in force: its evidence for the current candidate, or none."""
-    rows = s.rows("SELECT * FROM criterion_evidence WHERE todo_id=? AND goal_revision=? ORDER BY created,rowid",
-                  (t["id"], t["work_revision"]))
+    """One row per criterion of the Goal in force: its evidence for the current candidate, or none.
+
+    The candidate is the commit the newest Review or Pipeline receipt names; a command run on another commit
+    of that delivery proves nothing about it. Without such a receipt it is the last commit Core ran a check on,
+    for each repository. `basis` names what the rows were judged on. Reopening a Goal starts its evidence anew."""
+    since = t["reopened"] or 0
+    rows = [r for r in s.rows("SELECT * FROM criterion_evidence WHERE todo_id=? AND goal_revision=? ORDER BY created,rowid",
+                              (t["id"], t["work_revision"])) if r["created"] > since]
     reviews = sorted(_reviews(s, t), key=lambda r: r["created"])
-    seen = sorted([r for r in rows if r["method"] == "command"] + reviews, key=lambda r: r["created"])
-    candidate = seen[-1]["candidate"] if seen else None
-    verdict = next((r for r in reversed(reviews) if r["candidate"] == candidate and r["verdict"]), None)
+    delivered, heads = reviews[-1] if reviews else None, {}
+    for r in rows:
+        if r["method"] == "command" and not (delivered and delivered["workspace"] in (None, r["workspace"])
+                                             and r["candidate"] != delivered["candidate"]):
+            heads[r["workspace"]] = r["candidate"]
+    if delivered:
+        heads[delivered["workspace"]] = delivered["candidate"]
+    basis = " ".join(sorted(set(heads.values()))) or None
+    verdict = next((r for r in reversed(reviews) if r["candidate"] == delivered["candidate"] and r["verdict"]
+                    and r["created"] > since), None)
     out = []
     for c in t["criteria"]:
-        own = [r for r in rows if r["criterion"] == c["id"] and r["candidate"] == candidate]
-        person = next((r for r in reversed(own) if r["method"] == "person"), None)
-        command = next((r for r in reversed(own) if r["method"] == "command"), None)
-        found = person or command if c.get("check") else person or verdict
+        own = [r for r in reversed(rows) if r["criterion"] == c["id"]]
+        person = next((r for r in own if r["method"] == "person" and r["candidate"] == basis), None)
+        command = next((r for r in own if r["method"] == "command" and heads.get(r["workspace"]) == r["candidate"]), None)
+        found = person or (command if c.get("check") else verdict)
         if found is None:
             result, method, ref = None, "command" if c.get("check") else "review", None
         elif "method" in found:
             result, method, ref = found["result"], found["method"], found["id"]
         else:
             result, method, ref = "passed" if found["verdict"] == "passed" else "failed", "review", found["ref"]
-        out.append({**c, "result": result, "method": method, "ref": ref, "candidate": candidate,
-                    "workspace": found["workspace"] if found else None})
+        out.append({**c, "result": result, "method": method, "ref": ref, "basis": basis,
+                    "candidate": found["candidate"] if found else None, "workspace": found["workspace"] if found else None})
     return out
 
 
@@ -92,6 +106,7 @@ def describe(row):
         what = "命令 " + " ".join(row["check"]) if row["method"] == "command" else "独立 Review"
         state = what + {"passed": " 通过", "failed": " 未通过", None: " 没有结果"}[row["result"]]
         state += " @" + row["candidate"][:12] if row["result"] else ""
+        state += " 于 " + row["workspace"] if row["result"] and row["method"] == "command" else ""
     return "%s「%s」：%s" % (row["id"], row["text"], state)
 
 
@@ -105,6 +120,14 @@ def _state(workspace):
     if not Path(workspace).is_dir():
         return None, None
     return _read(workspace, "rev-parse", "HEAD"), _read(workspace, "status", "--porcelain")
+
+
+def home(s, t):
+    """Where this Todo's work lives: its owned worktrees, or else its project's checkout. Empty when Core knows neither."""
+    from .lifecycle import _read
+    owned = {r["path"] for r in s.rows("SELECT path FROM worktrees WHERE todo_id=? AND state='owned'", (t["id"],))}
+    top = _read(t["project"], "rev-parse", "--show-toplevel") if not owned and Path(t["project"] or "").is_absolute() else None
+    return owned or ({top} if top else set())
 
 
 def current(s, t):
@@ -124,7 +147,7 @@ def record_checks(s, t, results, candidate, workspace, source):
     for c in t["criteria"]:
         for r in results:
             if c.get("check") == r["argv"]:
-                key = hashlib.sha256(encode([t["id"], t["work_revision"], c["id"], candidate, source]).encode()).hexdigest()
+                key = hashlib.sha256(encode([t["id"], t["work_revision"], c["id"], candidate, source, r["exit"]]).encode()).hexdigest()
                 s.db.execute("INSERT OR IGNORE INTO criterion_evidence VALUES(?,?,?,?,'command',?,?,?,?,?)",
                              (key, t["id"], t["work_revision"], c["id"], "passed" if r["exit"] == 0 else "failed",
                               candidate, str(workspace), encode({"source": source, **r}), now()))
@@ -136,6 +159,10 @@ def run_check(s, todo_id, argv, workspace, source, runner):
     result = runner(argv, workspace)
     if not any(c.get("check") == argv for c in t["criteria"]):
         return result
+    from .lifecycle import _read
+    top, places = _read(workspace, "rev-parse", "--show-toplevel"), home(s, t)
+    if places and top not in places:
+        return {**result, "evidence": "not recorded: the command must run in " + " or ".join(sorted(places))}
     if result["exit"] is None:
         return {**result, "evidence": "not recorded: the command has no result"}
     if not before[0] or before[1] != "" or _state(workspace) != before:
@@ -143,16 +170,16 @@ def run_check(s, todo_id, argv, workspace, source, runner):
     with s.tx():
         if s.todo(todo_id)["work_revision"] != t["work_revision"]:
             return {**result, "evidence": "not recorded: the Goal changed during the check"}
-        record_checks(s, t, [{"argv": argv, **result}], before[0], workspace, source)
+        record_checks(s, t, [{"argv": argv, **result}], before[0], top, source)
     return {**result, "candidate": before[0], "evidence": "recorded"}
 
 
 def by_person(s, t, rows, proof, result="passed"):
     """Inside a tx: the user's own word on criteria, for the candidate they were shown."""
     for r in rows:
-        key = hashlib.sha256(encode([t["id"], t["work_revision"], r["id"], r["candidate"], result, proof]).encode()).hexdigest()
+        key = hashlib.sha256(encode([t["id"], t["work_revision"], r["id"], r["basis"], result, proof, t["reopened"]]).encode()).hexdigest()
         s.db.execute("INSERT OR IGNORE INTO criterion_evidence VALUES(?,?,?,?,'person',?,?,NULL,?,?)",
-                     (key, t["id"], t["work_revision"], r["id"], result, r["candidate"], encode(proof), now()))
+                     (key, t["id"], t["work_revision"], r["id"], result, r["basis"], encode(proof), now()))
 
 
 def needs_work(rows):

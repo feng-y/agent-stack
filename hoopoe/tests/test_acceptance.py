@@ -5,10 +5,11 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import time
 import unittest
 from unittest import mock
 
-from chief_time import acceptance, handoff, pipeline, superagent_bridge, workspace_pipelines
+from chief_time import acceptance, core_peer, delivery, handoff, lifecycle, pipeline, superagent_bridge, workspace_pipelines
 from chief_time.store import Conflict, Store
 from goal_fixture import accept, confirm
 import test_dispatch_effect
@@ -102,6 +103,13 @@ class CriterionEvidenceTests(Case):
         self.check(op="passed")
         self.assertEqual({"c1": "passed", "c2": None}, self.results())
 
+    def test_a_goal_changed_during_the_check_takes_no_evidence(self):
+        def runner(argv, cwd):
+            self.s.change_todo("work", self.todo()["revision"], goal="Another goal")
+            return {"exit": 0, "tail": ""}
+        self.assertIn("Goal changed", acceptance.run_check(self.s, "work", CHECK, str(self.repo), "op", runner)["evidence"])
+        self.assertEqual({"c1": None, "c2": None}, self.results())
+
     def test_a_repeated_check_is_recorded_once(self):
         self.check()
         self.check()
@@ -143,6 +151,27 @@ class CriterionEvidenceTests(Case):
         self.assertIn("用户接受未满足", t["evidence"][0])
         self.assertEqual("the runner is broken", json.loads(self.s.row(
             "SELECT proof FROM criterion_evidence WHERE result='waived'")["proof"])["reason"])
+
+    def test_a_command_on_another_commit_than_the_reviewed_mr_head_does_not_count(self):
+        def reviewed(ident, head):
+            t = self.todo()
+            self.s.db.execute("INSERT INTO delivery_reviews(id,todo_id,goal_revision,target,head_sha,target_branch,base_sha,contract,"
+                              "reviewer,state,created,updated) VALUES(?,'work',?,'{}',?,'main','b',?,'r','passed',?,?)",
+                              (ident, t["work_revision"], head, delivery.contract(t), time.time(), time.time()))
+        reviewed("r1", "a" * 40)
+        self.check()
+        self.assertEqual({"c1": None, "c2": "passed"}, self.results())
+        self.s.db.execute("DELETE FROM delivery_reviews")
+        reviewed("r2", self.git("rev-parse", "HEAD"))
+        self.assertEqual({"c1": "passed", "c2": "passed"}, self.results())
+
+    def test_evidence_moves_with_a_transferred_todo(self):
+        self.check()
+        target = Store(self.base / "target")
+        self.addCleanup(target.close)
+        with target.tx():
+            lifecycle._insert_rows(target, lifecycle._transfer_snapshot(self.s, "work", self.todo()["revision"]))
+        self.assertEqual(["passed", None], [r["result"] for r in target.todo("work")["criterion_evidence"]])
 
     def test_a_goal_cannot_change_and_complete_in_one_write(self):
         self.check()
@@ -212,25 +241,82 @@ class WhoAcceptsTests(Case):
         self.check()
         self.complete()
         self.commit("two")
-        with self.assertRaisesRegex(Conflict, "tests pass"):
-            accept(self.s, "work")
-        self.check(op="again")
-        with self.assertRaisesRegex(Conflict, "candidate changed"):
-            accept(self.s, "work")
+        for op in (None, "again"):
+            if op:
+                self.check(op=op)
+            with self.assertRaisesRegex(Conflict, "candidate or its evidence changed.*暂不通过"):
+                accept(self.s, "work")
         self.assertEqual("blocked", self.todo()["status"])
+        self.s.answer("work", self.todo()["revision"], self.todo()["decision_id"], acceptance.REJECT)
+        self.complete("op-again")
+        self.assertEqual("completed", accept(self.s, "work")["status"])
+
+    def test_reopening_starts_the_evidence_anew(self):
+        self.start([{"text": "tests pass", "check": CHECK}, "docs updated"])
+        self.check()
+        accept(self.s, "work")
+        t = self.s.change_todo("work", self.todo()["revision"], status="active")
+        self.assertEqual(("running", {"c1": None, "c2": None}), (t["goal_state"], self.results()))
+        self.check(op="after")
+        self.s.accept_goal("work", self.todo()["revision"], ["c2"])
+        self.assertEqual({"c1": "passed", "c2": "passed"}, self.results())
+
+    def test_criteria_proven_in_two_repositories(self):
+        self.start([{"text": "server", "check": CHECK}, {"text": "client", "check": [*CHECK, "client"]}])
+        self.check()
+        first, self.repo = self.repo, self.base / "second"
+        self.repo.mkdir()
+        self.git("init", "-q")
+        self.commit("other")
+        self.check(op="client", argv=[*CHECK, "client"])
+        self.assertEqual({"c1": "passed", "c2": "passed"}, self.results())
+        self.repo = first
+        self.commit("two")
+        self.assertIn("c1「server」", self.complete()["error"])
+
+    def test_a_worker_that_can_no_longer_retire_does_not_hold_the_acceptance(self):
+        self.start(["docs updated"], ("send", "retire"))
+        with mock.patch("chief_time.retirement.accepted"):
+            t = self.s.change_todo("work", 1, generation=self.s.profile()["generation"], status="completed",
+                                   evidence=["done"], delivery="reply")
+        self.assertEqual("accept", t["decision_kind"])
+        self.assertEqual("completed", accept(self.s, "work")["status"])
+        self.assertIn("accepted reply ID", self.s.row("SELECT body FROM outbox WHERE id LIKE 'retire-attention:%'")["body"])
+
+    def test_an_agent_cannot_publish_or_choose_the_pipeline_that_grants(self):
+        catalog = self.base / "goals"
+        granting = publish(catalog, "granting", chiefAccepts=True)
+        self.start(["docs updated"])
+        writes = (("pipeline-template-write", {"payload": json.dumps({"action": "draft", "slug": "own", "expect": 0, "definition": {}})}),
+                  ("pipeline-default", {"template": granting, "expect": pipeline.DEFAULT}))
+        with mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t1"}):
+            for op, args in writes:
+                self.assertIn("belongs to the user", json.dumps(core_peer.local_call(catalog, op, args)))
+            with self.assertRaisesRegex(Conflict, "belongs to the user"):
+                handoff.create(catalog, "mine", "sample", "Task", pipeline_id=granting, owner_todo_id="work")
+        self.assertEqual(pipeline.DEFAULT, pipeline.default_for(catalog))
+        with mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t-user"}):
+            self.assertEqual(200, core_peer.local_call(catalog, *writes[1])["status"])
 
     def test_a_grant_added_after_the_goal_was_confirmed_does_not_apply(self):
         catalog = self.base / "goals"
         plain, granting = publish(catalog, "plain"), publish(catalog, "granting", chiefAccepts=True)
         self.start([{"text": "tests pass", "check": CHECK}], pipeline_id=plain)
+        self.s.db.execute("UPDATE todos SET project=?", (str(self.repo),))
         self.check()
+        self.assertEqual("acceptance", self.todo()["goal_state"], "everything but the grant is there")
         self.assertIsNone(self.todo()["acceptance_pipeline"])
         for binding in ({**handoff.meta(self.root)["pipeline"], "chiefAccepts": True}, pipeline.bind(granting, "work", catalog=catalog)):
             handoff.atomic_json(self.root / handoff.META, {**handoff.meta(self.root), "pipeline": binding})
             self.assertFalse(acceptance.chief_may_accept(self.s, self.todo()))
+        # So does confirming a draft while the granting Pipeline is bound.
+        self.s.propose_goal("work", self.todo()["revision"], self.s.profile()["generation"], goal="Ship it soon", basis="b")
+        self.assertEqual(granting, self.s.confirm_goal("work", 2)["acceptance_pipeline"])
         # The user confirms a Goal while the granting Pipeline is bound: that is the grant.
         t = self.s.change_todo("work", self.todo()["revision"], goal="Ship it well")
-        self.assertEqual((granting, True), (t["acceptance_pipeline"], acceptance.chief_may_accept(self.s, t)))
+        self.assertEqual((granting, False), (t["acceptance_pipeline"], acceptance.chief_may_accept(self.s, t)))
+        self.check(op="again")
+        self.assertTrue(acceptance.chief_may_accept(self.s, self.todo()))
         handoff.atomic_json(self.root / handoff.META, {**handoff.meta(self.root), "pipeline": pipeline.bind(plain, "work", catalog=catalog)})
         self.assertFalse(acceptance.chief_may_accept(self.s, self.todo()))
 
@@ -243,8 +329,11 @@ class GrantedPipelineTests(unittest.TestCase):
     goal, step, check, turn, settled, stages = (getattr(test_dispatch_effect.DispatchEffectTest, name) for name in
                                                 ("goal", "step", "check", "turn", "settled", "stages"))
 
-    def run_native(self, d, **extra):
-        s, _, _ = self.goal(d, publish(Path(d) / "goals", "native", **extra))
+    def run_native(self, d, criteria=None, **extra):
+        create = handoff.create
+        with mock.patch.object(handoff, "create", lambda *a, initial_todo, **k: create(
+                *a, initial_todo={**initial_todo, "acceptance": criteria or initial_todo["acceptance"]}, **k)):
+            s, _, _ = self.goal(d, publish(Path(d) / "goals", "native", **extra))
         self.check(s, self.settled())
         self.assertEqual("running", s.todo("work")["goal_state"], "Development alone proves nothing")
         self.agent.dispatch_effects(s, self.wire)
@@ -252,6 +341,8 @@ class GrantedPipelineTests(unittest.TestCase):
         self.assertEqual(["completed", "completed"], self.stages(s))
         (s.root / "engine.json").write_text(json.dumps({"engine": "superagent"}))
         s.engage_superagent()
+        if criteria:
+            return s, None
         self.assertEqual("acceptance", s.todo("work")["goal_state"], "Core's independent Review is the evidence")
         return s, s.change_todo("work", s.todo("work")["revision"], generation=s.profile()["generation"],
                                 status="completed", evidence=["reviewed"])
@@ -285,9 +376,43 @@ class GrantedPipelineTests(unittest.TestCase):
             s, _, _ = self.goal(d, publish(Path(d) / "goals", "native", chiefAccepts=True))
             (s.root / "engine.json").write_text(json.dumps({"engine": "superagent"}))
             s.engage_superagent()
-            with mock.patch.object(pipeline, "guard_completion"), self.assertRaisesRegex(Conflict, "c1「test」：独立 Review 没有结果"):
-                s.change_todo("work", s.todo("work")["revision"], generation=s.profile()["generation"],
-                              status="completed", evidence=["trust me"])
+            with mock.patch.object(pipeline, "guard_completion"):
+                t = s.change_todo("work", s.todo("work")["revision"], generation=s.profile()["generation"],
+                                  status="completed", evidence=["trust me"])
+            self.assertEqual(("blocked", "accept"), (t["status"], t["decision_kind"]), "without a Review the user judges")
+
+    def test_a_commit_after_the_review_goes_to_the_user_and_cannot_borrow_a_check(self):
+        with TemporaryDirectory() as d:
+            s, _ = self.run_native(d)
+            root = s.row("SELECT path FROM worktrees")["path"]
+            s.answer("work", s.todo("work")["revision"], s.todo("work")["decision_id"], acceptance.REJECT)
+            for args in (("commit", "--allow-empty", "-qm", "unreviewed"),):
+                subprocess.run(["git", "-C", root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args], check=True)
+            t = s.change_todo("work", s.todo("work")["revision"], generation=s.profile()["generation"],
+                              status="completed", evidence=["reviewed"])
+            self.assertEqual("accept", t["decision_kind"])
+            self.assertEqual(["c1「test」：独立 Review 没有结果"], s.open_decisions("work")[0]["checklist"])
+            self.assertEqual("completed", accept(s, "work")["status"], "the user saw it and accepts")
+
+    def test_commands_count_only_on_the_reviewed_commit_in_the_todo_s_worktree(self):
+        with TemporaryDirectory() as d:
+            s, _ = self.run_native(d, chiefAccepts=True, criteria=["test", {"text": "suite", "check": CHECK}])
+            root = Path(s.row("SELECT path FROM worktrees")["path"])
+            passing = lambda argv, cwd: {"exit": 0, "tail": ""}
+            other = Path(d) / "other"
+            subprocess.run(["git", "init", "-q", str(other)], check=True)
+            self.assertIn("must run in " + str(root), acceptance.run_check(s, "work", CHECK, str(other), "elsewhere", passing)["evidence"])
+            commit = ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--allow-empty", "-qm", "x"]
+            subprocess.run(commit, check=True)
+            acceptance.run_check(s, "work", CHECK, str(root), "unreviewed", passing)
+            self.assertEqual(["passed", None], [r["result"] for r in s.todo("work")["criterion_evidence"]])
+            subprocess.run(["git", "-C", str(root), "reset", "-q", "--hard", "HEAD~1"], check=True)
+            with mock.patch.object(superagent_bridge, "run", side_effect=passing):
+                got = call({"op": "check", "root": str(s.root), "todo": "work", "target": str(root), "argv": CHECK, "operationId": "op"})[1]
+            self.assertEqual("recorded", got["receipt"]["evidence"], "Core's own Pipeline has no Worker to name")
+            t = s.change_todo("work", s.todo("work")["revision"], generation=s.profile()["generation"],
+                              status="completed", evidence=["reviewed"])
+            self.assertEqual("completed", t["status"])
 
 
 if __name__ == "__main__":

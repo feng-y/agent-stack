@@ -105,7 +105,8 @@ CREATE TABLE IF NOT EXISTS todos (
   evidence TEXT NOT NULL DEFAULT '[]', decision TEXT, updated REAL NOT NULL,
   project TEXT NOT NULL DEFAULT '',
   depends_on TEXT NOT NULL DEFAULT '[]', decision_id TEXT, decision_basis TEXT,
-  decision_answer TEXT, topic_id TEXT REFERENCES topics(id)
+  decision_answer TEXT, topic_id TEXT REFERENCES topics(id),
+  reopened REAL -- when a completed Todo was last taken back; earlier evidence no longer accepts it
 );
 CREATE TABLE IF NOT EXISTS workers (
   todo_id TEXT NOT NULL REFERENCES todos(id), address TEXT NOT NULL UNIQUE,
@@ -1160,16 +1161,20 @@ class Store:
         """The user accepted exactly the candidate and criteria the open acceptance decision listed."""
         from . import acceptance
         proposal=decode(d["proposal"])
-        if t["work_revision"]!=proposal["work_revision"] or any(r["candidate"]!=d["candidate"] for r in t["criterion_evidence"]):
-            raise Conflict("the candidate changed after this acceptance was asked; read the Goal again")
-        rows=[r for r in t["criterion_evidence"] if not acceptance.met(r)]
-        acceptance.refuse(acceptance.needs_work(rows))
-        acceptance.by_person(self,t,rows,{"by":"user","decision":d["id"]})
+        from .delivery import contract
+        from .rook import completion_ready
+        rows=acceptance.current(self,t)
+        if contract(t)!=proposal["contract"] or [acceptance.describe(r) for r in rows]!=decode(d["checklist"]) or rows[0]["basis"]!=d["candidate"]:
+            raise Conflict("the candidate or its evidence changed after this acceptance was asked; answer "+acceptance.REJECT+
+                           " and the Chief will check and ask again")
+        completion_ready(self,t,fresh_only=False)
+        acceptance.by_person(self,t,[r for r in rows if not acceptance.met(r)],{"by":"user","decision":d["id"]})
         self._change_todo(t["id"],t["revision"],status="completed",evidence=proposal["evidence"],delivery=proposal["delivery"])
 
     def _ask_acceptance(self,t,generation,evidence,delivery,write_key):
         """The Chief has no grant to accept: put the criteria and their evidence before the user."""
         from . import acceptance
+        from .delivery import contract
         rows=acceptance.current(self,t)
         acceptance.refuse(acceptance.needs_work(rows))
         if delivery and "retire" in t["authority"]:
@@ -1182,9 +1187,9 @@ class Store:
         self.db.execute(
             "INSERT INTO decisions(id,todo_id,question,basis,options,created,state,updated,kind,candidate,checklist,ask_key,proposal)"
             " VALUES(?,?,?,?,?,?,'open',?,'accept',?,?,?,?)",
-            (did,t["id"],question,basis,encode([acceptance.ACCEPT,acceptance.REJECT]),now(),now(),rows[0]["candidate"],
+            (did,t["id"],question,basis,encode([acceptance.ACCEPT,acceptance.REJECT]),now(),now(),rows[0]["basis"],
              encode([acceptance.describe(r) for r in rows]),write_key or uuid.uuid4().hex,
-             encode({"work_revision":t["work_revision"],"evidence":list(evidence),"delivery":delivery})))
+             encode({"contract":contract(t),"evidence":list(evidence),"delivery":delivery})))
         self._gate(t["id"])
         self._keyed(t["id"],write_key)
         self.db.execute("UPDATE actions SET state='cancelled',updated=? WHERE todo_id=? AND state='prepared'",(now(),t["id"]))
@@ -1233,11 +1238,10 @@ class Store:
         if status == "completed" and t["goal_revision"] is None:
             raise Conflict("the user has not confirmed this Goal")
         if status == "completed":
-            by_message=None
             if generation is not None and "merge" in t["authority"]:
                 from .delivery import completion_ready
-                by_message=completion_ready(self,t,delivery_evidence=delivery_evidence,confirmed_by=confirmed_by,
-                                            confirmation_basis=confirmation_basis,confirmed=confirmed)
+                completion_ready(self,t,delivery_evidence=delivery_evidence,confirmed_by=confirmed_by,
+                                 confirmation_basis=confirmation_basis,confirmed=confirmed)
             if generation is not None:
                 from . import handoff, pipeline as pipeline_mod
                 bound = (handoff.meta(self.root).get("pipeline") or {})
@@ -1285,11 +1289,7 @@ class Store:
             guard_completion(self, t, new)
             if confirm_revision is not None or criteria!=kept or any(new[k]!=t[k] for k in ("goal","spec_ref","authority")):
                 raise Conflict("change the Goal first; its new revision needs its own evidence")
-            if by_message:
-                rows=[r for r in t["criterion_evidence"] if not proven.met(r)]
-                proven.refuse(proven.needs_work(rows))
-                proven.by_person(self,t,rows,{"by":"user","message":by_message})
-            elif generation is not None and not proven.chief_may_accept(self,t):
+            if generation is not None and not proven.chief_may_accept(self,t):
                 self._ask_acceptance(t,generation,evidence,delivery,write_key)
                 return
             rows=proven.current(self,t)
@@ -1317,17 +1317,23 @@ class Store:
                 new["evidence"]=[]
         new["revision"] += 1
         self.db.execute(
-            "UPDATE todos SET status=?,mode=?,next_action=?,evidence=?,decision=?,revision=?,updated=?,priority=?,project=?,depends_on=?,decision_id=?,decision_basis=?,decision_answer=?,topic_id=? WHERE id=?",
+            "UPDATE todos SET status=?,mode=?,next_action=?,evidence=?,decision=?,revision=?,updated=?,priority=?,project=?,depends_on=?,decision_id=?,decision_basis=?,decision_answer=?,topic_id=?,reopened=? WHERE id=?",
             (new["status"], new["mode"],
              new["next_action"], encode(new["evidence"]), new["decision"], new["revision"], now(),new["priority"],
              new["project"],encode(new["depends_on"]),new["decision_id"],new["decision_basis"],
-             encode(new["decision_answer"]) if new["decision_answer"] else None,new["topic_id"],todo_id))
+             encode(new["decision_answer"]) if new["decision_answer"] else None,new["topic_id"],
+             now() if t["status"]=="completed"!=new["status"] else t["reopened"],todo_id))
         self._keyed(todo_id,write_key)
         self.db.execute("UPDATE actions SET state='cancelled',updated=? WHERE todo_id=? AND state='prepared'",
                         (now(), todo_id))
         if status=="completed" and delivery and "retire" in t["authority"]:
             from .retirement import prepare
-            prepare(self,new,self.profile()["generation"],delivery)
+            try:
+                prepare(self,new,self.profile()["generation"],delivery)
+            except Conflict as e:
+                if generation is not None:raise
+                # The user's acceptance stands even when the Worker can no longer be retired.
+                self._publish("retire-attention:"+todo_id+":"+str(new["revision"]),todo_id,"attention",str(e))
         if new["status"] in ("completed","cancelled"):
             self.db.execute("UPDATE timers SET cancelled=1 WHERE todo_id=? AND fired=0",(todo_id,))
             self.db.execute("UPDATE inbox SET settled=1,disposition=? WHERE todo_id=? AND settled=0 AND wake_id IS NULL",
