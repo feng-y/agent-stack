@@ -17,6 +17,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from chief_time import delivery, group, handoff, web_api
 from chief_time.store import Store, encode
+from goal_fixture import confirm
 
 NAME = "chief-ui-fixture-v1"
 _MIDNIGHT = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))
@@ -158,7 +159,8 @@ def build(catalog):
         reply(s, g, "ship-flow 已通过独立复核。watch-impl 已提交实施候选，ui-review 提交了浏览器复核证据。以下两位 Agent 需要你处理。",
               "17:04", "fx-reply-1")
         with at("17:05"):
-            s.change_todo("ship-flow", s.todo("ship-flow")["revision"], generation=g, status="completed",
+            confirm(s, "ship-flow")
+            s.change_todo("ship-flow", s.todo("ship-flow")["revision"], status="completed",
                           evidence=["功能验证记录 (fixture)"])
         with at("17:04"):
             plan_id = s.row("SELECT id FROM artifacts WHERE todo_id='watch-impl'")["id"]
@@ -260,7 +262,8 @@ def build(catalog):
     with closing(s):
         with at("10:00"):
             s.create_todo("spec-fix", "Spec 导入修复", "导入回归通过", [], auto=True)
-            s.change_todo("spec-fix", 1, generation=g, status="completed", evidence=["回归记录 (fixture)"])
+            confirm(s, "spec-fix")
+            s.change_todo("spec-fix", 1, status="completed", evidence=["回归记录 (fixture)"])
             s.set_mode("stopped")
 
     root, s, g = thread(catalog, "blank", "Chief Time", "空白协作")

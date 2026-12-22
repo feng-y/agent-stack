@@ -60,11 +60,11 @@ export async function supervise({ root, profile, tasks, receipts = [] }: Profile
         const timer = (await agent.timers.list(scope))[scheduleId];
         if (!timer) return { state: 'failed', detail: 'followup_timer_missing' };
         try {
-          // The decider needs each dispatch's state and pins, not its prompt.
+          // The decider needs each dispatch's state, pins and the plan that authorized it, not its prompt.
           const effects = (await agent.effects.list(scope)).filter(effect => effect.kind === DISPATCH)
-            .map(({ operationId, state, input, receipt, error }) => {
+            .map(({ operationId, state, input, authorization, receipt, error }) => {
               const { text: _text, ...pins } = input as Record<string, unknown>;
-              return { operationId, state, receipt, error, input: pins };
+              return { operationId, state, receipt, error, authorization, input: pins };
             });
           const { code, reply } = await bridge({ op: 'pipeline_followup', profile, todo: scope.workRef,
             event: event.eventId, nextDue: timer.dueAt, effects });

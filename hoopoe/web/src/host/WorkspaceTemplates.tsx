@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { peers, type BotField } from '../api/http.ts';
+import { PipelineCatalog } from './PipelineCatalog.tsx';
 import { useRead } from './useRead.ts';
 
 export function PipelineSettings({ machine }: { machine: string }) {
@@ -42,11 +43,13 @@ export function PipelineSettings({ machine }: { machine: string }) {
           <h4>{selected ? `${selected.name} · 阶段预览` : '没有可预览的模板'}</h4>
           <ol aria-label="模板阶段">{selected?.stages?.map(stage =>
             <li key={stage.id}><b>{stage.title}</b><p>{stage.acceptance}</p></li>)}</ol>
+          {selected && <p>最终验收：{selected.chiefAccepts ? 'Chief 可代为验收' : '由你验收'}</p>}
         </div>
       </div>
       <button type="submit" className="ct-button" disabled={down || saving || !edit || edit.id === data.defaultPipeline}>保存默认 Pipeline</button>
     </form>}
     {feedback && <p role="status">{feedback}</p>}
+    <PipelineCatalog machine={machine} defaultPipeline={data?.defaultPipeline} onPublished={() => reload(v => v + 1)}/>
   </section>;
 }
 

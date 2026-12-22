@@ -21,6 +21,8 @@ from chief_time.store import Store, Conflict, now, encode
 from chief_time import delivery as d
 from chief_time import cli
 from chief_time import group as g
+from chief_time import acceptance
+from goal_fixture import accept
 
 HOST, PROJECT, IID = "gitlab.example.test", "team/app", 7
 A, B = "a" * 40, "b" * 40
@@ -335,10 +337,28 @@ class DeliveryTests(DeliveryCase):
                            status="completed", evidence=["already merged in main; no remaining diff"],
                            supersede_decision=True, decision_kind="merge",
                            decision_reason="already merged in main")
+        accept(self.s, "covered")
         self.assertEqual("completed", self.s.todo("covered")["status"])
         self.assertEqual([], self.s.open_decisions("covered"))
         self.assertEqual([], self.s.rows("SELECT * FROM actions WHERE todo_id='covered' AND kind='merge'"))
         self.assertTrue(self.s.row("SELECT 1 FROM outbox WHERE id LIKE 'superseded:%'"))
+
+    def test_a_passed_review_still_proves_the_head_that_was_merged(self):
+        self.passed()
+        result = lambda: [r["result"] for r in self.s.todo("impl")["criterion_evidence"]]
+        self.assertEqual({"passed"}, set(result()))
+        self.gl.mr_state.update(state="merged", merge_commit_sha="d" * 40)
+        d.refresh(self.s, self.gl, "impl")
+        self.assertEqual("invalidated", self.s.row("SELECT state FROM delivery_reviews")["state"])
+        self.assertEqual({"passed"}, set(result()))
+        self.assertNotIn("注意", "".join(acceptance.checklist(self.s.todo("impl")["criterion_evidence"])))
+
+    def test_a_merged_head_the_review_did_not_see_is_not_proven(self):
+        self.passed()
+        self.gl.set(B)
+        self.gl.mr_state.update(state="merged", merge_commit_sha="d" * 40)
+        d.refresh(self.s, self.gl, "impl")
+        self.assertEqual({None}, {r["result"] for r in self.s.todo("impl")["criterion_evidence"]})
 
     def test_merged_remote_mr_supersedes_review_and_old_ask(self):
         self.passed()
@@ -380,6 +400,7 @@ class DeliveryTests(DeliveryCase):
             self.s.change_todo("impl",rev,generation=self.g,status="completed",evidence=["claimed"])
         d.merge(self.s,self.gl,self.g,"impl")
         self.s.change_todo("impl",rev,generation=self.g,status="completed",evidence=["confirmed exact merge"])
+        accept(self.s,"impl")
         self.assertEqual("completed",self.s.todo("impl")["status"])
 
     def confirm(self, body):
@@ -464,6 +485,7 @@ class DeliveryTests(DeliveryCase):
         self.s.change_todo("pr", rev, generation=self.g, status="completed", evidence=["merged"],
                            delivery_evidence=ref, confirmed_by=mid, confirmed=True,
                            confirmation_basis="可以结案")
+        accept(self.s, "pr")
         self.assertEqual("completed", self.s.todo("pr")["status"])
         receipt = json.loads(self.s.row("SELECT payload FROM inbox WHERE id=?", ("confirm:" + mid,))["payload"])
         self.assertEqual((ref, "24340e9", "第一版已完成，可以结案。"),
@@ -525,6 +547,7 @@ class DeliveryTests(DeliveryCase):
         self.s.change_todo("pr", rev, generation=self.g, status="completed", evidence=["merged"],
                            delivery_evidence=ref, confirmed_by=mid, confirmed=True,
                            confirmation_basis="可以结案")
+        accept(self.s, "pr")
         self.assertEqual("completed", self.s.todo("pr")["status"])
 
     def test_the_cli_refuses_to_close_on_the_users_own_refusal_words(self):
@@ -566,6 +589,13 @@ class DeliveryTests(DeliveryCase):
         self.s.change_todo("release", self.s.todo("release")["revision"], generation=self.g, status="completed",
                            evidence=["merged"], delivery_evidence=ref, confirmed_by=mid, confirmed=True,
                            confirmation_basis="已完成并确认")
+        t = self.s.todo("release")
+        self.assertEqual("accept", t["decision_kind"], "a message is not the user's acceptance")
+        self.s.answer("release", t["revision"], t["decision_id"], "暂不通过")
+        self.s.change_todo("release", self.s.todo("release")["revision"], generation=self.g, status="completed",
+                           evidence=["merged"], delivery_evidence=ref, confirmed_by=mid, confirmed=True,
+                           confirmation_basis="已完成并确认")
+        accept(self.s, "release")
         self.s.settle(wake, self.g, "first release closed; follow-up registered")
         self.assertEqual(1, self.s.row("SELECT count(*) n FROM outbox WHERE kind='wake' AND body=?",
                                        ("first release closed; follow-up registered",))["n"])
@@ -604,6 +634,7 @@ class DeliveryTests(DeliveryCase):
                    "--delivery-evidence", ref, "--confirmed-by", mid, "--confirmed",
                    "--confirmation-basis", "已完成并确认"]
         self.assertEqual(0, run(closing))
+        accept(self.s, "release")
         self.assertEqual("completed", self.s.todo("release")["status"])
         follow = ["chief-time", "--root", self.tmp.name, "add", "next", "follow-up", "--acceptance", "proof",
                   "--auto", "--allow", "send", "--delegated-allow", "send", "--project", "/code/b/skill",

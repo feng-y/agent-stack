@@ -14,8 +14,9 @@ def _is_text(value, limit):
 
 
 def valid(definition):
-    """No executable expressions, commands, authority, or credentials fields."""
-    if (not isinstance(definition, dict) or set(definition) != {"name", "stages"}
+    """No executable expressions, commands or credentials. `chiefAccepts` is the one authority the user can write here."""
+    if (not isinstance(definition, dict) or set(definition) - {"chiefAccepts"} != {"name", "stages"}
+            or type(definition.get("chiefAccepts", False)) is not bool
             or not _is_text(definition["name"], 100)):
         return False
     stages = definition["stages"]
@@ -33,9 +34,9 @@ def valid(definition):
 
 
 def valid_binding(binding):
-    return (isinstance(binding, dict) and set(binding) == {"id", "ownerTodoId", "name", "stages"}
+    return (isinstance(binding, dict) and set(binding) - {"chiefAccepts"} == {"id", "ownerTodoId", "name", "stages"}
             and isinstance(binding["id"], str) and _CATALOGUE.match.fullmatch(binding["id"]) is not None
-            and valid({k: binding[k] for k in ("name", "stages")}))
+            and valid({k: binding[k] for k in binding if k not in ("id", "ownerTodoId")}))
 
 
 _CATALOGUE = Catalogue(FILE, "workspace", valid)

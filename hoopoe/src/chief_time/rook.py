@@ -320,11 +320,11 @@ def admitted(s, t, a):
         raise Conflict("blocked: the Rook Spec changed since this %s was prepared (%s -> %s)" % (a["kind"], a["rook_spec"], current))
 
 
-def completion_ready(s, t):
+def completion_ready(s, t, fresh_only=True):
     r = s.row("SELECT * FROM rook_tasks WHERE todo_id=?", (t["id"],))
     if not r:
         return
-    if not fresh(s, r) or r["status"] != "done":
+    if fresh_only and not fresh(s, r) or r["status"] != "done":
         raise Conflict("completion requires a fresh Rook observation of RK-%s as done (observed %s)" % (r["task_id"], r["status"]))
 
 
@@ -383,8 +383,8 @@ def _observe(s, todo_id, d, *, cursor=None, confirm=False):
     t = s.row("SELECT status,revision FROM todos WHERE id=?", (todo_id,))
     if t["status"] == "completed" and r["status"] == "done" and d["task"]["status"] != "done":
         # Rook owns business status: a reopened Task reopens the local control anchor.
-        s.db.execute("UPDATE todos SET status='active',revision=revision+1,next_action=?,updated=? WHERE id=?",
-                     ("Rook RK-%s reopened as %s; read its activity" % (r["task_id"], d["task"]["status"]), now(), todo_id))
+        s.db.execute("UPDATE todos SET status='active',revision=revision+1,next_action=?,updated=?,reopened=? WHERE id=?",
+                     ("Rook RK-%s reopened as %s; read its activity" % (r["task_id"], d["task"]["status"]), now(), now(), todo_id))
         s._event("rook-reopened:%s:%s" % (r["task_id"], d["revision"]), todo_id, "rook.reopened",
                  {"task": "RK-%s" % r["task_id"], "status": d["task"]["status"], "revision": d["revision"]})
     if changed:

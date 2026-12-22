@@ -10,6 +10,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from chief_time.store import Conflict, Store
+from goal_fixture import accept
 
 
 def binding(address, pid=1):
@@ -158,7 +159,7 @@ class GoalTest(unittest.TestCase):
 
     def test_a_completed_goal_reopens_when_the_user_changes_it(self):
         t = self.confirmed()
-        t = self.s.change_todo("t", t["revision"], status="completed", evidence=["proof"])
+        t = accept(self.s, "t")
         self.assertEqual("complete", t["goal_state"])
         t = self.s.change_todo("t", t["revision"], acceptance=["tests pass"])
         self.assertEqual(("running", []), (t["goal_state"], t["evidence"]))

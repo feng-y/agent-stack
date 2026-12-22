@@ -7,7 +7,7 @@ import sqlite3
 from contextlib import closing
 import threading
 
-from . import delivery, handoff, lifecycle, native_execution, pipeline, pipeline_proofs, superagent_effects, task_feedback
+from . import acceptance, delivery, handoff, lifecycle, native_execution, pipeline, pipeline_proofs, superagent_effects, task_feedback
 from .store import Conflict, decode, encode, now
 
 
@@ -356,6 +356,7 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
                     if typed and not local_review and delivery._target_ref(s,todo)!=forge_binding["target"]:
                         raise Conflict("Rook MR binding changed before the negative Review verdict was recorded")
                     s._event(event_id,todo,"pipeline.native_review_verdict",{
+                        "goal_revision":goal_revision,"contract":contract,"workspace":root,"repository":lifecycle._common(root),
                         "candidate":candidate,"verdict":"rejected","turn":turn_id,"task":runtime_task,
                         "session":snap["task"]["session"],"outcome":"succeeded","response":turn.get("response")})
                     s.db.execute("UPDATE inbox SET settled=1 WHERE id=?",(event_id,))
@@ -380,7 +381,8 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
             return {"state": "blocked", "stage": stage["id"], "reason": "verification failed", "checks": results}
     if lifecycle._read(cwd, "rev-parse", "HEAD") != candidate or lifecycle._read(cwd, "status", "--porcelain") != "":
         raise Conflict("verification changed the candidate")
-    evidence = {"candidate": candidate, "base": owned["base"], "checks": results, "turn": turn_id,
+    evidence = {"goal_revision": goal_revision, "contract": contract, "workspace": root, "repository": lifecycle._common(root),
+                "candidate": candidate, "base": owned["base"], "checks": results, "turn": turn_id,
                 "session": snap["task"]["session"], "runtime": snap["task"]["runtime"], "response": turn.get("response"),
                 **({"repair_round":round_no,"rejected_candidate":repair["candidate"],"review_turn":repair["reviewTurn"]} if repair else {}),
                 **({"adopted_development":adoption} if adoption else {})}
@@ -401,7 +403,8 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
                     or lifecycle._read(root, "status", "--porcelain") != ""):
                 raise Conflict("Todo or candidate changed before recording the local Review")
             s._event(local_receipt_id, todo, "pipeline.native_local_review",
-                     {**evidence, "artifact": ref, "contract": contract, "verdict": "passed"})
+                     {**evidence, "artifact": ref, "verdict": "passed"})
+            acceptance.record_checks(s, t, results, candidate, root, turn_id)
             s.db.execute("UPDATE inbox SET settled=1 WHERE id=?", (local_receipt_id,))
         return {"state": "stage_completed", "stage": "local-review", "candidate": candidate,
                 "receipt": ref, "pipeline": pipeline.project(s, binding)}
@@ -430,7 +433,9 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
             ref = pipeline_proofs.attest(s, binding, todo, "review", {"review_id":receipt_id})["ref"]
         pipeline.write_stage(s, binding, todo, stage["id"], "completed", [ref])
         event_id = active_ident + ":" + stage["id"]
-        s._event(event_id, todo, "pipeline.native_verified", {**evidence, "receipt": ref})
+        s._event(event_id, todo, "pipeline.native_verified", {**evidence, "receipt": ref,
+                                                              **({"verdict": "passed"} if stage is review else {})})
+        acceptance.record_checks(s, current, results, candidate, root, turn_id)
         # The last stage Core runs leaves its receipt pending: that event, not a timer, wakes the Chief.
         if stage is not review:
             s.db.execute("UPDATE inbox SET settled=1 WHERE id=?", (event_id,))

@@ -4,8 +4,8 @@ from .bridge import HCError, action_key
 from .store import Conflict, decode, encode, now
 
 
-def prepare(s, goal, generation, delivery):
-    """Within completion's transaction, bind retirement to accepted native evidence."""
+def accepted(s, goal, delivery):
+    """The exact native reply a retirement relies on, with its Worker's verified binding."""
     record = s.row("SELECT * FROM group_native WHERE id=? AND todo_id=? AND role='worker' AND kind='native_reply'",
                    (delivery, goal["id"]))
     if not record or not (record["relation"] or "").startswith("chief-msg:"):
@@ -19,6 +19,12 @@ def prepare(s, goal, generation, delivery):
     binding = decode(worker["binding"])
     if not binding.get("pi_ref") or record["session_id"] != binding["pi_id"]:
         raise Conflict("retirement requires a verified local Pi Session")
+    return record, worker, binding
+
+
+def prepare(s, goal, generation, delivery):
+    """Within completion's transaction, bind retirement to accepted native evidence."""
+    record, worker, binding = accepted(s, goal, delivery)
     intent = {"delivery": delivery, "leaf": record["source"].removeprefix("pi native transcript / "),
               "evidence": goal["evidence"]}
     key = action_key(goal["id"],goal["revision"],"retire",binding,intent)

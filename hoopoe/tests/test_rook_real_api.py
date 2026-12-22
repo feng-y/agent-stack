@@ -22,6 +22,7 @@ from chief_time.store import Store, Conflict
 from chief_time import rook, delivery
 from chief_time import group
 from chief_time.bridge import action_key
+from goal_fixture import accept
 
 CHECKOUT = os.environ.get("CHIEF_ROOK_CHECKOUT", "")
 CONFIGURED = bool(CHECKOUT and os.environ.get("ROOK_TEST_MYSQL_SOCKET") and os.environ.get("ROOK_TEST_MYSQL_DATABASE"))
@@ -386,8 +387,8 @@ class RookRealApi(unittest.TestCase):
             self.assertEqual("absent", again["state"], "a second accept on a done Task is a definite Rook rejection")
         with self.assertRaisesRegex(Conflict, "is done; no new dispatch"):
             self.launch_gate(todo_id)
-        done = self.s.change_todo(todo_id, rev, generation=self.g, status="completed", evidence=["RK accept " + accepted["action"]])
-        self.assertEqual("completed", done["status"])
+        self.s.change_todo(todo_id, rev, generation=self.g, status="completed", evidence=["RK accept " + accepted["action"]])
+        self.assertEqual("completed", accept(self.s, todo_id)["status"])
 
     def test_rook_activity_wakes_only_its_own_topic_and_reply_links_to_the_question(self):
         a, task_a = self.delegate("Topic A " + uuid.uuid4().hex[:6])

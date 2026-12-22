@@ -13,6 +13,14 @@ from test_delivery import FakeGitLab, HOST, IID, PROJECT
 import test_native_pipeline as native
 
 
+# What superagent-host/supervision.ts sends of each dispatch; dispatch.test.ts holds it to this list.
+WIRE = ("operationId", "state", "receipt", "error", "authorization", "input")
+
+
+def on_the_wire(effects):
+    return [{**{k: e[k] for k in WIRE if k in e}, "input": {k: v for k, v in e["input"].items() if k != "text"}} for e in effects]
+
+
 class DispatchEffectTest(unittest.TestCase):
     def goal(self, d, pipeline_id=pipeline.DEFAULT, **pinned):
         """A started plan whose Development turn was dispatched once and has settled on the host."""
@@ -34,7 +42,8 @@ class DispatchEffectTest(unittest.TestCase):
     def check(self, s, event):
         """One control event through the follow-up, as the host handles it: the intent is recorded, not yet executed."""
         self.agent.dispatching = False
-        result = followup.reconcile(s, s.profile()["id"], "work", event, time.time()+60, self.agent.dispatches(s, "work"))
+        result = followup.reconcile(s, s.profile()["id"], "work", event, time.time()+60,
+                                    on_the_wire(self.agent.dispatches(s, "work")))
         self.agent.record(s, result)
         return result
 
@@ -87,7 +96,8 @@ class DispatchEffectTest(unittest.TestCase):
             receipt, profile = self.settled(), s.profile()["id"]
             self.agent.dispatching = False
             # The host dies after Core answered: SuperAgent recorded nothing and delivers the receipt again.
-            lost = followup.reconcile(s, profile, "work", receipt, time.time()+60, self.agent.dispatches(s, "work"))
+            lost = followup.reconcile(s, profile, "work", receipt, time.time()+60,
+                                    on_the_wire(self.agent.dispatches(s, "work")))
             with closing(Store(s.root)) as restarted:
                 again = self.check(restarted, receipt)
                 self.assertEqual(again["intent"], lost["intent"])

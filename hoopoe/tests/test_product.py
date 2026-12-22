@@ -8,6 +8,7 @@ from chief_time.store import Store, Conflict
 from chief_time.bridge import action_key
 from chief_time.cli import reconcile_launches
 from chief_time.views import brief, inspect_todo, render_page
+from goal_fixture import accept
 
 
 def binding(address,pid=1):
@@ -40,14 +41,14 @@ class ProductTests(unittest.TestCase):
         w,events=self.claim()
         self.assertEqual(["c","a"],[e["todo_id"] for e in events])
         with self.assertRaises(Conflict):self.s.prepare_action(self.g,"b",1,"wrong","launch",{},{"argv":["claude"]},w)
-        self.s.change_todo("a",1,generation=self.g,status="completed",evidence=["actual test"])
+        self.s.change_todo("a",1,generation=self.g,status="completed",evidence=["actual test"]);accept(self.s,"a")
         self.s.settle(w,self.g,"A verified; C retained")
         w2,events=self.claim()
         self.assertTrue(any(e["kind"]=="dependency.changed" and e["todo_id"]=="b" for e in events))
         self.assertTrue(self.s.ready(self.s.todo("b")))
 
     def test_dependency_revocation_fences_prepared_effect(self):
-        self.add("a");self.s.change_todo("a",1,status="completed",evidence=["old proof"])
+        self.add("a");accept(self.s,"a")
         self.add("b",depends=["a"])
         w,_=self.claim()
         self.s.prepare_action(self.g,"b",1,"launch-b","launch",{"cwd":"/repo"}, {"argv":["claude"]},w)
@@ -63,7 +64,7 @@ class ProductTests(unittest.TestCase):
         with self.assertRaises(Conflict):self.s.prepare_action(self.g,"a",2,"bad","launch",{},{"argv":["claude"]},w)
         with self.assertRaises(Conflict):self.s.answer("a",2,"wrong","1")
         with self.assertRaises(Conflict):self.s.change_todo("a",2,generation=self.g,status="completed",evidence=["proof"])
-        self.s.change_todo("b",1,generation=self.g,status="completed",evidence=["proof"])
+        self.s.change_todo("b",1,generation=self.g,status="completed",evidence=["proof"]);accept(self.s,"b")
         self.s.settle(w,self.g,"A needs a decision; B finished")
         self.assertIsNone(self.s.prepare_wake(self.g))
         resolved=self.s.answer("a",2,q["decision_id"],"1")

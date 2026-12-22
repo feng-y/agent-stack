@@ -28,7 +28,7 @@ MERGE_MARKER="<!-- chief:decision=merge -->"
 PRODUCT_MARKER="<!-- chief:decision=product -->"
 MERGE_ASK=re.compile(r"(?i)\bmerge\b|合入|合并")
 # v13 keeps Goal revision bindings in the delivery records. Older Profiles are not migrated.
-SCHEMA_VERSION=14
+SCHEMA_VERSION=15
 
 
 def now():
@@ -105,7 +105,8 @@ CREATE TABLE IF NOT EXISTS todos (
   evidence TEXT NOT NULL DEFAULT '[]', decision TEXT, updated REAL NOT NULL,
   project TEXT NOT NULL DEFAULT '',
   depends_on TEXT NOT NULL DEFAULT '[]', decision_id TEXT, decision_basis TEXT,
-  decision_answer TEXT, topic_id TEXT REFERENCES topics(id)
+  decision_answer TEXT, topic_id TEXT REFERENCES topics(id),
+  reopened REAL -- when a completed Todo was last taken back; earlier evidence no longer accepts it
 );
 CREATE TABLE IF NOT EXISTS workers (
   todo_id TEXT NOT NULL REFERENCES todos(id), address TEXT NOT NULL UNIQUE,
@@ -238,9 +239,9 @@ class Store:
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=FULL")
-        from . import goal, lifecycle, delivery, rook, schema11, worker_inbox
+        from . import acceptance, goal, lifecycle, delivery, rook, schema11, worker_inbox
         self.cache_error = None
-        self.db.executescript(SCHEMA+goal.DDL+lifecycle.DDL+delivery.DDL+rook.DDL+worker_inbox.DDL)
+        self.db.executescript(SCHEMA+goal.DDL+acceptance.DDL+lifecycle.DDL+delivery.DDL+rook.DDL+worker_inbox.DDL)
         with self.tx(allow_frozen=True):
             if self.db.execute("PRAGMA user_version").fetchone()[0]==0:
                 for statement in schema11.statements():
@@ -342,12 +343,15 @@ class Store:
             raise Conflict("unknown todo: " + todo_id)
         for k in ("evidence", "depends_on", "decision_answer"):
             r[k] = decode(r[k])
-        from . import goal
+        from . import acceptance, goal
         r.update(goal.fields(self,todo_id))
-        r["goal_state"]=goal.state(r)
         r["unmet_dependencies"]=[d for d in r["depends_on"] if self.row("SELECT status FROM todos WHERE id=?",(d,))["status"]!="completed"]
         from .rook import summary
         r["rook"]=summary(self.row("SELECT * FROM rook_tasks WHERE todo_id=?",(todo_id,)))
+        r["criterion_evidence"]=acceptance.read(self,r)
+        asked=self.row("SELECT kind FROM decisions WHERE id=?",(r["decision_id"],)) if r["decision"] else None
+        r["decision_kind"]=asked["kind"] if asked else None
+        r["goal_state"]=goal.state(r)
         return r
 
     def _keyed(self,todo_id,write_key):
@@ -545,6 +549,7 @@ class Store:
         return self.todo(todo_id)
 
     def answer(self,todo_id,expected,decision_id,answer):
+        from . import acceptance
         if not answer.strip():raise Conflict("answer is required")
         with self.tx():
             t=self.todo(todo_id)
@@ -561,6 +566,7 @@ class Store:
                 raise Conflict("decision is stale or already answered")
             if d["state"]!="open" or t["revision"]!=expected or t["status"] in ("completed","cancelled"):
                 raise Conflict("decision is stale or already answered")
+            accepted=d["kind"]=="accept" and answer==acceptance.ACCEPT
             result={"id":decision_id,"question":d["question"],"answer":answer,"source":"user"}
             self.db.execute("UPDATE decisions SET state='answered',answer=?,updated=? WHERE id=?",(answer,now(),decision_id))
             self.db.execute("UPDATE todos SET decision_answer=?,revision=revision+1,updated=? WHERE id=?",(encode(result),now(),todo_id))
@@ -568,6 +574,8 @@ class Store:
             self._event("answer:"+decision_id,todo_id,"decision.answered",result)
             self._publish("answer:"+decision_id,todo_id,"decision.answered",answer)
             self.db.execute("UPDATE outbox SET seen=1 WHERE id=?",("decision:"+decision_id,))
+            if accepted:
+                self._accept_asked(self.todo(todo_id),d)
         return self.todo(todo_id)
 
     def ack(self,ids):
@@ -1110,134 +1118,234 @@ class Store:
                     delivery=None,supersede_decision=False,decision_reason="superseded by the current assessment",decision_kind=None,
                     supersede_decision_id=None,delivery_evidence=None,confirmed_by=None,
                     confirmation_basis=None,confirmed=None,write_key=None,confirm_revision=None):
-        from . import goal as goals
+        """`generation` marks the Chief. Its `completed` is a claim: Core completes the Goal only under the user's
+        grant, and otherwise asks the user to accept it."""
         with self.tx():
-            t = self.todo(todo_id)
-            if t["revision"] != expected:
-                raise Conflict("todo revision changed")
-            if supersede_decision or supersede_decision_id is not None:
-                self.supersede_decisions(todo_id,decision_reason,kind=decision_kind,decision_id=supersede_decision_id)
-                t = self.todo(todo_id)
-            if generation is not None:
-                self.check_generation(generation)
-                if t["mode"] != "auto" or t["status"] in ("completed", "cancelled"):
-                    raise Conflict("todo is not automatically managed")
-                if status == "cancelled":
-                    raise Conflict("only the user can cancel a goal")
-                if any(x is not None for x in (mode,goal,acceptance,authority,priority,project,spec_ref,depends_on,decision,confirm_revision)):
-                    raise Conflict("automatic chief cannot change user authority or goal; use ask for decisions")
-                if topic is not None and t["topic_id"] and topic != t["topic_id"]:
-                    raise Conflict("an automatic Chief cannot move a Todo to another Topic; ask the user")
-                # A partial supersede may leave a real Ask open; progress notes are allowed,
-                # but the Todo stays blocked and no status may bypass the remaining gate.
-                superseded = supersede_decision or supersede_decision_id is not None
-                blocked_by_decision = (t["decision"] and t["mode"] == "auto" and t["status"] == "blocked"
-                                       and not t["unmet_dependencies"])
-                if not self.ready(t) and not (superseded and blocked_by_decision and status is None):
-                    raise Conflict("Todo awaits dependency or user decision")
-            if authority is not None and not set(authority) <= AUTHORITY:
-                raise Conflict("unknown automatic action scope")
-            first_goal = t["goal_revision"] is None and any(x is not None for x in (goal,acceptance,spec_ref,authority))
-            if first_goal and None in (goal,acceptance,authority):
-                raise Conflict("this Goal is not confirmed: confirm its draft, or state goal, acceptance and authority together")
-            if confirm_revision is not None:
-                chosen = goals.settle(self,todo_id,confirm_revision,"confirmed_at")
-                goal,acceptance,spec_ref,authority = (chosen["goal"],[c["text"] for c in chosen["criteria"]],
-                                                      chosen["spec_ref"],chosen["authority"])
-            if status == "completed" and t["goal_revision"] is None:
-                raise Conflict("the user has not confirmed this Goal")
-            if status == "completed":
-                if generation is not None and "merge" in t["authority"]:
-                    from .delivery import completion_ready
-                    completion_ready(self,t,delivery_evidence=delivery_evidence,confirmed_by=confirmed_by,
-                                     confirmation_basis=confirmation_basis,confirmed=confirmed)
-                if generation is not None:
-                    from . import handoff, pipeline as pipeline_mod
-                    bound = (handoff.meta(self.root).get("pipeline") or {})
-                    from .rook import completion_ready as rook_done
-                    rook_done(self,t)
-                    if bound.get("id") == pipeline_mod.ROOK:
-                        self._candidate_completion_ready(t)
-                if t["decision"] or t["unmet_dependencies"]:
-                    raise Conflict("resolve dependencies and decisions before completion")
-                if not evidence or not all(isinstance(e,str) and e.strip() for e in evidence):
-                    raise Conflict("completion requires explicit acceptance evidence")
-                if self.row("SELECT id FROM actions WHERE todo_id=? AND state='unknown' LIMIT 1",(todo_id,)):
-                    raise Conflict("reconcile unknown actions before completing the todo")
-                if generation is not None and "retire" in t["authority"]:
-                    if not delivery or self.row("SELECT id FROM actions WHERE todo_id=? AND state='prepared' LIMIT 1",(todo_id,)):
-                        raise Conflict("retirement requires accepted native delivery and no pending action")
-            if t["status"] in ("completed","cancelled") and generation is not None:
-                raise Conflict("terminal todo")
-            if decision is not None:
-                raise Conflict("use ask/answer for versioned decisions")
-            new = dict(t)
-            # The joined text that readers see, sent back unchanged, is not an edit.
-            criteria = [c["text"] for c in t["criteria"]]
-            if acceptance is not None and acceptance != t["acceptance"]:
-                criteria = goals.texts(acceptance)
-                acceptance = "\n".join(criteria)
-            for k,v in dict(mode=mode,status=status,next_action=next_action,evidence=evidence,
-                            goal=goal,acceptance=acceptance,authority=authority,priority=priority,
-                            project=project,spec_ref=spec_ref).items():
-                if v is not None:
-                    new[k] = v
-            if topic is not None:
-                new["topic_id"] = topic or None
-            if new["topic_id"] and not self.row("SELECT id FROM topics WHERE id=?", (new["topic_id"],)):
-                raise Conflict("unknown topic: " + new["topic_id"])
-            if depends_on is not None:
-                new["depends_on"]=self._dependencies(todo_id,depends_on)
-            if not new["goal"].strip() or not new["acceptance"].strip():
-                raise Conflict("goal and acceptance are required")
-            if new["status"]=="completed" and any(self.todo(d)["status"]!="completed" for d in new["depends_on"]):
-                raise Conflict("unmet dependency")
-            if status == "completed":
-                from .pipeline import guard_completion
-                guard_completion(self, t, new)
-            new_goal = confirm_revision is None and (first_goal or
-                criteria!=[c["text"] for c in t["criteria"]] or any(new[k]!=t[k] for k in ("goal","spec_ref","authority")))
-            if new_goal:
-                goals.write(self,todo_id,new["goal"],criteria,new["spec_ref"],new["authority"],"user",confirmed=True)
-            if new_goal or confirm_revision is not None or any(new[k]!=t[k] for k in ("depends_on","project")) or new["status"]=="cancelled":
-                if t["decision"]:
-                    self._legacy_decision(t)
-                    for d in self.open_decisions(todo_id):
-                        self._publish("superseded:"+d["id"],todo_id,"decision.superseded","Decision superseded by a user change: "+d["question"])
-                        self.db.execute("UPDATE outbox SET seen=1 WHERE id=?",("decision:"+d["id"],))
-                    self.db.execute("UPDATE decisions SET state='superseded',updated=? WHERE todo_id=? AND state='open'",(now(),todo_id))
-                    new["decision"]=None
-                    new["decision_id"]=None
-                    new["decision_basis"]=None
-                    if status is None and new["status"]=="blocked":
-                        new["status"]="active"
-                new["decision_answer"]=None
-                if new["status"]=="completed" and status!="completed":
-                    new["status"]="reviewing"
-                    new["evidence"]=[]
-            new["revision"] += 1
-            self.db.execute(
-                "UPDATE todos SET status=?,mode=?,next_action=?,evidence=?,decision=?,revision=?,updated=?,priority=?,project=?,depends_on=?,decision_id=?,decision_basis=?,decision_answer=?,topic_id=? WHERE id=?",
-                (new["status"], new["mode"],
-                 new["next_action"], encode(new["evidence"]), new["decision"], new["revision"], now(),new["priority"],
-                 new["project"],encode(new["depends_on"]),new["decision_id"],new["decision_basis"],
-                 encode(new["decision_answer"]) if new["decision_answer"] else None,new["topic_id"],todo_id))
-            self._keyed(todo_id,write_key)
-            self.db.execute("UPDATE actions SET state='cancelled',updated=? WHERE todo_id=? AND state='prepared'",
-                            (now(), todo_id))
-            if status=="completed" and generation is not None and "retire" in t["authority"]:
-                from .retirement import prepare
-                prepare(self,new,generation,delivery)
-            if new["status"] in ("completed","cancelled"):
-                self.db.execute("UPDATE timers SET cancelled=1 WHERE todo_id=? AND fired=0",(todo_id,))
-                self.db.execute("UPDATE inbox SET settled=1,disposition=? WHERE todo_id=? AND settled=0 AND wake_id IS NULL",
-                                ("todo terminal: "+new["status"],todo_id))
-            # Agent-authored progress is not a new external wake.
-            elif generation is None:
-                self._event("todo:"+todo_id+":"+str(new["revision"]),todo_id,"todo.changed",{"revision":new["revision"]})
-            if (new["status"]=="completed")!=(t["status"]=="completed"):
-                self._dependent_change(todo_id,new["revision"])
+            self._change_todo(todo_id,expected,generation=generation,mode=mode,status=status,next_action=next_action,
+                              evidence=evidence,decision=decision,goal=goal,acceptance=acceptance,authority=authority,
+                              priority=priority,project=project,spec_ref=spec_ref,depends_on=depends_on,topic=topic,
+                              delivery=delivery,supersede_decision=supersede_decision,decision_reason=decision_reason,
+                              decision_kind=decision_kind,supersede_decision_id=supersede_decision_id,
+                              delivery_evidence=delivery_evidence,confirmed_by=confirmed_by,
+                              confirmation_basis=confirmation_basis,confirmed=confirmed,write_key=write_key,
+                              confirm_revision=confirm_revision)
         return self.todo(todo_id)
+
+    def accept_goal(self,todo_id,expected,confirm=(),waive=(),reason=""):
+        """The user accepts the Goal in force, naming each criterion that rests on their own word."""
+        from . import acceptance
+        with self.tx():
+            t=self.todo(todo_id)
+            if t["revision"]!=expected:raise Conflict("todo revision changed")
+            if t["goal_revision"] is None:raise Conflict("the user has not confirmed this Goal")
+            if t["status"] in ("completed","cancelled"):raise Conflict("terminal todo")
+            unknown=set(confirm)|set(waive)
+            unknown-={c["id"] for c in t["criteria"]}
+            if unknown or set(confirm)&set(waive):
+                raise Conflict("name each criterion of this Goal once: "+", ".join(sorted(unknown or set(confirm)&set(waive))))
+            if waive and not reason.strip():raise Conflict("accepting an unmet criterion needs the user's reason")
+            rows={r["id"]:r for r in t["criterion_evidence"]}
+            acceptance.by_person(self,t,[rows[c] for c in confirm],{"by":"user"})
+            acceptance.by_person(self,t,[rows[c] for c in waive],{"by":"user","reason":reason},waive=True)
+            asked=next((d for d in self.open_decisions(todo_id) if d["kind"]=="accept"),None)
+            if asked:
+                self.db.execute("UPDATE decisions SET state='answered',answer=?,updated=? WHERE id=?",
+                                (acceptance.ACCEPT,now(),asked["id"]))
+                self.db.execute("UPDATE outbox SET seen=1 WHERE id=?",("decision:"+asked["id"],))
+                self._gate(todo_id)
+            proposal=(decode(asked["proposal"]) if asked else None) or {}
+            self._change_todo(todo_id,expected,status="completed",evidence=proposal.get("evidence"),delivery=proposal.get("delivery"))
+        return self.todo(todo_id)
+
+    def _accept_asked(self,t,d):
+        """The user accepted exactly the candidate and criteria the open acceptance decision listed."""
+        from . import acceptance
+        proposal=decode(d["proposal"])
+        from .delivery import contract
+        from .rook import completion_ready
+        rows=acceptance.current(self,t)
+        if contract(t)!=proposal["contract"] or acceptance.checklist(rows)!=decode(d["checklist"]) or rows[0]["basis"]!=d["candidate"]:
+            raise Conflict("the candidate or its evidence changed after this acceptance was asked; answer "+acceptance.REJECT+
+                           " and the Chief will check and ask again")
+        completion_ready(self,t,fresh_only=False)
+        proof={"by":"user","decision":d["id"]}
+        acceptance.by_person(self,t,[r for r in rows if r["result"] is None],proof)
+        acceptance.by_person(self,t,[r for r in rows if r["result"]=="failed"],proof,waive=True)
+        self._change_todo(t["id"],t["revision"],status="completed",evidence=proposal["evidence"],delivery=proposal["delivery"])
+
+    def _ask_acceptance(self,t,generation,evidence,delivery,write_key):
+        """The Chief has no grant to accept: put the criteria and their evidence before the user."""
+        from . import acceptance
+        from .delivery import contract
+        rows=acceptance.current(self,t)
+        acceptance.refuse(acceptance.needs_work(rows))
+        if delivery and "retire" in t["authority"]:
+            from .retirement import accepted
+            accepted(self,t,delivery)
+        did=uuid.uuid4().hex
+        failed=sum(r["result"]=="failed" for r in rows)
+        question="请验收目标"+("（有 %d 条未通过）"%failed if failed else "")+"："+t["goal"]
+        basis="Chief 说明：\n"+"\n".join("- "+e for e in evidence)
+        self.db.execute("UPDATE todos SET decision_answer=NULL,revision=revision+1,updated=? WHERE id=?",(now(),t["id"]))
+        self.db.execute(
+            "INSERT INTO decisions(id,todo_id,question,basis,options,created,state,updated,kind,candidate,checklist,ask_key,proposal)"
+            " VALUES(?,?,?,?,?,?,'open',?,'accept',?,?,?,?)",
+            (did,t["id"],question,basis,encode([acceptance.ACCEPT,acceptance.REJECT]),now(),now(),rows[0]["basis"],
+             encode(acceptance.checklist(rows)),write_key or uuid.uuid4().hex,
+             encode({"contract":contract(t),"evidence":list(evidence),"delivery":delivery})))
+        self._gate(t["id"])
+        self._keyed(t["id"],write_key)
+        self.db.execute("UPDATE actions SET state='cancelled',updated=? WHERE todo_id=? AND state='prepared'",(now(),t["id"]))
+        self._publish("decision:"+did,t["id"],"decision",question+"\n"+basis)
+
+    def _change_todo(self, todo_id, expected, *, generation=None, mode=None, status=None,
+                    next_action=None, evidence=None, decision=None, goal=None,
+                    acceptance=None, authority=None, priority=None,project=None,spec_ref=None,depends_on=None,topic=None,
+                    delivery=None,supersede_decision=False,decision_reason="superseded by the current assessment",decision_kind=None,
+                    supersede_decision_id=None,delivery_evidence=None,confirmed_by=None,
+                    confirmation_basis=None,confirmed=None,write_key=None,confirm_revision=None):
+        """The body of `change_todo`, in the caller's transaction."""
+        from . import acceptance as proven, goal as goals
+        t = self.todo(todo_id)
+        if t["revision"] != expected:
+            raise Conflict("todo revision changed")
+        if supersede_decision or supersede_decision_id is not None:
+            self.supersede_decisions(todo_id,decision_reason,kind=decision_kind,decision_id=supersede_decision_id)
+            t = self.todo(todo_id)
+        if generation is not None:
+            self.check_generation(generation)
+            if t["mode"] != "auto" or t["status"] in ("completed", "cancelled"):
+                raise Conflict("todo is not automatically managed")
+            if status == "cancelled":
+                raise Conflict("only the user can cancel a goal")
+            if any(x is not None for x in (mode,goal,acceptance,authority,priority,project,spec_ref,depends_on,decision,confirm_revision)):
+                raise Conflict("automatic chief cannot change user authority or goal; use ask for decisions")
+            if topic is not None and t["topic_id"] and topic != t["topic_id"]:
+                raise Conflict("an automatic Chief cannot move a Todo to another Topic; ask the user")
+            # A partial supersede may leave a real Ask open; progress notes are allowed,
+            # but the Todo stays blocked and no status may bypass the remaining gate.
+            superseded = supersede_decision or supersede_decision_id is not None
+            blocked_by_decision = (t["decision"] and t["mode"] == "auto" and t["status"] == "blocked"
+                                   and not t["unmet_dependencies"])
+            if not self.ready(t) and not (superseded and blocked_by_decision and status is None):
+                raise Conflict("Todo awaits dependency or user decision")
+        if authority is not None and not set(authority) <= AUTHORITY:
+            raise Conflict("unknown automatic action scope")
+        first_goal = t["goal_revision"] is None and any(x is not None for x in (goal,acceptance,spec_ref,authority))
+        if first_goal and None in (goal,acceptance,authority):
+            raise Conflict("this Goal is not confirmed: confirm its draft, or state goal, acceptance and authority together")
+        if confirm_revision is not None:
+            chosen = goals.settle(self,todo_id,confirm_revision,"confirmed_at")
+            goal,acceptance,spec_ref,authority = (chosen["goal"],chosen["criteria"],
+                                                  chosen["spec_ref"],chosen["authority"])
+        if status == "completed" and t["goal_revision"] is None:
+            raise Conflict("the user has not confirmed this Goal")
+        if status == "completed":
+            if generation is not None and "merge" in t["authority"]:
+                from .delivery import completion_ready
+                completion_ready(self,t,delivery_evidence=delivery_evidence,confirmed_by=confirmed_by,
+                                 confirmation_basis=confirmation_basis,confirmed=confirmed)
+            if generation is not None:
+                from . import handoff, pipeline as pipeline_mod
+                bound = (handoff.meta(self.root).get("pipeline") or {})
+                from .rook import completion_ready as rook_done
+                rook_done(self,t)
+                if bound.get("id") == pipeline_mod.ROOK:
+                    self._candidate_completion_ready(t)
+            if t["decision"] or t["unmet_dependencies"]:
+                raise Conflict("resolve dependencies and decisions before completion")
+            if generation is not None and not evidence or not all(isinstance(e,str) and e.strip() for e in evidence or ()):
+                raise Conflict("completion requires explicit acceptance evidence")
+            if self.row("SELECT id FROM actions WHERE todo_id=? AND state='unknown' LIMIT 1",(todo_id,)):
+                raise Conflict("reconcile unknown actions before completing the todo")
+            if generation is not None and "retire" in t["authority"]:
+                if not delivery or self.row("SELECT id FROM actions WHERE todo_id=? AND state='prepared' LIMIT 1",(todo_id,)):
+                    raise Conflict("retirement requires accepted native delivery and no pending action")
+        if t["status"] in ("completed","cancelled") and generation is not None:
+            raise Conflict("terminal todo")
+        if decision is not None:
+            raise Conflict("use ask/answer for versioned decisions")
+        new = dict(t)
+        # The joined text that readers see, sent back unchanged, is not an edit.
+        kept = goals.items(t["criteria"])
+        criteria = kept
+        if acceptance is not None and acceptance != t["acceptance"]:
+            criteria = goals.items(acceptance, t["criteria"] if t["goal_revision"] is not None else ())
+            acceptance = "\n".join(c["text"] for c in criteria)
+        for k,v in dict(mode=mode,status=status,next_action=next_action,evidence=evidence,
+                        goal=goal,acceptance=acceptance,authority=authority,priority=priority,
+                        project=project,spec_ref=spec_ref).items():
+            if v is not None:
+                new[k] = v
+        if topic is not None:
+            new["topic_id"] = topic or None
+        if new["topic_id"] and not self.row("SELECT id FROM topics WHERE id=?", (new["topic_id"],)):
+            raise Conflict("unknown topic: " + new["topic_id"])
+        if depends_on is not None:
+            new["depends_on"]=self._dependencies(todo_id,depends_on)
+        if not new["goal"].strip() or not new["acceptance"].strip():
+            raise Conflict("goal and acceptance are required")
+        if new["status"]=="completed" and any(self.todo(d)["status"]!="completed" for d in new["depends_on"]):
+            raise Conflict("unmet dependency")
+        if status == "completed":
+            from .pipeline import guard_completion
+            guard_completion(self, t, new)
+            if confirm_revision is not None or criteria!=kept or any(new[k]!=t[k] for k in ("goal","spec_ref","authority")):
+                raise Conflict("change the Goal first; its new revision needs its own evidence")
+            if generation is not None and not proven.chief_may_accept(self,t):
+                self._ask_acceptance(t,generation,evidence,delivery,write_key)
+                return
+            rows=proven.current(self,t)
+            proven.refuse([r for r in rows if not proven.met(r)])
+            new["evidence"]=list(evidence or map(proven.describe,rows))
+        new_goal = confirm_revision is None and (first_goal or
+            criteria!=kept or any(new[k]!=t[k] for k in ("goal","spec_ref","authority")))
+        if new_goal:
+            goals.write(self,todo_id,new["goal"],criteria,new["spec_ref"],new["authority"],"user",confirmed=True)
+        if new_goal or confirm_revision is not None or any(new[k]!=t[k] for k in ("depends_on","project")) or new["status"]=="cancelled":
+            if t["decision"]:
+                self._legacy_decision(t)
+                for d in self.open_decisions(todo_id):
+                    self._publish("superseded:"+d["id"],todo_id,"decision.superseded","Decision superseded by a user change: "+d["question"])
+                    self.db.execute("UPDATE outbox SET seen=1 WHERE id=?",("decision:"+d["id"],))
+                self.db.execute("UPDATE decisions SET state='superseded',updated=? WHERE todo_id=? AND state='open'",(now(),todo_id))
+                new["decision"]=None
+                new["decision_id"]=None
+                new["decision_basis"]=None
+                if status is None and new["status"]=="blocked":
+                    new["status"]="active"
+            new["decision_answer"]=None
+            if new["status"]=="completed" and status!="completed":
+                new["status"]="reviewing"
+                new["evidence"]=[]
+        new["revision"] += 1
+        self.db.execute(
+            "UPDATE todos SET status=?,mode=?,next_action=?,evidence=?,decision=?,revision=?,updated=?,priority=?,project=?,depends_on=?,decision_id=?,decision_basis=?,decision_answer=?,topic_id=?,reopened=? WHERE id=?",
+            (new["status"], new["mode"],
+             new["next_action"], encode(new["evidence"]), new["decision"], new["revision"], now(),new["priority"],
+             new["project"],encode(new["depends_on"]),new["decision_id"],new["decision_basis"],
+             encode(new["decision_answer"]) if new["decision_answer"] else None,new["topic_id"],
+             now() if t["status"]=="completed"!=new["status"] else t["reopened"],todo_id))
+        self._keyed(todo_id,write_key)
+        self.db.execute("UPDATE actions SET state='cancelled',updated=? WHERE todo_id=? AND state='prepared'",
+                        (now(), todo_id))
+        if status=="completed" and delivery and "retire" in t["authority"]:
+            from .retirement import prepare
+            try:
+                prepare(self,new,self.profile()["generation"],delivery)
+            except Conflict as e:
+                if generation is not None:raise
+                # The user's acceptance stands even when the Worker can no longer be retired.
+                self._publish("retire-attention:"+todo_id+":"+str(new["revision"]),todo_id,"attention",str(e))
+        if new["status"] in ("completed","cancelled"):
+            self.db.execute("UPDATE timers SET cancelled=1 WHERE todo_id=? AND fired=0",(todo_id,))
+            self.db.execute("UPDATE inbox SET settled=1,disposition=? WHERE todo_id=? AND settled=0 AND wake_id IS NULL",
+                            ("todo terminal: "+new["status"],todo_id))
+        # Agent-authored progress is not a new external wake.
+        elif generation is None:
+            self._event("todo:"+todo_id+":"+str(new["revision"]),todo_id,"todo.changed",{"revision":new["revision"]})
+        if (new["status"]=="completed")!=(t["status"]=="completed"):
+            self._dependent_change(todo_id,new["revision"])
 
     def propose_goal(self,todo_id,expected,generation,*,goal=None,acceptance=None,spec_ref=None,basis=""):
         """The Chief drafts the next Goal revision. The confirmed one stays in force until the user confirms the draft."""
@@ -1251,13 +1359,14 @@ class Store:
                 raise Conflict("todo is not automatically managed")
             base=goals.current(self,todo_id) or goals.latest(self,todo_id)
             content=(goal if goal is not None else base["goal"],
-                     goals.texts(acceptance) if acceptance is not None else [c["text"] for c in base["criteria"]],
+                     goals.items(acceptance if acceptance is not None else base["criteria"], base["criteria"]),
                      spec_ref if spec_ref is not None else base["spec_ref"])
             d=t["goal_draft"]
-            if d and (d["goal"],[c["text"] for c in d["criteria"]],d["spec_ref"],d["basis"])==(*content,basis):
+            if d and (d["goal"],goals.items(d["criteria"]),d["spec_ref"],d["basis"])==(*content,basis):
                 return t
             number=goals.write(self,todo_id,*content,base["authority"],"chief",basis)
-            self._publish("goal:"+todo_id+":"+str(number),todo_id,"goal.proposed",basis)
+            checks=["%s：%s" % (c["text"]," ".join(c["check"])) for c in content[1] if c.get("check")]
+            self._publish("goal:"+todo_id+":"+str(number),todo_id,"goal.proposed","\n".join([basis,*(["Core 将运行的检查：",*checks] if checks else [])]))
         return self.todo(todo_id)
 
     def confirm_goal(self,todo_id,revision):

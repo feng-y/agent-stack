@@ -347,7 +347,9 @@ try {
   await pipelineDraft.getByLabel('阶段标识').fill('verify');
   await pipelineDraft.getByLabel('阶段名称').fill('Verification');
   await pipelineDraft.getByLabel('验收条件').fill('Link verification artifact');
+  await pipelineDraft.getByRole('checkbox',{name:/允许 Chief 代为验收/}).check();
   const saved = await read('pipeline-templates',()=>button('保存草稿').click());
+  assert.equal(saved.draft.chiefAccepts,true);
   assert.equal(saved.draft.name,'Fixture delivery');
   assert.equal(saved.versions.length,0);
   assert.equal(await page.getByRole('list',{name:'模板列表'}).getByText('Fixture delivery').count(),0);
@@ -362,6 +364,7 @@ try {
   const choice = () => page.getByRole('list',{name:'模板列表'}).getByRole('button',{name:/workspace-fixture-delivery@1/});
   await choice().click();
   await page.getByRole('list',{name:'模板阶段'}).getByText('Link verification artifact').waitFor();
+  await page.getByText('最终验收：Chief 可代为验收').first().waitFor();
   assert.equal((await read('pipeline-default',()=>button('保存默认 Pipeline').click())).defaultPipeline,version.id);
   await page.reload();
   await page.getByRole('button',{name:/workspace-fixture-delivery@1 · 当前默认/}).waitFor();

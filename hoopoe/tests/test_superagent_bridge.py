@@ -17,6 +17,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"))
 from chief_time import superagent_bridge
 from chief_time.bridge import HCError
 from chief_time.store import Store
+from goal_fixture import accept
 
 
 def alive(pid):
@@ -688,7 +689,7 @@ class HumanSendTests(unittest.TestCase):
         self.assertEqual(self.store.row("SELECT kind FROM inbox WHERE id=?",(queued["queued"],))["kind"],"effect.resolve")
 
     def test_effect_resolution_is_visible_after_the_todo_ends(self):
-        self.store.change_todo("todo-a",self.store.todo("todo-a")["revision"],status="completed",evidence=["tests"])
+        accept(self.store,"todo-a")
         queued=self.store.queue_effect_resolution("todo-a","hoopoe:op-1","absent","worker transcript has no such input")
         self.assertIn(queued["queued"],[e["id"] for e in self.store.pending_events()])
         self.assertEqual(self.store.row("SELECT settled FROM inbox WHERE id=?",(queued["queued"],))["settled"],0)

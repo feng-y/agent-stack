@@ -1,9 +1,11 @@
 """Chief group timeline: native messages are facts, not generated summaries."""
+from contextlib import closing
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import time
 import fcntl
 import uuid
@@ -64,6 +66,26 @@ def human_only(s):
     term=os.environ.get("HC_TERMINAL_ID")
     if term and any(m["address"]==term for m in members(s)):
         raise Conflict("human group input must come from a separate user terminal, not a managed agent")
+
+
+def human_only_in(catalog):
+    """The same rule for a write that belongs to the whole catalog: no Agent of any Thread may make it."""
+    term=os.environ.get("HC_TERMINAL_ID")
+    if not term:
+        return
+    from .cli import ROOT
+    # The default Profile and named Profiles live beside the catalog, not in it.
+    for path in {*Path(catalog).glob("*/chief.db"),*Path(catalog).parent.glob("*/chief.db"),*Path(ROOT).glob("chief.db")}:
+        if path.parent.name.startswith("."):
+            continue  # a Thread still being created
+        try:
+            with closing(sqlite3.connect(path.absolute().as_uri()+"?mode=ro",uri=True)) as db:
+                agents={(decode(r[0]) or {}).get("address") for r in db.execute("SELECT binding FROM chief") if r[0]}
+                agents|={r[0] for r in db.execute("SELECT address FROM workers")}
+        except sqlite3.Error as e:
+            raise Conflict("cannot read "+str(path)+" to tell whether this terminal is a managed agent; use a separate user terminal") from e
+        if term in agents:
+            raise Conflict("this Workspace setting belongs to the user; run it from a separate user terminal, not a managed agent")
 
 
 AUTHORITY = {"send","launch","worktree","merge","rook","accept","retire"}
