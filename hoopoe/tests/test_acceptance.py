@@ -97,11 +97,26 @@ class CriterionEvidenceTests(Case):
         self.assertIn("c1「tests pass」", got["error"])
         self.assertEqual("running", self.todo()["goal_state"])
 
+    def failure(self):
+        return acceptance.describe(acceptance.current(self.s, self.todo())[0])
+
+    def test_a_program_that_does_not_exist_is_a_failed_check(self):
+        missing = ["no-such-program-for-this-test"]
+        self.s.change_todo("work", self.todo()["revision"], acceptance=[{"text": "tests pass", "check": missing}])
+        with mock.patch.object(superagent_bridge, "cwd_of", return_value=str(self.repo)):
+            got = call({"op": "check", "root": str(self.root), "todo": "work", "target": "t1", "argv": missing, "operationId": "op"})
+        self.assertEqual((0, "confirmed"), (got[0], got[1]["status"]))
+        self.assertEqual("failed", self.results()["c1"])
+
     def test_only_a_passing_run_on_a_clean_commit_counts(self):
         self.assertEqual("recorded", self.check(exit=1, op="failed")["evidence"])
         self.assertEqual({"c1": "failed", "c2": None}, self.results())
-        self.assertIn("no result", self.check(exit=None, op="timeout")["evidence"])
-        self.assertIn("clean committed", self.check(op="writes", touch="left-behind")["evidence"])
+        self.check(op="passes")
+        self.assertEqual("passed", self.results()["c1"])
+        self.check(exit=None, op="timeout")
+        self.assertRegex(self.failure(), "未通过 .*命令没有得出结果")
+        self.check(op="writes", touch="left-behind")
+        self.assertRegex(self.failure(), "未通过 .*命令改动了工作区")
         self.assertIn("clean committed", self.check(op="dirty")["evidence"])
         self.assertEqual({"c1": "failed", "c2": None}, self.results())
         (self.repo / "left-behind").unlink()
@@ -174,6 +189,15 @@ class CriterionEvidenceTests(Case):
         self.s.db.execute("DELETE FROM delivery_reviews")
         self.reviewed("r2", "a" * 40)
         self.assertEqual({"c1": "passed", "c2": "passed"}, self.results(), "an MR of another repository leaves this one alone")
+
+    def test_the_missing_review_is_noted_after_the_merge_too(self):
+        self.reviewed("r", self.git("rev-parse", "HEAD"))
+        self.commit("two")
+        self.check()
+        note = "注意：当前提交没有通过独立 Review"
+        self.assertIn(note, acceptance.checklist(self.todo()["criterion_evidence"]))
+        self.s.db.execute("UPDATE delivery_reviews SET state='invalidated'")
+        self.assertIn(note, acceptance.checklist(self.todo()["criterion_evidence"]))
 
     def test_evidence_moves_with_a_transferred_todo(self):
         self.check()
@@ -462,11 +486,23 @@ class GrantedPipelineTests(unittest.TestCase):
             self.assertEqual("recorded", acceptance.run_check(s, "work", CHECK, str(second), "second", passing)["evidence"])
             self.assertFalse(acceptance.chief_may_accept(s, s.todo("work")), "nor a commit in another worktree")
             acceptance.run_check(s, "work", CHECK, str(root), "back", passing)
+            self.assertFalse(acceptance.chief_may_accept(s, s.todo("work")), "the user sent it back; the evidence alone is not enough")
+            s.change_todo("work", s.todo("work")["revision"], authority=[*s.todo("work")["authority"], "accept"])
+            self.assertTrue(acceptance.chief_may_accept(s, s.todo("work")), "the user confirmed the Goal again")
             acceptance.run_check(s, "work", CHECK, str(root), "failing", lambda argv, cwd: {"exit": 1, "tail": ""})
             t = claim()
             self.assertEqual("accept", t["decision_kind"], "a failed check on the reviewed commit is the user's to judge")
             s.answer("work", t["revision"], t["decision_id"], acceptance.REJECT)
             acceptance.run_check(s, "work", CHECK, str(root), "passing", passing)
+            self.assertEqual("accept", claim()["decision_kind"])
+            self.assertEqual("completed", accept(s, "work")["status"])
+
+    def test_the_grant_covers_a_reviewed_commit_with_its_checks(self):
+        with TemporaryDirectory() as d:
+            s, _ = self.run_native(d, chiefAccepts=True, criteria=["test", {"text": "suite", "check": CHECK}])
+            acceptance.run_check(s, "work", CHECK, s.row("SELECT path FROM worktrees")["path"], "op", lambda argv, cwd: {"exit": 0, "tail": ""})
+            claim = lambda: s.change_todo("work", s.todo("work")["revision"], generation=s.profile()["generation"],
+                                          status="completed", evidence=["reviewed"])
             self.assertEqual("completed", claim()["status"])
 
 

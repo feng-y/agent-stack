@@ -232,6 +232,8 @@ def run(argv, cwd, timeout=300):
         return {"exit": p.returncode, "tail": (p.stdout + p.stderr)[-TAIL:]}
     except subprocess.TimeoutExpired:
         return {"exit": None, "tail": "timed out after {}s".format(timeout)}
+    except OSError as e:
+        return {"exit": None, "tail": "could not run: " + str(e)}
 
 
 def environment_executable():
