@@ -297,35 +297,6 @@ class ProductTests(unittest.TestCase):
         self.assertEqual("no material change",self.s.row("SELECT summary FROM wakes WHERE id=?",(w,))["summary"])
         self.assertEqual([],self.s.snapshot()["pending"])
 
-    def test_v1_profile_upgrade_preserves_goal_and_identity(self):
-        import sqlite3
-        with tempfile.TemporaryDirectory() as root:
-            db=sqlite3.connect(Path(root)/"chief.db")
-            db.executescript("""
-                CREATE TABLE chief(slot INTEGER PRIMARY KEY,id TEXT NOT NULL,generation INTEGER NOT NULL DEFAULT 0,
-                    mode TEXT NOT NULL,binding TEXT,health TEXT NOT NULL DEFAULT 'unbound');
-                CREATE TABLE todos(id TEXT PRIMARY KEY,goal TEXT NOT NULL,acceptance TEXT NOT NULL,
-                    priority INTEGER NOT NULL DEFAULT 0,status TEXT NOT NULL,mode TEXT NOT NULL,
-                    revision INTEGER NOT NULL DEFAULT 1,authority TEXT NOT NULL,next_action TEXT NOT NULL,
-                    evidence TEXT NOT NULL DEFAULT '[]',decision TEXT,updated REAL NOT NULL);
-                INSERT INTO chief(slot,id,generation,mode) VALUES(1,'prior-chief',7,'manual');
-                INSERT INTO todos(id,goal,acceptance,priority,status,mode,revision,authority,next_action,evidence,decision,updated)
-                    VALUES('old','old goal','actual proof',9,'blocked','auto',4,'["send"]','wait','[]','pending question',10);
-                PRAGMA user_version=1;
-            """)
-            db.commit();db.close()
-            migrated=Store(root)
-            try:
-                self.assertEqual("prior-chief",migrated.profile()["id"])
-                self.assertEqual(7,migrated.profile()["generation"])
-                old=migrated.todo("old")
-                self.assertEqual(4,old["revision"])
-                self.assertEqual("pending question",old["decision"])
-                self.assertTrue(old["decision_id"])
-                self.assertEqual([],old["depends_on"])
-                self.assertEqual(11,migrated.db.execute("PRAGMA user_version").fetchone()[0])
-            finally:migrated.close()
-
     def test_user_launch_profile_and_result_ack(self):
         self.s.save_launch_profile("configured",["zsh","-ic","pro_cc"])
         self.assertEqual(["zsh","-ic","pro_cc"],self.s.launch_profile("configured"))

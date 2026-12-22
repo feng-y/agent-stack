@@ -483,7 +483,7 @@ class RookRealApi(unittest.TestCase):
     def test_schema_v7_fences_rc6_and_survives_export_import(self):
         todo_id, _ = self.delegate("Chief 迁移 " + uuid.uuid4().hex[:6])
         db = sqlite3.connect(Path(self.tmp.name) / "chief.db")
-        self.assertEqual(11, db.execute("PRAGMA user_version").fetchone()[0])
+        self.assertEqual(12, db.execute("PRAGMA user_version").fetchone()[0])
         db.close()
         from chief_time import deployment
         base = Path(tempfile.mkdtemp(prefix="chief-rook-move-"))

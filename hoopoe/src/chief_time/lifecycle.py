@@ -425,10 +425,10 @@ def recovery_plan(s,h,worker_id,profile=None):
 
 TRANSFER_REQUEST = re.compile(r"[A-Za-z0-9._:-]{1,200}")
 # Copy order respects foreign keys and the work-item binding trigger.
-TRANSFER_TABLES = ("topics", "todos", "workers", "decisions", "artifacts", "artifact_versions",
+TRANSFER_TABLES = ("topics", "todos", "goal_revisions", "workers", "decisions", "artifacts", "artifact_versions",
                    "artifact_links", "artifact_aliases", "actions", "group_native", "phases", "work_items")
 TRANSFER_ROWS = {
-    "todos": "id=?", "workers": "todo_id=?", "decisions": "todo_id=?", "artifacts": "todo_id=?",
+    "todos": "id=?", "goal_revisions": "todo_id=?", "workers": "todo_id=?", "decisions": "todo_id=?", "artifacts": "todo_id=?",
     "actions": "todo_id=?", "group_native": "todo_id=?", "phases": "todo_id=?", "work_items": "todo_id=?",
 }
 

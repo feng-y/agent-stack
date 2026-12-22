@@ -38,10 +38,11 @@ class RookSchema(unittest.TestCase):
     def test_rc6_opens_its_own_profile_but_refuses_a_newer_schema(self):
         old = self.rc6(self.base / "old")
         self.assertEqual("opened", old.stdout.strip(), old.stderr)
-        migrated = Store(self.base / "old")
-        self.assertEqual(11, migrated.db.execute("PRAGMA user_version").fetchone()[0])
-        migrated.close()
-        refused = self.rc6(self.base / "old")
+        with self.assertRaisesRegex(Conflict, "is not migrated"):
+            Store(self.base / "old")
+        self.assertEqual("opened", self.rc6(self.base / "old").stdout.strip())
+        Store(self.base / "new").close()
+        refused = self.rc6(self.base / "new")
         self.assertIn("state schema is newer than this Chief", refused.stderr)
 
     def test_rook_account_does_not_gate_an_unlinked_goal(self):

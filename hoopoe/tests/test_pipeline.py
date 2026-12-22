@@ -9,6 +9,7 @@ import uuid
 import zipfile
 from unittest.mock import patch
 
+import goal_fixture
 from chief_time import core_peer, deployment, delivery, execution_choices, group, handoff, lifecycle, pipeline, pipeline_proofs, runtime_catalog, web_api
 from chief_time.store import Conflict, Store, encode, now
 from test_delivery import FakeGitLab, HOST, PROJECT, IID, binding
@@ -118,7 +119,7 @@ class DeliveryPipelineTests(unittest.TestCase):
             with closing(Store(root)) as s:
                 # The fixture grants merge independently; task creation does not.
                 self.assertNotIn("merge",s.todo("work")["authority"])
-                s.db.execute("UPDATE todos SET authority=? WHERE id='work'",(encode(["worktree","send","launch","merge"]),))
+                goal_fixture.grant(s,"work",["worktree","send","launch","merge"])
                 s.create_todo("reviewer","review","independent",["send"],auto=True)
                 g=s.activate(binding("t-chief",1),auto=True)["generation"]
                 path,sha=self._worktree(s,d,"work")

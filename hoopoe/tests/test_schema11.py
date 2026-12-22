@@ -1,4 +1,4 @@
-"""Schema 11: atomic migration, artifact authority, per-Agent work and management facts."""
+"""Artifact authority, per-Agent work and management facts."""
 from contextlib import closing
 import hashlib
 import json
@@ -17,30 +17,6 @@ from chief_time import schema11
 from chief_time.store import Conflict, Store, decode, encode
 
 
-DOWNGRADE = """
-BEGIN IMMEDIATE;
-DROP TABLE IF EXISTS artifact_aliases;
-DROP TABLE IF EXISTS artifact_links;
-DROP TABLE IF EXISTS artifact_versions;
-DROP TABLE IF EXISTS artifacts;
-DROP TABLE IF EXISTS management_fact_refs;
-DROP TABLE IF EXISTS management_facts;
-DROP TABLE IF EXISTS work_items;
-DROP TABLE IF EXISTS phases;
-CREATE TABLE decisions_v10 (
-  id TEXT PRIMARY KEY, todo_id TEXT NOT NULL REFERENCES todos(id), question TEXT NOT NULL,
-  basis TEXT NOT NULL, options TEXT NOT NULL DEFAULT '[]', created REAL NOT NULL,
-  state TEXT NOT NULL CHECK(state IN ('open','answered','superseded')), answer TEXT, updated REAL NOT NULL
-);
-INSERT INTO decisions_v10(id,todo_id,question,basis,options,created,state,answer,updated)
-  SELECT id,todo_id,question,basis,options,created,state,answer,updated FROM decisions;
-DROP TABLE decisions;
-ALTER TABLE decisions_v10 RENAME TO decisions;
-PRAGMA user_version=10;
-COMMIT;
-"""
-
-
 class Schema11Test(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
@@ -55,10 +31,6 @@ class Schema11Test(unittest.TestCase):
             s.create_todo(todo, todo + " goal", "acceptance", ["send"], auto=True)
         s.close()
 
-    def downgrade(self):
-        with closing(sqlite3.connect(self.root / "chief.db")) as db:
-            db.executescript(DOWNGRADE)
-
     def write_artifacts(self, entries):
         (self.root / "thread.json").write_text(json.dumps(
             {"project": "p", "title": "t", "artifacts": entries}, ensure_ascii=False))
@@ -69,92 +41,10 @@ class Schema11Test(unittest.TestCase):
         return {"title": name, "path": str(path), "sha256": hashlib.sha256(body).hexdigest(),
                 "size": len(body), "request": request}
 
-    def test_schema_10_imports_artifacts_with_stable_ids_aliases_and_requests(self):
-        self.profile()
-        first = self.file_artifact("plan.md", b"# plan", "r1")
-        same = dict(first, request="r2")
-        url = {"title": "link", "url": "https://example.test/report", "version": "7", "request": "r3"}
-        self.write_artifacts([first, same, url])
-        self.downgrade()
-
+    def test_an_ask_owner_is_a_worker_of_the_same_todo(self):
+        self.profile(("work", "other"))
         with closing(Store(self.root)) as s:
-            self.assertEqual(11, s.db.execute("PRAGMA user_version").fetchone()[0])
-            self.assertEqual((10, 11, 2), (s.migration["from"], s.migration["to"], s.migration["artifacts"]))
-            self.assertEqual(2, s.row("SELECT COUNT(*) n FROM artifacts")["n"])
-            self.assertEqual(2, s.row("SELECT COUNT(*) n FROM artifact_versions")["n"])
-            self.assertEqual(2, s.row("SELECT COUNT(*) n FROM artifact_aliases")["n"])
-            expected = uuid.uuid5(uuid.NAMESPACE_URL, "work|file:" + first["path"]).hex
-            self.assertEqual({expected}, {r["id"] for r in s.rows("SELECT id FROM artifacts WHERE source_key LIKE 'file:%'")})
-            self.assertEqual([["r1", "r2"]], [a["requests"] for a in s.artifact_list() if "path" in a])
-            self.assertEqual(("index:0", "index:1"),
-                             tuple(r["alias"] for r in s.rows("SELECT alias FROM artifact_aliases ORDER BY alias")))
-            self.assertEqual(s.artifact("0")["id"], s.artifact("index:0")["id"])
-            self.assertEqual(s.artifact("0")["id"], s.artifact(expected)["id"])
-            cache = json.loads((self.root / "thread.json").read_text())["artifacts"]
-            self.assertEqual(2, len(cache))
-            self.assertTrue(all(a.get("artifact_id") and a.get("version_id") for a in cache))
-            manifest = json.loads(Path(s.migration["backup"]["manifest"]).read_text())
-            self.assertEqual(10, manifest["from_schema"])
-            # The backup manifest records the raw cache entries. Migration
-            # merges duplicate identities (3 raw -> 2 artifacts).
-            self.assertEqual(3, manifest["thread_artifacts"])
-
-    def test_migration_failure_rolls_back_and_restart_reapplies(self):
-        self.profile()
-        self.write_artifacts([self.file_artifact("plan.md")])
-        self.downgrade()
-        with patch.object(schema11, "_gate", side_effect=ValueError("injected interruption")):
-            with self.assertRaisesRegex(ValueError, "injected interruption"):
-                Store(self.root)
-        with closing(sqlite3.connect(self.root / "chief.db")) as db:
-            self.assertEqual(10, db.execute("PRAGMA user_version").fetchone()[0])
-            tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            self.assertNotIn("phases", tables)
-            self.assertNotIn("artifacts", tables)
-        with closing(Store(self.root)) as s:
-            self.assertEqual(11, s.db.execute("PRAGMA user_version").fetchone()[0])
-            self.assertEqual(1, s.row("SELECT COUNT(*) n FROM artifacts")["n"])
-
-    def test_repeated_import_after_commit_is_idempotent(self):
-        self.profile()
-        self.write_artifacts([self.file_artifact("plan.md")])
-        self.downgrade()
-        with closing(Store(self.root)) as s:
-            before = (s.rows("SELECT id FROM artifacts ORDER BY id"), s.rows("SELECT id FROM artifact_versions ORDER BY id"),
-                      s.rows("SELECT alias,artifact_id FROM artifact_aliases ORDER BY alias"),
-                      s.row("SELECT COUNT(*) n FROM artifact_links")["n"])
-            entries = schema11._artifact_entries(self.root)
-            with s.tx():
-                schema11._import(s, "work", entries)
-            after = (s.rows("SELECT id FROM artifacts ORDER BY id"), s.rows("SELECT id FROM artifact_versions ORDER BY id"),
-                     s.rows("SELECT alias,artifact_id FROM artifact_aliases ORDER BY alias"),
-                     s.row("SELECT COUNT(*) n FROM artifact_links")["n"])
-            self.assertEqual(before, after)
-            self.assertIsNone(schema11.migrate(s))
-
-    def test_historic_ask_without_provenance_stays_thread_level(self):
-        # A schema 10 Ask recorded no owner. The old UI projected the only
-        # bound worker, but a rebind can leave a different worker behind, so
-        # that projection must never become stored provenance.
-        self.profile()
-        with closing(Store(self.root)) as s:
-            s.bind("work", {"address": "t-old", "app": "claude-code"})
             s.bind("work", {"address": "t-new", "app": "claude-code"})
-        self.downgrade()
-        with closing(sqlite3.connect(self.root / "chief.db")) as db:
-            db.execute("INSERT INTO decisions(id,todo_id,question,basis,options,created,state,updated)"
-                       " VALUES('historic-ask','work','历史问题?','历史影响','[]',1,'open',1)")
-            db.execute("UPDATE workers SET route_state='detached' WHERE address='t-old'")
-            db.commit()
-        with closing(Store(self.root)) as s:
-            self.assertIsNone(s.row("SELECT agent_id FROM decisions WHERE id='historic-ask'")["agent_id"])
-            from chief_time import web_api
-            asks = {a["id"]: a for a in web_api.get_state(s, "todo=work")["thread"]["asks"]}
-            self.assertIsNone(asks["historic-ask"]["agentId"])
-            self.assertEqual(1, web_api.get_state(s, "todo=work")["thread"]["counts"]["threadAsks"])
-            # A new Ask with an explicit same-Todo owner keeps it; a worker of
-            # another Todo is refused.
-            s.create_todo("other", "other goal", "acceptance", ["send"], auto=True)
             s.bind("other", {"address": "t-b", "app": "claude-code"})
             g = s.activate({"address": "t-chief", "app": "codex"}, auto=True)["generation"]
             new = s.row("SELECT worker_id FROM workers WHERE address='t-new'")["worker_id"]
@@ -163,54 +53,6 @@ class Schema11Test(unittest.TestCase):
             other = s.row("SELECT worker_id FROM workers WHERE address='t-b'")["worker_id"]
             with self.assertRaises(Conflict):
                 s.ask("work", 2, g, "Cross question?", "Impact", agent_id=other)
-
-    def test_downgrade_and_reapply_restore_the_same_stable_ids(self):
-        self.profile()
-        self.write_artifacts([self.file_artifact("plan.md")])
-        self.downgrade()
-        with closing(Store(self.root)) as s:
-            before = (s.rows("SELECT id FROM artifacts ORDER BY id"), s.rows("SELECT id FROM artifact_versions ORDER BY id"),
-                      s.rows("SELECT alias,artifact_id FROM artifact_aliases ORDER BY alias"))
-        self.downgrade()
-        with closing(sqlite3.connect(self.root / "chief.db")) as db:
-            self.assertEqual(10, db.execute("PRAGMA user_version").fetchone()[0])
-            self.assertFalse(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='artifacts'").fetchone())
-        with closing(Store(self.root)) as s:
-            after = (s.rows("SELECT id FROM artifacts ORDER BY id"), s.rows("SELECT id FROM artifact_versions ORDER BY id"),
-                     s.rows("SELECT alias,artifact_id FROM artifact_aliases ORDER BY alias"))
-            self.assertEqual(before, after)
-
-    def test_migration_marks_a_changed_file_invalid(self):
-        self.profile()
-        a = self.file_artifact("plan.md", b"old")
-        self.write_artifacts([a])
-        (self.root / "plan.md").write_bytes(b"new")
-        self.downgrade()
-        with closing(Store(self.root)) as s:
-            row = s.row("SELECT invalidated_at,invalidated_reason FROM artifacts")
-            self.assertIsNotNone(row["invalidated_at"])
-            self.assertIn("changed", row["invalidated_reason"])
-            self.assertEqual("invalid", s.artifact("0")["state"])
-
-    def test_ambiguous_artifact_owner_fails_safely_and_can_be_named(self):
-        self.profile(("a", "b"))
-        self.write_artifacts([self.file_artifact("plan.md")])
-        self.downgrade()
-        with self.assertRaisesRegex(ValueError, "ambiguous"):
-            Store(self.root)
-        with closing(Store(self.root, artifact_todo="a")) as s:
-            self.assertEqual("a", s.row("SELECT todo_id FROM artifacts")["todo_id"])
-
-    def test_schema_9_upgrades_through_v10_into_v11(self):
-        self.profile()
-        self.write_artifacts([self.file_artifact("plan.md")])
-        self.downgrade()
-        with closing(sqlite3.connect(self.root / "chief.db")) as db:
-            db.executescript("DROP TABLE decisions; PRAGMA user_version=9;")
-        with closing(Store(self.root)) as s:
-            self.assertEqual(11, s.db.execute("PRAGMA user_version").fetchone()[0])
-            self.assertEqual(1, s.row("SELECT COUNT(*) n FROM artifacts")["n"])
-            self.assertTrue(s.row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='decisions'"))
 
     def test_two_workers_get_independent_work_items_and_management_facts(self):
         self.profile()

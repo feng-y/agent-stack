@@ -22,7 +22,9 @@ def goal_summary(root):
         conn.row_factory = sqlite3.Row
         conn.execute("BEGIN")
         chief = conn.execute("SELECT mode,health,observed_at FROM chief WHERE slot=1").fetchone()
-        todos = conn.execute("SELECT id,goal,status,next_action,decision FROM todos ORDER BY priority DESC,id")
+        todos = conn.execute("SELECT t.id,g.goal,t.status,t.next_action,t.decision FROM todos t JOIN goal_revisions g ON g.todo_id=t.id"
+                             " AND g.revision=(SELECT revision FROM goal_revisions WHERE todo_id=t.id"
+                             " ORDER BY confirmed_at IS NULL,revision DESC LIMIT 1) ORDER BY t.priority DESC,t.id")
         retiring = conn.execute("SELECT todo_id,state FROM actions WHERE kind='retire' ORDER BY created")
         return {"goal": root.name, "chief": dict(chief), "todos": [dict(r) for r in todos],
                 "retirements": [dict(r) for r in retiring]}
