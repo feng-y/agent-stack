@@ -446,20 +446,39 @@ class ObservedPipelineTests(unittest.TestCase):
                 self.assertEqual([x["status"] for x in p["stages"]],["pending"]*5)
                 self.assertTrue(all(x["settled"] for x in s.rows("SELECT settled FROM inbox WHERE kind='pipeline.observed'")))
 
-def test_todo_completion_rejects_stale_pipeline_candidate():
-    with TemporaryDirectory() as d:
-        root = handoff.create(Path(d) / "goals", "task", "Rook", "Task",
-                              pipeline_id=pipeline.ROOK, owner_todo_id="work",
-                              initial_todo={"goal": "fix", "acceptance": "proof",
-                                            "authority": ["send"]})
-        with closing(Store(root)) as s:
-            generation = s.activate(binding("chief", 1), auto=True)["generation"]
-            todo = s.todo("work")
-            try:
-                s.change_todo("work", todo["revision"], generation=generation,
-                              status="completed", evidence=["stale worker done"])
-            except Conflict as exc:
-                assert "every Pipeline stage sealed" in str(exc)
-            else:
-                raise AssertionError("stale Pipeline candidate was accepted")
-            assert s.todo("work")["status"] != "completed"
+class StalePipelineCandidateTests(unittest.TestCase):
+    def test_todo_completion_rejects_stale_pipeline_candidate(self):
+        with TemporaryDirectory() as d:
+            root = handoff.create(Path(d) / "goals", "task", "Rook", "Task",
+                                  pipeline_id=pipeline.ROOK, owner_todo_id="work",
+                                  initial_todo={"goal": "fix", "acceptance": "proof",
+                                                "authority": ["send"]})
+            with closing(Store(root)) as s:
+                generation = s.activate(binding("chief", 1), auto=True)["generation"]
+                todo = s.todo("work")
+                with self.assertRaisesRegex(Conflict, "every Pipeline stage sealed against the current candidate"):
+                    s.change_todo("work", todo["revision"], generation=generation,
+                                  status="completed", evidence=["stale worker done"])
+                self.assertEqual("pending", s.todo("work")["status"])
+
+    def test_completed_stages_on_an_unsealed_candidate_cannot_complete_the_todo(self):
+        stages = [{"id": stage["id"], "status": "completed"} for stage in pipeline.TEMPLATES[pipeline.ROOK]["stages"]]
+        for sealed, expected in ((False, "pending"), (True, "completed")):
+            with self.subTest(sealed=sealed), TemporaryDirectory() as d:
+                root = handoff.create(Path(d) / "goals", "task", "Rook", "Task",
+                                      pipeline_id=pipeline.ROOK, owner_todo_id="work",
+                                      initial_todo={"goal": "fix", "acceptance": "proof",
+                                                    "authority": ["send"]})
+                with closing(Store(root)) as s:
+                    generation = s.activate(binding("chief", 1), auto=True)["generation"]
+                    view = {"stages": stages, "candidateIdentity": {"todoId": "work", "sealed": sealed,
+                                                                    "candidate": "a" * 40}}
+                    with patch.object(pipeline, "project", return_value=view):
+                        change = lambda: s.change_todo("work", s.todo("work")["revision"], generation=generation,
+                                                       status="completed", evidence=["worker done"])
+                        if sealed:
+                            change()
+                        else:
+                            with self.assertRaisesRegex(Conflict, "every Pipeline stage sealed against the current candidate"):
+                                change()
+                    self.assertEqual(expected, s.todo("work")["status"])
