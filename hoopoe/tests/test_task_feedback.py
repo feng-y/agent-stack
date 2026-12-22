@@ -239,8 +239,8 @@ class TaskFeedbackTest(unittest.TestCase):
             with installed_native_host(path,socket,"claude-feedback.py") as runtime:
                 start = invoke(*base,"native-pipeline","work",str(config),env=env,check=True)
                 original = json.loads(start.stdout)["turn"]
-                eventually(turns,lambda rows:rows and rows[0][1]=="received")
                 with installed_core(env) as (launch,read):
+                    eventually(turns,lambda rows:rows and rows[0][1]=="received")
                     self.assertFalse(read()["profile"]["bindingPresent"])
                     if os.environ.get("HOOPOE_TEST_BROWSER"):
                         note = json.loads(self.browser(launch))

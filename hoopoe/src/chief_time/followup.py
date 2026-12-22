@@ -115,17 +115,19 @@ def read_timer(s,todo):
     return None
 
 
-def reconcile(s, profile, todo, event, next_due):
-    """Read Core evidence, preserve its dispatch fences, and commit before control ack."""
+def reconcile(s, profile, todo, event, next_due, effects=None):
+    """Read Core evidence and SuperAgent's dispatch Effects, and commit before control ack.
+
+    The reply may carry the `intent` of the next dispatch; SuperAgent records and sends it."""
     with (s.root/"pipeline-followup.lock").open("a") as lock:
         try:
             fcntl.flock(lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise Conflict("another follow-up is checking this Profile") from exc
-        return _reconcile(s,profile,todo,event,next_due)
+        return _reconcile(s,profile,todo,event,next_due,effects)
 
 
-def _reconcile(s, profile, todo, event, next_due):
+def _reconcile(s, profile, todo, event, next_due, effects):
     if s.profile()["id"] != profile:
         raise Conflict("follow-up Profile identity changed")
     ident = "pipeline-followup:"+sha256(encode([profile,todo,event]).encode()).hexdigest()
@@ -181,7 +183,7 @@ def _reconcile(s, profile, todo, event, next_due):
         else:
             try:
                 step = native_pipeline.resume_plan(s,todo,plan,path,lambda req:native_execution.local_request(path,req),
-                                                   transport=transport if work["mr"] else None)
+                                                   transport=transport if work["mr"] else None,effects=effects)
             except Conflict as exc:
                 reason = str(exc)
             else:
@@ -207,7 +209,8 @@ def _reconcile(s, profile, todo, event, next_due):
         if (handoff.meta(s.root).get("pipeline") or {}).get("ownerTodoId") == todo:
             s.db.execute("UPDATE timers SET cancelled=1 WHERE todo_id=? AND id LIKE 'watch:%' "
                          "AND fired=0 AND cancelled=0",(todo,))
-    return result
+    # The intent is not kept in the row above: a replayed event waits for the next check to propose it again.
+    return {**result,"intent":step["intent"]} if step and "intent" in step else result
 
 
 def _read_release(s,todo,facts,transport):

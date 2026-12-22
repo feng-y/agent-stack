@@ -1,6 +1,6 @@
 # Driving delivery on the SuperAgent engine
 
-Status: decided 2026-12-21, see [Decision](#decision). No code yet.
+Status: decided 2026-12-21, see [Decision](#decision). Phase A step 1 and the dispatch half of step 2 are implemented.
 
 Scope: item 4 of phase A of the A → B plan (see [Decision](#decision)): the event-driven Pipeline. Replies, Answer/Approve and receipts (item 3) and hc Worker retire (item 5) are separate PRs.
 
@@ -136,6 +136,7 @@ Phase A:
 
 1. Receipt push. Native host `wait` op, reader, settled event, and the Host-only `submitControl` entry in SuperAgent. The fallback timer becomes a deadline. Counterexamples 1-4, 6, 7 and 9.
 2. `hoopoe.dispatch` Effect and the deterministic decider. Migrate the dispatch and repair markers and delete them, with all their readers. Counterexamples 2-4 and 6-8 again on the Effect path.
+   Done for the dispatch marker. Old-engine dispatch rows are not read: an in-flight old dispatch is not migrated. The repair marker follows in its own change. A native Pipeline now runs only while the Profile is in auto mode; in manual mode `ct native-pipeline` fails with a Conflict.
 3. `hoopoe.open_mr` and `hoopoe.launch` Effects. Counterexample 5.
 4. Plan start from the SuperAgent Chief. Then delete `ct native-pipeline`, `host.ts` `deliveryControl` and `resume_review`, under the condition below.
 5. Real 1c acceptance on SuperAgent with Claude and Codex Workers.

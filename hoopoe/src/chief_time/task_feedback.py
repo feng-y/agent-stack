@@ -1,7 +1,7 @@
 """Task Inbox messages and their readback from existing native Pipeline receipts."""
 import re
 
-from . import delivery, handoff
+from . import delivery, handoff, superagent_effects
 from .store import Conflict, decode
 
 KIND = "task.feedback"
@@ -139,15 +139,13 @@ def receipt(s,row):
                    "AND json_extract(payload,'$.feedback')=?", (todo,message))
     if repair:
         result.update(state="feedback_repair_queued", repair=repair["id"])
-    dispatch = s.row("SELECT d.payload,d.id FROM inbox d, json_each(d.payload,'$.feedback') f "
-                     "WHERE d.todo_id=? AND d.kind='pipeline.native_dispatch' AND f.value=?",
-                     (todo,message))
+    dispatch = next((e for e in superagent_effects.dispatches(s,todo) if message in e["input"]["feedback"]), None)
     if dispatch:
-        turn = dispatch["id"].removeprefix("native-pipeline-dispatch:")
-        native = decode(dispatch["payload"])
+        turn = dispatch["input"]["turn"]
         result.update(state="feedback_dispatch_pending", dispatch=turn)
-        if native.get("inputReceipt"):
-            result.update(state="feedback_input_received", inputReceipt=native["inputReceipt"])
+        received = s.row("SELECT payload FROM inbox WHERE id=? AND todo_id=?", ("native-input:"+turn,todo))
+        if received:
+            result.update(state="feedback_input_received", inputReceipt=decode(received["payload"]))
     if repair:
         repair_data = decode(repair["payload"])
         active = repair_data["plan"] + "-r" + str(repair_data["round"])

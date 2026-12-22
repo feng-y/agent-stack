@@ -264,7 +264,7 @@ function nativePort(bridge: Bridge): NativeInteractionPort {
   };
 }
 
-type Input = (effect: EffectRecord) => Promise<object>;
+export type Input = (effect: EffectRecord) => Promise<object>;
 
 /**
  * If-Match chaining (RFC 9110 conditional requests): a decision's later effect expects the revision its own
@@ -288,7 +288,7 @@ function fenced(agent: () => SuperAgent): Input {
   };
 }
 
-function viaBridge(bridge: Bridge, op: string, input: Input) {
+export function viaBridge(bridge: Bridge, op: string, input: Input) {
   return async (effect: EffectRecord) => {
     const { code, reply } = await bridge({ op, operationId: effect.operationId, target: effect.target,
       attempts: effect.attempts, maxAttempts: effect.maxAttempts, ...(await input(effect)) });
@@ -298,7 +298,7 @@ function viaBridge(bridge: Bridge, op: string, input: Input) {
   };
 }
 
-function probe(bridge: Bridge, op: string, input: Input) {
+export function probe(bridge: Bridge, op: string, input: Input) {
   return async (effect: EffectRecord): Promise<EffectProbe> => {
     const { code, reply } = await bridge({ op, operationId: effect.operationId, ...(await input(effect)) });
     if (code !== 0) throw new Error(`${op} unavailable: ${reply.message}`);
