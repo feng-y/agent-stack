@@ -6,7 +6,7 @@ import { after, test } from 'node:test';
 import { listCommittedEffects, type Scope } from '@superagent/core';
 import { openSqliteDocumentReader } from '@superagent/core/adapters/sqlite';
 import type { Bridge } from './chief.ts';
-import { supervise } from './supervision.ts';
+import { supervise, type Resolution } from './supervision.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'hoopoe-dispatch-'));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -24,19 +24,19 @@ const intent = {
 type Seen = { state: string; receipt?: unknown; authorization?: unknown; input: Record<string, unknown> };
 
 /** A decider that asks for the dispatch on every check, however often it is asked: SuperAgent alone must keep it to one. */
-function host(name: string, execute: () => { code: number; reply: Record<string, unknown> }) {
+function host(name: string, execute: () => { code: number; reply: Record<string, unknown> }, status = 'unknown') {
   const calls: Array<Record<string, unknown>> = [];
   const bridge: Bridge = async request => {
     calls.push(request);
     if (request.op === 'pipeline_followup') return { code: 0, reply: { state: 'waiting', reason: null, intent } };
     if (request.op === 'authorize') return { code: 0, reply: { decision: 'allow' } };
     if (request.op === 'dispatch') return execute();
-    if (request.op === 'dispatch_status') return { code: 0, reply: { status: 'unknown' } };
+    if (request.op === 'dispatch_status') return { code: 0, reply: { status } };
     return { code: 2, reply: { message: 'unexpected ' + request.op } };
   };
   const root = join(dir, name);
-  const pass = (now: number, receipts: Array<{ todo: string; eventId: string }> = []) =>
-    supervise({ root, profile, tasks: [{ todo: 'work', intervalMs: 60_000 }], receipts }, now, bridge);
+  const pass = (now: number, receipts: Array<{ todo: string; eventId: string }> = [], resolutions: Resolution[] = []) =>
+    supervise({ root, profile, tasks: [{ todo: 'work', intervalMs: 60_000 }], receipts, resolutions }, now, bridge);
   const ops = (op: string) => calls.filter(call => call.op === op);
   const committed = async () => {
     const reader = openSqliteDocumentReader(join(root, 'superagent', 'superagent.db'));
@@ -66,7 +66,7 @@ test('the follow-up records the dispatch intent, executes it once, and its settl
   assert.deepEqual(before, [], 'the first check sees no dispatch');
   assert.deepEqual(afterSettlement.map(effect => [effect.state, effect.receipt, effect.input.turn]), [['confirmed', receipt, turn]]);
   assert.deepEqual(afterSettlement[0]!.authorization, intent.authorization, 'the decider tells an old plan by its authorization');
-  assert.deepEqual(Object.keys(afterSettlement[0]!).sort(), ['authorization', 'error', 'input', 'operationId', 'receipt', 'state'],
+  assert.deepEqual(Object.keys(afterSettlement[0]!).sort(), ['authorization', 'error', 'input', 'operationId', 'receipt', 'settledBy', 'state'],
     'the fields of WIRE in hoopoe/tests/test_dispatch_effect.py');
   assert.equal('text' in afterSettlement[0]!.input, false, 'the prompt is not sent back on every check');
 
@@ -111,4 +111,26 @@ test('a dispatch whose outcome is unknown is probed, stays unknown and is never 
   assert.deepEqual((await committed()).map(effect => [effect.state, effect.attempts, effect.uncertain]), [['unknown', 1, true]]);
   const last = ops('pipeline_followup').at(-1)!.effects as Seen[];
   assert.deepEqual(last.map(effect => effect.state), ['unknown'], 'the decider is told the dispatch is unknown');
+});
+
+test('a dispatch the host withdrew is settled as never sent and the decider is told at once', async () => {
+  const { pass, ops, committed } = host('withdrawn', () => ({ code: 3, reply: { message: 'native command result unconfirmed' } }), 'absent');
+  await pass(1_000);
+  await pass(2_000);
+  assert.equal(ops('dispatch').length, 1);
+  assert.deepEqual((await committed()).map(effect => [effect.state, effect.settledBy]), [['failed', 'status']]);
+  const told = ops('pipeline_followup').find(check => (check.event as string).endsWith(':failed'))!.effects as Array<Record<string, unknown>>;
+  assert.deepEqual([told[0]!.state, told[0]!.settledBy], ['failed', 'status']);
+});
+
+test('a person rules out a dispatch the host cannot speak for', async () => {
+  const { pass, ops, committed } = host('person', () => ({ code: 3, reply: { message: 'native command result unconfirmed' } }));
+  await pass(1_000);
+  const word = { todo: 'work', operationId: intent.operationId, evidence: 'no Worker process is left' };
+  await pass(2_000, [], [word]);
+  await pass(3_000, [], [word]);
+  assert.deepEqual((await committed()).map(effect => [effect.state, effect.settledBy, effect.personEvidence]),
+    [['failed', 'person', word.evidence]]);
+  assert.equal(ops('pipeline_followup').filter(check => (check.event as string).endsWith(':failed')).length, 1);
+  assert.equal(ops('dispatch').length, 1);
 });

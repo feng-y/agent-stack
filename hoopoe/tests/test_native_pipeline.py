@@ -12,7 +12,7 @@ from test_pipeline import DeliveryPipelineTests as Fixtures
 
 class Wire:
     def __init__(self, sha):
-        self.sessions, self.sends, self.sha = {}, [], sha
+        self.sessions, self.sends, self.sha, self.withdrawn = {}, [], sha, set()
         self.settle = "succeeded"
 
     def __call__(self, req):
@@ -27,7 +27,14 @@ class Wire:
         s = self.sessions[k]
         if op == "state":
             return s
+        if op == "withdraw":
+            if any(turn["id"] == req["turn"] for turn in s["turns"]):
+                return {"withdrawn": False}
+            self.withdrawn.add(req["turn"])
+            return {"withdrawn": True}
         assert op == "submit"
+        if req["turn"] in self.withdrawn:
+            raise Conflict("native_turn_withdrawn")
         self.sends.append(k)
         s["task"]["session"] = "fixture-" + str(len(self.sends))
         s["turns"].append({"id": req["turn"], "state": "unknown" if self.settle == "unknown" else "settled",
@@ -68,9 +75,10 @@ class SuperAgent:
     def dispatch_effects(self, s, request):
         for record in self.records:
             if record["state"] == "unknown":
-                receipt = native_pipeline.dispatch_status(record, request)
-                if receipt:
-                    record.update(state="confirmed", receipt=receipt)
+                got = native_pipeline.dispatch_status(record, request)
+                if got["status"] != "unknown":
+                    record.update(state="confirmed" if got["status"] == "confirmed" else "failed", receipt=got.get("receipt"),
+                                  settledBy="status")
             if record["state"] != "pending":
                 continue
             decision = native_pipeline.authorize_dispatch(s, record)
@@ -346,13 +354,18 @@ class NativePipelineTest(unittest.TestCase):
                 if req["op"] == "submit":
                     raise Conflict("native command result unconfirmed")
                 return wire(req)
+            def older(req):
+                """A host that cannot withdraw a turn proves nothing about it."""
+                if req["op"] == "withdraw":
+                    raise Conflict("native_unknown_operation")
+                return wire(req)
             with closing(s):
                 native_pipeline.step(s,"work",plan,uncertain,socket_path=path)
                 self.assertEqual([(r["state"],r["error"]) for r in self.agent.records],
                                  [("unknown","native command result unconfirmed")])
                 catalog=s.root.parent
             for _ in range(3):
-                native_pipeline.resume_workspace(catalog,path,wire)
+                native_pipeline.resume_workspace(catalog,path,older)
             self.assertEqual(wire.sends,[])
             with closing(Store(s.root)) as s:
                 from chief_time.store import decode

@@ -1962,6 +1962,8 @@ class Store:
             raise Conflict("an effect operation id is required")
         if not isinstance(evidence,str) or not evidence.strip() or len(evidence)>8000:
             raise Conflict("effect resolution requires concrete evidence")
+        if operation_id.startswith("hoopoe.dispatch:"):
+            return self._resolve_dispatch(todo_id,operation_id,outcome,evidence)
         if engine(self.root)!="superagent":
             raise Conflict("effect resolution applies to the SuperAgent engine")
         event_id="effect-resolve:"+uuid.uuid4().hex
@@ -1969,6 +1971,23 @@ class Store:
         with self.tx():
             self.todo(todo_id)
             self._event(event_id,todo_id,"effect.resolve",payload,force_pending=True)
+        return {"queued":event_id,"todo":todo_id,**payload}
+
+    def _resolve_dispatch(self, todo_id, operation_id, outcome, evidence):
+        """The follow-up, not the Chief, settles a native dispatch. The host confirms one by itself, so a person can only rule it out."""
+        from . import superagent_effects
+        if outcome!="absent":
+            raise Conflict("the Runtime confirms a dispatch by itself; a person can only settle that it never ran")
+        self.todo(todo_id)
+        unknown=[e["operationId"] for e in superagent_effects.dispatches(self,todo_id) if e["state"]=="unknown"]
+        if operation_id not in unknown:
+            raise Conflict("this Todo has no unknown dispatch "+operation_id+"; its unknown dispatches: "+(", ".join(unknown) or "none"))
+        payload={"operationId":operation_id,"outcome":outcome,"evidence":evidence.strip()}
+        event_id="dispatch-resolve:"+uuid.uuid4().hex
+        with self.tx():
+            self._event(event_id,todo_id,"dispatch.resolve",payload)
+            # A record for the follow-up, never a wake for the Chief.
+            self.db.execute("UPDATE inbox SET settled=1,disposition='queued' WHERE id=?",(event_id,))
         return {"queued":event_id,"todo":todo_id,**payload}
 
     def recheck_environment(self, action_id, generation, evidence):

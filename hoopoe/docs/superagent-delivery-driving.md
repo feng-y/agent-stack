@@ -100,7 +100,7 @@ So A, as written above, changes. `_step` keeping its own state in `inbox` marker
 
 | Kind | Does | Receipt | `status` probe | idempotent |
 | --- | --- | --- | --- | --- |
-| `hoopoe.dispatch` | Submit one turn (development, local-review, review or repair) to a native Worker. | Host turn id and epoch | Host `state` for that turn | false: unknown is never resent |
+| `hoopoe.dispatch` | Submit one turn (development, local-review, review or repair) to a native Worker. | Host turn id and epoch | The pinned host shows the turn, or withdraws its id and refuses it from then on (`absent`); another host or none leaves it unknown | false: unknown is never resent. A withdrawn turn is dispatched under a new id, at most three times |
 | `hoopoe.open_mr` | `delivery.open_candidate_mr` | MR iid, head and base | Forge readback by source branch | false |
 | `hoopoe.launch` | Start an HC Worker | Terminal address | `reconcile_launches` association | false |
 | `hoopoe.pipeline` (exists) | phase, review, merge, reconcile | existing | existing | true |

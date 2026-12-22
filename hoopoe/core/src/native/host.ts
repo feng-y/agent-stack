@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS runtime_selection(task TEXT PRIMARY KEY REFERENCES ru
   runtime TEXT NOT NULL, model TEXT, epoch INTEGER NOT NULL, revision TEXT NOT NULL, error TEXT);
 CREATE TABLE IF NOT EXISTS runtime_turn(id TEXT PRIMARY KEY, task TEXT NOT NULL REFERENCES runtime_task(id),
   epoch INTEGER NOT NULL, body TEXT NOT NULL, model TEXT, state TEXT NOT NULL, outcome TEXT);
+CREATE TABLE IF NOT EXISTS runtime_withdrawn(turn TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS runtime_followup(id TEXT PRIMARY KEY, task TEXT NOT NULL REFERENCES runtime_task(id),
   body TEXT NOT NULL, original TEXT NOT NULL, revision INTEGER NOT NULL, state TEXT NOT NULL, bypass TEXT, scope TEXT);
 CREATE INDEX IF NOT EXISTS runtime_followup_task ON runtime_followup(task,state);
@@ -535,12 +536,23 @@ export class NativeRuntimeHost {
       return this.deliver(id,turnId,input,expectedEpoch);
     });
   }
+  /** Rules out a turn that has not arrived: a submit still on its way is refused before any process starts. */
+  withdraw(turnId: string): { withdrawn: boolean } {
+    if (!idOk(turnId)) throw new Error('invalid_native_turn');
+    return this.tx(() => {
+      if (this.db.prepare('SELECT 1 FROM runtime_turn WHERE id=? UNION ALL SELECT 1 FROM runtime_followup WHERE id=?').get(turnId,turnId))
+        return { withdrawn:false };
+      this.db.prepare('INSERT OR IGNORE INTO runtime_withdrawn(turn) VALUES(?)').run(turnId);
+      return { withdrawn:true };
+    });
+  }
   private async deliver(id:string,turnId:string,input:string,expectedEpoch?:number,followup?:Followup) {
     if(!this.inFlight(id))this.recoveryAttempts.delete(id);
     const task=this.tx(() => {
       const t=this.task(id);
       if (expectedEpoch!==undefined && t.epoch!==expectedEpoch) throw new Error('native_stale_selection');
       if (this.inFlight(id)) throw new Error('native_turn_unsettled');
+      if (this.db.prepare('SELECT 1 FROM runtime_withdrawn WHERE turn=?').get(turnId)) throw new Error('native_turn_withdrawn');
       if (followup) {
         if (!this.followupScopeMatches(t,followup.scope)) throw new Error('native_followup_task_scope_changed');
         const changed=this.db.prepare("UPDATE runtime_followup SET state='dispatched',body='',revision=revision+1 WHERE id=? AND state='queued' AND revision=?")

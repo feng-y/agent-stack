@@ -85,6 +85,26 @@ test('stable task, next-turn model, explicit runtime switch and fenced late rece
   } finally {await host.close();rmSync(root,{recursive:true,force:true});}
 });
 
+test('a withdrawn turn never starts, also after a restart, and a turn that arrived cannot be withdrawn',async()=>{
+  const {calls,openers}=fake();
+  const root=mkdtempSync(join(tmpdir(),'hoopoe-native-'));
+  const db=join(root,'exec.db'),progs={claude:{executable:'claude'},codex:{executable:'codex'}};
+  const first=new NativeRuntimeHost(db,progs,openers);
+  first.register('work',root,{runtime:'codex'});
+  assert.deepEqual(first.withdraw('late'),{withdrawn:true});
+  assert.deepEqual(first.withdraw('late'),{withdrawn:true});
+  await assert.rejects(first.submit('work','late','write',1),/native_turn_withdrawn/);
+  await first.close();
+  const next=new NativeRuntimeHost(db,progs,openers);
+  try {
+    await assert.rejects(next.submit('work','late','write',1),/native_turn_withdrawn/);
+    assert.equal(calls.length,0,'no process was started for it');
+    assert.equal(next.inspect('work').turns.length,0);
+    await next.submit('work','late.a2','write',1);
+    assert.deepEqual(next.withdraw('late.a2'),{withdrawn:false});
+  } finally {await next.close();rmSync(root,{recursive:true,force:true});}
+});
+
 test('restart resumes native handle and reconciles only an exact unknown turn',async()=>{
   const {calls,openers}=fake();
   const root=mkdtempSync(join(tmpdir(),'hoopoe-native-'));

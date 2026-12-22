@@ -184,10 +184,8 @@ def dispatch(req):
 
 
 def dispatch_status(req):
-    """Never `absent`: a host without the turn does not prove the submit will not land."""
     from . import native_pipeline
-    receipt = native_pipeline.dispatch_status(req, _plan_host(req))
-    return {"status": "confirmed", "receipt": receipt} if receipt else {"status": "unknown"}
+    return native_pipeline.dispatch_status(req, _plan_host(req))
 
 
 def bound(store, todo_id, address):
