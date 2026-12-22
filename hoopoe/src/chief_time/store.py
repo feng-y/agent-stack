@@ -1256,13 +1256,22 @@ class Store:
                     # candidate before changing the authoritative Todo state.
                     from . import handoff, pipeline as pipeline_mod
                     bound = (handoff.meta(self.root).get("pipeline") or {})
-                    if (bound.get("ownerTodoId") == t["id"] and
-                            bound.get("id") == pipeline_mod.ROOK):
+                    if bound.get("ownerTodoId") == t["id"]:
                         projected = pipeline_mod.project(self, bound)
-                        identity = projected.get("candidateIdentity") or {}
-                        if (not identity.get("sealed") or not identity.get("candidate") or
-                            any(stage.get("status") != "completed" for stage in projected.get("stages", ()))):
-                            raise Conflict("completion requires every Pipeline stage sealed against the current candidate")
+                        if not isinstance(projected, dict):
+                            raise Conflict("completion requires a valid Pipeline projection")
+                        stages = projected.get("stages")
+                        if not isinstance(stages, list) or not stages:
+                            raise Conflict("completion requires Pipeline stages")
+                        if any(stage.get("status") != "completed" for stage in stages):
+                            raise Conflict("completion requires every Pipeline stage completed")
+                        # Pipelines that expose candidate sealing must also prove
+                        # the candidate is current; the contract is not Rook-specific.
+                        if "candidateIdentity" in projected:
+                            identity = projected.get("candidateIdentity")
+                            if (not isinstance(identity, dict) or
+                                    not identity.get("sealed") or not identity.get("candidate")):
+                                raise Conflict("completion requires every Pipeline stage sealed against the current candidate")
                     from .rook import completion_ready as rook_done
                     rook_done(self,t)
                     if bound.get("id") == pipeline_mod.ROOK:
