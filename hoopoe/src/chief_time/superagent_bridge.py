@@ -155,11 +155,39 @@ def pipeline_followup(req):
     from contextlib import closing
     from . import followup, web_api
     event, next_due = req["event"], req["nextDue"]
-    if (not isinstance(event,str) or not event.startswith(("timer:hoopoe.followup:","native-turn:"))
+    if (not isinstance(event,str) or not event.startswith(("timer:hoopoe.followup:","native-turn:","effect:"))
             or type(next_due) is not int or not 0 < next_due < 253402300799000):
         raise Rejected("invalid SuperAgent follow-up occurrence")
     with closing(web_api.open_store(Path(req["root"]),write=True)) as store:
-        return followup.reconcile(store,req["profile"],req["todo"],event,next_due/1000)
+        return followup.reconcile(store,req["profile"],req["todo"],event,next_due/1000,req.get("effects"))
+
+
+def _plan_host(req):
+    """Requests to the native host this Todo's plan is pinned to."""
+    from . import native_execution, web_api
+    with closing(web_api.open_store(Path(req["root"]))) as store:
+        row = store.row("SELECT json_extract(payload,'$.socket') AS socket FROM inbox WHERE id=?",
+                        ("native-pipeline:"+req["todo"],))
+    if not row or not row["socket"]:
+        raise Rejected("native Pipeline plan has no Workspace socket")
+    return lambda body: native_execution.local_request(row["socket"],body)
+
+
+def dispatch(req):
+    """Execute one `hoopoe.dispatch` Effect. Exit 2 proves nothing was sent; exit 3 leaves it unknown."""
+    from . import native_pipeline
+    host = _plan_host(req)
+    try:
+        return {"status": "confirmed", "receipt": native_pipeline.dispatch(req, host)}
+    except native_pipeline.Unconfirmed as e:
+        raise HCError(str(e), "dispatch_unconfirmed") from e
+
+
+def dispatch_status(req):
+    """Never `absent`: a host without the turn does not prove the submit will not land."""
+    from . import native_pipeline
+    receipt = native_pipeline.dispatch_status(req, _plan_host(req))
+    return {"status": "confirmed", "receipt": receipt} if receipt else {"status": "unknown"}
 
 
 def bound(store, todo_id, address):
@@ -280,6 +308,11 @@ def brief(req):
 
 
 def authorize(req):
+    if req["kind"] == "hoopoe.dispatch":
+        # A direct Pipeline has no terminal Chief, so its Profile need not be on the SuperAgent engine.
+        from . import native_pipeline, web_api
+        with closing(web_api.open_store(Path(req["root"]))) as store:
+            return {"decision": native_pipeline.authorize_dispatch(store, req)}
     store = managed_store(req["root"])
     p = store.profile()
     if p["transfer_id"]:
@@ -756,6 +789,7 @@ OPS = {"poll": poll, "ack": ack, "brief": brief, "authorize": authorize, "send":
        "native_request": native_request, "native_decide": native_decide,
        "native_receipt": native_receipt, "worker_inbox_reconcile": worker_inbox_reconcile,
        "delivery_reconcile": delivery_reconcile, "pipeline_followup": pipeline_followup,
+       "dispatch": dispatch, "dispatch_status": dispatch_status,
        "update": update, "ask": ask, "pipeline": pipeline, "pipeline_status": pipeline_status, "check": check}
 
 

@@ -830,7 +830,9 @@ def main():
                                                 socket_path=path,operator=True)
                 except native_pipeline.Busy:
                     result={"state":"running"}
-                if result["state"] not in ("running","dispatched","stage_completed","repair_queued") or time.monotonic()>=deadline:
+                # The Runner's follow-up records and sends the intent; the operator sees only its turn.
+                result.pop("intent",None)
+                if result["state"] not in ("running","dispatch_pending","dispatched","stage_completed","repair_queued") or time.monotonic()>=deadline:
                     out(result);return 0
                 time.sleep(1)
         if c=="native-execution":

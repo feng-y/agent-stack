@@ -3,8 +3,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import json
 import unittest
+from unittest.mock import patch
 
-from chief_time import core_peer, handoff, native_pipeline, pipeline
+from chief_time import core_peer, handoff, native_pipeline, pipeline, superagent_effects
 from chief_time.store import Conflict, Store
 from test_pipeline import DeliveryPipelineTests as Fixtures
 
@@ -34,7 +35,61 @@ class Wire:
         return {"replayed": False}
 
 
+class SuperAgent:
+    """Plays SuperAgent for the decider: records each returned intent once and gives it its one attempt."""
+
+    def __init__(self, test, dispatching=True):
+        self.records, self.dispatching = [], dispatching
+        step = native_pipeline.step
+
+        def stepped(s, todo, config, request, **options):
+            if not self.dispatching:
+                return step(s, todo, config, request, **options)
+            self.dispatch_effects(s, request)
+            result = step(s, todo, config, request, **options)
+            self.record(s, result)
+            self.dispatch_effects(s, request)
+            return result
+
+        for owner, name, double in ((superagent_effects, "dispatches", self.dispatches), (native_pipeline, "step", stepped)):
+            patcher = patch.object(owner, name, double)
+            patcher.start()
+            test.addCleanup(patcher.stop)
+
+    def dispatches(self, s, todo):
+        return [r for r in self.records if (r["scope"]["owner"], r["scope"]["workRef"]) == (s.profile()["id"], todo)]
+
+    def record(self, s, result):
+        intent = result.get("intent")
+        if intent and not any(r["operationId"] == intent["operationId"] for r in self.records):
+            self.records.append({**intent, "state": "pending", "scope": {
+                "module": "hoopoe-followup", "owner": s.profile()["id"], "workRef": intent["input"]["todo"]}})
+
+    def dispatch_effects(self, s, request):
+        for record in self.records:
+            if record["state"] == "unknown":
+                receipt = native_pipeline.dispatch_status(record, request)
+                if receipt:
+                    record.update(state="confirmed", receipt=receipt)
+            if record["state"] != "pending":
+                continue
+            decision = native_pipeline.authorize_dispatch(s, record)
+            if decision == "deny":
+                record.update(state="denied", error="effect_denied")
+            if decision != "allow":
+                continue
+            try:
+                record.update(state="confirmed", receipt=native_pipeline.dispatch(record, request))
+            except native_pipeline.Unconfirmed as exc:
+                record.update(state="unknown", error=str(exc))
+            except Conflict as exc:
+                record.update(state="failed", error=str(exc))
+
+
 class NativePipelineTest(unittest.TestCase):
+    def setUp(self):
+        self.agent = SuperAgent(self)
+
     def fixture(self, d, pipeline_id):
         root = handoff.create(Path(d)/"goals", "task", "sample", "Runtime",
                               pipeline_id=pipeline_id, owner_todo_id="work",
@@ -136,7 +191,7 @@ class NativePipelineTest(unittest.TestCase):
                 with self.assertRaisesRegex(Conflict,"owned worktree"):
                     native_pipeline.step(s,"work",{**plan,"worktree":str(s.root)},wire)
                 self.assertEqual(wire.sessions,{})
-                self.assertEqual(native_pipeline.step(s,"work",plan,wire)["state"],"dispatched")
+                self.assertEqual(native_pipeline.step(s,"work",plan,wire)["state"],"dispatch_pending")
             with closing(Store(s.root)) as s:
                 native_pipeline.step(s,"work",plan,wire)
                 native_pipeline.step(s,"work",plan,wire)
@@ -152,10 +207,10 @@ class NativePipelineTest(unittest.TestCase):
             s, sha, plan = self.fixture(d,pipeline.DEFAULT)
             wire = Wire(sha)
             with closing(s):
-                self.assertEqual(native_pipeline.step(s,"work",plan,wire)["state"],"dispatched")
+                self.assertEqual(native_pipeline.step(s,"work",plan,wire)["state"],"dispatch_pending")
             with closing(Store(s.root)) as s:
                 self.assertEqual(native_pipeline.step(s,"work",plan,wire)["stage"],"implementation")
-                self.assertEqual(native_pipeline.step(s,"work",plan,wire)["state"],"dispatched")
+                self.assertEqual(native_pipeline.step(s,"work",plan,wire)["state"],"dispatch_pending")
                 self.assertEqual(native_pipeline.step(s,"work",plan,wire)["stage"],"verification")
                 got = native_pipeline.step(s,"work",plan,wire)
                 self.assertEqual(got["state"],"verified")
@@ -280,8 +335,9 @@ class NativePipelineTest(unittest.TestCase):
                     raise Conflict("native command result unconfirmed")
                 return wire(req)
             with closing(s):
-                with self.assertRaisesRegex(Conflict,"unconfirmed"):
-                    native_pipeline.step(s,"work",plan,uncertain,socket_path=path)
+                native_pipeline.step(s,"work",plan,uncertain,socket_path=path)
+                self.assertEqual([(r["state"],r["error"]) for r in self.agent.records],
+                                 [("unknown","native command result unconfirmed")])
                 catalog=s.root.parent
             for _ in range(3):
                 native_pipeline.resume_workspace(catalog,path,wire)

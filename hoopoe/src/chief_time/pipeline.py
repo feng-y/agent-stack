@@ -240,16 +240,15 @@ def project(s, binding):
                               "confirmed":forge.get("confirmed",True),"blockedReason":blocker or ci.get("reason"),
                               "ci":ci or None}
     if owner and result["currentId"]:
-        latest=s.row("SELECT id,payload FROM inbox WHERE kind='pipeline.native_dispatch' AND todo_id=? "
-                     "ORDER BY created DESC,rowid DESC LIMIT 1",(owner,))
-        if latest:
-            record=decode(latest["payload"])
-            observation=record.get("observation") or {}
-            # An earlier stage or transferred Profile must not light up this stage's Worker.
-            if (observation.get("stage")==result["currentId"] and
-                    str(record.get("task","")).startswith(s.profile()["id"]+":"+owner+":")):
-                result["workerObservation"]={**{k:observation[k] for k in ("stage","runtime","state","updatedAt")},
-                                             "dispatch":latest["id"].removeprefix("native-pipeline-dispatch:")}
+        plan=s.row("SELECT json_extract(payload,'$.checkpoint') AS checkpoint FROM inbox WHERE id=?",
+                   ("native-pipeline:"+owner,))
+        checkpoint=decode(plan["checkpoint"]) if plan and plan["checkpoint"] else {}
+        observation=checkpoint.get("observation") or {}
+        # An earlier stage or transferred Profile must not light up this stage's Worker.
+        if (observation.get("stage")==result["currentId"] and
+                str(checkpoint.get("nativeTask","")).startswith(s.profile()["id"]+":"+owner+":")):
+            result["workerObservation"]={**{k:observation[k] for k in ("stage","runtime","state","updatedAt")},
+                                         "dispatch":checkpoint["turn"]}
     # Use the same stage-bound slot for receipts from either runtime path.
     # Only the HC development launch has a typed role and input receipt here;
     # do not infer Review from an attached Reviewer or a Tool's online status.

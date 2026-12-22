@@ -1,9 +1,10 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { listCommittedTimers, SuperAgent, type Scope } from '@superagent/core';
+import { isSuperAgentError, listCommittedTimers, SuperAgent, type EffectAuthorization, type EffectExecutor, type Scope } from '@superagent/core';
 import { openSqliteDocumentReader, SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
 import { bridgeFor } from './bridge.ts';
+import { probe, viaBridge, type Bridge, type Input } from './chief.ts';
 
 export type FollowupTask = { todo: string; intervalMs: number };
 /** A settled native turn, identified as `native-turn:<task>:<turn>:settled`, that should check its Todo now. */
@@ -24,26 +25,58 @@ export async function readFollowupTimer(root: string, profile: string, todo: str
   }
 }
 
-export async function supervise({ root, profile, tasks, receipts = [] }: Profile, now = Date.now()) {
+const DISPATCH = 'hoopoe.dispatch';
+
+/** One turn for a native Worker. It has one attempt: an unknown outcome waits for the host to show the turn. */
+export function dispatchExecutor(bridge: Bridge): EffectExecutor {
+  const input: Input = async effect => ({ todo: effect.scope.workRef, input: effect.input, authorization: effect.authorization });
+  return {
+    idempotent: false,
+    async authorize(effect): Promise<EffectAuthorization> {
+      // With one attempt, a check that could not answer defers; failing here would end the dispatch unsent.
+      const { code, reply } = await bridge({ op: 'authorize', kind: effect.kind, ...(await input(effect)) })
+        .catch(() => ({ code: 3, reply: {} as Record<string, unknown> }));
+      if (code === 0) return reply.decision === 'allow' ? 'allow' : reply.decision === 'defer' ? 'defer' : 'deny';
+      return code === 2 ? 'deny' : 'defer';
+    },
+    execute: viaBridge(bridge, 'dispatch', input),
+    status: probe(bridge, 'dispatch_status', input),
+  };
+}
+
+export async function supervise({ root, profile, tasks, receipts = [] }: Profile, now = Date.now(), bridge: Bridge = bridgeFor(root)) {
   if (!tasks.length) return;
-  const bridge = bridgeFor(root);
   const directory = join(root, 'superagent');
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const store = new SqliteDocumentStore(join(directory, 'superagent.db'));
-  const agent = new SuperAgent({ store, instanceId: 'hoopoe-followup-' + process.pid,
-    scopes: tasks.map(task => scopeFor(profile, task.todo)), definition: {
+  const agent: SuperAgent = new SuperAgent({ store, instanceId: 'hoopoe-followup-' + process.pid,
+    scopes: tasks.map(task => scopeFor(profile, task.todo)), effects: { [DISPATCH]: dispatchExecutor(bridge) }, definition: {
       instructions: () => '',
       runtime: () => { throw new Error('Pipeline follow-up cannot start a model Run'); },
       control: async (scope, event) => {
-        if (event.workRef !== scope.workRef || event.control !== 'delivery.reconcile')
+        // An effect settlement carries no workRef of its own; its scope names the Todo.
+        if ((event.workRef ?? scope.workRef) !== scope.workRef || event.control !== 'delivery.reconcile')
           return { state: 'failed', detail: 'unknown_followup_control' };
         const timer = (await agent.timers.list(scope))[scheduleId];
         if (!timer) return { state: 'failed', detail: 'followup_timer_missing' };
         try {
+          // The decider needs each dispatch's state and pins, not its prompt.
+          const effects = (await agent.effects.list(scope)).filter(effect => effect.kind === DISPATCH)
+            .map(({ operationId, state, input, receipt, error }) => {
+              const { text: _text, ...pins } = input as Record<string, unknown>;
+              return { operationId, state, receipt, error, input: pins };
+            });
           const { code, reply } = await bridge({ op: 'pipeline_followup', profile, todo: scope.workRef,
-            event: event.eventId, nextDue: timer.dueAt });
-          if (code === 0) return { state: 'handled', detail: reply.reason ?? reply.state };
-          return { state: 'failed', retryable: true, detail: reply.message };
+            event: event.eventId, nextDue: timer.dueAt, effects });
+          if (code !== 0) return { state: 'failed', retryable: true, detail: reply.message };
+          if (reply.intent) {
+            await agent.effects.record(scope, { ...reply.intent, control: 'delivery.reconcile', maxAttempts: 1 }, { eventId: event.eventId })
+              .catch(error => {
+                // Another check recorded this turn first with other notes; its dispatch stands.
+                if (!isSuperAgentError(error) || error.code !== 'effect_conflict') throw error;
+              });
+          }
+          return { state: 'handled', detail: reply.reason ?? reply.state };
         } catch (error) {
           return { state: 'failed', retryable: true, detail: String(error) };
         }
@@ -70,6 +103,8 @@ export async function supervise({ root, profile, tasks, receipts = [] }: Profile
       await agent.submitControl(scopeFor(profile, receipt.todo), { eventId: receipt.eventId, source: 'native', kind: 'native.settled',
         occurredAt: now, workRef: receipt.todo, payload: {} }, 'delivery.reconcile');
     }
+    await agent.tick(now);
+    // The first pass may dispatch; its settlement is a control event, checked now and not at the next fallback.
     await agent.tick(now);
   } finally {
     await agent.stop();

@@ -297,7 +297,9 @@ class DeliveryContinuationTest(unittest.TestCase):
 
             with native_socket(socket, wire):
                 config.write_text(json.dumps(plan))
-                local = json.loads(invoke(*argv, "--wait", "10", env=env, check=True).stdout)
+                # The plan only decides; the Runner's follow-up sends each dispatch.
+                with installed_core(env):
+                    local = json.loads(invoke(*argv, "--wait", "20", env=env, check=True).stdout)
                 self.assertEqual(local["state"], "awaiting_forge_review")
                 self.assertFalse((path/"forge.log").exists())
                 self.assertEqual(len(wire.sends), 2)
@@ -460,7 +462,7 @@ class DeliveryContinuationTest(unittest.TestCase):
                        env=env, check=True)
                 invoked = invoke(*base, "native-pipeline", "work", str(config), env=env)
                 self.assertEqual(invoked.returncode, 0, invoked.stderr)
-                self.assertEqual(json.loads(invoked.stdout)["state"], "dispatched")
+                self.assertEqual(json.loads(invoked.stdout)["state"], "dispatch_pending")
                 with closing(Store(root)) as store:
                     store.change_todo("work", store.todo("work")["revision"], status="blocked")
                     wake = store.prepare_wake(generation)

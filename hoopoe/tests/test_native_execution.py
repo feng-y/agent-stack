@@ -2,8 +2,9 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
-from chief_time import handoff, native_execution, pipeline
+from chief_time import handoff, native_execution, pipeline, superagent_effects
 from chief_time.store import Conflict, Store
 from test_delivery import binding
 import test_pipeline as fixtures
@@ -89,9 +90,11 @@ class NativeExecutionRoutingTests(unittest.TestCase):
                     s._upsert_phase_row("work",pipeline.key(binding,first["id"]),first["title"],0,
                                         "completed",first["acceptance"],["artifact:"+artifact["versionId"]],s.todo("work")["revision"])
                     s._event("native-pipeline:work","work","pipeline.native_plan",{"identity":ident})
-                    s._event("native-pipeline-dispatch:pipeline-"+ident+"-verification","work","pipeline.native_dispatch",
-                             {"instance":"host","task":key,"epoch":1})
                     s._upsert_phase_row("work",pipeline.key(binding,"verification"),stage["title"],2,"active",stage["acceptance"],[],s.todo("work")["revision"])
+                sent=patch.object(superagent_effects,"dispatches",lambda *_:[{
+                    "operationId":"hoopoe.dispatch:pipeline-"+ident+"-verification","state":"confirmed",
+                    "input":{"instance":"host","task":key,"epoch":1,"cwd":review_path}}])
+                sent.start(); self.addCleanup(sent.stop)
                 calls=[]
                 def wire(req):
                     calls.append(req)

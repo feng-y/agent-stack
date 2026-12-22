@@ -132,7 +132,9 @@ def active_pipeline_lane(s,todo):
     binding=handoff.meta(s.root).get("pipeline")
     if not binding or binding.get("ownerTodoId")!=todo:
         raise Conflict("native Pipeline owner changed")
-    from .native_pipeline import _latest_repair
+    from . import superagent_effects
+    from .native_pipeline import OPERATION, _latest_repair
+    sent={e["operationId"]:e for e in superagent_effects.dispatches(s,todo)}
     p=pipeline.project(s,binding)
     dev, review, *_=p["stages"]
     plan=decode(marker["payload"])
@@ -140,28 +142,25 @@ def active_pipeline_lane(s,todo):
     repair=_latest_repair(s,todo,ident)
     suffix=ident[:16] + ("-r"+str(repair["round"]) if repair else "")
     active_ident=ident + ("-r"+str(repair["round"]) if repair else "")
-    local_review = s.row("SELECT 1 FROM inbox WHERE id=? AND todo_id=?",
-                         ("native-pipeline-dispatch:pipeline-"+active_ident+"-local-review", todo))
+    local_review = OPERATION+"pipeline-"+active_ident+"-local-review" in sent
     is_formal = review["status"] in ("active","reviewing","blocked","completed")
     is_review = is_formal or (dev["status"]=="completed" and local_review)
     stage=review if is_review else dev
     if not is_review and not repair:
         return {"stage":dev["id"]}
     if is_review:
-        role="local-review" if local_review and not s.row("SELECT 1 FROM inbox WHERE id=? AND todo_id=?",
-                      ("native-pipeline-dispatch:pipeline-"+active_ident+"-"+review["id"],todo)) else "review"
+        role="local-review" if local_review and OPERATION+"pipeline-"+active_ident+"-"+review["id"] not in sent else "review"
         cwd=str(s.root/("native-"+role+"-"+suffix))
     else:
         role="repair"
         cwd=plan["config"]["worktree"]
     turn="pipeline-"+active_ident+"-"+(role if role=="local-review" else stage["id"])
-    dispatch=s.row("SELECT payload FROM inbox WHERE id=? AND todo_id=?",
-                   ("native-pipeline-dispatch:"+turn,todo))
+    dispatch=sent.get(OPERATION+turn)
     if not dispatch:
         return {"stage":stage["id"]}
-    receipt=decode(dispatch["payload"])
+    receipt=dispatch["input"]
     expected=s.profile()["id"]+":"+todo+":"+role+":"+suffix
-    if receipt.get("task")!=expected or receipt.get("cwd",cwd)!=cwd:
+    if receipt["task"]!=expected or receipt["cwd"]!=cwd:
         raise Conflict("native Pipeline "+role+" binding changed")
     return {"stage":stage["id"],"task":expected,"receipt":receipt,"cwd":cwd}
 

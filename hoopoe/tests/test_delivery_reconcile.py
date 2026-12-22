@@ -140,6 +140,7 @@ class DeliveryReconcileTests(unittest.TestCase):
         forge = FakeGitLab()
         wire = test_native_pipeline.Wire(candidate)
         socket_path = str(Path(tmp)/"native.sock")
+        test_native_pipeline.SuperAgent(self)
         native_pipeline.step(store,"work",plan,wire,socket_path=socket_path)
         dev = native_pipeline.step(store,"work",plan,wire,socket_path=socket_path)["pipeline"]["stages"][0]["receipt"]
         delivery.register_target(store,"work",HOST,PROJECT,IID,["test"])
