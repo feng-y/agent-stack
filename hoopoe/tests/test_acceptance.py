@@ -353,6 +353,7 @@ class WhoAcceptsTests(Case):
         self.assertEqual((granting, False), (t["acceptance_pipeline"], acceptance.chief_may_accept(self.s, t)))
         self.check(op="again")
         self.assertFalse(acceptance.chief_may_accept(self.s, self.todo()), "no independent Review")
+        self.s.db.execute("UPDATE delivery_reviews SET state='invalidated'")
         self.reviewed("r", self.git("rev-parse", "HEAD"))
         self.assertTrue(acceptance.chief_may_accept(self.s, self.todo()))
         handoff.atomic_json(self.root / handoff.META, {**handoff.meta(self.root), "pipeline": pipeline.bind(plain, "work", catalog=catalog)})
