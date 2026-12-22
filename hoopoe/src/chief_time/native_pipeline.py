@@ -420,7 +420,8 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
                             "completed", stage["acceptance"], [ref], s.todo(todo)["revision"])
         event_id = active_ident + ":" + stage["id"]
         s._event(event_id, todo, "pipeline.native_verified", {**evidence, "receipt": ref})
-        if not (typed and stage is review):
+        # The last stage Core runs leaves its receipt pending: that event, not a timer, wakes the Chief.
+        if stage is not review:
             s.db.execute("UPDATE inbox SET settled=1 WHERE id=?", (event_id,))
     return {"state": "stage_completed", "stage": stage["id"], "candidate": candidate, "turn": turn_id,
             "receipt": ref, "pipeline": pipeline.project(s, binding)}

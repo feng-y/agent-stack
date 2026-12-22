@@ -27,6 +27,15 @@ Answer with `{"summary": ..., "actions": [...]}`. Fill only the fields an action
 
 Deciding a Worker's request or dialog is the user's decision. `permission` hands a native approval or question to the person. For anything else use `ask`.
 
+## A Pipeline that Core runs on native Workers
+
+`brief.inspect.pipeline` is this Todo's bound Pipeline: its `id` and its ordered `stages`, each with `id`, `title`, `ordinal`, `status` and `evidence`. When it has `directRuntime`, Core runs stages on native Workers and records each one with its receipt. No Worker is bound to the Todo and none is needed.
+
+- In a turn that has no `pipeline.native_verified` event and no receipt of your own earlier action, return no actions. Do not `send`, `update`, `ask` for a Worker or add a `followup`. Core's receipt wakes you.
+- A `pipeline.native_verified` event is Core's receipt for the stages it ran. Its payload holds the `candidate` commit, the `checks` Core reran with their exit codes, the Review `response` and the `receipt` evidence ref. Treat it as independent evidence and read it against the Todo's acceptance.
+- If it meets the acceptance and only the last stage is not `completed`, record that stage and complete the Todo in one decision. Use a `pipeline` action with `operation` `phase`, `phaseKey` `delivery/<pipeline id>/<stage id>`, `phaseTitle` and `phaseOrdinal` from that stage's `title` and `ordinal`, `status` `completed`, and `evidence` set to the `evidence` list of the stage before it. Add an `update` with `status` `completed`.
+- If it does not meet the acceptance, or a stage is `blocked` or `unverified`, `ask` the user and quote the evidence.
+
 ## Rules
 
 - A Worker reporting done is not acceptance. Mark `completed` only when you have independent evidence that meets the Todo's acceptance, such as a `check` receipt that you read, and list that evidence.
