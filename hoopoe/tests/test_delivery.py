@@ -350,6 +350,18 @@ class DeliveryTests(DeliveryCase):
         self.assertEqual([], self.s.rows("SELECT * FROM actions WHERE todo_id='covered' AND kind='merge'"))
         self.assertTrue(self.s.row("SELECT 1 FROM outbox WHERE id LIKE 'superseded:%'"))
 
+    def test_each_forge_reads_when_a_commit_was_made(self):
+        answers = {"projects/g%2Fp/repository/commits/" + A: {"committed_date": "2026-12-22T10:00:00.000+08:00"},
+                   "repos/o/r/commits/" + A: {"commit": {"committer": {"date": "2026-12-22T02:00:00Z"}}}}
+        with mock.patch.object(d.GlabTransport, "_get", lambda _, host, path, *extra: answers[path]):
+            self.assertEqual("2026-12-22T10:00:00.000+08:00", d.Transport().committed("gitlab.example.com", "g/p", A))
+            self.assertEqual("2026-12-22T02:00:00Z", d.Transport().committed(d.GITHUB, "o/r", A))
+        with mock.patch.object(d.Transport, "committed", lambda _, host, project, sha: answers[
+                "projects/g%2Fp/repository/commits/" + A]["committed_date"] if host == HOST else answers["repos/o/r/commits/" + A]["commit"]["committer"]["date"]), \
+                mock.patch("chief_time.pipeline_observed.goal_start", return_value=1.0):
+            times = {d._dated(self.s, "impl", d.Transport(), {"host": host, "project": "x/y"}, {"sha": A})["committed"] for host in (HOST, d.GITHUB)}
+        self.assertEqual(1, len(times), "the same moment in both notations")
+
     def test_a_passed_review_still_proves_the_head_that_was_merged(self):
         self.passed()
         result = lambda: [r["result"] for r in self.s.todo("impl")["criterion_evidence"]]

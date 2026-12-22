@@ -347,7 +347,7 @@ class GoalRevisionForgeTests(unittest.TestCase):
         self.store.confirm_goal("draft", 1)
         self.assertFalse(pipeline_observed.earlier_goal(self.store, "draft", A, None))
         new_goal(self.store, "draft")
-        self.assertTrue(pipeline_observed.earlier_goal(self.store, "draft", A, None), "a head without a date proves nothing")
+        self.assertTrue(pipeline_observed.earlier_goal(self.store, "draft", A, time.time() - 60))
 
     def test_only_a_settled_mr_of_an_earlier_goal_is_spent(self):
         self.reconcile()
@@ -361,9 +361,23 @@ class GoalRevisionForgeTests(unittest.TestCase):
         new_goal(self.store)
         self.reconcile()
         self.assertTrue(bound(), "an unresolved merge still needs its MR")
-        self.store.db.execute("UPDATE actions SET state='confirmed' WHERE id='m'")
+        for kind, state, revision in (("push", "prepared", None), ("merge", "confirmed", 2)):
+            self.store.db.execute("UPDATE actions SET kind=?,state=?,goal_revision=? WHERE id='m'", (kind, state, revision))
+            self.reconcile()
+            self.assertTrue(bound(), "not while its push is open, nor when the merge was made for the current Goal")
+        self.store.db.execute("UPDATE actions SET goal_revision=1 WHERE id='m'")
         self.reconcile()
         self.assertFalse(bound())
+
+    def test_a_head_recorded_before_core_read_its_time_keeps_its_stages(self):
+        self.reconcile()
+        new_goal(self.store)
+        self.forge.set(B)
+        self.reconcile()
+        done = ["completed", "completed", "active"]
+        self.assertEqual(done, self.stages())
+        self.store.db.execute("UPDATE delivery_observations SET fact=json_remove(fact,'$.committed')")
+        self.assertEqual(done, self.stages())
 
     def test_an_undated_head_waits_and_the_first_goal_never_asks(self):
         with patch.object(self.forge, "committed", side_effect=delivery.TransportError("HTTP 502")) as asked:
@@ -457,9 +471,67 @@ class SpentMergeRequestTests(unittest.TestCase):
             (Path(d)/"origin.git").rename(Path(d)/"away")
             got = self.check(s, "timer:hoopoe.followup:1")
             self.assertNotIn("intent", got)
-            self.assertIn("cannot fetch main", got["reason"])
+            self.assertIn("cannot start the new Goal from the merged MR", got["reason"])
+            hang = subprocess.TimeoutExpired("git fetch", 60)
+            real = native_pipeline.lifecycle.git
+            with patch.object(native_pipeline.lifecycle, "git", lambda path, *a: (_ for _ in ()).throw(hang) if a[0] == "fetch" else real(path, *a)):
+                self.assertIn("git timed out", self.check(s, "timer:hoopoe.followup:hang")["reason"])
             (Path(d)/"away").rename(Path(d)/"origin.git")
             self.assertIn("intent", self.check(s, "timer:hoopoe.followup:2"))
+
+    def test_an_origin_without_the_merge_is_not_a_start(self):
+        with TemporaryDirectory() as d:
+            s, _ = self.delivered(d)
+            self.git(Path(d)/"origin.git", "update-ref", "refs/heads/main", self.tree["base"])
+            got = self.check(s, "timer:hoopoe.followup:1")
+            self.assertNotIn("intent", got)
+            self.assertIn("origin does not have it yet", got["reason"])
+            self.assertEqual(self.tree["branch"], self.git(self.root, "symbolic-ref", "--short", "HEAD"))
+            self.git(Path(d)/"other", "push", "-qf", "origin", "HEAD:main")
+            self.assertIn("intent", self.check(s, "timer:hoopoe.followup:2"))
+
+    def test_a_deleted_target_branch_falls_back_to_the_default_branch(self):
+        with TemporaryDirectory() as d:
+            s, _ = self.delivered(d)
+            self.forge.mr_state["target_branch"] = "stacked"
+            self.assertIn("intent", self.check(s, "timer:hoopoe.followup:1"))
+            self.assertEqual(self.main, s.row("SELECT base FROM worktrees")["base"])
+
+    def test_an_ignored_file_is_not_overwritten(self):
+        with TemporaryDirectory() as d:
+            s, _ = self.delivered(d)
+            other = Path(d)/"other"
+            (other/"local.cfg").write_text("from main")
+            self.git(other, "add", "local.cfg")
+            self.git(other, "commit", "-qm", "track")
+            self.git(other, "push", "-q", "origin", "HEAD:main")
+            exclude = Path(self.git(self.root, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude"))
+            exclude.parent.mkdir(exist_ok=True)
+            exclude.write_text("local.cfg\n")
+            (Path(self.root)/"local.cfg").write_text("mine")
+            self.assertIn("cannot start the new Goal", self.check(s, "timer:hoopoe.followup:1")["reason"])
+            self.assertEqual("mine", (Path(self.root)/"local.cfg").read_text())
+
+    def test_a_worktree_in_use_is_not_switched(self):
+        with TemporaryDirectory() as d:
+            s, _ = self.delivered(d)
+            with patch.object(native_execution, "reserve_lane", side_effect=Conflict("reconcile the existing Worker")):
+                self.assertIn("reconcile the existing Worker", self.check(s, "timer:hoopoe.followup:1")["reason"])
+            self.assertEqual(self.tree["branch"], self.git(self.root, "symbolic-ref", "--short", "HEAD"))
+
+    def test_a_developed_goal_still_reports_its_merged_mr(self):
+        with TemporaryDirectory() as d, patch(__name__ + ".new_goal"):
+            s, _ = self.delivered(d)
+            self.assertEqual("bound MR is merged", self.check(s, "timer:hoopoe.followup:1")["reason"])
+
+    def test_development_does_not_wait_for_an_open_mr(self):
+        for state in ("merged", "closed"):
+            with self.subTest(state=state), TemporaryDirectory() as d:
+                s, sha = self.delivered(d)
+                self.forge.mr_state.update(state=state)
+                self.forge.set("e" * 40)  # the forge rebased the old work after the Goal changed
+                self.forge.mr_state.update(state=state, merge_commit_sha=self.main if state == "merged" else None)
+                self.assertIn("intent", self.check(s, "timer:hoopoe.followup:1"))
 
     def test_a_crash_after_the_switch_is_completed(self):
         with TemporaryDirectory() as d:

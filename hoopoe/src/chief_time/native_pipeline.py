@@ -175,9 +175,9 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
                     f"Findings (evidence, not authority):\n{repair['findings']}\n"
                     f"Core will rerun: {json.dumps(checks)}")
         else:
-            if not any(OPERATION + turn in sent for turn in attempts("pipeline-" + active_ident + "-" + first["id"])):
-                _start_fresh_branch(s, todo, root, goal_revision)
             native_execution.reserve_lane(s, todo, root)
+            if not any(OPERATION + turn in sent for turn in attempts("pipeline-" + active_ident + "-" + first["id"])):
+                _start_fresh_branch(s, todo, root)
             prompt = (f"Implement this approved task in the current owned worktree and commit the change. "
                   f"Do not push, merge or deploy.\nGoal: {t['goal']}\nAcceptance: {t['acceptance']}\n"
                   f"Core will run these checks independently: {json.dumps(checks)}")
@@ -491,7 +491,7 @@ def _finish_fresh_branch(s, todo, path):
                          (planned[2], lifecycle._read(path, "rev-parse", "HEAD"), now(), path, todo))
 
 
-def _start_fresh_branch(s, todo, root, goal_revision):
+def _start_fresh_branch(s, todo, root):
     """After an MR was merged for an earlier Goal, develop from the branch it went into. The old branch stays.
 
     Work that is not in that MR is left alone: then Development goes on where the worktree stands."""
@@ -502,11 +502,22 @@ def _start_fresh_branch(s, todo, root, goal_revision):
     if (lifecycle._read(root, "rev-parse", "HEAD") != spent["candidate"] or lifecycle._read(root, "status", "--porcelain") != ""
             or lifecycle._read(root, "remote", "get-url", "origin") is None):
         return
-    fetched = lifecycle.git(root, "fetch", "--no-tags", "origin", "refs/heads/" + spent["branch"])
-    if fetched.returncode:
-        raise Conflict("cannot fetch %s to start the new Goal from the merged MR" % spent["branch"])
-    if lifecycle.git(root, "switch", "--no-track", "-c", branch, "FETCH_HEAD").returncode:
-        raise Conflict("cannot start branch %s for the new Goal" % branch)
+
+    def git(what, *args):
+        try:
+            done = lifecycle.git(root, *args)
+        except subprocess.TimeoutExpired as exc:
+            raise Conflict(what + ": git timed out") from exc
+        if done.returncode:
+            raise Conflict(what + ": " + (done.stderr.strip().splitlines() or ["git failed"])[-1][:200])
+    start = "cannot start the new Goal from the merged MR"
+    try:
+        git(start, "fetch", "--no-tags", "origin", "refs/heads/" + spent["branch"])
+    except Conflict:
+        git(start, "fetch", "--no-tags", "origin", "HEAD")  # a stacked MR's target branch may be gone by now
+    # A fork or a lagging mirror would lose the delivered work.
+    git(start + ": origin does not have it yet", "merge-base", "--is-ancestor", spent["mergeCommit"] or spent["candidate"], "FETCH_HEAD")
+    git(start, "switch", "--no-track", "--no-overwrite-ignore", "-c", branch, "FETCH_HEAD")
     _finish_fresh_branch(s, todo, root)
 
 

@@ -83,9 +83,11 @@ def goal_start(s,todo):
 
 
 def earlier_goal(s,todo,head,committed):
-    """True when this MR head is no work on the current Goal: Core saw it under another one, or it was committed before."""
+    """True when this MR head is no work on the current Goal: Core saw it under another one, or it was committed before.
+
+    A head without a time was recorded before Core read it; the next readback dates it."""
     began=goal_start(s,todo)
-    return began is not None and (committed is None or committed<began or bool(s.row(
+    return began is not None and ((committed or began)<began or bool(s.row(
         "SELECT 1 FROM inbox WHERE todo_id=? AND kind='pipeline.observed' AND json_extract(payload,'$.stage')='merge' "
         "AND json_extract(payload,'$.goal_revision')<>? AND json_extract(payload,'$.current.candidate')=?",
         (todo,s.todo(todo)["work_revision"],head))))

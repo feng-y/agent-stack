@@ -460,14 +460,16 @@ def _apply_refresh(s, todo_id, tgt, mr):
     from .pipeline_observed import earlier_goal, observe_forge
     observe_forge(s,todo_id,tgt,mr)
     if (state == "merged" and earlier_goal(s, todo_id, mr["sha"], mr.get("committed"))
-            and not s.row("SELECT 1 FROM actions WHERE todo_id=? AND kind IN ('merge','push') AND state IN ('prepared','unknown')", (todo_id,))):
+            and not s.row("SELECT 1 FROM actions WHERE todo_id=? AND (kind IN ('merge','push') AND state IN ('prepared','unknown')"
+                          " OR kind='merge' AND state='confirmed' AND goal_revision=?)", (todo_id, s.todo(todo_id)["work_revision"]))):
         # That MR delivered an earlier Goal. It can take no commit of this one, which needs its own.
         s.db.execute("DELETE FROM delivery_targets WHERE todo_id=?", (todo_id,))
         ident = "mr-spent:%s:%d:%s" % (todo_id, s.todo(todo_id)["work_revision"], mr["sha"])
         s._event(ident, todo_id, "delivery.target_spent", {**tgt, "goal_revision": s.todo(todo_id)["work_revision"],
-                                                           "candidate": mr["sha"], "branch": mr["target_branch"]})
+                                                           "candidate": mr["sha"], "branch": mr["target_branch"],
+                                                           "mergeCommit": mr.get("merge_commit_sha") or mr.get("squash_commit_sha")})
         s.db.execute("UPDATE inbox SET settled=1 WHERE id=?", (ident,))
-        s._publish(ident, todo_id, "attention", "MR %s was merged for an earlier Goal. The current Goal starts from it and needs its own MR."
+        s._publish(ident, todo_id, "attention", "MR %s was merged for an earlier Goal and is released. The current Goal needs its own MR."
                    % mr["web_url"])
 
 
