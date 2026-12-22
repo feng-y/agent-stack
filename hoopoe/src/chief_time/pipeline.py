@@ -101,9 +101,9 @@ def _development_dispatched(s, owner):
         JOIN todos t ON t.id=a.todo_id
         JOIN workers w ON w.worker_id=a.worker_id AND w.todo_id=a.todo_id
         JOIN worktrees wt ON wt.todo_id=a.todo_id AND wt.path=w.worktree AND wt.state='owned'
-        WHERE a.todo_id=? AND a.kind='launch' AND a.state='confirmed' AND a.association='bound'
+        WHERE a.todo_id=? AND a.goal_revision=? AND a.kind='launch' AND a.state='confirmed' AND a.association='bound'
           AND w.route_state='bound' AND t.status IN ('active','reviewing','blocked') AND t.mode<>'paused'
-    """, (owner,)))
+    """, (owner, s.todo(owner)["work_revision"])))
 
 
 def _forge_receipts(s,todo,facts):
@@ -373,11 +373,13 @@ NATIVE_STAGES = 2
 
 def record(s, binding, todo, stage_id, status, evidence, generation, revision, write_key=None):
     """A Chief's stage write, whichever engine carries it."""
+    from . import delivery
     with s.tx():
         s.check_generation(generation)
-        plan = s.row("SELECT json_extract(payload,'$.goal_revision') AS goal_revision FROM inbox WHERE id=?",("native-pipeline:"+todo,))
-        # A plan pinned to an earlier Goal revision never runs again, so it no longer owns its stages.
-        if (plan and plan["goal_revision"] == s.todo(todo)["work_revision"] and binding
+        plan = s.row("SELECT json_extract(payload,'$.goal_revision') AS goal_revision, "
+                     "json_extract(payload,'$.contract') AS contract FROM inbox WHERE id=?",("native-pipeline:"+todo,))
+        # A plan pinned to an earlier Goal or Rook Spec never runs again, so it no longer owns its stages.
+        if (plan and (plan["goal_revision"],plan["contract"]) == (s.todo(todo)["work_revision"],delivery.contract(s.todo(todo))) and binding
                 and any(d["id"] == stage_id for d in binding["stages"][:NATIVE_STAGES])):
             raise Conflict("Core records this stage from its native receipt")
         return write_stage(s,binding,todo,stage_id,status,evidence,revision,write_key)

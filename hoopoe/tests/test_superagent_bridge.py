@@ -242,7 +242,9 @@ class SuperAgentBridgeTests(unittest.TestCase):
     def test_the_chief_cannot_record_a_stage_core_runs_on_native_workers(self):
         self.bind_pipeline()
         own=self.artifact()
-        self.store.event("native-pipeline:todo-a","todo-a","pipeline.native_plan",{"goal_revision":1})
+        from chief_time import delivery
+        self.store.event("native-pipeline:todo-a","todo-a","pipeline.native_plan",
+                         {"goal_revision":1,"contract":delivery.contract(self.store.todo("todo-a"))})
         for request in (self.stage("implementation",evidence=[own]),self.stage("implementation","blocked")):
             self.assertIn("Core records this stage from its native receipt",
                           self.pipeline("pipeline","phase",**request)[1]["message"])

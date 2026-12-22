@@ -171,6 +171,67 @@ class GoalRevisionDeliveryTests(unittest.TestCase):
             self.assertEqual(["completed", "completed", "pending"], self.stages(s))
             self.assertEqual(self.wire.sends[-1], native_execution.active_pipeline_lane(s, "work")["task"])
 
+    def routed(self, s, op):
+        """The native task the user's command reaches."""
+        seen = []
+        def request(req):
+            seen.append(req["task"])
+            return {**self.wire(req), "instance": None} if req["op"] == "state" else {}
+        native_execution.command(s, "work", op, {"epoch": 1}, request)
+        return seen[-1]
+
+    def test_the_user_reaches_the_running_turn_across_a_goal_change(self):
+        with TemporaryDirectory() as d:
+            s, _, _ = self.goal(d)
+            self.check(s, self.settled())
+            self.agent.dispatch_effects(s, self.wire)
+            old, turn = self.turn()
+            turn.update(state="received", outcome=None)
+            self.check(s, "timer:hoopoe.followup:0")
+            new_goal(s)
+            for tick in ("before the next check", "while the new Goal waits"):
+                with self.subTest(tick):
+                    self.assertEqual([old] * 3, [self.routed(s, op) for op in ("state", "answer", "interrupt")])
+                self.check(s, "timer:hoopoe.followup:" + tick)
+            turn.update(state="settled", outcome="succeeded")
+            self.check(s, followup.receipt_id(old, turn["id"]))
+            self.agent.dispatch_effects(s, self.wire)
+            new = self.turn()[0]
+            self.assertNotEqual(old, new)
+            self.assertEqual([new] * 3, [self.routed(s, op) for op in ("state", "answer", "interrupt")])
+
+    def test_a_new_goals_claude_development_keeps_its_permission_mode(self):
+        with TemporaryDirectory() as d:
+            s, _, _ = self.goal(d, development={"runtime": "claude"})
+            self.assertEqual("auto", self.agent.records[0]["input"]["permissionMode"])
+            new_goal(s)
+            self.assertEqual("auto", self.check(s, "timer:hoopoe.followup:0")["intent"]["input"]["permissionMode"])
+
+    def test_a_turn_of_an_earlier_rook_spec_completes_nothing(self):
+        with TemporaryDirectory() as d:
+            s, _, _ = self.goal(d)
+            s.db.execute("INSERT INTO rook_tasks(todo_id,task_id,revision,status,task,spec_sha,spec_rev,observed,linked)"
+                         " VALUES('work',7,2,'in_progress','{}','bbbbbbbb',2,1,1)")
+            got = self.check(s, self.settled())
+            self.assertEqual(([], "native Pipeline is already pinned to another contract or plan"),
+                             (got["advanced"], got["reason"]))
+            self.assertEqual(["active", "pending", "pending"], self.stages(s))
+
+    def test_a_plan_that_adopted_development_develops_the_new_goal(self):
+        with TemporaryDirectory() as d:
+            s, sha, plan = self.goal(d, pipeline.ROOK)
+            proof = self.step(s, plan)["pipeline"]["stages"][0]["receipt"]
+            s.db.execute("DELETE FROM inbox WHERE id IN ('native-pipeline:work','direct-runtime:work')")
+            delivery.register_target(s, "work", HOST, PROJECT, IID, ["test"])
+            forge = FakeGitLab()
+            forge.set(sha)
+            forge.mr_state["diff_refs"]["base_sha"] = proof["base"]
+            self.step(s, {**plan, "adopt_development": proof["ref"]}, transport=forge)
+            new_goal(s)
+            with patch.object(delivery, "Transport", lambda: forge):
+                got = self.check(s, "timer:hoopoe.followup:0")
+            self.assertEqual("development", got["intent"]["input"]["stage"])
+
     def test_an_authority_change_keeps_the_work_but_a_returning_goal_does_not(self):
         with TemporaryDirectory() as d:
             s, _, _ = self.goal(d)

@@ -70,7 +70,7 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
                         or review["status"] not in ("pending","active","reviewing")):
         raise Conflict("the authorized independent Review is no longer ready")
     key = s.profile()["id"] + ":" + todo + ((":" + str(goal_revision)) if goal_revision > 1 else "")
-    ident = hashlib.sha256(encode([key, goal_revision, {k:v for k,v in config.items() if k != "open_mr"}]).encode()).hexdigest()
+    ident = hashlib.sha256(encode([key, goal_revision, contract, {k:v for k,v in config.items() if k != "open_mr"}]).encode()).hexdigest()
     repair = _latest_repair(s,todo,ident)
     round_no = repair["round"] if repair else 0
     active_ident = ident if not repair else ident+"-r"+str(round_no)
@@ -116,7 +116,7 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
                       "(state IN ('prepared','unknown') OR (state='confirmed' AND association IS NULL)) LIMIT 1",(todo,))
             ):
             raise Conflict("reconcile previous worker before adopting Rook Review")
-        auto_development = prior_plan.get("developmentPermissionMode") == "auto" if prior else picks[0]["runtime"] == "claude"
+        auto_development = prior_plan.get("developmentPermissionMode") == "auto" if prior_plan else picks[0]["runtime"] == "claude"
         prior_grant = prior_plan.get("config", {}).get("open_mr")
         if prior_grant:
             if "open_mr" in config and config["open_mr"] != prior_grant:
@@ -759,11 +759,13 @@ def resume_plan(s,todo,plan,socket_path,request,*,transport=None,effects=None):
             plan.get("socket") != socket_path or (not stale_revision and not repair_pending and
             (blocked or checkpoint.get("state") == "verified")) or not s.ready(s.todo(todo))):
         return None
+    # An adopted Development receipt belongs to the Goal it was sealed for; the next one develops again.
+    config = {k:v for k,v in plan["config"].items() if not (stale_revision and k == "adopt_development")}
     options = {"socket_path":socket_path,"transport":transport,"effects":effects}
-    result = step(s,todo,plan["config"],request,**options)
+    result = step(s,todo,config,request,**options)
     if result["state"] in ("stage_completed","repair_queued","plan_reset"):
         try:
-            result["next"] = step(s,todo,plan["config"],request,**options)
+            result["next"] = step(s,todo,config,request,**options)
         except Conflict as exc:
             # The settled stage stands; `step` recorded why the next one waits.
             result["next"] = {"state":"waiting","reason":str(exc)}
