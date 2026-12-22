@@ -454,6 +454,8 @@ def thread_summary(root):
         statuses = [r["status"] for r in s.rows("SELECT id,status FROM todos") if not s.transferred_out(r["id"])]
         todos = [s.todo(r["id"]) for r in s.rows("SELECT id FROM todos")]
         work = work_state(s, todos, v["asks"])
+        mine = sum(t["mode"] != "paused" and t["status"] not in TERMINAL and not s.transferred_out(t["id"])
+                   and (bool(t["goal_draft"]) or t["goal_state"] == "acceptance" and not t["decision"]) for t in todos)
         projected = pipeline.project(s, m.get("pipeline")) or {}
         delivery = projected.get("delivery")
         stage = next(({k: p[k] for k in ("id", "title", "status")} for p in projected.get("stages", [])
@@ -467,7 +469,7 @@ def thread_summary(root):
             "title": m.get("title") or root.name,
             "source": m.get("source"), "goal": thread_goal(m),
             "chief": {"mode": p["mode"], "health": p["health"], "bound": bool(p["binding"])},
-            "chiefStart": m.get("chiefStart"), "counts": v["counts"], "progress": prog,
+            "chiefStart": m.get("chiefStart"), "counts": v["counts"], "goalsForUser": mine, "progress": prog,
             "decision": {"firstId": asks[0]["id"] if asks else "",
                          "firstQuestion": asks[0]["question"] if asks else "",
                          "threadAsks": v["counts"]["threadAsks"]},
@@ -631,10 +633,20 @@ def served(s):
     return {"profileId": p["id"], "generation": p["generation"], "servedAt": now(), "serviceVersion": __version__}
 
 
+def goal_draft_dto(d):
+    """The whole of what the user would put in force: also the commands Core would run and the authority."""
+    return {"revision": d["revision"], "goal": d["goal"], "specRef": d["spec_ref"], "authority": d["authority"],
+            "basis": d["basis"], "created": d["created"],
+            "criteria": [{"id": c["id"], "text": c["text"], "check": c.get("check")} for c in d["criteria"]]} if d else None
+
+
 def todo_dto(s, t, workers, rook_configured):
     r, d, a, review = t["rook"], t["decision"], t["decision_answer"], t.get("latest_review")
     return {"id": t["id"], "project": t["project"], "goal": t["goal"], "acceptance": t["acceptance"],
             "priority": t["priority"], "status": t["status"], "mode": t["mode"], "revision": t["revision"],
+            "goalState": t["goal_state"], "goalDraft": goal_draft_dto(t["goal_draft"]),
+            "criteria": [{k: c.get(k) for k in ("id", "text", "check", "result", "method", "candidate", "why")}
+                         for c in t["criterion_evidence"]] if t["goal_revision"] is not None else [],
             "specRef": t["spec_ref"], "nextAction": t["next_action"], "topicId": t["topic_id"],
             "dependsOn": t["depends_on"],
             "unmetDependencies": t["unmet_dependencies"],
@@ -859,6 +871,16 @@ def post_decision(s, b):
     return todos(s, [b["todoId"]])[0]
 
 
+def post_goal(s, b):
+    """The user's own act on a Goal: `revision` is the draft they read, or for `accept` the Todo revision."""
+    exists(s, "todos", b["todoId"])
+    act = {"confirm": s.confirm_goal, "discard": s.discard_goal, "accept": s.accept_goal}.get(b["action"])
+    if not act:
+        raise ApiError(400, "invalid", "action must be confirm, discard or accept")
+    act(b["todoId"], b["revision"])
+    return todos(s, [b["todoId"]])[0]
+
+
 def get_agent(s, member_id):
     """One Agent's management events: the same durable rows the Chat shows, scoped to its Todo."""
     v = projection(s)
@@ -1034,7 +1056,8 @@ def post_artifact(s, b):
 
 POST = {"messages": ({"recipient": str, "body": str, "messageId": str}, post_message),
         "artifacts": ({"path": str, "url": str, "title": str}, post_artifact),
-        "decisions": ({"todoId": str, "decisionId": str, "expectedRevision": int, "answer": str}, post_decision)}
+        "decisions": ({"todoId": str, "decisionId": str, "expectedRevision": int, "answer": str}, post_decision),
+        "goal": ({"todoId": str, "action": str, "revision": int}, post_goal)}
 
 
 def herdr_read(*args):

@@ -38,8 +38,9 @@ def target(s, todo):
     changed = plan and plan.get("goal_revision") != t["work_revision"] and not s.row(
         "SELECT 1 FROM inbox i JOIN goal_revisions g ON g.todo_id=i.todo_id AND g.revision=? "
         "WHERE i.todo_id=? AND i.kind=? AND i.created>=g.confirmed_at",(t["work_revision"],todo,KIND))
-    # Nothing of a plan that Rook holds can advance, a queued repair included.
-    fast = plan and (changed or checkpoint.get("state") != "waiting_rook" and (task_feedback.has_repair(s,todo) or
+    # Nothing of a plan that Rook holds can advance, a queued repair included. A recorded dispatch it holds has a reason.
+    held = checkpoint.get("state") == "waiting_rook" or checkpoint.get("state") == "dispatched" and checkpoint.get("reason")
+    fast = plan and (changed or not held and (task_feedback.has_repair(s,todo) or
         checkpoint.get("state") not in ("verified","blocked",*NATIVE_WAIT)
         and (checkpoint.get("state") != "awaiting_forge_review" or mr or plan["config"].get("open_mr"))))
     return {"todo":todo,"intervalMs":3000 if fast else 60000,"plan":plan,"mr":mr}

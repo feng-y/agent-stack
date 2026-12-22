@@ -325,6 +325,8 @@ class GoalRevisionDeliveryTests(unittest.TestCase):
                 self.assertEqual(["implementation"], got["advanced"], "the finished turn still counts")
                 self.assertNotIn("intent", got)
                 self.assertIn(why, got["reason"])
+                shown = pipeline.project(s, handoff.meta(s.root)["pipeline"])
+                self.assertEqual(got["reason"], shown["observed"]["blockedReason"], "the Web shows why it waits")
                 with patch.object(followup.task_feedback, "has_repair", lambda *_: True):
                     self.assertEqual(60000, followup.target(s, "work")["intervalMs"], "a queued repair waits too")
                 self.assertEqual(60000, followup.targets(s)[0]["intervalMs"])
@@ -348,6 +350,8 @@ class GoalRevisionDeliveryTests(unittest.TestCase):
             effect["state"] = "pending"
             self.rook_says("done")
             self.assertIn("is done", self.check(s, "timer:hoopoe.followup:1")["reason"])
+            with patch.object(followup.task_feedback, "has_repair", lambda *_: True):
+                self.assertEqual(60000, followup.target(s, "work")["intervalMs"], "a held dispatch is not polled for a repair")
             self.rook_says()
             self.assertIsNone(self.check(s, "timer:hoopoe.followup:2")["reason"])
             self.assertEqual("allow", native_pipeline.authorize_dispatch(s, effect))
@@ -358,6 +362,13 @@ class GoalRevisionDeliveryTests(unittest.TestCase):
             reads = self.rook_says()
             self.assertIn("intent", self.check(s, self.settled()))
             self.assertEqual([], reads)
+
+    def test_linking_a_rook_task_restarts_a_running_plan_on_its_spec(self):
+        with TemporaryDirectory() as d:
+            s, _, _ = self.goal(d)
+            rook_spec(s, 2, "CSV", confirm=True)
+            self.assertEqual(2, s.todo("work")["work_revision"])
+            self.assertIn('"criteria": ["CSV"]', self.check(s, "timer:hoopoe.followup:linked")["intent"]["input"]["text"])
 
     def test_a_goal_that_cannot_start_yet_is_not_checked_every_few_seconds(self):
         with TemporaryDirectory() as d:

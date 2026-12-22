@@ -1,4 +1,6 @@
 import { DecisionCard } from '../features/chat/AskCard.tsx';
+import { Criteria, GoalCard } from '../features/progress/GoalCard.tsx';
+import { goalForUser, goalStateText } from '../features/progress/goal.ts';
 import { decisionText } from '../features/chat/provenance.ts';
 import { NativeInteraction } from './NativeInteraction.tsx';
 import type { DirectRuntimeState } from '../api/http.js';
@@ -1191,9 +1193,9 @@ function ProofLink({ proof, open, stale = false }: { proof: ExactProof; open: Op
   </button>;
 }
 
-function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh, onConfigure, dialog, focusDecision, openArtifact }: {
+function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh, onConfigure, dialog, focusDecision, focusGoal, openArtifact }: {
   state: StateDto; goal: string; deepLink?: string; machine: string; down: boolean;
-  refresh: () => void; onConfigure: () => void; dialog: RefObject<HTMLDialogElement | null>; focusDecision: (id: string) => void; openArtifact: OpenArtifact;
+  refresh: () => void; onConfigure: () => void; dialog: RefObject<HTMLDialogElement | null>; focusDecision: (id: string) => void; focusGoal: (todoId: string) => void; openArtifact: OpenArtifact;
 }) {
   const { thread } = state;
   const r = deliveryReport(state);
@@ -1254,6 +1256,7 @@ function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh, onCo
         <span className="peer-strip-status">{down ? 'Core 离线' : taskStatus}</span>}
       <div className="peer-task-strip-next">下一步：{down ? '恢复连接后核对'
         : brief.decision ? <button className="peer-plain" type="button" onClick={openDecision}>{nextAction}</button>
+        : brief.goalTodoId ? <button className="peer-plain" type="button" onClick={() => focusGoal(brief.goalTodoId!)}>{brief.action}</button>
         : canStart && !live
           ? <StartTask key={state.served.profileId} machine={machine} goal={goal} state={state} disabled={down} refresh={refresh}/>
           : <>{waiting && active?.status === 'pending' ? '等待核对' : nextAction}{start === 'configure' && !live &&
@@ -1412,10 +1415,11 @@ function PeerThread({ machine, goal, channel, onChannel, title, deepLink, draftS
   const brief = state && taskBrief(state);
   const represented = new Set(items.flatMap(row => row.kind === 'ask' ? [row.decisionId] : []));
   const reloadState = () => reload(x => x + 1);
-  const focusDecision = (id: string) => {
+  const focusDecision = (id: string) => focusCard('ask-' + id);
+  const focusCard = (id: string) => {
     onClosePanels();
     requestAnimationFrame(() => {
-      const card = document.getElementById('ask-' + id);
+      const card = document.getElementById(id);
       card?.focus({preventScroll: true});
       card?.scrollIntoView({block: 'nearest'});
     });
@@ -1445,7 +1449,7 @@ function PeerThread({ machine, goal, channel, onChannel, title, deepLink, draftS
             onClick={() => onChannel(channel)}>{channel}</button> : '未归属'} <span aria-hidden="true">/</span> 任务</div>
           <h1>{goalName(goal,state.thread.title,state.thread.goal)}</h1>
           <FixedTaskProgress state={state} goal={goal} deepLink={deepLink} machine={machine} down={down}
-            refresh={reloadState} onConfigure={onConfigure} dialog={reportDialog} focusDecision={focusDecision} openArtifact={openArtifact}/>
+            refresh={reloadState} onConfigure={onConfigure} dialog={reportDialog} focusDecision={focusDecision} focusGoal={id => focusCard('goal-' + id)} openArtifact={openArtifact}/>
         </header>
         <div className="ct-chat peer-chat" aria-label="Hoopoe 对话">
           {(fullHistory || hidden > 0) && <div className="peer-chat-bar">
@@ -1472,6 +1476,8 @@ function PeerThread({ machine, goal, channel, onChannel, title, deepLink, draftS
               </ChatMessage>)}
               {latestProof && <div className="peer-material-milestone" aria-label={down ? '上次核验的阶段里程碑' : '已核验的阶段里程碑'}><ProofLink proof={latestProof} open={openArtifact} stale={down}/></div>}
               {state.thread.asks.filter(ask => !represented.has(ask.id)).map(ask => decision(ask.id, ask.created))}
+              {state.todos.map(todo => <GoalCard key={'goal-' + todo.id} todo={todo} disabled={down || state.profile.frozen} refresh={reloadState}
+                act={input => peers.actOnGoal(machine, goal, state.served.profileId, input)}/>)}
             </section>
           </div>
           <PeerComposer key={state.served.profileId} state={state} machine={machine} goal={goal} store={draftStore} down={down}
@@ -1486,8 +1492,15 @@ function PeerThread({ machine, goal, channel, onChannel, title, deepLink, draftS
           <p>{down ? 'Core 离线，恢复连接后核对' : evidence?.current ? phaseLabels[evidence.current.status] || '待核对' : '无活动阶段'}</p>
           {brief?.action && <p>下一步：{brief.action}</p>}
         </section>
-        {!!state.thread.asks.length && <section aria-label="待我决定">
+        {state.todos.filter(todo => todo.goalState && todo.status !== 'cancelled').map(todo => <section key={todo.id} aria-label="目标与验收">
+          <h2>目标 · {goalStateText(todo)}</h2>
+          <p>{excerpt(todo.goal, 118)}</p>
+          <Criteria todo={todo}/>
+        </section>)}
+        {(!!state.thread.asks.length || state.todos.some(goalForUser)) && <section aria-label="待我决定">
           <h2>待我决定</h2>
+          {state.todos.filter(goalForUser).map(todo => <button key={'goal-' + todo.id} type="button" className="peer-plain"
+            onClick={() => focusCard('goal-' + todo.id)}>{goalForUser(todo) === 'confirm' ? '确认目标' : '验收目标'}：{excerpt(todo.goalDraft?.goal ?? todo.goal, 60)} ↗</button>)}
           {state.thread.asks.map(ask => <button key={ask.id} type="button"
             className="peer-plain" onClick={() => focusDecision(ask.id)}>{excerpt(decisionText(ask.question), 78)} ↗</button>)}
         </section>}

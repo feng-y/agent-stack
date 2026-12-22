@@ -498,7 +498,7 @@ class GrantedPipelineTests(unittest.TestCase):
             self.assertIsNotNone(first)
             rook_spec(s, 2, "CSV", confirm=True)
             rook.confirm_spec(s, None, "work", rook_spec(s, 3, "Excel"))
-            self.assertEqual((2, first), (s.todo("work")["goal_revision"], granted()))
+            self.assertEqual((3, first), (s.todo("work")["goal_revision"], granted()), "the link and the new Spec each start one")
             with mock.patch.object(pipeline, "guard_completion"), mock.patch.object(rook, "completion_ready"):
                 t = s.change_todo("work", s.todo("work")["revision"], generation=s.profile()["generation"],
                                   status="completed", evidence=["trust me"])

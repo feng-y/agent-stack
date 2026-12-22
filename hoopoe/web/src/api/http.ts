@@ -1,6 +1,6 @@
 import type { ChannelDto, RuntimeDto, RuntimeBindingDto, RuntimeChoicesDto } from './types.ts';
 import { ChiefApiError } from './error.ts';
-import type { AgentDetailDto, AnswerDecisionInput, ApiErrorCode, ArtifactReadDto, ChiefApi, PostMessageInput, PostMessageResult, StateDto, CreatedThread, StateQuery, ThreadSummary } from './types.ts';
+import type { AgentDetailDto, AnswerDecisionInput, ApiErrorCode, ArtifactReadDto, ChiefApi, GoalActionInput, PostMessageInput, PostMessageResult, StateDto, CreatedThread, StateQuery, ThreadSummary } from './types.ts';
 
 const STATUS: Record<number, ApiErrorCode> = {
   400: 'invalid', 401: 'unauthenticated', 403: 'forbidden', 404: 'not_found', 409: 'conflict', 503: 'unavailable',
@@ -68,6 +68,7 @@ export function createHttpApi(base: string): ChiefApi {
     getTodo: (id, signal) => call(item('todos', id), undefined, signal),
     postMessage: input => call('messages', input),
     answerDecision: input => call('decisions', input),
+    actOnGoal: input => call('goal', input),
     getAgent: (id, signal) => call(item('agents', id), undefined, signal),
     getNative: (id, signal) => call(`${item('agents', id)}/native`, undefined, signal),
     getArtifact: (ref, version, signal) =>
@@ -172,6 +173,8 @@ export const peers = {
     machineCall<ArtifactReadDto>(`${peerGoal(key, goal)}/artifacts/${[id, version, profile].map(encodeURIComponent).join('/')}`, undefined, signal),
   answer: (key: string, goal: string, profile: string, input: AnswerDecisionInput) =>
     machineCall(`${peerGoal(key, goal)}/decisions`, { ...input, profile }),
+  actOnGoal: (key: string, goal: string, profile: string, input: GoalActionInput) =>
+    machineCall(`${peerGoal(key, goal)}/goal`, { ...input, profile }),
   async message(key: string, goal: string, profile: string, { recipient, messageId, ...input }: PostMessageInput) {
     const ack = await machineCall<PostMessageResult>(`${peerGoal(key, goal)}/messages`, {
       profile, messageId, ...input, ...(recipient === '@task' ? { recipient } : {}),

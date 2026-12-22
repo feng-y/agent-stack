@@ -254,6 +254,7 @@ def local_call(catalog, op, args):
             fields = {"state": {"goal"}, "agent": {"goal", "agent"}, "message": {"goal", "profile", "messageId", "body"},
                       "artifact": {"goal", "profile", "artifact", "version"},
                       "decision": {"goal", "profile", "todoId", "decisionId", "expectedRevision", "answer"},
+                      "goal": {"goal", "profile", "todoId", "action", "revision"},
                       "runtime-select":{"goal","profile","role","choice","model","expect"},"task-start":{"goal","profile"}}
             optional = (web.MESSAGE_OPTIONS.keys() - {"profile"} | {"recipient"}) if op == "message" else set()
             if (not isinstance(op,str) or op not in fields or not fields[op] <= set(args) <= fields[op] | optional
@@ -262,7 +263,7 @@ def local_call(catalog, op, args):
             root = web.goal_root(catalog, args["goal"])
             if not (root / "chief.db").is_file():
                 return fail(404, "unknown Goal")
-            with closing(web.open_store(root, write=op in ("message","decision","runtime-select","task-start"))) as store:
+            with closing(web.open_store(root, write=op in ("message","decision","goal","runtime-select","task-start"))) as store:
                 if op == "task-start":
                     if store.profile()["id"] != args["profile"] or store.profile()["transfer_id"]:
                         return fail(409,"task identity changed or was transferred")
@@ -292,6 +293,13 @@ def local_call(catalog, op, args):
                     group.human_only(store)
                     data = web.post_decision(store, {"todoId": args["todoId"], "decisionId": args["decisionId"],
                                                      "expectedRevision": int(revision), "answer": args["answer"]})
+                elif op == "goal":
+                    if store.profile()["id"] != args["profile"]:
+                        return fail(409, "Goal identity changed")
+                    if not re.fullmatch(r"[0-9]{1,16}", args["revision"], re.ASCII):
+                        return fail(400, "invalid Goal action")
+                    group.human_only(store)
+                    data = web.post_goal(store, {**{k: args[k] for k in ("todoId", "action")}, "revision": int(args["revision"])})
                 elif op == "message":
                     if store.profile()["id"] != args["profile"]:
                         return fail(409, "Goal identity changed")
@@ -308,7 +316,7 @@ def local_call(catalog, op, args):
     except Conflict as e:
         return fail(409, str(e))
     except (OSError, sqlite3.Error):
-        return fail(502 if op in ("message", "decision") else 503, "Goal unavailable; read back before sending again")
+        return fail(502 if op in ("message", "decision", "goal") else 503, "Goal unavailable; read back before sending again")
 
 
 def stdio(catalog):

@@ -97,6 +97,34 @@ export interface DeliveryReviewDto {
   updated: Epoch;
 }
 
+export type GoalState = 'aligning' | 'review' | 'running' | 'needs_you' | 'acceptance' | 'complete' | 'paused' | 'cancelled';
+
+export interface CriterionDto {
+  id: string;
+  text: string;
+  check: string[] | null; // the command Core runs for it; without one an independent Review judges it
+  result: 'passed' | 'failed' | 'waived' | null; // null: no evidence for the current commit
+  method: 'command' | 'review' | 'person';
+  candidate: string | null;
+  why: string | null;
+}
+
+export interface GoalDraftDto {
+  revision: number;
+  goal: string;
+  specRef: string;
+  authority: string[];
+  basis: string;
+  created: Epoch;
+  criteria: Pick<CriterionDto, 'id' | 'text' | 'check'>[];
+}
+
+export interface GoalActionInput {
+  todoId: string;
+  action: 'confirm' | 'discard' | 'accept';
+  revision: number; // the draft the user read; for accept the Todo revision
+}
+
 export interface TodoDto {
   id: string;
   project: string;
@@ -106,6 +134,9 @@ export interface TodoDto {
   status: TodoStatus;
   mode: TodoMode;
   revision: number;
+  goalState?: GoalState; // absent from a Core older than this Web, like the two below
+  criteria?: CriterionDto[]; // of the Goal in force; empty while no Goal is confirmed
+  goalDraft?: GoalDraftDto | null; // proposed by the Chief, in force only after the user confirms it
   specRef: string;
   nextAction: string;
   topicId: string | null;
@@ -506,6 +537,7 @@ export interface ChiefApi {
   getTodo(id: string, signal?: AbortSignal): Promise<TodoDetailDto>;
   postMessage(input: PostMessageInput): Promise<PostMessageResult>;
   answerDecision(input: AnswerDecisionInput): Promise<TodoDto>;
+  actOnGoal(input: GoalActionInput): Promise<TodoDto>;
   getAgent(id: string, signal?: AbortSignal): Promise<AgentDetailDto>;
   getNative(id: string, signal?: AbortSignal): Promise<NativeSnapshotDto>;
   getArtifact(ref: string, version?: string | null, signal?: AbortSignal): Promise<ArtifactReadDto>;
@@ -536,6 +568,7 @@ export type ThreadSummary = { thread: string; unavailable: true } | {
   chief: { mode: ChiefMode; health: string; bound: boolean };
   chiefStart?: ChiefStart | null;
   counts: ThreadCounts;
+  goalsForUser?: number; // Goals that wait for the user's confirmation or acceptance outside an Ask
   progress: ProgressDto;
   decision: DecisionPreviewDto;
   workStatus: WorkStatus;
