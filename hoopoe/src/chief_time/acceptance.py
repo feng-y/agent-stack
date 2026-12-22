@@ -36,16 +36,21 @@ def grant(s, todo_id):
     return None
 
 
+def sent_back(s, t):
+    """The user sent this Goal back. Accepting it stays theirs until they confirm the Goal again."""
+    return bool(s.row("SELECT 1 FROM decisions d JOIN goal_revisions g ON g.todo_id=d.todo_id AND g.revision=? WHERE d.todo_id=?"
+                      " AND d.kind='accept' AND d.state='answered' AND d.answer<>? AND d.updated>g.confirmed_at",
+                      (t["goal_revision"], t["id"], ACCEPT)))
+
+
 def chief_may_accept(s, t):
     """The grant was pinned by the confirmed Goal and is still bound: a later Pipeline cannot widen it.
     It covers only a fully proven Goal, all of it on the one commit that passed an independent Review in a place
     Core knows; anything else is the user's to judge."""
     if t["acceptance_pipeline"] is None or t["acceptance_pipeline"] != grant(s, t["id"]) or not home(s, t):
         return False
-    if s.row("SELECT 1 FROM decisions d JOIN goal_revisions g ON g.todo_id=d.todo_id AND g.revision=? WHERE d.todo_id=?"
-             " AND d.kind='accept' AND d.state='answered' AND d.answer<>? AND d.updated>g.confirmed_at",
-             (t["goal_revision"], t["id"], ACCEPT)):
-        return False  # The user sent this Goal back. It stays theirs until they confirm the Goal again.
+    if sent_back(s, t):
+        return False
     rows = current(s, t)
     return all(map(met, rows)) and rows[0]["reviewed"] is not None and rows[0]["reviewed"] == rows[0]["basis"]
 

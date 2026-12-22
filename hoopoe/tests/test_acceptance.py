@@ -10,11 +10,12 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from chief_time import acceptance, core_peer, delivery, handoff, lifecycle, pipeline, superagent_bridge, workspace_pipelines
+from chief_time import acceptance, core_peer, delivery, handoff, lifecycle, pipeline, rook, superagent_bridge, workspace_pipelines
 from chief_time.store import Conflict, Store
 from goal_fixture import accept, confirm
 import test_dispatch_effect
 from test_superagent_bridge import call
+from test_goal_revision_delivery import rook_spec
 
 CHECK = ["python3", "-m", "unittest", "probe"]
 
@@ -486,6 +487,27 @@ class GrantedPipelineTests(unittest.TestCase):
                 t = s.change_todo("work", s.todo("work")["revision"], generation=s.profile()["generation"],
                                   status="completed", evidence=["trust me"])
             self.assertEqual(("blocked", "accept"), (t["status"], t["decision_kind"]), "without a Review the user judges")
+
+    def test_a_rook_spec_the_chief_confirms_carries_the_users_grant_but_does_not_renew_it(self):
+        with TemporaryDirectory() as d:
+            s, _, _ = self.goal(d, publish(Path(d) / "goals", "native", chiefAccepts=True))
+            (s.root / "engine.json").write_text(json.dumps({"engine": "superagent"}))
+            s.engage_superagent()
+            granted = lambda: s.todo("work")["acceptance_pipeline"]
+            first = granted()
+            self.assertIsNotNone(first)
+            rook_spec(s, 2, "CSV", confirm=True)
+            rook.confirm_spec(s, None, "work", rook_spec(s, 3, "Excel"))
+            self.assertEqual((2, first), (s.todo("work")["goal_revision"], granted()))
+            with mock.patch.object(pipeline, "guard_completion"), mock.patch.object(rook, "completion_ready"):
+                t = s.change_todo("work", s.todo("work")["revision"], generation=s.profile()["generation"],
+                                  status="completed", evidence=["trust me"])
+            s.answer("work", t["revision"], t["decision_id"], acceptance.REJECT)
+            for revision, criterion in ((4, "PDF"), (5, "HTML")):
+                rook.confirm_spec(s, None, "work", rook_spec(s, revision, criterion))
+                self.assertIsNone(granted(), "the user sent it back; the Chief cannot take the acceptance again")
+            s.change_todo("work", s.todo("work")["revision"], goal="The user states it again")
+            self.assertEqual(first, granted())
 
     def test_a_commit_after_the_review_goes_to_the_user_and_cannot_borrow_a_check(self):
         with TemporaryDirectory() as d:

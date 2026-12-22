@@ -119,7 +119,7 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
         if prior_plan and prior_plan.get("goal_revision") != goal_revision:
             running = _in_flight(prior_plan, sent.values(), request)
             if running:
-                return {"state":"waiting_native_receipt", "reason":OLD_TURN,
+                return {"state":"waiting_native_receipt", "reason":"the previous goal revision still has a native turn in flight",
                         "turn":running["turn"], "nativeTask":running["task"]}
             prior_plan = {}
             stale_revision = True
@@ -725,9 +725,6 @@ def _review_checkout(root, destination, candidate):
 
 class Busy(Conflict):
     pass
-
-
-OLD_TURN = "the previous goal revision still has a native turn in flight"
 
 
 def authorize_dispatch(s, effect):

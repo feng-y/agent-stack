@@ -285,8 +285,25 @@ class GoalRevisionDeliveryTests(unittest.TestCase):
             for _ in range(2):
                 rook.confirm_spec(s, None, "work", back)
                 self.assertEqual(2, s.todo("work")["goal_revision"])
-            rook_spec(s, 7, "PDF", confirm=True)  # the user's own edit through Hoopoe
+            rook.confirm_spec(s, None, "work", rook_spec(s, 7, "PDF"))
             self.assertEqual((3, 1), (s.todo("work")["work_revision"], s.todo("work")["spec_ref"].count("#spec=")))
+
+    def test_a_chiefs_own_write_does_not_confirm_a_spec_it_did_not_read(self):
+        with TemporaryDirectory() as d:
+            s = self.spec_goal(d)
+            rook_spec(s, 5, "Excel", confirm=True)  # the readback after `rook-update` of the plan
+            self.assertFalse(s.todo("work")["rook"]["spec_confirmed"])
+            self.assertEqual(1, s.row("SELECT COUNT(*) n FROM inbox WHERE kind='rook.spec_changed'")["n"])
+            self.assertNotIn("intent", self.check(s, "timer:hoopoe.followup:0"))
+
+    def test_a_goal_that_cannot_start_yet_is_not_checked_every_few_seconds(self):
+        with TemporaryDirectory() as d:
+            s = self.spec_goal(d)
+            new_goal(s)
+            with patch.object(native_execution, "configured_socket", lambda: None):
+                self.assertEqual(3000, followup.targets(s)[0]["intervalMs"])
+                self.assertIn("socket is unavailable", self.check(s, "timer:hoopoe.followup:0")["reason"])
+                self.assertEqual(60000, followup.targets(s)[0]["intervalMs"])
 
     def test_a_spec_change_does_not_reopen_a_finished_todo(self):
         with TemporaryDirectory() as d:

@@ -1203,7 +1203,7 @@ class Store:
                     acceptance=None, authority=None, priority=None,project=None,spec_ref=None,depends_on=None,topic=None,
                     delivery=None,supersede_decision=False,decision_reason="superseded by the current assessment",decision_kind=None,
                     supersede_decision_id=None,delivery_evidence=None,confirmed_by=None,
-                    confirmation_basis=None,confirmed=None,write_key=None,confirm_revision=None):
+                    confirmation_basis=None,confirmed=None,write_key=None,confirm_revision=None,relayed=False):
         """The body of `change_todo`, in the caller's transaction."""
         from . import acceptance as proven, goal as goals
         t = self.todo(todo_id)
@@ -1301,7 +1301,7 @@ class Store:
         new_goal = confirm_revision is None and (first_goal or
             criteria!=kept or any(new[k]!=t[k] for k in ("goal","spec_ref","authority")))
         if new_goal:
-            goals.write(self,todo_id,new["goal"],criteria,new["spec_ref"],new["authority"],"user",confirmed=True)
+            goals.write(self,todo_id,new["goal"],criteria,new["spec_ref"],new["authority"],"user",confirmed=True,relayed=t if relayed else None)
         if new_goal or confirm_revision is not None or any(new[k]!=t[k] for k in ("depends_on","project")) or new["status"]=="cancelled":
             if t["decision"]:
                 self._legacy_decision(t)

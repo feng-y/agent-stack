@@ -368,11 +368,13 @@ def _observe(s, todo_id, d, *, cursor=None, confirm=False):
     """Inside a tx. The single cache update for poll, refresh and own writes.
 
     Revisions only move forward. A changed Spec gets a new version (sha@revision), voids live
-    reviews, and wakes the Chief unless this caller confirmed exactly that content.
+    reviews, and wakes the Chief. `confirm` puts only the first Spec of a Todo in force: a readback after a
+    write also holds what others changed before it, so any later Spec needs rook-confirm-spec.
     """
     r = s.row("SELECT * FROM rook_tasks WHERE todo_id=?", (todo_id,))
     if d["revision"] < r["revision"]:
         return False
+    confirm = confirm and not r["confirmed"]
     sha = spec_sha(d["task"], d["details"])
     rev = r["spec_rev"] if sha == r["spec_sha"] else d["revision"]
     changed = bool(r["spec_sha"]) and sha != r["spec_sha"]
@@ -409,13 +411,13 @@ def _confirm(s, todo_id):
         if t["status"] in ("completed", "cancelled"):
             return False
         base = t["spec_ref"].split("#spec=")[0]
-        s._change_todo(todo_id, t["revision"], spec_ref="%s#spec=%s@%s" % (base, r["spec_sha"][:12], r["spec_rev"]))
+        s._change_todo(todo_id, t["revision"], spec_ref="%s#spec=%s@%s" % (base, r["spec_sha"][:12], r["spec_rev"]), relayed=True)
     s.db.execute("UPDATE rook_tasks SET confirmed=? WHERE todo_id=?", (version(r), todo_id))
     return True
 
 
 def refresh(s, todo_id, tr, confirm_target=None):
-    """Live read of the linked Task. confirm_target: details this caller wrote; a full matching readback confirms the Spec."""
+    """Live read of the linked Task. confirm_target: details this caller wrote; a full matching readback confirms a first Spec."""
     r = link(s, todo_id)
     if not r:
         raise Conflict("this Todo has no Rook Task")
