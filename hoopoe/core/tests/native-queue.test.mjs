@@ -120,12 +120,14 @@ test('authorized queue checks owning Todo and directory immediately before autom
   const db=new DatabaseSync(join(f.cwd,'chief.db'));
   db.exec(`
     CREATE TABLE chief(slot INTEGER,id TEXT,transfer_id TEXT);
-    CREATE TABLE todos(id TEXT,authority TEXT,depends_on TEXT,mode TEXT,status TEXT);
+    CREATE TABLE todos(id TEXT,depends_on TEXT,mode TEXT,status TEXT);
+    CREATE TABLE goal_revisions(todo_id TEXT,revision INTEGER,authority TEXT,confirmed_at REAL);
     CREATE TABLE worktrees(todo_id TEXT,path TEXT,state TEXT);
     CREATE TABLE inbox(id TEXT,todo_id TEXT,payload TEXT);
     CREATE TABLE transfers(todo_id TEXT,direction TEXT,state TEXT);
     INSERT INTO chief VALUES(1,'profile',NULL);
-    INSERT INTO todos VALUES('todo','["launch","send"]','[]','manual','active');
+    INSERT INTO todos VALUES('todo','[]','manual','active');
+    INSERT INTO goal_revisions VALUES('todo',1,'["launch","send"]',NULL);
   `);
   db.prepare("INSERT INTO worktrees VALUES('todo',?,'owned')").run(f.cwd);
   db.prepare("INSERT INTO inbox VALUES('direct-runtime:todo','todo',?)").run(JSON.stringify({worktree:f.cwd}));
@@ -135,7 +137,11 @@ test('authorized queue checks owning Todo and directory immediately before autom
     await c('register',{worktree:f.cwd,runtime:'codex'});
     await c('submit',{turn:'first',text:'Build the project',epoch:1});
     await assert.rejects(c('enqueue',{turn:'second',text:'Run tests',epoch:1}),/task_scope_changed/);
-    await c('enqueue',{turn:'second',text:'Run tests',epoch:1,scope:{db:join(f.cwd,'chief.db'),profile:'profile',todo:'todo'}});
+    const scoped={turn:'second',text:'Run tests',epoch:1,scope:{db:join(f.cwd,'chief.db'),profile:'profile',todo:'todo'}};
+    await assert.rejects(c('enqueue',scoped),/task_scope_changed/);
+    db.exec("UPDATE goal_revisions SET confirmed_at=1");
+    db.exec("INSERT INTO goal_revisions VALUES('todo',2,'[]',NULL)");
+    await c('enqueue',scoped);
     db.exec("UPDATE todos SET mode='paused'");
     settle(f.sends[0]);
     await step();

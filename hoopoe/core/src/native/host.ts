@@ -215,8 +215,10 @@ export class NativeRuntimeHost {
       const c=statSync(task.cwd), info=statSync(scope.db);
       if (c.dev!==scope.dev || c.ino!==scope.ino || !info.isFile() || info.uid!==process.getuid?.()) return false;
       db=new DatabaseSync(scope.db,{readOnly:true});
-      const row=db.prepare(`SELECT t.authority,t.depends_on,t.mode,t.status,l.payload
-        FROM todos t JOIN chief p ON p.slot=1 AND p.id=? AND p.transfer_id IS NULL
+      const row=db.prepare(`SELECT g.authority,t.depends_on,t.mode,t.status,l.payload
+        FROM todos t JOIN goal_revisions g ON g.todo_id=t.id AND g.revision=(SELECT max(revision)
+          FROM goal_revisions WHERE todo_id=t.id AND confirmed_at IS NOT NULL)
+        JOIN chief p ON p.slot=1 AND p.id=? AND p.transfer_id IS NULL
         JOIN worktrees w ON w.todo_id=t.id AND w.path=? AND w.state='owned'
         JOIN inbox l ON l.id='direct-runtime:'||t.id AND l.todo_id=t.id
         WHERE t.id=? AND NOT EXISTS (

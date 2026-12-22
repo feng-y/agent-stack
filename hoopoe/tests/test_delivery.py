@@ -16,6 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import goal_fixture
 from chief_time.store import Store, Conflict, now, encode
 from chief_time import delivery as d
 from chief_time import cli
@@ -88,7 +89,7 @@ class DeliveryCase(unittest.TestCase):
 
     def grant_merge(self, authority=("send", "launch", "merge")):
         # Main's CLI grants the separate "merge" scope; stand in for it here.
-        self.s.db.execute("UPDATE todos SET authority=? WHERE id='impl'", (encode(list(authority)),))
+        goal_fixture.grant(self.s, "impl", authority)
 
     def worker(self, address):
         return self.s.row("SELECT worker_id FROM workers WHERE address=?", (address,))["worker_id"]

@@ -548,7 +548,7 @@ def parser():
     p=cmd("topic-update","id");p.add_argument("--brief");p.add_argument("--goal");p.add_argument("--generation",type=int)
     p=cmd("topic-show","id");p.add_argument("--advance",action="store_true")
     cmd("topics")
-    p=cmd("add","id","goal");p.add_argument("--acceptance",required=True);p.add_argument("--allow",action="append",choices=["send","launch","worktree","merge","rook","accept","retire","environment","permission"],default=[])
+    p=cmd("add","id","goal");p.add_argument("--acceptance",action="append",required=True,help="repeat once per criterion");p.add_argument("--allow",action="append",choices=["send","launch","worktree","merge","rook","accept","retire","environment","permission"],default=[])
     p.add_argument("--priority",type=int,default=0);p.add_argument("--auto",action="store_true")
     p.add_argument("--project",default="");p.add_argument("--spec-ref",default="")
     p.add_argument("--depends-on",action="append",default=[]);p.add_argument("--topic",default="")
@@ -556,9 +556,13 @@ def parser():
     p.add_argument("--authorized-by",help="the user's unsettled human.message in the claimed wake; its verbatim body is the delegation audit basis. Ask the user when that message has no concrete Todo, project or scope")
     p.add_argument("--delegated-allow",action="append",choices=["send","launch","worktree","merge","rook","accept","retire"],default=[],help="the minimal scope read from that message; --allow must be a subset")
     p.add_argument("--delegation-basis",default="",help="the verbatim excerpt of that message that delegates this Todo; a report-only message has no such basis and must not register")
+    p=cmd("goal-propose","id");p.add_argument("--goal");p.add_argument("--acceptance",action="append",help="repeat once per criterion")
+    p.add_argument("--spec-ref");p.add_argument("--basis",required=True);p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True)
+    cmd("goal-confirm","id","goal_revision");cmd("goal-discard","id","goal_revision")
     p=cmd("update","id");p.add_argument("--revision",type=int,required=True);p.add_argument("--generation",type=int)
     p.add_argument("--mode",choices=["auto","manual","paused"]);p.add_argument("--status",choices=["pending","active","reviewing","blocked","completed","cancelled"])
-    for a in ("next-action","goal","acceptance","project","spec-ref"):p.add_argument("--"+a)
+    for a in ("next-action","goal","project","spec-ref"):p.add_argument("--"+a)
+    p.add_argument("--acceptance",action="append",help="repeat once per criterion")
     p.add_argument("--priority",type=int);p.add_argument("--topic")
     p.add_argument("--depends-on",action="append");p.add_argument("--clear-dependencies",action="store_true")
     p.add_argument("--evidence",action="append");p.add_argument("--allow",action="append",choices=["send","launch","worktree","merge","rook","accept","retire","environment","permission"])
@@ -614,7 +618,6 @@ def parser():
     p=cmd("artifacts");p.add_argument("--todo")
     p=cmd("artifact-show","ref");p.add_argument("--version")
     cmd("artifact-rebuild")
-    p=cmd("migrate");p.add_argument("--artifact-todo")
     cmd("schema-status")
     p=cmd("timer","id","todo","seconds","reason");p.add_argument("--generation",type=int)
     p.add_argument("--await-dispatch",help="watch the current managed Dispatch, not a generic reminder")
@@ -748,18 +751,6 @@ def main():
         if not valid_goal_name(a.goal_profile):
             print('{"error":"invalid Goal name"}',file=sys.stderr);return 2
         a.root=str(CATALOG/a.goal_profile)
-    if c=="migrate":
-        try:
-            s=Store(a.root,a.artifact_todo)
-            try:
-                group_chat.human_only(s)
-                out({"schema":s.db.execute("PRAGMA user_version").fetchone()[0],
-                     "migration":s.migration,"cache_error":s.cache_error})
-            finally:
-                s.close()
-            return 0
-        except (Conflict,ValueError,OSError) as e:
-            print(json.dumps({"error":str(e)},ensure_ascii=False),file=sys.stderr);return 2
     if c=="goals":
         out([goal_summary(root) for root in goal_roots(CATALOG)]);return 0
     if c=="pi-extension-path":
@@ -791,7 +782,7 @@ def main():
         if os.environ.get("HC_TERMINAL_ID") and a.goal_profile and (c in ("start","bind","unbind","answer","transfer-todo") or (c=="add" and not automatic_add)):
             # Setup/handoff must come from a user's local CLI or Herdr.
             raise Conflict("set up local Goal ownership from a user shell outside hc")
-        if c in ("start","answer","bind","unbind","transfer-todo") or (c in ("add","update") and a.generation is None):
+        if c in ("start","answer","bind","unbind","transfer-todo","goal-confirm","goal-discard") or (c in ("add","update") and a.generation is None):
             group_chat.human_only(s)
         if s.profile()["transfer_id"] and c not in deployment.READONLY_AFTER_EXPORT:
             raise Conflict("profile exported; source is fenced")
@@ -987,6 +978,12 @@ def main():
             actor(s,h,a.generation);out(s.ask(a.id,a.revision,a.generation,a.question,a.basis,a.option,a.kind,
                                              agent_id=a.agent,candidate=a.candidate,checklist=a.checklist,
                                              report_ref=a.report_ref,ask_key=a.ask_key))
+        elif c=="goal-propose":
+            actor(s,h,a.generation)
+            out(s.propose_goal(a.id,a.revision,a.generation,goal=a.goal,acceptance=a.acceptance,spec_ref=a.spec_ref,basis=a.basis))
+        elif c in ("goal-confirm","goal-discard"):
+            if not a.goal_revision.isdigit():raise Conflict("name the draft revision you read")
+            out((s.confirm_goal if c=="goal-confirm" else s.discard_goal)(a.id,int(a.goal_revision)))
         elif c=="answer":out(s.answer(a.id,a.revision,a.decision_id,a.answer))
         elif c=="pipeline-bind":
             from . import handoff as pipeline_handoff, pipeline

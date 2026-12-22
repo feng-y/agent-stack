@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
+import goal_fixture
 from chief_time import execution_choices, folder_trust, lifecycle, runtime_catalog
 from chief_time.store import Store
 from test_lifecycle import make_repo
@@ -46,7 +47,8 @@ class FolderTrustTests(TestCase):
 
     def test_pipeline_launch_supplies_its_own_exact_worktree_authority(self):
         from chief_time import handoff, pipeline
-        self.s.db.execute("UPDATE todos SET authority='[\"launch\",\"worktree\"]',mode='auto' WHERE id='work'")
+        self.s.db.execute("UPDATE todos SET mode='auto' WHERE id='work'")
+        goal_fixture.grant(self.s,"work",["launch","worktree"])
         handoff.atomic_json(self.s.root / "thread.json", {"pipeline":pipeline.bind(pipeline.ROOK, "work")})
         g=self.s.activate({"address":"t-chief","core":"test-core","created_ms":1,"pid":1,
                            "foreground_pid":1,"app":"claude-code","session":None},auto=True)["generation"]

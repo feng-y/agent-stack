@@ -482,10 +482,9 @@ def handoff(catalog, h, body, chief_argv=None, herdr=None):
             raise Conflict("requestId %s was already used with different content" % r["requestId"])
         d = r["delegate"]
         if d:
-            t = s.row("SELECT goal,acceptance,authority FROM todos WHERE id=?", (d["id"],))
-            if not t:
+            if not s.row("SELECT 1 FROM todos WHERE id=?", (d["id"],)):
                 s.create_todo(d["id"], d["goal"], d["acceptance"], d["allow"], auto=True, project=r["project"])
-            elif (t["goal"], t["acceptance"], sorted(decode(t["authority"]))) != (d["goal"], d["acceptance"], d["allow"]):
+            elif [f(s.todo(d["id"])) for f in (lambda t: t["goal"], lambda t: t["acceptance"], lambda t: sorted(t["authority"]))] != [d["goal"], d["acceptance"], d["allow"]]:
                 raise Conflict("Todo %s exists with different scope; change it with update" % d["id"])
         # Durable before the Chief exists: a start failure must not drop the takeover,
         # and the next start reads the same queued input.

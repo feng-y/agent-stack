@@ -10,8 +10,6 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from chief_time.store import Store, Conflict
 
-REPO = Path(__file__).resolve().parents[2]
-V7 = "fb6baf39807c0432a6c1b3c2acfc9dbd18ae839f"
 
 
 def binding(address="t1", pid=100):
@@ -125,26 +123,6 @@ class TopicTests(unittest.TestCase):
         self.assertEqual([], run("topic-show", "T1")["events"])
         self.assertEqual("T1", run("inspect", "a")["topic"]["id"])
 
-    def test_real_v7_profile_migrates_with_its_todos(self):
-        src = self.base / "v7src"
-        src.mkdir()
-        archive = subprocess.run(["git", "-C", str(REPO), "archive", V7, "skills/chief-time/src"],
-                                 capture_output=True, check=True).stdout
-        subprocess.run(["tar", "-x", "-C", str(src)], input=archive, check=True)
-        profile = self.base / "v7profile"
-        code = ("import sys;sys.path.insert(0,sys.argv[1]);from chief_time.store import Store;"
-                "s=Store(sys.argv[2]);s.create_todo('a','one','proof',['send'],auto=True);s.close();print('ok')")
-        made = subprocess.run([sys.executable, "-I", "-c", code, str(src / "skills/chief-time/src"), str(profile)],
-                              capture_output=True, text=True)
-        self.assertEqual("ok", made.stdout.strip(), made.stderr)
-        old = Store(profile)
-        try:
-            self.assertEqual(11, old.db.execute("PRAGMA user_version").fetchone()[0])
-            self.assertEqual(("one", None), (old.todo("a")["goal"], old.todo("a")["topic_id"]))
-            old.create_topic("T1", "direction")
-            self.assertEqual("T1", old.change_todo("a", 1, topic="T1")["topic_id"])
-        finally:
-            old.close()
 
 
 if __name__ == "__main__":

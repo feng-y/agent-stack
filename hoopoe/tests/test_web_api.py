@@ -317,46 +317,15 @@ class WebApiTest(unittest.TestCase):
         events = self.request("goals/main/agents/" + agent)[1]["events"]
         self.assertTrue(any(e["id"].startswith("outbox:answer:") for e in events))
 
-    def test_a_schema_9_profile_upgrades_only_after_its_driver_stops_and_keeps_its_open_ask(self):
+    def test_an_older_profile_is_listed_as_unavailable_and_refused(self):
         self.login()
         root = self.create("old")
-        with closing(Store(root)) as s:
-            g = s.activate({"address": "t-chief", "app": "codex"}, auto=True)["generation"]
-            asked = s.ask("work", 1, g, "Ship it?", "Recommend ship")
-        # What a schema 9 Driver leaves behind: the Ask only in the todos columns,
-        # no decisions table and no v11-only tables.
         with closing(sqlite3.connect(root / "chief.db")) as db:
-            db.executescript("""
-                DROP TABLE IF EXISTS artifact_aliases;
-                DROP TABLE IF EXISTS artifact_links;
-                DROP TABLE IF EXISTS artifact_versions;
-                DROP TABLE IF EXISTS artifacts;
-                DROP TABLE IF EXISTS management_fact_refs;
-                DROP TABLE IF EXISTS management_facts;
-                DROP TABLE IF EXISTS work_items;
-                DROP TABLE IF EXISTS phases;
-                DROP TABLE decisions;
-                PRAGMA user_version=9;
-            """)
+            db.execute("PRAGMA user_version=11")
         self.assertEqual(503, self.request("goals/old/state")[0])
         self.assertEqual([{"thread": "old", "unavailable": True}], self.request("goals")[1])
-        with open(root / "driver.lock", "a") as running:
-            fcntl.flock(running, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            with self.assertRaisesRegex(Conflict, "running Driver"):
-                Store(root)
-            cli = subprocess.run([sys.executable, "-m", "chief_time", "--root", str(root), "status"], capture_output=True,
-                                 text=True, env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)})
-            self.assertEqual((2, "stop this Profile's running Driver before upgrading its schema"),
-                             (cli.returncode, json.loads(cli.stderr)["error"]))
-        with closing(sqlite3.connect(root / "chief.db")) as db:
-            self.assertEqual(9, db.execute("PRAGMA user_version").fetchone()[0])
-        Store(root).close()
-        state = self.request("goals/old/state")[1]
-        ask = state["thread"]["asks"][0]
-        self.assertEqual((asked["decision_id"], "Ship it?", 1), (ask["id"], ask["question"], state["thread"]["counts"]["asks"]))
-        body = {"todoId": "work", "decisionId": ask["id"], "expectedRevision": ask["revision"], "answer": "ship"}
-        self.assertEqual(200, self.request("goals/old/decisions", body)[0])
-        self.assertEqual(0, self.request("goals/old/state")[1]["thread"]["counts"]["asks"])
+        with self.assertRaisesRegex(Conflict, "schema 11 and is not migrated"):
+            Store(root)
 
     def test_artifact_is_readable_only_while_its_bytes_match(self):
         self.login()

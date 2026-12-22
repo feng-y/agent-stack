@@ -1,34 +1,12 @@
-"""Schema 11 migration and artifact projection.
-
-The DDL is the frozen PA-0 proposal. A migration runs while the Driver is
-stopped: the caller holds driver.lock, this module applies the DDL, imports
-thread.json artifacts, gates integrity and sets user_version=11 inside the
-caller's transaction. SQLite owns artifacts; thread.json is a cache.
-"""
+"""Artifact, phase, work-item and decision tables, and the artifact projection. SQLite owns artifacts; thread.json is a cache."""
 from pathlib import Path
 import hashlib
 import json
 import re
 import sqlite3
-import time
-import uuid
 
 
 DDL = """
--- Chief Time schema 11 (PA-0 proposal; additive only).
---
--- Apply only while the Profile Driver is stopped. The runner must hold
--- driver.lock exclusively and take a v10 backup. It executes this file with
--- executescript on a connection with no pending transaction. The BEGIN below
--- stays open: the runner then imports thread.json artifacts, runs the
--- integrity gate, sets PRAGMA user_version=11, and COMMITs once. On any error
--- it ROLLBACKs. DDL and artifact import therefore share one commit boundary.
---
--- Rollback: schema-v11-downgrade.sql returns user_version to 10 and drops the
--- new tables. New columns on decisions stay in place because v10 code uses
--- explicit column lists and ignores extra columns. v11-only rows are not
--- preserved by the downgrade; export them first.
-
 -- A decision now records its kind, owner and the delivery context it was
 -- asked against. agent_id is a stable workers.worker_id, not a row id.
 -- Multi-Agent Todos must set it explicitly; legacy rows keep null when the
@@ -40,18 +18,6 @@ ALTER TABLE decisions ADD COLUMN candidate TEXT;
 ALTER TABLE decisions ADD COLUMN checklist TEXT NOT NULL DEFAULT '[]';
 ALTER TABLE decisions ADD COLUMN report_ref TEXT;
 ALTER TABLE decisions ADD COLUMN ask_key TEXT;
-
-UPDATE decisions SET kind = CASE
-  WHEN instr(basis, '<!-- chief:decision=merge -->') > 0 THEN 'merge'
-  WHEN instr(basis, '<!-- chief:decision=product -->') > 0 THEN 'product'
-  WHEN lower(question) LIKE '%merge%' OR question LIKE '%合入%' OR question LIKE '%合并%' THEN 'merge'
-  ELSE 'product'
-END;
-
--- A schema 10 row never recorded who asked it. The old UI projected the only
--- bound worker, but a rebind can leave a different worker behind, so that
--- projection is not provenance. Historical rows stay Thread-level (agent_id
--- NULL); new Asks write agent_id directly.
 
 CREATE UNIQUE INDEX decisions_ask_key ON decisions(ask_key)
  WHERE ask_key IS NOT NULL;
@@ -315,19 +281,12 @@ def sha(path):
     return h.hexdigest()
 
 
-def _file_sha(path):
-    try:
-        return sha(path)
-    except OSError:
-        return None
-
-
 def _json_path(root):
     return Path(root) / "thread.json"
 
 
 def read_meta(root):
-    """Cache reads are strict during migration; a malformed cache is a real error."""
+    """A malformed cache is a real error."""
     p = _json_path(root)
     if not p.exists():
         return {}
@@ -338,186 +297,6 @@ def read_meta(root):
 def write_meta(root, value):
     from .deployment import atomic_json
     atomic_json(_json_path(root), value)
-
-
-def _snapshot(root, version):
-    """A v10 backup made before any v11 write; read-only source connection."""
-    from .store import now
-    migrations = Path(root) / "migrations"
-    migrations.mkdir(parents=True, exist_ok=True, mode=0o700)
-    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "-" + uuid.uuid4().hex[:8]
-    db = migrations / ("pre-v11-" + stamp + ".db")
-    src = sqlite3.connect((Path(root) / "chief.db").as_uri() + "?mode=ro", uri=True, timeout=10)
-    dst = sqlite3.connect(db)
-    try:
-        src.backup(dst)
-    finally:
-        dst.close()
-        src.close()
-    db.chmod(0o600)
-    meta = read_meta(root) if _json_path(root).exists() else {}
-    cache = migrations / ("pre-v11-" + stamp + "-thread.json")
-    cache_sha = None
-    if _json_path(root).exists():
-        cache.write_text(_json_path(root).read_text())
-        cache.chmod(0o600)
-        cache_sha = sha(cache)
-    manifest = {"format_version": 1, "kind": "pre-v11", "from_schema": version,
-                "created": now(), "database": db.name, "database_sha256": sha(db),
-                "thread_json": cache.name if cache.exists() else None,
-                "thread_json_sha256": cache_sha,
-                "thread_artifacts": len(meta.get("artifacts") or [])}
-    path = migrations / ("pre-v11-" + stamp + "-manifest.json")
-    path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
-    path.chmod(0o600)
-    return {"database": str(db), "database_sha256": manifest["database_sha256"],
-            "thread_json": str(cache) if cache.exists() else None,
-            "thread_json_sha256": cache_sha, "manifest": str(path),
-            "manifest_sha256": sha(path), "artifacts": manifest["thread_artifacts"]}
-
-
-def _artifact_entries(root):
-    from .handoff import merge_artifacts
-    meta = read_meta(root)
-    raw = meta.get("artifacts") or []
-    if not isinstance(raw, list):
-        raise ValueError("thread.json artifacts must be a list")
-    merged = merge_artifacts(raw)
-    out = []
-    for a in merged:
-        if not isinstance(a, dict) or ("path" in a) == ("url" in a):
-            raise ValueError("thread.json artifact has neither path nor url")
-        if "path" in a:
-            if not isinstance(a["path"], str) or not Path(a["path"]).is_absolute():
-                raise ValueError("thread.json artifact path must be absolute")
-            if not isinstance(a.get("sha256"), str) or not re.fullmatch(r"[0-9a-f]{64}", a["sha256"]):
-                raise ValueError("thread.json artifact sha256 is invalid")
-            if not isinstance(a.get("size"), int) or a["size"] < 0:
-                raise ValueError("thread.json artifact size is invalid")
-            out.append({**a, "source_key": "file:" + a["path"], "version_key": a["sha256"]})
-        else:
-            if not isinstance(a["url"], str) or not re.match(r"https?://", a["url"]):
-                raise ValueError("thread.json artifact url must be http(s)")
-            version = a.get("version", "")
-            if not isinstance(version, str):
-                raise ValueError("thread.json artifact url version must be text")
-            out.append({**a, "source_key": "url:" + a["url"], "version_key": a["url"] + "@" + version})
-    return out
-
-
-def _owner(store, todo_id):
-    if todo_id:
-        store.todo(todo_id)
-        return todo_id
-    rows = store.rows("SELECT id,status FROM todos ORDER BY updated DESC,id")
-    if len(rows) == 1:
-        return rows[0]["id"]
-    active = [r for r in rows if r["status"] not in ("completed", "cancelled")]
-    if len(active) == 1:
-        return active[0]["id"]
-    if not rows:
-        raise ValueError("thread.json has artifacts but the Profile has no Todo owner")
-    raise ValueError("thread.json artifact owner is ambiguous; specify the Todo")
-
-
-def _import(store, todo_id, entries):
-    from .store import now
-    stamp = now()
-    for index, a in enumerate(entries):
-        artifact_id = uuid.uuid5(uuid.NAMESPACE_URL, todo_id + "|" + a["source_key"]).hex
-        version_id = uuid.uuid5(uuid.NAMESPACE_URL, artifact_id + "|" + a["version_key"]).hex
-        title = a.get("title") or (Path(a["path"]).name if "path" in a else a["url"])
-        invalid = None
-        if "path" in a:
-            actual = _file_sha(a["path"])
-            if actual is None:
-                invalid = "cited file is missing before migration"
-            elif actual != a["sha256"]:
-                invalid = "cited file changed before migration: expected %s got %s" % (a["sha256"], actual)
-        requests = a.get("requests") or ([a["request"]] if a.get("request") else [])
-        store.db.execute(
-            "INSERT INTO artifacts(id,todo_id,source_key,title,category,created_by,created,updated,invalidated_at,invalidated_reason)"
-            " VALUES(?,?,?,?,'other','chief',?,?,?,?) ON CONFLICT(todo_id,source_key) DO NOTHING",
-            (artifact_id, todo_id, a["source_key"], title, stamp, stamp, stamp if invalid else None, invalid))
-        row = store.row("SELECT id FROM artifacts WHERE todo_id=? AND source_key=?", (todo_id, a["source_key"]))
-        artifact_id = row["id"]
-        if "path" in a:
-            store.db.execute(
-                "INSERT INTO artifact_versions(id,artifact_id,version_key,kind,path,sha256,size,source_kind,source_id,pinned_by,created)"
-                " VALUES(?,?,?,'file',?,?,?,'chief_cite',?,'chief',?) ON CONFLICT(artifact_id,version_key) DO NOTHING",
-                (version_id, artifact_id, a["version_key"], a["path"], a["sha256"], a["size"],
-                 requests[0] if requests else None, stamp))
-        else:
-            store.db.execute(
-                "INSERT INTO artifact_versions(id,artifact_id,version_key,kind,url,version,source_kind,source_id,pinned_by,created)"
-                " VALUES(?,?,?,'url',?,?,'chief_cite',?,'chief',?) ON CONFLICT(artifact_id,version_key) DO NOTHING",
-                (version_id, artifact_id, a["version_key"], a["url"], a.get("version", ""),
-                 requests[0] if requests else None, stamp))
-        row = store.row("SELECT id FROM artifact_versions WHERE artifact_id=? AND version_key=?",
-                        (artifact_id, a["version_key"]))
-        version_id = row["id"]
-        store.db.execute("INSERT INTO artifact_aliases(alias,artifact_id,created) VALUES(?,?,?)"
-                         " ON CONFLICT(alias) DO NOTHING", ("index:" + str(index), artifact_id, stamp))
-        for request in requests:
-            store.db.execute("INSERT INTO artifact_links(artifact_id,version_id,link_kind,link_id,created)"
-                             " VALUES(?,?,'message',?,?) ON CONFLICT DO NOTHING",
-                             (artifact_id, version_id, request, stamp))
-
-
-def _gate(store, expected_artifacts):
-    fail = []
-    if store.db.execute("PRAGMA foreign_key_check").fetchall():
-        fail.append("foreign_key_check")
-    if store.db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-        fail.append("integrity_check")
-    count = store.db.execute("SELECT COUNT(*) FROM artifacts").fetchone()[0]
-    if count != expected_artifacts:
-        fail.append("artifact count %d != %d" % (count, expected_artifacts))
-    if store.db.execute("SELECT COUNT(*) FROM artifacts a WHERE NOT EXISTS"
-                        " (SELECT 1 FROM artifact_versions v WHERE v.artifact_id=a.id)").fetchone()[0]:
-        fail.append("artifact without version")
-    if store.db.execute(
-        "SELECT COUNT(*) FROM artifact_versions v JOIN artifacts a ON a.id=v.artifact_id"
-        " WHERE (v.kind='file' AND a.source_key<>'file:'||v.path)"
-        " OR (v.kind='url' AND a.source_key<>'url:'||v.url)").fetchone()[0]:
-        fail.append("version identity")
-    if store.db.execute("SELECT COUNT(*) FROM artifact_aliases l WHERE NOT EXISTS"
-                        " (SELECT 1 FROM artifacts a WHERE a.id=l.artifact_id)").fetchone()[0]:
-        fail.append("alias")
-    if store.db.execute("SELECT COUNT(*) FROM phases").fetchone()[0]:
-        fail.append("invented phases")
-    if store.db.execute("SELECT COUNT(*) FROM work_items").fetchone()[0]:
-        fail.append("invented work items")
-    if store.db.execute(
-        "SELECT COUNT(*) FROM decisions WHERE kind <> CASE"
-        " WHEN instr(basis,'<!-- chief:decision=merge -->')>0 THEN 'merge'"
-        " WHEN instr(basis,'<!-- chief:decision=product -->')>0 THEN 'product'"
-        " WHEN lower(question) LIKE '%merge%' OR question LIKE '%合入%' OR question LIKE '%合并%' THEN 'merge'"
-        " ELSE 'product' END").fetchone()[0]:
-        fail.append("decision kind backfill")
-    if fail:
-        raise ValueError("schema 11 integrity gate failed: " + ", ".join(fail))
-    if store.db.execute("PRAGMA user_version").fetchone()[0] != 10:
-        raise ValueError("schema 11 must start from user_version 10")
-
-
-def migrate(store, artifact_todo=None):
-    """Inside the caller's transaction: DDL, import, gate and user_version=11."""
-    if store.db.execute("PRAGMA user_version").fetchone()[0] != 10:
-        return None
-    entries = _artifact_entries(store.root)
-    todo_id = _owner(store, artifact_todo) if entries else None
-    for stmt in statements():
-        store.db.execute(stmt)
-    if entries:
-        _import(store, todo_id, entries)
-    _gate(store, len(entries))
-    store.db.execute("PRAGMA user_version=11")
-    return {"from": 10, "to": 11, "artifacts": len(entries), "todo_id": todo_id}
-
-
-def backup(root, version):
-    return _snapshot(root, version)
 
 
 def _latest(conn, artifact_id, version_id=None):

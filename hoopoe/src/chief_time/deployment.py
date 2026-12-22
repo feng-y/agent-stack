@@ -58,7 +58,7 @@ def validate_db(db):
     if db.execute("PRAGMA quick_check").fetchone()[0]!="ok":raise Conflict("invalid profile database")
     if db.execute("PRAGMA foreign_key_check").fetchone():raise Conflict("profile has invalid references")
     version=db.execute("PRAGMA user_version").fetchone()[0]
-    if not 1<=version<=SCHEMA_VERSION:raise Conflict("unsupported profile schema")
+    if version!=SCHEMA_VERSION:raise Conflict("unsupported profile schema")
     return version
 
 TASK_SNAPSHOT_LIMIT = 512 * 1024

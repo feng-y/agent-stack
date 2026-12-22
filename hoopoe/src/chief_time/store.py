@@ -1,7 +1,6 @@
 """Chief durable state. SQLite owns transitions; hc owns real execution facts."""
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
-import fcntl
 import hashlib
 import json
 import os
@@ -28,8 +27,8 @@ GRANT_TARGET=("host","runtime","home","claude_dir","operation")
 MERGE_MARKER="<!-- chief:decision=merge -->"
 PRODUCT_MARKER="<!-- chief:decision=product -->"
 MERGE_ASK=re.compile(r"(?i)\bmerge\b|合入|合并")
-# v7 adds Rook links; an RC6 Chief (max 6) refuses to open a v7 profile and so cannot bypass the Rook gate.
-SCHEMA_VERSION=11
+# v12 keeps the Goal in goal_revisions. Older Profiles are not migrated: the release that wrote one still opens it.
+SCHEMA_VERSION=12
 
 
 def now():
@@ -99,13 +98,12 @@ CREATE TABLE IF NOT EXISTS topics (
   cursor INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, updated REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS todos (
-  id TEXT PRIMARY KEY, goal TEXT NOT NULL, acceptance TEXT NOT NULL,
-  priority INTEGER NOT NULL DEFAULT 0,
+  id TEXT PRIMARY KEY, priority INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL CHECK(status IN ('pending','active','reviewing','blocked','completed','cancelled')),
   mode TEXT NOT NULL CHECK(mode IN ('auto','manual','paused')),
-  revision INTEGER NOT NULL DEFAULT 1, authority TEXT NOT NULL, next_action TEXT NOT NULL,
+  revision INTEGER NOT NULL DEFAULT 1, next_action TEXT NOT NULL,
   evidence TEXT NOT NULL DEFAULT '[]', decision TEXT, updated REAL NOT NULL,
-  project TEXT NOT NULL DEFAULT '', spec_ref TEXT NOT NULL DEFAULT '',
+  project TEXT NOT NULL DEFAULT '',
   depends_on TEXT NOT NULL DEFAULT '[]', decision_id TEXT, decision_basis TEXT,
   decision_answer TEXT, topic_id TEXT REFERENCES topics(id)
 );
@@ -141,7 +139,7 @@ CREATE TABLE IF NOT EXISTS actions (
   state TEXT NOT NULL CHECK(state IN ('prepared','unknown','confirmed','absent','cancelled')),
   receipt TEXT, updated REAL NOT NULL, association TEXT,
   sender TEXT NOT NULL DEFAULT 'chief', created REAL,
-  worker_id TEXT, native_session TEXT
+  worker_id TEXT, native_session TEXT, rook_spec TEXT
 );
 CREATE TABLE IF NOT EXISTS environment_grants (
   id TEXT PRIMARY KEY, todo_id TEXT NOT NULL REFERENCES todos(id), host TEXT NOT NULL, runtime TEXT NOT NULL,
@@ -223,7 +221,7 @@ def environment_evidence_matches(grant, evidence):
 
 
 class Store:
-    def __init__(self, root, artifact_todo=None):
+    def __init__(self, root):
         self.root = Path(root).expanduser().resolve()
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         # The state directory is personal data, not a repository or shared workspace.
@@ -231,149 +229,31 @@ class Store:
             raise Conflict("state directory must be private (chmod 700)")
         self.db = sqlite3.connect(self.root / "chief.db", timeout=10, isolation_level=None)
         self.db.row_factory = sqlite3.Row
+        current = self.db.execute("PRAGMA user_version").fetchone()[0]
+        if current not in (0, SCHEMA_VERSION):
+            self.close()
+            raise Conflict("state schema is newer than this Chief" if current > SCHEMA_VERSION else
+                           "this Profile uses schema %d and is not migrated; open it with the Hoopoe release that wrote it" % current)
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=FULL")
-        from . import lifecycle, delivery, rook, schema11, worker_inbox
-        self.migration = None
+        from . import goal, lifecycle, delivery, rook, schema11, worker_inbox
         self.cache_error = None
-        current = self.db.execute("PRAGMA user_version").fetchone()[0]
-        if current > SCHEMA_VERSION:
-            raise Conflict("state schema is newer than this Chief")
-        lock = None
-        if 0 < current < SCHEMA_VERSION:
-            # v11 changes the artifact owner and the decisions shape. A Driver
-            # of the old schema may still write the old shape; stop it first.
-            lock = (self.root / "driver.lock").open("a")
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                lock.close()
-                raise Conflict("stop this Profile's running Driver before upgrading its schema")
-            try:
-                self.migration = {"from": current, "backup": schema11.backup(self.root, current)}
-            except BaseException:
-                lock.close()
-                raise
+        self.db.executescript(SCHEMA+goal.DDL+lifecycle.DDL+delivery.DDL+rook.DDL+worker_inbox.DDL)
+        with self.tx(allow_frozen=True):
+            if self.db.execute("PRAGMA user_version").fetchone()[0]==0:
+                for statement in schema11.statements():
+                    self.db.execute(statement)
+                self.db.execute("PRAGMA user_version="+str(SCHEMA_VERSION))
+            self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS workers_logical_id ON workers(worker_id)")
+            self.db.execute("INSERT OR IGNORE INTO chief(slot,id,mode) VALUES(1,?,'stopped')",
+                            (uuid.uuid4().hex,))
         try:
-            self.db.executescript(SCHEMA+lifecycle.DDL+delivery.DDL+rook.DDL+worker_inbox.DDL)
-            with self.tx(allow_frozen=True):
-                version=self.db.execute("PRAGMA user_version").fetchone()[0]
-                if version>SCHEMA_VERSION:
-                    raise Conflict("state schema is newer than this Chief")
-                if version==0:
-                    # Preserve profiles from the initial prototype. New databases
-                    # already contain these columns.
-                    for table,column,decl in (("inbox","disposition","TEXT"),("timers","cancelled","INTEGER NOT NULL DEFAULT 0")):
-                        columns={r[1] for r in self.db.execute("PRAGMA table_info("+table+")")}
-                        if column not in columns:
-                            self.db.execute("ALTER TABLE "+table+" ADD COLUMN "+column+" "+decl)
-                    self.db.execute("UPDATE timers SET cancelled=1 WHERE fired=0 AND todo_id IN (SELECT id FROM todos WHERE status IN ('completed','cancelled'))")
-                    self.db.execute("UPDATE inbox SET settled=1,disposition='terminal todo during upgrade' WHERE settled=0 AND wake_id IS NULL AND todo_id IN (SELECT id FROM todos WHERE status IN ('completed','cancelled'))")
-                    self.db.execute("PRAGMA user_version=1")
-                if version<2:
-                    additions=(("chief","observed_at","REAL"),
-                               ("todos","project","TEXT NOT NULL DEFAULT ''"),
-                               ("todos","spec_ref","TEXT NOT NULL DEFAULT ''"),
-                               ("todos","depends_on","TEXT NOT NULL DEFAULT '[]'"),
-                               ("todos","decision_id","TEXT"),("todos","decision_basis","TEXT"),
-                               ("todos","decision_answer","TEXT"),
-                               ("workers","worktree","TEXT NOT NULL DEFAULT ''"),
-                               ("actions","association","TEXT"))
-                    for table,column,decl in additions:
-                        if column not in {r[1] for r in self.db.execute("PRAGMA table_info("+table+")")}:
-                            self.db.execute("ALTER TABLE "+table+" ADD COLUMN "+column+" "+decl)
-                    for r in self.rows("SELECT id FROM todos WHERE decision IS NOT NULL AND decision<>'' AND decision_id IS NULL"):
-                        self.db.execute("UPDATE todos SET decision_id=? WHERE id=?",(uuid.uuid4().hex,r["id"]))
-                    self.db.execute("PRAGMA user_version=2")
-                if version<3:
-                    for table,column,decl in (("chief","activated_at","REAL"),("workers","joined_at","REAL"),
-                                              ("actions","sender","TEXT NOT NULL DEFAULT 'chief'"),("actions","created","REAL")):
-                        if column not in {r[1] for r in self.db.execute("PRAGMA table_info("+table+")")}:
-                            self.db.execute("ALTER TABLE "+table+" ADD COLUMN "+column+" "+decl)
-                    self.db.execute("UPDATE chief SET activated_at=? WHERE activated_at IS NULL AND binding IS NOT NULL",(now(),))
-                    self.db.execute("UPDATE workers SET joined_at=? WHERE joined_at IS NULL",(now(),))
-                    self.db.execute("UPDATE actions SET created=updated WHERE created IS NULL")
-                    self.db.execute("PRAGMA user_version=3")
-                if version<4:
-                    additions=(("chief","native_session","TEXT"),("chief","worktree","TEXT NOT NULL DEFAULT ''"),
-                               ("workers","worker_id","TEXT"),("workers","native_session","TEXT"),
-                               ("actions","worker_id","TEXT"),("actions","native_session","TEXT"),
-                               ("group_native","worker_id","TEXT"))
-                    for table,column,decl in additions:
-                        if column not in {r[1] for r in self.db.execute("PRAGMA table_info("+table+")")}:
-                            self.db.execute("ALTER TABLE "+table+" ADD COLUMN "+column+" "+decl)
-                    import hashlib
-                    for w in self.rows("SELECT * FROM workers"):
-                        b=decode(w["binding"]);wid=w["worker_id"] or "w-"+uuid.uuid4().hex
-                        mk=hashlib.sha256(encode(("worker",w["todo_id"],b,w["joined_at"])).encode()).hexdigest()
-                        stream=self.row("SELECT format,session_id FROM group_streams WHERE member=?",(mk,))
-                        sid=(stream["format"]+":id:"+stream["session_id"]) if stream else native_key(b.get("session"))
-                        self.db.execute("UPDATE workers SET worker_id=?,native_session=? WHERE address=?",(wid,sid,w["address"]))
-                        self.db.execute("UPDATE actions SET worker_id=?,native_session=? WHERE kind='send' AND todo_id=? AND target=?",(wid,sid,w["todo_id"],w["binding"]))
-                        self.db.execute("UPDATE group_native SET worker_id=? WHERE member=?",(wid,mk))
-                    c=self.row("SELECT * FROM chief WHERE slot=1")
-                    if c and c["binding"]:
-                        b=decode(c["binding"])
-                        mk=hashlib.sha256(encode(("chief",None,b,c["activated_at"])).encode()).hexdigest()
-                        stream=self.row("SELECT format,session_id FROM group_streams WHERE member=?",(mk,))
-                        sid=(stream["format"]+":id:"+stream["session_id"]) if stream else native_key(b.get("session"))
-                        self.db.execute("UPDATE chief SET native_session=? WHERE slot=1",(sid,))
-                    self.db.execute("PRAGMA user_version=4")
-                if version<5:
-                    for table,column,decl in (("chief","transfer_id","TEXT"),("workers","route_state","TEXT NOT NULL DEFAULT 'bound'")):
-                        if column not in {r[1] for r in self.db.execute("PRAGMA table_info("+table+")")}:
-                            self.db.execute("ALTER TABLE "+table+" ADD COLUMN "+column+" "+decl)
-                    self.db.execute("PRAGMA user_version=5")
-                if version<6:self.db.execute("PRAGMA user_version=6")
-                if version<7:
-                    # v7: Rook link tables (created above) and the Rook Spec version each effect was admitted against.
-                    if "rook_spec" not in {r[1] for r in self.db.execute("PRAGMA table_info(actions)")}:
-                        self.db.execute("ALTER TABLE actions ADD COLUMN rook_spec TEXT")
-                    self.db.execute("PRAGMA user_version=7")
-                if version<8:
-                    # v8: a Topic owns the direction, brief and event cursor; a Todo is one task under it.
-                    if "topic_id" not in {r[1] for r in self.db.execute("PRAGMA table_info(todos)")}:
-                        self.db.execute("ALTER TABLE todos ADD COLUMN topic_id TEXT REFERENCES topics(id)")
-                    self.db.execute("PRAGMA user_version=8")
-                if version<9:
-                    # v9: an inbox event records the Topic it belonged to when it happened, so moving a
-                    # Todo later cannot re-attribute or replay its history.
-                    if "topic_id" not in {r[1] for r in self.db.execute("PRAGMA table_info(inbox)")}:
-                        self.db.execute("ALTER TABLE inbox ADD COLUMN topic_id TEXT REFERENCES topics(id)")
-                        self.db.execute("UPDATE inbox SET topic_id=(SELECT topic_id FROM todos WHERE todos.id=inbox.todo_id)"
-                                        " WHERE topic_id IS NULL")
-                    self.db.execute("PRAGMA user_version=9")
-                if version<10:
-                    # v10: open decisions live in their own table. A Driver of the previous schema keeps asking and
-                    # answering in the todos columns only, so it must be stopped first; afterwards its Store refuses v10.
-                    with (self.root/"driver.lock").open("a") as lock:
-                        try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-                        except BlockingIOError:raise Conflict("stop this Profile's running Driver before upgrading its schema")
-                    for t in self.rows("SELECT * FROM todos WHERE decision IS NOT NULL AND decision!=''"):
-                        self._legacy_decision(t)
-                    self.db.execute("PRAGMA user_version=10")
-                if version<11:
-                    result=schema11.migrate(self, artifact_todo)
-                    if result:
-                        self.migration={**(self.migration or {}),**result}
-                self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS workers_logical_id ON workers(worker_id)")
-                self.db.execute("INSERT OR IGNORE INTO chief(slot,id,mode) VALUES(1,?,'stopped')",
-                                (uuid.uuid4().hex,))
-        finally:
-            if lock:
-                lock.close()
-        if self.db.execute("PRAGMA user_version").fetchone()[0]==SCHEMA_VERSION:
-            try:
-                cache=schema11.rebuild_cache(self.root,self.db)
-                if self.migration:
-                    self.migration["cache"]=cache
-            except (OSError,ValueError,Conflict) as e:
-                # SQLite is authoritative; a broken cache is repaired by the next
-                # artifact-rebuild or a later open, never by undoing the database.
-                self.cache_error=str(e)
-                if self.migration:
-                    self.migration["cache"]={"state":"failed","error":str(e)[:300]}
+            schema11.rebuild_cache(self.root,self.db)
+        except (OSError,ValueError,Conflict) as e:
+            # SQLite is authoritative; a broken cache is repaired by the next
+            # artifact-rebuild or a later open, never by undoing the database.
+            self.cache_error=str(e)
         os.chmod(self.root / "chief.db", 0o600)
 
     def close(self):
@@ -459,8 +339,11 @@ class Store:
         r = self.row("SELECT * FROM todos WHERE id=?", (todo_id,))
         if not r:
             raise Conflict("unknown todo: " + todo_id)
-        for k in ("authority", "evidence", "depends_on", "decision_answer"):
+        for k in ("evidence", "depends_on", "decision_answer"):
             r[k] = decode(r[k])
+        from . import goal
+        r.update(goal.fields(self,todo_id))
+        r["goal_state"]=goal.state(r)
         r["unmet_dependencies"]=[d for d in r["depends_on"] if self.row("SELECT status FROM todos WHERE id=?",(d,))["status"]!="completed"]
         from .rook import summary
         r["rook"]=summary(self.row("SELECT * FROM rook_tasks WHERE todo_id=?",(todo_id,)))
@@ -484,7 +367,7 @@ class Store:
                              " AND state IN ('fenced','delivered')",(todo_id,)))
 
     def ready(self,t):
-        return (t["mode"]=="auto" and t["status"] not in ("completed","cancelled")
+        return (t["goal_revision"] is not None and t["mode"]=="auto" and t["status"] not in ("completed","cancelled")
                 and not t["decision"] and not t["unmet_dependencies"]
                 and not self.transferred_out(t["id"]))
 
@@ -1137,14 +1020,12 @@ class Store:
         with self.tx():
             self._event(event_id, todo_id, kind, payload)
 
-    def create_todo(self, todo_id, goal, acceptance, authority, priority=0, auto=False, project="",spec_ref="",depends_on=None,topic="",*,authorization=None):
+    def create_todo(self, todo_id, goal, acceptance, authority, priority=0, auto=False, project="",spec_ref="",depends_on=None,topic="",*,authorization=None,draft=False):
         with self.tx():
-            return self._create_todo(todo_id,goal,acceptance,authority,priority,auto,project,spec_ref,depends_on,topic,authorization=authorization)
+            return self._create_todo(todo_id,goal,acceptance,authority,priority,auto,project,spec_ref,depends_on,topic,authorization=authorization,draft=draft)
 
-    def _create_todo(self, todo_id, goal, acceptance, authority, priority=0, auto=False, project="",spec_ref="",depends_on=None,topic="",*,authorization=None):
-        """Same canonical create operation, callable inside a batch transaction."""
-        if not goal.strip() or not acceptance.strip():
-            raise Conflict("goal and acceptance are required")
+    def _create_todo(self, todo_id, goal, acceptance, authority, priority=0, auto=False, project="",spec_ref="",depends_on=None,topic="",*,authorization=None,draft=False):
+        """Same canonical create operation, callable inside a batch transaction. A `draft` waits for the user's confirmation."""
         if not set(authority) <= AUTHORITY:
             raise Conflict("unknown automatic action scope")
         if self.row("SELECT id FROM todos WHERE id=?", (todo_id,)):
@@ -1173,10 +1054,12 @@ class Store:
             raise Conflict("unknown topic: " + topic)
         deps=self._dependencies(todo_id,depends_on or [])
         self.db.execute(
-            "INSERT INTO todos(id,goal,acceptance,priority,status,mode,authority,next_action,updated,project,spec_ref,depends_on,topic_id)"
-            " VALUES(?,?,?,?,'pending',?,?,?,?,?,?,?,?)",
-            (todo_id, goal, acceptance, priority, "auto" if auto else "manual", encode(authority),
-             "inspect current facts", now(),project,spec_ref,encode(deps),topic or None))
+            "INSERT INTO todos(id,priority,status,mode,next_action,updated,project,depends_on,topic_id)"
+            " VALUES(?,?,'pending',?,?,?,?,?,?)",
+            (todo_id, priority, "auto" if auto else "manual", "inspect current facts", now(),project,encode(deps),topic or None))
+        from . import goal as goals
+        goals.write(self,todo_id,goal,acceptance,spec_ref,authority,"chief" if draft else "user",
+                    "message:"+authorization["message_id"] if authorization else "",confirmed=not draft)
         payload={"revision": 1}
         if authorization:
             payload["authorization"]=authorization
@@ -1219,7 +1102,8 @@ class Store:
                     acceptance=None, authority=None, priority=None,project=None,spec_ref=None,depends_on=None,topic=None,
                     delivery=None,supersede_decision=False,decision_reason="superseded by the current assessment",decision_kind=None,
                     supersede_decision_id=None,delivery_evidence=None,confirmed_by=None,
-                    confirmation_basis=None,confirmed=None,write_key=None):
+                    confirmation_basis=None,confirmed=None,write_key=None,confirm_revision=None):
+        from . import goal as goals
         with self.tx():
             t = self.todo(todo_id)
             if t["revision"] != expected:
@@ -1233,7 +1117,7 @@ class Store:
                     raise Conflict("todo is not automatically managed")
                 if status == "cancelled":
                     raise Conflict("only the user can cancel a goal")
-                if any(x is not None for x in (mode,goal,acceptance,authority,priority,project,spec_ref,depends_on,decision)):
+                if any(x is not None for x in (mode,goal,acceptance,authority,priority,project,spec_ref,depends_on,decision,confirm_revision)):
                     raise Conflict("automatic chief cannot change user authority or goal; use ask for decisions")
                 if topic is not None and t["topic_id"] and topic != t["topic_id"]:
                     raise Conflict("an automatic Chief cannot move a Todo to another Topic; ask the user")
@@ -1246,6 +1130,15 @@ class Store:
                     raise Conflict("Todo awaits dependency or user decision")
             if authority is not None and not set(authority) <= AUTHORITY:
                 raise Conflict("unknown automatic action scope")
+            first_goal = t["goal_revision"] is None and any(x is not None for x in (goal,acceptance,spec_ref,authority))
+            if first_goal and None in (goal,acceptance,authority):
+                raise Conflict("this Goal is not confirmed: confirm its draft, or state goal, acceptance and authority together")
+            if confirm_revision is not None:
+                chosen = goals.settle(self,todo_id,confirm_revision,"confirmed_at")
+                goal,acceptance,spec_ref,authority = (chosen["goal"],[c["text"] for c in chosen["criteria"]],
+                                                      chosen["spec_ref"],chosen["authority"])
+            if status == "completed" and t["goal_revision"] is None:
+                raise Conflict("the user has not confirmed this Goal")
             if status == "completed":
                 if generation is not None and "merge" in t["authority"]:
                     from .delivery import completion_ready
@@ -1272,6 +1165,11 @@ class Store:
             if decision is not None:
                 raise Conflict("use ask/answer for versioned decisions")
             new = dict(t)
+            # The joined text that readers see, sent back unchanged, is not an edit.
+            criteria = [c["text"] for c in t["criteria"]]
+            if acceptance is not None and acceptance != t["acceptance"]:
+                criteria = goals.texts(acceptance)
+                acceptance = "\n".join(criteria)
             for k,v in dict(mode=mode,status=status,next_action=next_action,evidence=evidence,
                             goal=goal,acceptance=acceptance,authority=authority,priority=priority,
                             project=project,spec_ref=spec_ref).items():
@@ -1290,7 +1188,11 @@ class Store:
             if status == "completed":
                 from .pipeline import guard_completion
                 guard_completion(self, t, new)
-            if any(new[k]!=t[k] for k in ("goal","acceptance","spec_ref","depends_on","authority","project")) or new["status"]=="cancelled":
+            new_goal = confirm_revision is None and (first_goal or
+                criteria!=[c["text"] for c in t["criteria"]] or any(new[k]!=t[k] for k in ("goal","spec_ref","authority")))
+            if new_goal:
+                goals.write(self,todo_id,new["goal"],criteria,new["spec_ref"],new["authority"],"user",confirmed=True)
+            if new_goal or confirm_revision is not None or any(new[k]!=t[k] for k in ("depends_on","project")) or new["status"]=="cancelled":
                 if t["decision"]:
                     self._legacy_decision(t)
                     for d in self.open_decisions(todo_id):
@@ -1300,16 +1202,18 @@ class Store:
                     new["decision"]=None
                     new["decision_id"]=None
                     new["decision_basis"]=None
+                    if status is None and new["status"]=="blocked":
+                        new["status"]="active"
                 new["decision_answer"]=None
                 if new["status"]=="completed" and status!="completed":
                     new["status"]="reviewing"
                     new["evidence"]=[]
             new["revision"] += 1
             self.db.execute(
-                "UPDATE todos SET goal=?,acceptance=?,status=?,mode=?,authority=?,next_action=?,evidence=?,decision=?,revision=?,updated=?,priority=?,project=?,spec_ref=?,depends_on=?,decision_id=?,decision_basis=?,decision_answer=?,topic_id=? WHERE id=?",
-                (new["goal"], new["acceptance"], new["status"], new["mode"], encode(new["authority"]),
+                "UPDATE todos SET status=?,mode=?,next_action=?,evidence=?,decision=?,revision=?,updated=?,priority=?,project=?,depends_on=?,decision_id=?,decision_basis=?,decision_answer=?,topic_id=? WHERE id=?",
+                (new["status"], new["mode"],
                  new["next_action"], encode(new["evidence"]), new["decision"], new["revision"], now(),new["priority"],
-                 new["project"],new["spec_ref"],encode(new["depends_on"]),new["decision_id"],new["decision_basis"],
+                 new["project"],encode(new["depends_on"]),new["decision_id"],new["decision_basis"],
                  encode(new["decision_answer"]) if new["decision_answer"] else None,new["topic_id"],todo_id))
             self._keyed(todo_id,write_key)
             self.db.execute("UPDATE actions SET state='cancelled',updated=? WHERE todo_id=? AND state='prepared'",
@@ -1326,6 +1230,36 @@ class Store:
                 self._event("todo:"+todo_id+":"+str(new["revision"]),todo_id,"todo.changed",{"revision":new["revision"]})
             if (new["status"]=="completed")!=(t["status"]=="completed"):
                 self._dependent_change(todo_id,new["revision"])
+        return self.todo(todo_id)
+
+    def propose_goal(self,todo_id,expected,generation,*,goal=None,acceptance=None,spec_ref=None,basis=""):
+        """The Chief drafts the next Goal revision. The confirmed one stays in force until the user confirms the draft."""
+        from . import goal as goals
+        if not basis.strip():raise Conflict("a proposed Goal needs its basis")
+        with self.tx():
+            self.check_generation(generation)
+            t=self.todo(todo_id)
+            if t["revision"]!=expected:raise Conflict("todo revision changed")
+            if t["mode"]!="auto" or t["status"] in ("completed","cancelled") or self.transferred_out(todo_id):
+                raise Conflict("todo is not automatically managed")
+            base=goals.current(self,todo_id) or goals.latest(self,todo_id)
+            content=(goal if goal is not None else base["goal"],
+                     goals.texts(acceptance) if acceptance is not None else [c["text"] for c in base["criteria"]],
+                     spec_ref if spec_ref is not None else base["spec_ref"])
+            d=t["goal_draft"]
+            if d and (d["goal"],[c["text"] for c in d["criteria"]],d["spec_ref"],d["basis"])==(*content,basis):
+                return t
+            number=goals.write(self,todo_id,*content,base["authority"],"chief",basis)
+            self._publish("goal:"+todo_id+":"+str(number),todo_id,"goal.proposed",basis)
+        return self.todo(todo_id)
+
+    def confirm_goal(self,todo_id,revision):
+        return self.change_todo(todo_id,self.todo(todo_id)["revision"],confirm_revision=revision)
+
+    def discard_goal(self,todo_id,revision):
+        from . import goal as goals
+        with self.tx():
+            goals.settle(self,todo_id,revision,"discarded_at")
         return self.todo(todo_id)
 
     def _archive_binding(self,member_id,todo_id,binding,native_session,joined_at,reason):

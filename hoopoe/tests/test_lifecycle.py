@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"))
+import goal_fixture
 from chief_time.store import Store,Conflict,decode
 from chief_time.bridge import HC,HCError,same_identity
 from chief_time import lifecycle,survey
@@ -184,7 +185,7 @@ class WorktreeTests(unittest.TestCase):
         rev=self.s.todo("t")["revision"]
         with self.assertRaisesRegex(Conflict,"not authorized"):self.create(generation=g,revision=rev)
         # Simulates the authority value main enables for Todos.
-        with self.s.tx():self.s.db.execute("UPDATE todos SET authority='[\"worktree\"]' WHERE id='t'")
+        with self.s.tx():goal_fixture.grant(self.s,"t",["worktree"])
         row=lifecycle.create_worktree(self.s,"t",str(self.repo),self.base,"w1",generation=g,revision=rev)
         self.assertEqual("owned",row["state"])
         self.assertEqual("chief",self.s.row("SELECT sender FROM actions WHERE kind='worktree'")["sender"])
