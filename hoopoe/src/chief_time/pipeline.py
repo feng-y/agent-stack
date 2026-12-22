@@ -111,6 +111,12 @@ def _forge_receipts(s,todo,facts):
     forge, ci = facts.get("merge",{}), facts.get("ci",{})
     if not forge.get("confirmed") or forge["status"] not in ("opened","merged"):
         return {}
+    current_revision = s.todo(todo)["goal_revision"]
+    prior = s.row("SELECT fact FROM delivery_observations WHERE todo_id=? AND stage='merge' "
+                  "AND goal_revision<>? AND target=? ORDER BY updated DESC LIMIT 1",
+                  (todo,current_revision,encode(delivery.target(s,todo))))
+    if prior and decode(prior["fact"]).get("candidate") == forge.get("candidate"):
+        return {}
     candidate = [delivery.target(s,todo),delivery.contract(s.todo(todo)),forge["candidate"],forge["base"],forge["branch"]]
     refs = {"implementation":"forge:" + sha256(encode(candidate).encode()).hexdigest()}
     if ci.get("status")=="passed" and ci.get("confirmed"):
