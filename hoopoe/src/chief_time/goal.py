@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS goal_revisions (
   goal TEXT NOT NULL, criteria TEXT NOT NULL, spec_ref TEXT NOT NULL, authority TEXT NOT NULL,
   proposed_by TEXT NOT NULL CHECK(proposed_by IN ('user','chief')), basis TEXT NOT NULL DEFAULT '',
   created REAL NOT NULL, confirmed_at REAL, discarded_at REAL,
+  acceptance_pipeline TEXT, -- the user's Pipeline that let the Chief accept when this revision was confirmed
   PRIMARY KEY(todo_id,revision), CHECK(confirmed_at IS NULL OR discarded_at IS NULL)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_goal_draft ON goal_revisions(todo_id)
@@ -32,15 +33,31 @@ def texts(acceptance):
     return out
 
 
+def items(acceptance, confirmed=()):
+    """Criteria as {text, check?}. Text alone keeps the check the user confirmed for the same text."""
+    rows = [{"text": x} if isinstance(x, str) else {k: x[k] for k in ("text", "check") if x.get(k)}
+            for x in ([acceptance] if isinstance(acceptance, str) else acceptance)]
+    texts([r.get("text") for r in rows])
+    known = {c["text"]: c["check"] for c in confirmed if c.get("check")}
+    for given, r in zip([acceptance] if isinstance(acceptance, str) else acceptance, rows):
+        if isinstance(given, str) and r["text"] in known:
+            r["check"] = known[r["text"]]
+        argv = r.get("check")
+        if argv is not None and (not isinstance(argv, list) or len(argv) > 64
+                                 or any(not isinstance(a, str) or not a or "\0" in a for a in argv)):
+            raise Conflict("a criterion's check is one command as a list of arguments")
+    return rows
+
+
 def criteria(acceptance, previous=()):
     """Number the criteria. An unchanged one keeps its id across revisions; a retired id is not reused by its successor."""
     known = {c["text"]: c["id"] for c in previous}
     last = max((int(c["id"][1:]) for c in previous), default=0)
     out = []
-    for text in texts(acceptance):
-        if text not in known:
+    for item in items(acceptance):
+        if item["text"] not in known:
             last += 1
-        out.append({"id": known.get(text) or "c" + str(last), "text": text})
+        out.append({"id": known.get(item["text"]) or "c" + str(last), **item})
     return out
 
 
@@ -83,12 +100,14 @@ def fields(s, todo_id):
             "acceptance": "\n".join(c["text"] for c in shown["criteria"]), "spec_ref": shown["spec_ref"],
             "authority": live["authority"] if live else [], "goal_revision": live["revision"] if live else None,
             "work_revision": work_revision(s, live) if live else None,
+            "acceptance_pipeline": live["acceptance_pipeline"] if live else None,
             "goal_draft": {k: open_draft[k] for k in ("revision", "goal", "criteria", "spec_ref", "authority", "basis", "created")}
                           if open_draft else None}
 
 
-def write(s, todo_id, goal, acceptance, spec_ref, authority, proposed_by, basis="", confirmed=False):
+def write(s, todo_id, goal, wanted, spec_ref, authority, proposed_by, basis="", confirmed=False):
     """Inside a tx: append the next revision. It replaces an open draft."""
+    from . import acceptance
     if not goal.strip():
         raise Conflict("goal and acceptance are required")
     last = latest(s, todo_id)
@@ -99,10 +118,10 @@ def write(s, todo_id, goal, acceptance, spec_ref, authority, proposed_by, basis=
     replaced = draft(s, todo_id)
     if replaced:
         settle(s, todo_id, replaced["revision"], "discarded_at")
-    s.db.execute("INSERT INTO goal_revisions(todo_id,revision,goal,criteria,spec_ref,authority,proposed_by,basis,created,confirmed_at)"
-                 " VALUES(?,?,?,?,?,?,?,?,?,?)",
-                 (todo_id, number, goal, encode(criteria(acceptance, seen.values())), spec_ref, encode(list(authority)),
-                  proposed_by, basis, now(), now() if confirmed else None))
+    s.db.execute("INSERT INTO goal_revisions(todo_id,revision,goal,criteria,spec_ref,authority,proposed_by,basis,created,confirmed_at,acceptance_pipeline)"
+                 " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                 (todo_id, number, goal, encode(criteria(wanted, seen.values())), spec_ref, encode(list(authority)),
+                  proposed_by, basis, now(), now() if confirmed else None, acceptance.grant(s, todo_id) if confirmed else None))
     return number
 
 
@@ -111,13 +130,16 @@ def settle(s, todo_id, revision, column):
     open_draft = draft(s, todo_id)
     if not open_draft or open_draft["revision"] != revision:
         raise Conflict("goal revision %s is not the open draft; read the Goal again" % revision)
-    s.db.execute("UPDATE goal_revisions SET " + column + "=? WHERE todo_id=? AND revision=?", (now(), todo_id, revision))
+    from . import acceptance
+    s.db.execute("UPDATE goal_revisions SET " + column + "=?,acceptance_pipeline=? WHERE todo_id=? AND revision=?",
+                 (now(), acceptance.grant(s, todo_id) if column == "confirmed_at" else None, todo_id, revision))
     s.db.execute("UPDATE outbox SET seen=1 WHERE id=?", ("goal:%s:%d" % (todo_id, revision),))
     return open_draft
 
 
 def state(t):
-    """The Goal state is derived, never stored. `acceptance` arrives with per-criterion evidence."""
+    """The Goal state is derived, never stored."""
+    from .acceptance import met
     if t["status"] == "cancelled":
         return "cancelled"
     if t["goal_revision"] is None:
@@ -126,4 +148,6 @@ def state(t):
         return "complete"
     if t["mode"] == "paused":
         return "paused"
+    if t["decision_kind"] == "accept" or not t["decision"] and t["status"] != "blocked" and all(map(met, t["criterion_evidence"])):
+        return "acceptance"
     return "needs_you" if t["decision"] or t["status"] == "blocked" else "running"

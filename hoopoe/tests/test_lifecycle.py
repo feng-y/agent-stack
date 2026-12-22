@@ -11,6 +11,7 @@ import goal_fixture
 from chief_time.store import Store,Conflict,decode
 from chief_time.bridge import HC,HCError,same_identity
 from chief_time import lifecycle,survey
+from goal_fixture import accept
 
 
 def binding(address,pid,app="claude-code"):
@@ -216,7 +217,7 @@ class WorktreeTests(unittest.TestCase):
         self.h.disconnected=True
         with self.assertRaisesRegex(Conflict,"cannot verify"):lifecycle.cleanup_worktree(self.s,self.h,path,"main",authorization="ok")
         self.h.disconnected=False;self.h.terminals["t9"]["state"]="finished"
-        self.s.change_todo("t",self.s.todo("t")["revision"],status="completed",evidence=["merged"])
+        accept(self.s,"t")
         row=lifecycle.cleanup_worktree(self.s,self.h,path,"main",authorization="ok")
         self.assertEqual("removed",row["state"])
         self.assertFalse(path.exists())

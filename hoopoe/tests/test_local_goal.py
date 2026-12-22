@@ -11,6 +11,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"))
 from chief_time import group, pi_session, retirement
 from chief_time.bridge import HCError
 from chief_time.store import Conflict, Store
+from goal_fixture import accept
 
 
 class LocalGoal(unittest.TestCase):
@@ -56,6 +57,8 @@ class LocalGoal(unittest.TestCase):
         self.assertEqual(["native proof"],[r["body"] for r in results])
         self.s.change_todo("work",1,generation=self.g,status="completed",evidence=["acceptance command passed"],
                            delivery=results[0]["id"])
+        self.assertIsNone(self.s.row("SELECT 1 FROM actions WHERE kind='retire'"))
+        accept(self.s,"work")
 
     def action_state(self):
         return self.s.row("SELECT state FROM actions WHERE kind='retire'")["state"]
@@ -91,7 +94,7 @@ class LocalGoal(unittest.TestCase):
 
     def test_human_takeover_cancels_prepared_retirement(self):
         self.complete()
-        self.s.change_todo("work",2,mode="manual")
+        self.s.change_todo("work",self.s.todo("work")["revision"],mode="manual")
         retirement.advance(self.s,None)
         self.assertEqual("cancelled",self.action_state())
         self.assertEqual("t2",self.s.workers(active_only=False)[0]["address"])

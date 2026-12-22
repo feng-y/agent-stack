@@ -636,12 +636,15 @@ def update(req):
                               write_key=req.get("operationId"), **wanted)
     except Conflict as e:
         t = store.todo(req["todo"])
+        if store.row("SELECT 1 FROM decisions WHERE todo_id=? AND ask_key=? AND kind='accept'", (t["id"], req.get("operationId"))):
+            return {"status": "confirmed", "receipt": {"revision": t["revision"], "applied": "earlier", "acceptance": "asked", **own_fence(store, req)}}
         if all(t[k] == v for k, v in wanted.items() if k != "delivery"):
             return {"status": "confirmed", "receipt": {"revision": t["revision"], "applied": "earlier", **own_fence(store, req)}}
         if paused(store):
             return DEFERRED
         return {"status": "failed", "retryable": False, "error": str(e)}
-    return {"status": "confirmed", "receipt": {"revision": t["revision"], "status": t["status"], **own_fence(store, req)}}
+    return {"status": "confirmed", "receipt": {"revision": t["revision"], "status": t["status"],
+                                               **({"acceptance": "asked"} if t["decision_kind"] == "accept" else {}), **own_fence(store, req)}}
 
 
 def ask(req):
@@ -778,13 +781,17 @@ def check(req):
     if paused(store):
         return DEFERRED
     argv = [str(a) for a in req["argv"]]
-    if not any(tuple(argv[:len(prefix)]) == prefix for prefix in CHECKS):
+    t = store.todo(req["todo"])
+    confirmed = [c.get("check") for c in t["criteria"]] if t["goal_revision"] is not None else []
+    if argv not in confirmed and not any(tuple(argv[:len(prefix)]) == prefix for prefix in CHECKS):
         return {"status": "failed", "retryable": False, "error": "check command is not on the allowlist"}
     w = bound(store, req["todo"], req["target"])
     cwd = cwd_of(w["address"])
     if paused(store):
         return DEFERRED
-    return {"status": "confirmed", "receipt": {"argv": argv, **run(argv, cwd)}}
+    from . import acceptance
+    return {"status": "confirmed", "receipt": {"argv": argv, **acceptance.run_check(
+        store, req["todo"], argv, cwd, req.get("operationId") or os.urandom(16).hex(), run)}}
 
 
 OPS = {"poll": poll, "ack": ack, "brief": brief, "authorize": authorize, "send": send, "status": status,

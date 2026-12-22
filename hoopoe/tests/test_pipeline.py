@@ -12,6 +12,7 @@ from unittest.mock import patch
 import goal_fixture
 from chief_time import core_peer, deployment, delivery, execution_choices, group, handoff, lifecycle, pipeline, pipeline_proofs, runtime_catalog, web_api
 from chief_time.store import Conflict, Store, encode, now
+from goal_fixture import accept
 from test_delivery import FakeGitLab, HOST, PROJECT, IID, binding
 from test_lifecycle import FakeHC, make_repo
 
@@ -483,6 +484,7 @@ class StalePipelineCandidateTests(unittest.TestCase):
                                                        status="completed", evidence=["worker done"])
                         if sealed:
                             change()
+                            accept(s, "work")
                         else:
                             with self.assertRaisesRegex(Conflict, "every Pipeline stage sealed against the current candidate"):
                                 change()
@@ -501,6 +503,7 @@ class StalePipelineCandidateTests(unittest.TestCase):
                 with patch.object(pipeline, "project", return_value=view):
                     s.change_todo("work", s.todo("work")["revision"], generation=generation,
                                   status="completed", evidence=["generic pipeline done"])
+                    accept(s, "work")
                 self.assertEqual("completed", s.todo("work")["status"])
 
     def test_a_pipeline_without_a_projection_cannot_complete_the_todo(self):

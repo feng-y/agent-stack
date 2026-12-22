@@ -18,6 +18,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from chief_time import delivery, handoff, web_api
 from chief_time.store import Conflict, Store, encode
+from goal_fixture import accept
 
 
 class WebApiTest(unittest.TestCase):
@@ -715,7 +716,7 @@ class WebApiTest(unittest.TestCase):
                                  "contract,reviewer,state,created,updated)"
                                  " VALUES(?, 'work','{}','a','main','b','c','w-review',?,?,?)",
                                  (review_id, state, time.time(), time.time()))
-            s.change_todo("work", 3, status="completed", evidence=["real proof"])
+            accept(s, "work")
         todo = next(t for t in self.request("goals/first/state")[1]["todos"] if t["id"] == "work")
         self.assertEqual({("Chief", "合入", "已确认"), ("t-worker", "Worker 回报", "已记录"),
                           ("w-review", "独立评审", "failed"), ("w-review", "独立评审", "passed")},
@@ -743,7 +744,7 @@ class WebApiTest(unittest.TestCase):
         self.login()
         root = self.create()
         with closing(Store(root)) as s:
-            s.change_todo("work", 1, status="completed", evidence=["real proof"])
+            accept(s, "work")
         todo = next(t for t in self.request("goals/first/state")[1]["todos"] if t["id"] == "work")
         self.assertEqual([], todo["contributions"])
 
@@ -790,7 +791,7 @@ class WebApiTest(unittest.TestCase):
             s.delivery(wake, "awaiting", {})
             s.claim(wake, g)
             s.settle(wake, g, "work passed independent review.")
-            s.change_todo("work", s.todo("work")["revision"], status="completed", evidence=["review"])
+            accept(s, "work")
             s.ask("next", s.todo("next")["revision"], g, "Ship the follow-up?", "Recommend ship")
         state = self.request("goals/first/state")[1]
         wake_message = next(m for m in state["messages"] if m["id"] == "outbox:wake:" + wake)

@@ -17,6 +17,7 @@ from urllib.request import Request, urlopen
 
 from chief_time import handoff, pipeline
 from chief_time.store import Store, decode
+from goal_fixture import accept
 from test_lifecycle import binding, make_repo, run
 import test_native_pipeline as native
 
@@ -190,6 +191,7 @@ class DeliveryContinuationTest(unittest.TestCase):
                             s.event("event:"+todo, todo, "worker.reply", {})
                             s.timer("timer:"+todo, todo, 10**10, {})
                         s.change_todo("ordinary", 1, generation=generation, status="completed", evidence=["ordinary check"])
+                        accept(s, "ordinary")
                         if status == "completed":
                             report = root/"evidence.txt"
                             report.write_text("Recorded formal delivery")
@@ -201,6 +203,7 @@ class DeliveryContinuationTest(unittest.TestCase):
                                                 ["artifact:"+version], generation, s.todo("work")["revision"])
                             s.change_todo("work", s.todo("work")["revision"], generation=generation,
                                           status=status, evidence=["formal delivery"])
+                            accept(s, "work")
                         else:
                             args = ("--root", str(root), "update", "work", "--revision", "1", "--status", status)
                             self.assertEqual(invoke(*args, env={**os.environ, "HC_TERMINAL_ID": "t-chief"}).returncode, 2)

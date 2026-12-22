@@ -330,7 +330,7 @@ class GoalRevisionMergeTests(DeliveryCase):
         first = self.s.todo("impl")
         self.s.change_todo("impl", first["revision"], authority=["send", "launch", "merge"])
         self.assertEqual("confirmed", delivery.merge(self.s, self.gl, self.g, "impl")["state"])
-        self.assertTrue(delivery.completion_ready(self.s, self.s.todo("impl")))
+        self.assertIsNone(delivery.completion_ready(self.s, self.s.todo("impl")))
         new_goal(self.s, "impl")
         self.s.change_todo("impl", self.s.todo("impl")["revision"], goal=first["goal"], acceptance=first["acceptance"])
         with self.assertRaisesRegex(Conflict, "confirmed exact-SHA merge receipt"):

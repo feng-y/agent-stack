@@ -21,6 +21,7 @@ from chief_time.store import Store, Conflict, now, encode
 from chief_time import delivery as d
 from chief_time import cli
 from chief_time import group as g
+from goal_fixture import accept
 
 HOST, PROJECT, IID = "gitlab.example.test", "team/app", 7
 A, B = "a" * 40, "b" * 40
@@ -335,6 +336,7 @@ class DeliveryTests(DeliveryCase):
                            status="completed", evidence=["already merged in main; no remaining diff"],
                            supersede_decision=True, decision_kind="merge",
                            decision_reason="already merged in main")
+        accept(self.s, "covered")
         self.assertEqual("completed", self.s.todo("covered")["status"])
         self.assertEqual([], self.s.open_decisions("covered"))
         self.assertEqual([], self.s.rows("SELECT * FROM actions WHERE todo_id='covered' AND kind='merge'"))
@@ -380,6 +382,7 @@ class DeliveryTests(DeliveryCase):
             self.s.change_todo("impl",rev,generation=self.g,status="completed",evidence=["claimed"])
         d.merge(self.s,self.gl,self.g,"impl")
         self.s.change_todo("impl",rev,generation=self.g,status="completed",evidence=["confirmed exact merge"])
+        accept(self.s,"impl")
         self.assertEqual("completed",self.s.todo("impl")["status"])
 
     def confirm(self, body):

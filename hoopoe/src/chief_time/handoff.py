@@ -228,13 +228,14 @@ def create(catalog, name, project, title, source=None, chief_argv=None, pipeline
             group.human_only(s)
             s.save_launch_profile(CHIEF_PROFILE, chief_argv or json.loads(os.environ.get("CHIEF_TIME_CHIEF_ARGV") or "null")
                                   or DEFAULT_CHIEF_ARGV)
+            # The Goal pins what its Pipeline grants, so the binding exists first.
+            atomic_json(staged / META, {"project": project, "title": title, "source": source, "created": now(), "artifacts": [],
+                                        "pipeline": binding, **(metadata or {})})
             if initial_todo:
                 s.create_todo(owner_todo_id, initial_todo["goal"], initial_todo["acceptance"], initial_todo["authority"],
                               auto=bool(initial_todo["authority"]),project=project)
                 for note in initial_todo.get("notes", []):
                     s.note(*note)
-        atomic_json(staged / META, {"project": project, "title": title, "source": source, "created": now(), "artifacts": [],
-                                    "pipeline": binding, **(metadata or {})})
         if runtime_bindings:
             atomic_json(staged / TASK_FILE,runtime_bindings)
         staged.rename(root)

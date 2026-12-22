@@ -8,6 +8,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from chief_time.store import Store, Conflict
 from chief_time import rook
+from goal_fixture import accept
 
 REPO = Path(__file__).resolve().parents[2]
 RC6 = "acbb176c34d10aee3911fa8fca7afe3af77ba83c"
@@ -79,7 +80,7 @@ class RookSchema(unittest.TestCase):
             with s.tx():
                 rook._link_row(s, "RK-7", remote["task"])
                 rook._observe(s, "RK-7", tr("getTaskDetails"), confirm=True)
-            s.change_todo("RK-7", 1, status="completed", evidence=["accepted in Rook"])
+            accept(s, "RK-7")
             rook.poll(s, tr, force=True)
             self.assertEqual("completed", s.todo("RK-7")["status"], "no Rook change, no reopen")
             remote["task"] = {**remote["task"], "status": "in_progress", "revision": 6}

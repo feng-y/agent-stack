@@ -12,12 +12,14 @@ DDL = """
 -- Multi-Agent Todos must set it explicitly; legacy rows keep null when the
 -- Todo had zero or several workers (Thread-level, as schema 10 projected).
 ALTER TABLE decisions ADD COLUMN kind TEXT NOT NULL DEFAULT 'product'
-  CHECK(kind IN ('product','merge','scope','retire'));
+  CHECK(kind IN ('product','merge','scope','retire','accept'));
 ALTER TABLE decisions ADD COLUMN agent_id TEXT;
 ALTER TABLE decisions ADD COLUMN candidate TEXT;
 ALTER TABLE decisions ADD COLUMN checklist TEXT NOT NULL DEFAULT '[]';
 ALTER TABLE decisions ADD COLUMN report_ref TEXT;
 ALTER TABLE decisions ADD COLUMN ask_key TEXT;
+-- What the Chief handed over with an 'accept' decision: evidence notes, next action, Worker reply to retire on.
+ALTER TABLE decisions ADD COLUMN proposal TEXT;
 
 CREATE UNIQUE INDEX decisions_ask_key ON decisions(ask_key)
  WHERE ask_key IS NOT NULL;

@@ -812,12 +812,13 @@ def completion_ready(s,t,*,delivery_evidence=None,confirmed_by=None,
                      confirmation_basis=None,confirmed=None):
     """A registered delivery target keeps its exact merged-SHA gate. Without one, completion
     needs a milestone fact for this Todo's read-back version, cited by the user's own
-    confirmation message, so a stable artifact alone cannot close the Todo."""
+    confirmation message, so a stable artifact alone cannot close the Todo. That message is the user's
+    acceptance, and its id is returned."""
     if not s.row("SELECT todo_id FROM delivery_targets WHERE todo_id=?",(t["id"],)):
         f,version=_delivery_evidence(s,t,delivery_evidence)
         _confirmed_delivery(s,t,confirmed_by,delivery_evidence,f["id"],version,
                             confirmation_basis,confirmed)
-        return True
+        return confirmed_by
     tgt=target(s,t["id"]);ref={k:tgt[k] for k in ("host","project","mr")}
     for a in s.rows("SELECT * FROM actions WHERE todo_id=? AND kind='merge' AND state='confirmed'",(t["id"],)):
         intent=decode(a["intent"]);receipt=decode(a["receipt"]) or {}
@@ -826,5 +827,5 @@ def completion_ready(s,t,*,delivery_evidence=None,confirmed_by=None,
                 and decode(a["target"])==ref and r["target"]==encode(tgt)
                 and r["contract"]==contract(t) and r["head_sha"]==intent.get("sha")
                 and receipt.get("sha")==r["head_sha"] and receipt.get("merge_commit_sha")):
-            return True
+            return None
     raise Conflict("completion requires a confirmed exact-SHA merge receipt for the reviewed current contract")

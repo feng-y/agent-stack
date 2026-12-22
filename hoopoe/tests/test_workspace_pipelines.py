@@ -82,7 +82,8 @@ class WorkspacePipelineTest(unittest.TestCase):
             valid={"id":"check","title":"Check","acceptance":"Has receipt"}
             for bad in ({"name":"a","stages":[]}, {"name":"a","stages":[valid,valid]},
                         {"name":"a","stages":[{**valid,"command":"unapproved"}]},
-                        {"name":"a","stages":[valid],"authority":["merge"]}):
+                        {"name":"a","stages":[valid],"authority":["merge"]},
+                        {"name":"a","stages":[valid],"chiefAccepts":"yes"}):
                 with self.assertRaises(ValueError):
                     workspace_pipelines.update(catalog,{"action":"draft","slug":"x","expect":0,"definition":bad})
             self.assertFalse((catalog/workspace_pipelines.FILE).exists())

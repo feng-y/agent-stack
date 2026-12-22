@@ -79,7 +79,7 @@ export function createHttpApi(base: string): ChiefApi {
 
 export interface MachineDto { key: string; label: string; local?: boolean; ssh?: string; node?: string }
 export interface TaskOptionsDto {
-  pipelines: { id: string; name: string; stages: { id: string; title: string; acceptance: string }[] }[];
+  pipelines: { id: string; name: string; chiefAccepts?: boolean; stages: { id: string; title: string; acceptance: string }[] }[];
   defaultPipeline: string;
   developmentBot: { id: string; name: string; version: string } | null;
   developmentBotVersions?: { id: string; name: string }[];
@@ -182,7 +182,7 @@ export const peers = {
 };
 
 export type PipelineStageDefinition = {id:string;title:string;acceptance:string};
-export type PipelineDefinition = {name:string;stages:PipelineStageDefinition[]};
+export type PipelineDefinition = {name:string;stages:PipelineStageDefinition[];chiefAccepts?:boolean};
 export type PipelineTemplateEntry = {slug:string;revision:number;draft:PipelineDefinition|null;
   versions:(PipelineDefinition & {id:string;state:'published'|'retired'})[]};
 export type PipelineTemplateWrite = {slug:string;expect:number} & (

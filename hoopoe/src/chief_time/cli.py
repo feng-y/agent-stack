@@ -30,6 +30,7 @@ CATALOG = Path(os.environ.get("CHIEF_TIME_CATALOG") or STATE/"goals")
 
 SAFE_NO_SEND={"not_ready_before_call","status_mismatch","blocked","not_found","finished"}
 RUNTIMES={"codex","claude-code","pi"}
+CHECK_HELP="the command that proves the Nth criterion, for example 1='npm test'; without one an independent Review or the user proves it"
 
 
 def out(value):
@@ -54,6 +55,19 @@ def live_rook(s,h,todo_id):
     if s.row("SELECT 1 FROM rook_tasks WHERE todo_id=?",(todo_id,)):
         from . import rook
         rook.refresh(s,todo_id,rook.transport(s,h))
+
+
+def checked_criteria(texts,checks,todo=None):
+    """Attach each --check N=COMMAND to the Nth criterion given, or of the Goal in force."""
+    if not checks:return texts
+    rows=list(texts) if texts is not None else todo["criteria"]
+    for value in checks:
+        number,_,command=value.partition("=")
+        if not number.isdigit() or not 1<=int(number)<=len(rows) or not command.strip():
+            raise Conflict("--check is N=COMMAND, where N counts the criteria from 1")
+        row=rows[int(number)-1]
+        rows[int(number)-1]={"text":row if isinstance(row,str) else row["text"],"check":shlex.split(command)}
+    return rows
 
 
 def page(s):
@@ -489,8 +503,8 @@ def parser():
     scope.add_argument("--root")
     scope.add_argument("--goal",dest="goal_profile",help="use a named local Goal's independent Profile")
     sub=ap.add_subparsers(dest="cmd",required=True)
-    def cmd(n,*args):
-        p=sub.add_parser(n)
+    def cmd(n,*args,**options):
+        p=sub.add_parser(n,**options)
         for a in args:p.add_argument(a)
         return p
     p=cmd("activate");p.add_argument("--terminal",default=os.environ.get("HC_TERMINAL_ID"))
@@ -556,13 +570,20 @@ def parser():
     p.add_argument("--authorized-by",help="the user's unsettled human.message in the claimed wake; its verbatim body is the delegation audit basis. Ask the user when that message has no concrete Todo, project or scope")
     p.add_argument("--delegated-allow",action="append",choices=["send","launch","worktree","merge","rook","accept","retire"],default=[],help="the minimal scope read from that message; --allow must be a subset")
     p.add_argument("--delegation-basis",default="",help="the verbatim excerpt of that message that delegates this Todo; a report-only message has no such basis and must not register")
+    p.add_argument("--check",action="append",default=[],metavar="N=COMMAND",help=CHECK_HELP)
     p=cmd("goal-propose","id");p.add_argument("--goal");p.add_argument("--acceptance",action="append",help="repeat once per criterion")
+    p.add_argument("--check",action="append",default=[],metavar="N=COMMAND",help=CHECK_HELP)
     p.add_argument("--spec-ref");p.add_argument("--basis",required=True);p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True)
     cmd("goal-confirm","id","goal_revision");cmd("goal-discard","id","goal_revision")
+    p=cmd("goal-accept","id",help="the user accepts the Goal; refuses and names each criterion that still lacks evidence");p.add_argument("--revision",type=int,required=True)
+    p.add_argument("--confirm",action="append",default=[],metavar="CRITERION",help="the user verified this criterion, for example c1")
+    p.add_argument("--waive",action="append",default=[],metavar="CRITERION",help="the user accepts this criterion unmet");p.add_argument("--reason",default="",help="why, required with --waive")
+    p=cmd("criterion-check","id","criterion",help="Core runs the criterion's confirmed command in a bound Worker's directory and keeps the result");p.add_argument("--worker",required=True);p.add_argument("--generation",type=int)
     p=cmd("update","id");p.add_argument("--revision",type=int,required=True);p.add_argument("--generation",type=int)
     p.add_argument("--mode",choices=["auto","manual","paused"]);p.add_argument("--status",choices=["pending","active","reviewing","blocked","completed","cancelled"])
     for a in ("next-action","goal","project","spec-ref"):p.add_argument("--"+a)
     p.add_argument("--acceptance",action="append",help="repeat once per criterion")
+    p.add_argument("--check",action="append",default=[],metavar="N=COMMAND",help=CHECK_HELP)
     p.add_argument("--priority",type=int);p.add_argument("--topic")
     p.add_argument("--depends-on",action="append");p.add_argument("--clear-dependencies",action="store_true")
     p.add_argument("--evidence",action="append");p.add_argument("--allow",action="append",choices=["send","launch","worktree","merge","rook","accept","retire","environment","permission"])
@@ -779,10 +800,10 @@ def main():
     h=HC()
     try:
         automatic_add = c=="add" and a.generation is not None
-        if os.environ.get("HC_TERMINAL_ID") and a.goal_profile and (c in ("start","bind","unbind","answer","transfer-todo") or (c=="add" and not automatic_add)):
+        if os.environ.get("HC_TERMINAL_ID") and a.goal_profile and (c in ("start","bind","unbind","answer","goal-accept","transfer-todo") or (c=="add" and not automatic_add)):
             # Setup/handoff must come from a user's local CLI or Herdr.
             raise Conflict("set up local Goal ownership from a user shell outside hc")
-        if c in ("start","answer","bind","unbind","transfer-todo","goal-confirm","goal-discard") or (c in ("add","update") and a.generation is None):
+        if c in ("start","answer","bind","unbind","transfer-todo","goal-confirm","goal-discard","goal-accept") or (c in ("add","update") and a.generation is None):
             group_chat.human_only(s)
         if s.profile()["transfer_id"] and c not in deployment.READONLY_AFTER_EXPORT:
             raise Conflict("profile exported; source is fenced")
@@ -972,7 +993,7 @@ def main():
                     raise Conflict("automatic Todo registration needs --wake, --authorized-by and the delegated --project")
                 authorization=group_chat.authorize_add(s,a.generation,a.wake,a.authorized_by,a.id,a.project,
                                                        a.delegated_allow,a.allow,basis=a.delegation_basis)
-            out(s.create_todo(a.id,a.goal,a.acceptance,a.allow,a.priority,a.auto,a.project,a.spec_ref,
+            out(s.create_todo(a.id,a.goal,checked_criteria(a.acceptance,a.check),a.allow,a.priority,a.auto,a.project,a.spec_ref,
                               a.depends_on,a.topic,authorization=authorization))
         elif c=="ask":
             actor(s,h,a.generation);out(s.ask(a.id,a.revision,a.generation,a.question,a.basis,a.option,a.kind,
@@ -980,10 +1001,20 @@ def main():
                                              report_ref=a.report_ref,ask_key=a.ask_key))
         elif c=="goal-propose":
             actor(s,h,a.generation)
-            out(s.propose_goal(a.id,a.revision,a.generation,goal=a.goal,acceptance=a.acceptance,spec_ref=a.spec_ref,basis=a.basis))
+            out(s.propose_goal(a.id,a.revision,a.generation,goal=a.goal,acceptance=checked_criteria(a.acceptance,a.check,s.todo(a.id)),spec_ref=a.spec_ref,basis=a.basis))
         elif c in ("goal-confirm","goal-discard"):
             if not a.goal_revision.isdigit():raise Conflict("name the draft revision you read")
             out((s.confirm_goal if c=="goal-confirm" else s.discard_goal)(a.id,int(a.goal_revision)))
+        elif c=="goal-accept":out(s.accept_goal(a.id,a.revision,a.confirm,a.waive,a.reason))
+        elif c=="criterion-check":
+            if a.generation is not None:actor(s,h,a.generation)
+            else:group_chat.human_only(s)
+            from . import acceptance as proven,superagent_bridge as host
+            t=s.todo(a.id)
+            argv=next((x.get("check") for x in t["criteria"] if x["id"]==a.criterion),None)
+            if t["goal_revision"] is None or not argv:raise Conflict("this criterion has no confirmed command")
+            if not any(w["todo_id"]==a.id and w["address"]==a.worker for w in s.workers()):raise Conflict("worker is not bound to this Todo")
+            out(proven.run_check(s,a.id,argv,host.cwd_of(a.worker),uuid.uuid4().hex,host.run))
         elif c=="answer":out(s.answer(a.id,a.revision,a.decision_id,a.answer))
         elif c=="pipeline-bind":
             from . import handoff as pipeline_handoff, pipeline
@@ -1101,7 +1132,7 @@ def main():
                 actor(s,h,a.generation)
                 if a.status=="completed":live_rook(s,h,a.id)
             out(s.change_todo(a.id,a.revision,generation=a.generation,mode=a.mode,status=a.status,
-                              next_action=a.next_action,evidence=a.evidence,goal=a.goal,acceptance=a.acceptance,authority=a.allow,
+                              next_action=a.next_action,evidence=a.evidence,goal=a.goal,acceptance=checked_criteria(a.acceptance,a.check,s.todo(a.id)),authority=a.allow,
                               priority=a.priority,project=a.project,spec_ref=a.spec_ref,topic=a.topic,
                               depends_on=[] if a.clear_dependencies else a.depends_on,delivery=a.delivery,
                               supersede_decision=a.supersede_decision,decision_reason=a.decision_reason,

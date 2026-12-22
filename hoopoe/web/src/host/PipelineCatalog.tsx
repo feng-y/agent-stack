@@ -29,6 +29,7 @@ export function PipelineCatalog({machine, defaultPipeline, onPublished}: {
       if(receipt.slug!==request.slug || receipt.revision<=request.expect) throw Error('未核对到版本回执。');
       const last=receipt.versions.at(-1);
       if (request.action==='draft' && (!receipt.draft || receipt.draft.name!==request.definition.name ||
+        Boolean(receipt.draft.chiefAccepts)!==Boolean(request.definition.chiefAccepts) ||
         receipt.draft.stages.length!==request.definition.stages.length || receipt.draft.stages.some((s,i)=>{
           const expected=request.definition.stages[i]; return !expected || s.id!==expected.id || s.title!==expected.title || s.acceptance!==expected.acceptance;
         }))) throw Error('未核对到草稿内容。');
@@ -46,7 +47,7 @@ export function PipelineCatalog({machine, defaultPipeline, onPublished}: {
   const startEdit=(row:PipelineTemplateEntry) => {
     const definition=row.draft ?? row.versions.at(-1);
     if (definition) {
-      setForm({slug:row.slug,expect:row.revision,name:definition.name,stages:definition.stages});
+      setForm({slug:row.slug,expect:row.revision,name:definition.name,stages:definition.stages,chiefAccepts:definition.chiefAccepts});
       setMessage('');
     }
   };
@@ -72,7 +73,7 @@ export function PipelineCatalog({machine, defaultPipeline, onPublished}: {
             {v.state==='published' && v.id!==defaultPipeline && defaultPipeline && <button type="button" className="ct-button"
               disabled={saving||Boolean(form||pending)}
               onClick={()=>setPending({action:'retire',slug:row.slug,expect:row.revision,version:index+1})}>停用 {v.id}</button>}
-            <details><summary>查看阶段 {v.id}</summary><ol>{v.stages.map(s=><li key={s.id}><b>{s.title}</b><p>{s.acceptance}</p></li>)}</ol></details>
+            <details><summary>查看阶段 {v.id}</summary>{v.chiefAccepts && <p>最终验收：Chief 可代为验收</p>}<ol>{v.stages.map(s=><li key={s.id}><b>{s.title}</b><p>{s.acceptance}</p></li>)}</ol></details>
           </li>)}</ol>
         </details>)}
         {pending && <div className="peer-settings-preview" role="group" aria-label="确认模板操作">
@@ -82,8 +83,9 @@ export function PipelineCatalog({machine, defaultPipeline, onPublished}: {
           <button type="button" className="ct-button" disabled={saving} onClick={()=>setPending(undefined)}>取消</button>
         </div>}
         {form && <form aria-label="Pipeline 草稿" onSubmit={e=>{
-          e.preventDefault(); const {slug,expect,name,stages}=form;
-          const definition={name:name.trim(),stages:stages.map(v=>({id:v.id.trim(),title:v.title.trim(),acceptance:v.acceptance.trim()}))};
+          e.preventDefault(); const {slug,expect,name,stages,chiefAccepts}=form;
+          const definition={name:name.trim(),stages:stages.map(v=>({id:v.id.trim(),title:v.title.trim(),acceptance:v.acceptance.trim()})),
+            ...(chiefAccepts?{chiefAccepts:true}:{})};
           if(!idPattern.test(slug)||!definition.name||!plain(definition.name)||
             definition.stages.some(s=>!idPattern.test(s.id)||!s.title||!s.acceptance||!plain(s.title)||!plain(s.acceptance))||
             new Set(definition.stages.map(s=>s.id)).size!==definition.stages.length) {
@@ -95,6 +97,8 @@ export function PipelineCatalog({machine, defaultPipeline, onPublished}: {
             placeholder="例如 team-delivery" onChange={e=>setForm({...form,slug:e.target.value})}/></label>
           <label>模板名称<input value={form.name} required maxLength={100} disabled={saving}
             onChange={e=>setForm({...form,name:e.target.value})}/></label>
+          <label><input type="checkbox" checked={Boolean(form.chiefAccepts)} disabled={saving}
+            onChange={e=>setForm({...form,chiefAccepts:e.target.checked})}/> 允许 Chief 代为验收（每条验收条件仍须有合格证据；不勾选则由你验收）</label>
           {form.stages.map((s,i)=><fieldset key={i} disabled={saving}>
             <legend>阶段 {i+1}</legend>
             <label>阶段标识<input required maxLength={32} value={s.id} onChange={e=>changeStage(i,'id',e.target.value)}/></label>

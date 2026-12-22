@@ -8,6 +8,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"))
 from chief_time.store import Store, Conflict
 from chief_time.cli import tick
 from chief_time.bridge import HCError
+from goal_fixture import accept
 
 
 def binding(address="t1", pid=100, app="claude-code"):
@@ -158,6 +159,7 @@ class ChiefStateTests(unittest.TestCase):
         self.assertEqual(1,len(self.s.rows("SELECT id FROM inbox WHERE kind='worker.done'")))
         with self.assertRaises(Conflict):self.s.change_todo("a",1,generation=self.g,status="completed")
         self.s.change_todo("a",1,generation=self.g,status="completed",evidence=["test artifact"])
+        self.assertEqual("acceptance",self.s.todo("a")["goal_state"])
 
     def test_identity_rebind_invalidates_prepared(self):
         w=self.wake();self.prepare(w)
@@ -177,6 +179,8 @@ class ChiefStateTests(unittest.TestCase):
         self.s.event("late","a","worker.done",{"turn":2})
         self.s.timer("future","a",100,{"reason":"follow up"})
         self.s.change_todo("a",1,generation=self.g,status="completed",evidence=["actual proof"])
+        self.assertEqual("blocked",self.s.todo("a")["status"])
+        accept(self.s,"a")
         self.assertEqual(0,self.s.fire_timers(101))
         self.assertIsNone(self.s.next_timer_due())
         self.assertEqual(1,self.s.row("SELECT cancelled FROM timers WHERE id='future'")["cancelled"])
@@ -188,7 +192,7 @@ class ChiefStateTests(unittest.TestCase):
 
     def test_terminal_events_retired_when_unclaimed_wake_released(self):
         w=self.s.prepare_wake(self.g)
-        self.s.change_todo("a",1,status="completed",evidence=["human verified"])
+        accept(self.s,"a")
         self.s.delivery(w,"not_sent",{"proof":"never sent"})
         self.s.event("arrived-late","a","worker.done",{})
         self.assertEqual([],self.s.snapshot()["pending"])
