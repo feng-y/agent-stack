@@ -803,7 +803,7 @@ def main():
         if os.environ.get("HC_TERMINAL_ID") and a.goal_profile and (c in ("start","bind","unbind","answer","goal-accept","transfer-todo") or (c=="add" and not automatic_add)):
             # Setup/handoff must come from a user's local CLI or Herdr.
             raise Conflict("set up local Goal ownership from a user shell outside hc")
-        if c in ("start","answer","bind","unbind","transfer-todo","goal-confirm","goal-discard","goal-accept") or (c in ("add","update") and a.generation is None):
+        if c in ("start","answer","bind","unbind","transfer-todo","goal-confirm","goal-discard","goal-accept","pipeline-bind") or (c in ("add","update") and a.generation is None):
             group_chat.human_only(s)
         if s.profile()["transfer_id"] and c not in deployment.READONLY_AFTER_EXPORT:
             raise Conflict("profile exported; source is fenced")

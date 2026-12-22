@@ -286,6 +286,14 @@ class CliTests(Case):
         self.assertEqual("completed", self.cli(*accepting)[1]["status"])
 
 
+    def test_only_the_user_binds_a_pipeline(self):
+        self.start(["docs updated"])
+        code, refused = self.cli("pipeline-bind", "work", pipeline.DEFAULT, terminal="t1")
+        self.assertEqual((2, "human group input must come from a separate user terminal, not a managed agent"), (code, refused["error"]))
+        self.assertNotIn("pipeline", handoff.meta(self.root))
+        self.assertEqual(pipeline.DEFAULT, self.cli("pipeline-bind", "work", pipeline.DEFAULT)[1]["id"])
+
+
 class WhoAcceptsTests(Case):
     def test_the_chief_asks_and_only_the_user_s_acceptance_completes(self):
         self.start([{"text": "tests pass", "check": CHECK}, "docs updated"], ("send", "accept", "merge"))
