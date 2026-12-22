@@ -32,7 +32,10 @@ def cli_process(env):
 
 def invoke(*args, env, timeout=30, **kwargs):
     cli, env = cli_process(env)
-    return subprocess.run([*cli, *args], env=env, text=True, capture_output=True, timeout=timeout, **kwargs)
+    try:
+        return subprocess.run([*cli, *args], env=env, text=True, capture_output=True, timeout=timeout, **kwargs)
+    except subprocess.CalledProcessError as exc:
+        raise AssertionError(f"{args} exited {exc.returncode}: {exc.stderr or exc.stdout}") from exc
 
 
 @contextmanager
@@ -289,7 +292,7 @@ class DeliveryContinuationTest(unittest.TestCase):
                     return decode(store.row("SELECT payload FROM inbox WHERE id='native-pipeline:work'")["payload"])["checkpoint"]
 
             def wait_for(field, value):
-                deadline = time.monotonic()+70
+                deadline = time.monotonic()+50
                 while time.monotonic()<deadline:
                     if checkpoint().get(field, "").startswith(value):
                         return
@@ -302,7 +305,7 @@ class DeliveryContinuationTest(unittest.TestCase):
                 config.write_text(json.dumps(plan))
                 # The plan only decides; the Runner's follow-up sends each dispatch.
                 with installed_core(env):
-                    local = json.loads(invoke(*argv, "--wait", "80", env=env, timeout=100, check=True).stdout)
+                    local = json.loads(invoke(*argv, "--wait", "50", env=env, timeout=65, check=True).stdout)
                 self.assertEqual(local["state"], "awaiting_forge_review")
                 self.assertFalse((path/"forge.log").exists())
                 self.assertEqual(len(wire.sends), 2)

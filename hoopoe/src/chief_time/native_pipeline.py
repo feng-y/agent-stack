@@ -499,8 +499,9 @@ def _start_fresh_branch(s, todo, root):
         return
     clean = lifecycle._read(root, "status", "--porcelain") == ""
     if start and not clean:
-        raise Conflict("the switch of this worktree to %s was interrupted. If no git process is running there, remove a leftover "
-                       "index.lock and the files git had begun to copy, or commit your own work; Core then goes on" % start["branch"])
+        raise Conflict("the switch of this worktree to %s was interrupted. If no git process is running there, move any work of your "
+                       "own elsewhere, remove a leftover index.lock and the files git had begun to copy, and run git restore . ; "
+                       "Core then goes on" % start["branch"])
     if lifecycle._read(root, "rev-parse", "HEAD") != spent["candidate"]:
         return
     if start and start.get("goal_revision") != revision:
@@ -519,7 +520,9 @@ def _start_fresh_branch(s, todo, root):
             return
         try:
             git(failed, "fetch", "--no-tags", "origin", "refs/heads/" + spent["branch"])
-        except Conflict:
+        except Conflict as exc:
+            if isinstance(exc.__cause__, subprocess.TimeoutExpired):
+                raise
             git(failed, "fetch", "--no-tags", "origin", "HEAD")  # a stacked MR's target branch may be gone by now
         base = lifecycle._read(root, "rev-parse", "FETCH_HEAD")
         # A fork or a lagging mirror would lose the delivered work.

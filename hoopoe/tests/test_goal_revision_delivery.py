@@ -476,6 +476,11 @@ class SpentMergeRequestTests(unittest.TestCase):
             real = native_pipeline.lifecycle.git
             with patch.object(native_pipeline.lifecycle, "git", lambda path, *a: (_ for _ in ()).throw(hang) if a[0] == "fetch" else real(path, *a)):
                 self.assertIn("git timed out", self.check(s, "timer:hoopoe.followup:hang")["reason"])
+            asked = []
+            with patch.object(native_pipeline.lifecycle, "git", lambda path, *a: asked.append(a) or (_ for _ in ()).throw(hang)
+                              if a[0] == "fetch" else real(path, *a)):
+                self.check(s, "timer:hoopoe.followup:hang2")
+            self.assertEqual(1, len(asked))
             (Path(d)/"away").rename(Path(d)/"origin.git")
             self.assertIn("intent", self.check(s, "timer:hoopoe.followup:2"))
 
@@ -577,12 +582,14 @@ class SpentMergeRequestTests(unittest.TestCase):
     def test_a_half_switched_worktree_is_never_developed_on(self):
         with TemporaryDirectory() as d:
             s, _ = self.delivered(d)
+            tracked = self.git(self.root, "ls-files").splitlines()[0]
             real = native_pipeline.lifecycle.git
 
             def killed(path, *args):
                 if args[0] != "switch":
                     return real(path, *args)
                 (Path(path)/"half").write_text("from main")
+                (Path(path)/tracked).write_text("half written")
                 raise subprocess.TimeoutExpired("git switch", 60)
             with patch.object(native_pipeline.lifecycle, "git", killed):
                 self.assertIn("git timed out", self.check(s, "timer:hoopoe.followup:1")["reason"])
@@ -594,8 +601,12 @@ class SpentMergeRequestTests(unittest.TestCase):
             self.git(self.root, "add", "mine")
             self.git(self.root, "commit", "-qm", "mine")
             self.assertIn("was interrupted", self.check(s, "timer:hoopoe.followup:committed")["reason"])
-            self.git(self.root, "reset", "-q", "--hard", "HEAD~1")
+            self.git(self.root, "reset", "-q", "HEAD~1")
+            (Path(self.root)/"mine").unlink()
+            # Exactly what the reason says.
             (Path(self.root)/"half").unlink()
+            self.assertIn("run git restore . ;", got["reason"])
+            self.git(self.root, "restore", ".")
             self.assertIn("intent", self.check(s, "timer:hoopoe.followup:4"))
             self.assertEqual(self.main, s.row("SELECT base FROM worktrees")["base"])
 
