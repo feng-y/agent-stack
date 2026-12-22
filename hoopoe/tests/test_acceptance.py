@@ -9,6 +9,7 @@ import time
 import unittest
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from chief_time import acceptance, core_peer, delivery, handoff, lifecycle, pipeline, superagent_bridge, workspace_pipelines
 from chief_time.store import Conflict, Store
 from goal_fixture import accept, confirm
