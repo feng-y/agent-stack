@@ -204,6 +204,25 @@ class DispatchEffectTest(unittest.TestCase):
             self.assertEqual(native_execution.active_pipeline_lane(s, "work")["stage"], "implementation")
             self.assertEqual(self.check(s, self.settled())["advanced"], ["implementation"])
 
+    def test_a_turn_that_runs_is_followed_although_core_stopped_before_it_recorded_the_submit(self):
+        for state in ("claimed", "unknown"):
+            with self.subTest(state=state), TemporaryDirectory() as d:
+                s, _, late = self.lost_dispatch(d)
+                record, = self.agent.records
+                record["state"] = state
+                checkpoint = lambda: native_pipeline.decode(s.row("SELECT payload FROM inbox WHERE id='native-pipeline:work'")["payload"])["checkpoint"]
+                before = {"claimed": "dispatched", "unknown": "waiting_native_receipt"}[state]
+                self.assertNotIn("intent", self.check(s, "timer:hoopoe.followup:1"))
+                self.assertEqual((before, []), (checkpoint()["state"], self.wire.sends), "the turn has not arrived")
+                self.wire(late)
+                pinned = record["input"]["instance"]
+                record["input"]["instance"] = "the host before this one"
+                self.check(s, "timer:hoopoe.followup:other")
+                self.assertEqual(before, checkpoint()["state"], "another host cannot speak for it")
+                record["input"]["instance"] = pinned
+                self.assertEqual(["implementation"], self.check(s, "timer:hoopoe.followup:2")["advanced"])
+                self.assertEqual((1, state), (len(self.wire.sends), record["state"]), "only SuperAgent settles the Effect")
+
     def test_a_dispatch_the_host_refused_is_not_dispatched_again(self):
         with TemporaryDirectory() as d:
             s, plan, _ = self.lost_dispatch(d)
