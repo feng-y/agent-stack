@@ -356,7 +356,7 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
                     if typed and not local_review and delivery._target_ref(s,todo)!=forge_binding["target"]:
                         raise Conflict("Rook MR binding changed before the negative Review verdict was recorded")
                     s._event(event_id,todo,"pipeline.native_review_verdict",{
-                        "goal_revision":goal_revision,"contract":contract,"workspace":root,
+                        "goal_revision":goal_revision,"contract":contract,"workspace":root,"repository":lifecycle._common(root),
                         "candidate":candidate,"verdict":"rejected","turn":turn_id,"task":runtime_task,
                         "session":snap["task"]["session"],"outcome":"succeeded","response":turn.get("response")})
                     s.db.execute("UPDATE inbox SET settled=1 WHERE id=?",(event_id,))
@@ -381,7 +381,8 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
             return {"state": "blocked", "stage": stage["id"], "reason": "verification failed", "checks": results}
     if lifecycle._read(cwd, "rev-parse", "HEAD") != candidate or lifecycle._read(cwd, "status", "--porcelain") != "":
         raise Conflict("verification changed the candidate")
-    evidence = {"goal_revision": goal_revision, "contract": contract, "workspace": root, "candidate": candidate, "base": owned["base"], "checks": results, "turn": turn_id,
+    evidence = {"goal_revision": goal_revision, "contract": contract, "workspace": root, "repository": lifecycle._common(root),
+                "candidate": candidate, "base": owned["base"], "checks": results, "turn": turn_id,
                 "session": snap["task"]["session"], "runtime": snap["task"]["runtime"], "response": turn.get("response"),
                 **({"repair_round":round_no,"rejected_candidate":repair["candidate"],"review_turn":repair["reviewTurn"]} if repair else {}),
                 **({"adopted_development":adoption} if adoption else {})}

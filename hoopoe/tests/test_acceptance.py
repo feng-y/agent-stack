@@ -76,6 +76,12 @@ class Case(unittest.TestCase):
         return call({"op": "update", "root": str(self.root), "todo": "work", "revision": revision or self.todo()["revision"],
                      "status": "completed", "evidence": ["the Worker says done"], "operationId": op})[1]
 
+    def reviewed(self, ident, head, state="passed"):
+        t = self.todo()
+        self.s.db.execute("INSERT INTO delivery_reviews(id,todo_id,goal_revision,target,head_sha,target_branch,base_sha,contract,"
+                          "reviewer,state,created,updated) VALUES(?,'work',?,'{}',?,'main','b',?,'r',?,?,?)",
+                          (ident, t["work_revision"], head, delivery.contract(t), state, time.time(), time.time()))
+
     def results(self):
         return {r["id"]: r["result"] for r in self.todo()["criterion_evidence"]}
 
@@ -94,12 +100,14 @@ class CriterionEvidenceTests(Case):
     def test_only_a_passing_run_on_a_clean_commit_counts(self):
         self.assertEqual("recorded", self.check(exit=1, op="failed")["evidence"])
         self.assertEqual({"c1": "failed", "c2": None}, self.results())
-        self.assertIn("未通过", self.complete()["error"])
         self.assertIn("no result", self.check(exit=None, op="timeout")["evidence"])
         self.assertIn("clean committed", self.check(op="writes", touch="left-behind")["evidence"])
         self.assertIn("clean committed", self.check(op="dirty")["evidence"])
         self.assertEqual({"c1": "failed", "c2": None}, self.results())
         (self.repo / "left-behind").unlink()
+        self.assertEqual("asked", self.complete()["receipt"]["acceptance"], "a failed check is the user's to judge")
+        self.assertIn("有 1 条未通过", self.todo()["decision"])
+        self.s.answer("work", self.todo()["revision"], self.todo()["decision_id"], acceptance.REJECT)
         self.assertNotIn("evidence", self.check(op="other", argv=["git", "status"]))
         self.check(op="passed")
         self.assertEqual({"c1": "passed", "c2": None}, self.results())
@@ -154,17 +162,18 @@ class CriterionEvidenceTests(Case):
             "SELECT proof FROM criterion_evidence WHERE result='waived'")["proof"])["reason"])
 
     def test_a_command_on_another_commit_than_the_reviewed_mr_head_does_not_count(self):
-        def reviewed(ident, head):
-            t = self.todo()
-            self.s.db.execute("INSERT INTO delivery_reviews(id,todo_id,goal_revision,target,head_sha,target_branch,base_sha,contract,"
-                              "reviewer,state,created,updated) VALUES(?,'work',?,'{}',?,'main','b',?,'r','passed',?,?)",
-                              (ident, t["work_revision"], head, delivery.contract(t), time.time(), time.time()))
-        reviewed("r1", "a" * 40)
         self.check()
+        first = self.git("rev-parse", "HEAD")
+        self.reviewed("r1", self.commit("two"))
         self.assertEqual({"c1": None, "c2": "passed"}, self.results())
-        self.s.db.execute("DELETE FROM delivery_reviews")
-        reviewed("r2", self.git("rev-parse", "HEAD"))
+        self.check(op="again")
         self.assertEqual({"c1": "passed", "c2": "passed"}, self.results())
+        self.git("reset", "-q", "--hard", first)
+        self.check(op="back")
+        self.assertEqual({"c1": "passed", "c2": None}, self.results(), "the newest fact names the commit")
+        self.s.db.execute("DELETE FROM delivery_reviews")
+        self.reviewed("r2", "a" * 40)
+        self.assertEqual({"c1": "passed", "c2": "passed"}, self.results(), "an MR of another repository leaves this one alone")
 
     def test_evidence_moves_with_a_transferred_todo(self):
         self.check()
@@ -252,6 +261,26 @@ class WhoAcceptsTests(Case):
         self.complete("op-again")
         self.assertEqual("completed", accept(self.s, "work")["status"])
 
+    def test_the_fix_after_a_rejection_can_be_accepted(self):
+        self.start([{"text": "tests pass", "check": CHECK}, "docs updated"])
+        self.reviewed("r", self.git("rev-parse", "HEAD"))
+        self.check()
+        self.complete()
+        self.s.answer("work", self.todo()["revision"], self.todo()["decision_id"], acceptance.REJECT)
+        self.commit("the fix")
+        self.check(op="fixed")
+        self.assertEqual("asked", self.complete("op-fixed")["receipt"]["acceptance"])
+        self.assertEqual("completed", accept(self.s, "work")["status"])
+
+    def test_the_user_can_accept_what_did_not_pass(self):
+        self.start([{"text": "tests pass", "check": CHECK}, "docs updated"])
+        self.reviewed("r", self.git("rev-parse", "HEAD"), "failed")
+        self.check(exit=1)
+        self.complete()
+        self.assertIn("有 2 条未通过", self.todo()["decision"])
+        self.assertEqual("completed", accept(self.s, "work")["status"])
+        self.assertEqual({"c1": "waived", "c2": "waived"}, self.results())
+
     def test_reopening_starts_the_evidence_anew(self):
         self.start([{"text": "tests pass", "check": CHECK}, "docs updated"])
         self.check()
@@ -295,6 +324,11 @@ class WhoAcceptsTests(Case):
                 self.assertIn("belongs to the user", json.dumps(core_peer.local_call(catalog, op, args)))
             with self.assertRaisesRegex(Conflict, "belongs to the user"):
                 handoff.create(catalog, "mine", "sample", "Task", pipeline_id=granting, owner_todo_id="work")
+        default = Store(self.base / "default")
+        self.addCleanup(default.close)
+        default.activate({"address": "t-default", "core": "c", "created_ms": 1, "pid": 1, "foreground_pid": 1, "app": "w", "session": None})
+        with mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t-default"}):
+            self.assertIn("belongs to the user", json.dumps(core_peer.local_call(catalog, *writes[1])), "the default Profile is not in the catalog")
         self.assertEqual(pipeline.DEFAULT, pipeline.default_for(catalog))
         with mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t-user"}):
             self.assertEqual(200, core_peer.local_call(catalog, *writes[1])["status"])
@@ -317,6 +351,8 @@ class WhoAcceptsTests(Case):
         t = self.s.change_todo("work", self.todo()["revision"], goal="Ship it well")
         self.assertEqual((granting, False), (t["acceptance_pipeline"], acceptance.chief_may_accept(self.s, t)))
         self.check(op="again")
+        self.assertFalse(acceptance.chief_may_accept(self.s, self.todo()), "no independent Review")
+        self.reviewed("r", self.git("rev-parse", "HEAD"))
         self.assertTrue(acceptance.chief_may_accept(self.s, self.todo()))
         handoff.atomic_json(self.root / handoff.META, {**handoff.meta(self.root), "pipeline": pipeline.bind(plain, "work", catalog=catalog)})
         self.assertFalse(acceptance.chief_may_accept(self.s, self.todo()))
@@ -400,20 +436,36 @@ class GrantedPipelineTests(unittest.TestCase):
             s, _ = self.run_native(d, chiefAccepts=True, criteria=["test", {"text": "suite", "check": CHECK}])
             root = Path(s.row("SELECT path FROM worktrees")["path"])
             passing = lambda argv, cwd: {"exit": 0, "tail": ""}
+            claim = lambda: s.change_todo("work", s.todo("work")["revision"], generation=s.profile()["generation"],
+                                          status="completed", evidence=["reviewed"])
             other = Path(d) / "other"
             subprocess.run(["git", "init", "-q", str(other)], check=True)
             self.assertIn("must run in " + str(root), acceptance.run_check(s, "work", CHECK, str(other), "elsewhere", passing)["evidence"])
             commit = ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--allow-empty", "-qm", "x"]
             subprocess.run(commit, check=True)
             acceptance.run_check(s, "work", CHECK, str(root), "unreviewed", passing)
-            self.assertEqual(["passed", None], [r["result"] for r in s.todo("work")["criterion_evidence"]])
+            self.assertEqual([None, "passed"], [r["result"] for r in s.todo("work")["criterion_evidence"]])
+            t = claim()
+            self.assertEqual(("accept", "注意：当前提交没有通过独立 Review"),
+                             (t["decision_kind"], s.open_decisions("work")[0]["checklist"][-1]), "a grant does not cover it")
+            s.answer("work", t["revision"], t["decision_id"], acceptance.REJECT)
             subprocess.run(["git", "-C", str(root), "reset", "-q", "--hard", "HEAD~1"], check=True)
             with mock.patch.object(superagent_bridge, "run", side_effect=passing):
                 got = call({"op": "check", "root": str(s.root), "todo": "work", "target": str(root), "argv": CHECK, "operationId": "op"})[1]
             self.assertEqual("recorded", got["receipt"]["evidence"], "Core's own Pipeline has no Worker to name")
-            t = s.change_todo("work", s.todo("work")["revision"], generation=s.profile()["generation"],
-                              status="completed", evidence=["reviewed"])
-            self.assertEqual("completed", t["status"])
+            second = Path(d) / "second"
+            subprocess.run(["git", "-C", str(root), "worktree", "add", "-q", "-b", "second", str(second)], check=True)
+            subprocess.run([*commit[:2], str(second), *commit[3:]], check=True)
+            s.db.execute("INSERT INTO worktrees SELECT ?,todo_id,repo,'second',base,state,action_id,evidence,updated FROM worktrees", (str(second),))
+            self.assertEqual("recorded", acceptance.run_check(s, "work", CHECK, str(second), "second", passing)["evidence"])
+            self.assertFalse(acceptance.chief_may_accept(s, s.todo("work")), "nor a commit in another worktree")
+            acceptance.run_check(s, "work", CHECK, str(root), "back", passing)
+            acceptance.run_check(s, "work", CHECK, str(root), "failing", lambda argv, cwd: {"exit": 1, "tail": ""})
+            t = claim()
+            self.assertEqual("accept", t["decision_kind"], "a failed check on the reviewed commit is the user's to judge")
+            s.answer("work", t["revision"], t["decision_id"], acceptance.REJECT)
+            acceptance.run_check(s, "work", CHECK, str(root), "passing", passing)
+            self.assertEqual("completed", claim()["status"])
 
 
 if __name__ == "__main__":

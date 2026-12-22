@@ -780,6 +780,9 @@ def _delivery_evidence(s,t,ref):
 
 
 def _confirmed_delivery(s,t,message_id,delivery_evidence,fact_id,version,confirmation_basis,confirmed):
+    used=s.row("SELECT payload FROM inbox WHERE id=? AND todo_id=?",("confirm:"+str(message_id),t["id"]))
+    if used and decode(used["payload"])["evidence"]==delivery_evidence:
+        return  # The user sent this claim back once. The message still confirms the same delivery; it accepts nothing.
     if confirmed is not True:
         raise Conflict("the user's message does not confirm this delivery")
     if not message_id or not re.fullmatch(r"[0-9a-f]{32}",message_id):

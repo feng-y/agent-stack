@@ -15,8 +15,8 @@ CREATE TABLE IF NOT EXISTS criterion_evidence (
   id TEXT PRIMARY KEY, todo_id TEXT NOT NULL REFERENCES todos(id), goal_revision INTEGER NOT NULL,
   criterion TEXT NOT NULL, method TEXT NOT NULL CHECK(method IN ('command','person')),
   result TEXT NOT NULL CHECK(result IN ('passed','failed','waived')),
-  candidate TEXT, workspace TEXT, proof TEXT NOT NULL, created REAL NOT NULL,
-  CHECK(method='person' OR (candidate IS NOT NULL AND workspace IS NOT NULL))
+  candidate TEXT, workspace TEXT, repository TEXT, proof TEXT NOT NULL, created REAL NOT NULL,
+  CHECK(method='person' OR (candidate IS NOT NULL AND workspace IS NOT NULL AND repository IS NOT NULL))
 );
 CREATE INDEX IF NOT EXISTS criterion_evidence_goal ON criterion_evidence(todo_id,goal_revision);
 CREATE INDEX IF NOT EXISTS inbox_todo_kind ON inbox(todo_id,kind);
@@ -37,50 +37,61 @@ def grant(s, todo_id):
 
 def chief_may_accept(s, t):
     """The grant was pinned by the confirmed Goal and is still bound: a later Pipeline cannot widen it.
-    It covers only a fully proven Goal whose work Core can place; anything else is the user's to judge."""
-    return (t["acceptance_pipeline"] is not None and t["acceptance_pipeline"] == grant(s, t["id"])
-            and bool(home(s, t)) and all(map(met, current(s, t))))
+    It covers only a fully proven Goal, all of it on the one commit that passed an independent Review in a place
+    Core knows; anything else is the user's to judge."""
+    if t["acceptance_pipeline"] is None or t["acceptance_pipeline"] != grant(s, t["id"]) or not home(s, t):
+        return False
+    rows = current(s, t)
+    return all(map(met, rows)) and rows[0]["reviewed"] is not None and rows[0]["reviewed"] == rows[0]["basis"]
 
 
 def _reviews(s, t):
     from .delivery import contract
     basis = (t["work_revision"], contract(t))
-    out = [{"candidate": r["head_sha"], "verdict": r["state"], "created": r["updated"], "workspace": None, "ref": "review:" + r["id"]}
+    out = [{"candidate": r["head_sha"], "verdict": r["state"], "created": r["updated"], "workspace": None, "repository": None, "ref": "review:" + r["id"]}
            for r in s.rows("SELECT id,head_sha,state,updated FROM delivery_reviews WHERE todo_id=? AND goal_revision=? AND contract=?"
                            " AND state IN ('passed','failed')", (t["id"], *basis))]
     for r in s.rows("SELECT id,payload,created FROM inbox WHERE todo_id=? AND kind IN (?,?,?)", (t["id"], *RECEIPTS)):
         p = decode(r["payload"])
         if (p.get("goal_revision"), p.get("contract")) == basis:
             out.append({"candidate": p["candidate"], "verdict": p.get("verdict"), "created": r["created"],
-                        "workspace": p.get("workspace"), "ref": r["id"]})
+                        "workspace": p["workspace"], "repository": p["repository"], "ref": r["id"]})
     return out
 
 
-def read(s, t):
-    """One row per criterion of the Goal in force: its evidence for the current candidate, or none.
+def _heads(rows, reviews):
+    """The current commit of each repository: the one the newest Review, Pipeline receipt or check of it names.
 
-    The candidate is the commit the newest Review or Pipeline receipt names; a command run on another commit
-    of that delivery proves nothing about it. Without such a receipt it is the last commit Core ran a check on,
-    for each repository. `basis` names what the rows were judged on. Reopening a Goal starts its evidence anew."""
+    A Review of an MR head names no repository. It speaks for the one that has the commit."""
+    from .lifecycle import _read
+    places = {r["repository"] for r in rows}
+    heads = {}
+    for r in sorted([*rows, *reviews], key=lambda r: r["created"]):
+        if r["repository"] is None:
+            r["repository"] = next((p for p in sorted(places) if _read(p, "cat-file", "-e", r["candidate"] + "^{commit}") is not None), "")
+        heads[r["repository"]] = r["candidate"]
+    return heads
+
+
+def read(s, t):
+    """One row per criterion of the Goal in force: its evidence for the current commit, or none.
+
+    `basis` names the commits the rows were judged on and `reviewed` the one an independent Review passed.
+    Reopening a Goal starts its evidence anew."""
     since = t["reopened"] or 0
     rows = [r for r in s.rows("SELECT * FROM criterion_evidence WHERE todo_id=? AND goal_revision=? ORDER BY created,rowid",
                               (t["id"], t["work_revision"])) if r["created"] > since]
-    reviews = sorted(_reviews(s, t), key=lambda r: r["created"])
-    delivered, heads = reviews[-1] if reviews else None, {}
-    for r in rows:
-        if r["method"] == "command" and not (delivered and delivered["workspace"] in (None, r["workspace"])
-                                             and r["candidate"] != delivered["candidate"]):
-            heads[r["workspace"]] = r["candidate"]
-    if delivered:
-        heads[delivered["workspace"]] = delivered["candidate"]
+    reviews = _reviews(s, t)
+    heads = _heads([r for r in rows if r["method"] == "command"], reviews)
     basis = " ".join(sorted(set(heads.values()))) or None
-    verdict = next((r for r in reversed(reviews) if r["candidate"] == delivered["candidate"] and r["verdict"]
-                    and r["created"] > since), None)
+    verdict = max((r for r in reviews if r["verdict"] and r["created"] > since and heads[r["repository"]] == r["candidate"]),
+                  key=lambda r: r["created"], default=None)
+    reviewed = verdict["candidate"] if verdict and verdict["verdict"] == "passed" else None
     out = []
     for c in t["criteria"]:
         own = [r for r in reversed(rows) if r["criterion"] == c["id"]]
         person = next((r for r in own if r["method"] == "person" and r["candidate"] == basis), None)
-        command = next((r for r in own if r["method"] == "command" and heads.get(r["workspace"]) == r["candidate"]), None)
+        command = next((r for r in own if r["method"] == "command" and heads[r["repository"]] == r["candidate"]), None)
         found = person or (command if c.get("check") else verdict)
         if found is None:
             result, method, ref = None, "command" if c.get("check") else "review", None
@@ -88,7 +99,8 @@ def read(s, t):
             result, method, ref = found["result"], found["method"], found["id"]
         else:
             result, method, ref = "passed" if found["verdict"] == "passed" else "failed", "review", found["ref"]
-        out.append({**c, "result": result, "method": method, "ref": ref, "basis": basis,
+        out.append({**c, "result": result, "method": method, "ref": ref, "basis": basis, "reviewed": reviewed,
+                    "review_exists": any(r["verdict"] for r in reviews),
                     "candidate": found["candidate"] if found else None, "workspace": found["workspace"] if found else None})
     return out
 
@@ -108,6 +120,14 @@ def describe(row):
         state += " @" + row["candidate"][:12] if row["result"] else ""
         state += " 于 " + row["workspace"] if row["result"] and row["method"] == "command" else ""
     return "%s「%s」：%s" % (row["id"], row["text"], state)
+
+
+def checklist(rows):
+    """What the user is asked to judge."""
+    lines = [describe(r) for r in rows]
+    if rows[0]["review_exists"] and rows[0]["reviewed"] != rows[0]["basis"]:
+        lines.append("注意：当前提交没有通过独立 Review")
+    return lines
 
 
 def refuse(rows):
@@ -144,13 +164,14 @@ def current(s, t):
 
 def record_checks(s, t, results, candidate, workspace, source):
     """Inside a tx: Core ran these commands on a clean `candidate`. Each criterion takes the run of its own check."""
+    from .lifecycle import _common
     for c in t["criteria"]:
         for r in results:
             if c.get("check") == r["argv"]:
                 key = hashlib.sha256(encode([t["id"], t["work_revision"], c["id"], candidate, source, r["exit"]]).encode()).hexdigest()
-                s.db.execute("INSERT OR IGNORE INTO criterion_evidence VALUES(?,?,?,?,'command',?,?,?,?,?)",
+                s.db.execute("INSERT OR IGNORE INTO criterion_evidence VALUES(?,?,?,?,'command',?,?,?,?,?,?)",
                              (key, t["id"], t["work_revision"], c["id"], "passed" if r["exit"] == 0 else "failed",
-                              candidate, str(workspace), encode({"source": source, **r}), now()))
+                              candidate, str(workspace), _common(workspace), encode({"source": source, **r}), now()))
 
 
 def run_check(s, todo_id, argv, workspace, source, runner):
@@ -174,14 +195,15 @@ def run_check(s, todo_id, argv, workspace, source, runner):
     return {**result, "candidate": before[0], "evidence": "recorded"}
 
 
-def by_person(s, t, rows, proof, result="passed"):
+def by_person(s, t, rows, proof, waive=False):
     """Inside a tx: the user's own word on criteria, for the candidate they were shown."""
     for r in rows:
+        result = "waived" if waive else "passed"
         key = hashlib.sha256(encode([t["id"], t["work_revision"], r["id"], r["basis"], result, proof, t["reopened"]]).encode()).hexdigest()
-        s.db.execute("INSERT OR IGNORE INTO criterion_evidence VALUES(?,?,?,?,'person',?,?,NULL,?,?)",
+        s.db.execute("INSERT OR IGNORE INTO criterion_evidence VALUES(?,?,?,?,'person',?,?,NULL,NULL,?,?)",
                      (key, t["id"], t["work_revision"], r["id"], result, r["basis"], encode(proof), now()))
 
 
 def needs_work(rows):
-    """What a request for the user's acceptance may not leave open: a check Core can run, or a failed Review."""
-    return [r for r in rows if not met(r) and (r.get("check") or r["result"] == "failed")]
+    """What a request for the user's acceptance may not leave open: a check that Core has not run on this commit."""
+    return [r for r in rows if r.get("check") and r["result"] is None]

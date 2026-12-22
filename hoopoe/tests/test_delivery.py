@@ -571,7 +571,12 @@ class DeliveryTests(DeliveryCase):
         self.s.change_todo("release", self.s.todo("release")["revision"], generation=self.g, status="completed",
                            evidence=["merged"], delivery_evidence=ref, confirmed_by=mid, confirmed=True,
                            confirmation_basis="已完成并确认")
-        self.assertEqual("accept", self.s.todo("release")["decision_kind"], "a message is not the user's acceptance")
+        t = self.s.todo("release")
+        self.assertEqual("accept", t["decision_kind"], "a message is not the user's acceptance")
+        self.s.answer("release", t["revision"], t["decision_id"], "暂不通过")
+        self.s.change_todo("release", self.s.todo("release")["revision"], generation=self.g, status="completed",
+                           evidence=["merged"], delivery_evidence=ref, confirmed_by=mid, confirmed=True,
+                           confirmation_basis="已完成并确认")
         accept(self.s, "release")
         self.s.settle(wake, self.g, "first release closed; follow-up registered")
         self.assertEqual(1, self.s.row("SELECT count(*) n FROM outbox WHERE kind='wake' AND body=?",

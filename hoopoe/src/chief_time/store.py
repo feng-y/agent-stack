@@ -1146,7 +1146,7 @@ class Store:
             if waive and not reason.strip():raise Conflict("accepting an unmet criterion needs the user's reason")
             rows={r["id"]:r for r in t["criterion_evidence"]}
             acceptance.by_person(self,t,[rows[c] for c in confirm],{"by":"user"})
-            acceptance.by_person(self,t,[rows[c] for c in waive],{"by":"user","reason":reason},"waived")
+            acceptance.by_person(self,t,[rows[c] for c in waive],{"by":"user","reason":reason},waive=True)
             asked=next((d for d in self.open_decisions(todo_id) if d["kind"]=="accept"),None)
             if asked:
                 self.db.execute("UPDATE decisions SET state='answered',answer=?,updated=? WHERE id=?",
@@ -1164,11 +1164,13 @@ class Store:
         from .delivery import contract
         from .rook import completion_ready
         rows=acceptance.current(self,t)
-        if contract(t)!=proposal["contract"] or [acceptance.describe(r) for r in rows]!=decode(d["checklist"]) or rows[0]["basis"]!=d["candidate"]:
+        if contract(t)!=proposal["contract"] or acceptance.checklist(rows)!=decode(d["checklist"]) or rows[0]["basis"]!=d["candidate"]:
             raise Conflict("the candidate or its evidence changed after this acceptance was asked; answer "+acceptance.REJECT+
                            " and the Chief will check and ask again")
         completion_ready(self,t,fresh_only=False)
-        acceptance.by_person(self,t,[r for r in rows if not acceptance.met(r)],{"by":"user","decision":d["id"]})
+        proof={"by":"user","decision":d["id"]}
+        acceptance.by_person(self,t,[r for r in rows if r["result"] is None],proof)
+        acceptance.by_person(self,t,[r for r in rows if r["result"]=="failed"],proof,waive=True)
         self._change_todo(t["id"],t["revision"],status="completed",evidence=proposal["evidence"],delivery=proposal["delivery"])
 
     def _ask_acceptance(self,t,generation,evidence,delivery,write_key):
@@ -1181,14 +1183,15 @@ class Store:
             from .retirement import accepted
             accepted(self,t,delivery)
         did=uuid.uuid4().hex
-        question="请验收目标："+t["goal"]
+        failed=sum(r["result"]=="failed" for r in rows)
+        question="请验收目标"+("（有 %d 条未通过）"%failed if failed else "")+"："+t["goal"]
         basis="Chief 说明：\n"+"\n".join("- "+e for e in evidence)
         self.db.execute("UPDATE todos SET decision_answer=NULL,revision=revision+1,updated=? WHERE id=?",(now(),t["id"]))
         self.db.execute(
             "INSERT INTO decisions(id,todo_id,question,basis,options,created,state,updated,kind,candidate,checklist,ask_key,proposal)"
             " VALUES(?,?,?,?,?,?,'open',?,'accept',?,?,?,?)",
             (did,t["id"],question,basis,encode([acceptance.ACCEPT,acceptance.REJECT]),now(),now(),rows[0]["basis"],
-             encode([acceptance.describe(r) for r in rows]),write_key or uuid.uuid4().hex,
+             encode(acceptance.checklist(rows)),write_key or uuid.uuid4().hex,
              encode({"contract":contract(t),"evidence":list(evidence),"delivery":delivery})))
         self._gate(t["id"])
         self._keyed(t["id"],write_key)

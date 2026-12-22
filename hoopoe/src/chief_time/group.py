@@ -73,14 +73,15 @@ def human_only_in(catalog):
     term=os.environ.get("HC_TERMINAL_ID")
     if not term:
         return
-    from .views import goal_roots
-    for root in goal_roots(Path(catalog)):
+    from .cli import ROOT
+    # The default Profile and named Profiles live beside the catalog, not in it.
+    for path in {*Path(catalog).glob("*/chief.db"),*Path(catalog).parent.glob("*/chief.db"),*Path(ROOT).glob("chief.db")}:
         try:
-            with closing(sqlite3.connect((root/"chief.db").absolute().as_uri()+"?mode=ro",uri=True)) as db:
-                chief=decode(db.execute("SELECT binding FROM chief WHERE slot=1").fetchone()[0]) or {}
-                agents={chief.get("address"),*(r[0] for r in db.execute("SELECT address FROM workers"))}
-        except (sqlite3.Error,TypeError):
-            continue
+            with closing(sqlite3.connect(path.absolute().as_uri()+"?mode=ro",uri=True)) as db:
+                agents={(decode(r[0]) or {}).get("address") for r in db.execute("SELECT binding FROM chief") if r[0]}
+                agents|={r[0] for r in db.execute("SELECT address FROM workers")}
+        except sqlite3.Error as e:
+            raise Conflict("cannot tell whether this terminal is a managed agent; use a separate user terminal") from e
         if term in agents:
             raise Conflict("this Workspace setting belongs to the user; run it from a separate user terminal, not a managed agent")
 
