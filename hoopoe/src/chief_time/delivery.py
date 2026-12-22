@@ -5,6 +5,7 @@ reviewer's words; the actions ledger owns the merge effect. This module only
 binds them together and adds no second merge engine or effect state machine.
 GhTransport normalizes a GitHub PR into the GitLab MR vocabulary the gates use.
 """
+from datetime import datetime
 import hashlib
 import json
 import re
@@ -92,6 +93,9 @@ class GlabTransport:
     def project(self, host, project):
         return self._get(host, f"projects/{quote(project, safe='')}")
 
+    def committed(self, host, project, sha):
+        return self._get(host, f"projects/{quote(project, safe='')}/repository/commits/{sha}")["committed_date"]
+
     def mrs(self, host, project, branch):
         return self._get(host, f"projects/{quote(project, safe='')}/merge_requests?state=opened&per_page=2"
                                f"&source_branch={quote(branch, safe='')}")
@@ -158,6 +162,9 @@ class GhTransport(GlabTransport):
                 "head_pipeline": {"id": head.get("sha"), "sha": head.get("sha")},
                 "merge_commit_sha": pr.get("merge_commit_sha") if merged else None, "merged_at": pr.get("merged_at")}
 
+    def committed(self, host, project, sha):
+        return self._get(host, f"repos/{project}/commits/{sha}")["commit"]["committer"]["date"]
+
     def jobs(self, host, project, sha):
         """Check runs and commit statuses of one head SHA as GitLab-shaped jobs; same-named ones stay duplicates."""
         runs = self._get(host, f"repos/{project}/commits/{sha}/check-runs?per_page=100", "--paginate", "--slurp")
@@ -199,6 +206,9 @@ class Transport:
 
     def jobs(self, host, *a):
         return self._for(host).jobs(host, *a)
+
+    def committed(self, host, *a):
+        return self._for(host).committed(host, *a)
 
     def merge(self, host, *a):
         return self._for(host).merge(host, *a)
@@ -393,6 +403,21 @@ def _remote_mr(transport, tgt, *, owned=None):
     return mr
 
 
+def _dated(s, todo_id, transport, tgt, mr):
+    """The MR, with the time its head was committed when the head may belong to an earlier Goal."""
+    from . import pipeline_observed
+    if pipeline_observed.goal_start(s, todo_id) is None:
+        return mr
+    prior = pipeline_observed.current(s, todo_id).get("merge", {})
+    if prior.get("candidate") == mr["sha"] and prior.get("committed"):
+        return {**mr, "committed": prior["committed"]}
+    try:
+        at = datetime.fromisoformat(transport.committed(tgt["host"], tgt["project"], mr["sha"]).replace("Z", "+00:00"))
+        return {**mr, "committed": at.timestamp()}
+    except (TransportError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        raise Conflict("blocked: cannot read when the MR head was committed: " + str(exc)) from exc
+
+
 def _binding(t, tgt_ref, mr):
     return {"goal_revision": t["work_revision"], "target": tgt_ref, "head_sha": mr["sha"],
             "target_branch": mr["target_branch"], "base_sha": mr["diff_refs"]["base_sha"],
@@ -432,8 +457,20 @@ def _apply_refresh(s, todo_id, tgt, mr):
         _invalidate(s, todo_id, binding, "candidate head, target or contract changed")
     elif state in ("merged", "closed"):
         _invalidate(s, todo_id, None, "remote MR is " + state, mr["sha"] if state == "merged" else None)
-    from .pipeline_observed import observe_forge
+    from .pipeline_observed import earlier_goal, observe_forge
     observe_forge(s,todo_id,tgt,mr)
+    if (state == "merged" and earlier_goal(s, todo_id, mr["sha"], mr.get("committed"))
+            and not s.row("SELECT 1 FROM actions WHERE todo_id=? AND (kind IN ('merge','push') AND state IN ('prepared','unknown')"
+                          " OR kind='merge' AND state='confirmed' AND goal_revision=?)", (todo_id, s.todo(todo_id)["work_revision"]))):
+        # That MR delivered an earlier Goal. It can take no commit of this one, which needs its own.
+        s.db.execute("DELETE FROM delivery_targets WHERE todo_id=?", (todo_id,))
+        ident = "mr-spent:%s:%d:%s" % (todo_id, s.todo(todo_id)["work_revision"], mr["sha"])
+        s._event(ident, todo_id, "delivery.target_spent", {**tgt, "goal_revision": s.todo(todo_id)["work_revision"],
+                                                           "candidate": mr["sha"], "branch": mr["target_branch"],
+                                                           "mergeCommit": mr.get("merge_commit_sha") or mr.get("squash_commit_sha")})
+        s.db.execute("UPDATE inbox SET settled=1 WHERE id=?", (ident,))
+        s._publish(ident, todo_id, "attention", "MR %s was merged for an earlier Goal and is released. The current Goal needs its own MR."
+                   % mr["web_url"])
 
 
 def refresh(s, transport, todo_id, *, tgt=None):
@@ -442,7 +479,7 @@ def refresh(s, transport, todo_id, *, tgt=None):
     tgt = tgt if tgt is not None else target(s, todo_id)
     prior = pipeline_observed.current(s,todo_id).get("merge")
     try:
-        mr = _remote_mr(transport, tgt)
+        mr = _dated(s, todo_id, transport, tgt, _remote_mr(transport, tgt))
     except Conflict as exc:
         with s.tx():
             if (_target_ref(s,todo_id) == encode(tgt)
@@ -461,7 +498,7 @@ def reconcile(s, transport, todo_id):
     prior_contract = contract(s.todo(todo_id))
     mr, reason, ci = None, None, None
     try:
-        mr = _remote_mr(transport, tgt)
+        mr = _dated(s, todo_id, transport, tgt, _remote_mr(transport, tgt))
     except Conflict as exc:
         reason = str(exc)
     if mr and mr.get("state") in ("opened", "merged"):

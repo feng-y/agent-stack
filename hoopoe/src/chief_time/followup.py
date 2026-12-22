@@ -115,6 +115,16 @@ def read_timer(s,todo):
     return None
 
 
+def _plan_decides(s, todo, plan):
+    """While a native plan still has a stage of its own to run, it knows itself which one needs an open MR.
+
+    It waits for an unresolved merge or push: until that is settled, nobody knows where the Goal starts."""
+    if not plan or s.row("SELECT 1 FROM actions WHERE todo_id=? AND kind IN ('merge','push') AND state IN ('prepared','unknown')",(todo,)):
+        return False
+    projected = pipeline.project(s, handoff.meta(s.root).get("pipeline"))
+    return bool(projected) and any(stage["status"] != "completed" for stage in projected["stages"][:pipeline.NATIVE_STAGES])
+
+
 def reconcile(s, profile, todo, event, next_due, effects=None):
     """Read Core evidence and SuperAgent's dispatch Effects, and commit before control ack.
 
@@ -156,9 +166,11 @@ def _reconcile(s, profile, todo, event, next_due, effects):
             facts = pipeline_observed.current(s,todo)
             forge = facts.get("merge",{})
             candidate = forge.get("candidate") or candidate
-            if not forge.get("confirmed"):
+            if not s.row("SELECT 1 FROM delivery_targets WHERE todo_id=?",(todo,)):
+                candidate = report.get("candidate")  # the MR was spent on an earlier Goal
+            elif not forge.get("confirmed"):
                 reason = forge.get("reason") or "MR readback is unconfirmed"
-            elif forge["status"] != "opened":
+            elif forge["status"] != "opened" and not _plan_decides(s,todo,work["plan"]):
                 reason = "bound MR is " + forge["status"]
             if forge.get("confirmed") and not repairing and target(s,todo) and s.profile()["mode"] == "auto":
                 action = s.row("SELECT id FROM actions WHERE todo_id=? AND kind='merge' AND state='unknown'",(todo,))

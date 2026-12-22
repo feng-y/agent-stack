@@ -1,9 +1,11 @@
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
+import time
 import unittest
 from unittest.mock import patch
 
-from chief_time import delivery, followup, handoff, native_execution, native_pipeline, pipeline
+from chief_time import delivery, followup, handoff, native_execution, native_pipeline, pipeline, pipeline_observed
 from chief_time.store import Conflict
 from test_delivery import A, B, DeliveryCase, FakeGitLab, HOST, IID, PROJECT
 import test_delivery_reconcile
@@ -316,6 +318,342 @@ class GoalRevisionForgeTests(unittest.TestCase):
             self.forge.set(head)
             self.assertEqual([], self.reconcile()["advanced"])
         self.assertEqual(["pending", "pending", "pending"], self.stages())
+
+
+    def test_a_commit_made_before_the_goal_is_no_progress_although_core_never_saw_it(self):
+        self.reconcile()
+        self.forge.dates[B] = time.time() - 60
+        new_goal(self.store)
+        self.forge.set(B)
+        got = self.reconcile()
+        self.assertEqual(([], ["pending", "pending", "pending"]), (got["advanced"], self.stages()))
+        self.assertIn("earlier Goal", got["pipeline"]["observed"]["blockedReason"])
+        self.forge.set("e" * 40)
+        self.assertEqual(["implementation", "verification", "delivery"], self.reconcile()["advanced"])
+
+    def test_the_mr_the_user_binds_under_the_current_goal_counts(self):
+        self.reconcile()
+        self.forge.dates[B] = time.time() - 60
+        new_goal(self.store)
+        self.forge.set(B)
+        self.assertEqual([], self.reconcile()["advanced"])
+        target = delivery.target(self.store, "work")
+        delivery.register_target(self.store, "work", *(target[k] for k in ("host", "project", "mr", "required_checks")))
+        self.assertEqual(["implementation", "verification", "delivery"], self.reconcile()["advanced"])
+
+    def test_an_mr_bound_before_the_first_goal_was_confirmed_is_not_from_an_earlier_one(self):
+        self.store.create_todo("draft", "goal", "proof", ["send"], auto=True, draft=True)
+        delivery.register_target(self.store, "draft", HOST, PROJECT, 99, ["test"])
+        self.store.confirm_goal("draft", 1)
+        self.assertFalse(pipeline_observed.earlier_goal(self.store, "draft", A, None))
+        new_goal(self.store, "draft")
+        self.assertTrue(pipeline_observed.earlier_goal(self.store, "draft", A, time.time() - 60))
+
+    def test_only_a_settled_mr_of_an_earlier_goal_is_spent(self):
+        self.reconcile()
+        self.forge.mr_state.update(state="merged", merge_commit_sha="d" * 40)
+        self.reconcile()
+        bound = lambda: self.store.row("SELECT 1 FROM delivery_targets WHERE todo_id='work'")
+        self.assertTrue(bound(), "the MR of the current Goal stays bound after its merge")
+        t = self.store.todo("work")
+        self.store.db.execute("INSERT INTO actions(id,todo_id,generation,revision,kind,target,intent,state,updated) "
+                              "VALUES('m','work',?,?,'merge','{}','{}','unknown',0)", (self.store.profile()["generation"], t["revision"]))
+        new_goal(self.store)
+        self.reconcile()
+        self.assertTrue(bound(), "an unresolved merge still needs its MR")
+        for kind, state, revision in (("push", "prepared", None), ("merge", "confirmed", 2)):
+            self.store.db.execute("UPDATE actions SET kind=?,state=?,goal_revision=? WHERE id='m'", (kind, state, revision))
+            self.reconcile()
+            self.assertTrue(bound(), "not while its push is open, nor when the merge was made for the current Goal")
+        self.store.db.execute("UPDATE actions SET goal_revision=1 WHERE id='m'")
+        self.reconcile()
+        self.assertFalse(bound())
+
+    def test_a_head_recorded_before_core_read_its_time_keeps_its_stages(self):
+        self.reconcile()
+        new_goal(self.store)
+        self.forge.set(B)
+        self.reconcile()
+        done = ["completed", "completed", "active"]
+        self.assertEqual(done, self.stages())
+        self.store.db.execute("UPDATE delivery_observations SET fact=json_remove(fact,'$.committed')")
+        self.assertEqual(done, self.stages())
+
+    def test_an_undated_head_waits_and_the_first_goal_never_asks(self):
+        with patch.object(self.forge, "committed", side_effect=delivery.TransportError("HTTP 502")) as asked:
+            self.reconcile()
+            asked.assert_not_called()
+            new_goal(self.store)
+            self.forge.set(B)
+            got = self.reconcile()
+            self.assertEqual([], got["advanced"])
+            self.assertIn("cannot read when the MR head was committed", got["forge"]["reason"])
+        self.assertEqual(["implementation", "verification", "delivery"], self.reconcile()["advanced"])
+        with patch.object(self.forge, "committed", side_effect=AssertionError("read once per head")):
+            self.reconcile()
+
+
+class SpentMergeRequestTests(unittest.TestCase):
+    """The MR of an earlier Goal is merged; the next Goal develops from the branch it went into."""
+    goal, step, check, turn, settled, stages = (getattr(test_dispatch_effect.DispatchEffectTest, name) for name in
+                                                ("goal", "step", "check", "turn", "settled", "stages"))
+
+    def git(self, path, *args):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args], cwd=path, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def delivered(self, d, squash=False):
+        """The first Goal is verified natively and its MR is merged on origin."""
+        s, sha, _ = self.goal(d)
+        self.check(s, self.settled())
+        self.agent.dispatch_effects(s, self.wire)
+        self.check(s, self.settled())
+        self.assertEqual(["completed", "completed", "pending"], self.stages(s))
+        self.tree = s.row("SELECT * FROM worktrees")
+        self.root, origin, other = self.tree["path"], Path(d)/"origin.git", Path(d)/"other"
+        self.git(d, "init", "-q", "--bare", "-b", "main", str(origin))
+        self.git(self.root, "remote", "add", "origin", str(origin))
+        self.git(self.root, "push", "-q", "origin", self.tree["base"] + ":refs/heads/main", "HEAD:refs/heads/work")
+        self.git(d, "clone", "-q", str(origin), str(other))
+        if squash:
+            self.git(other, "merge", "-q", "--squash", "origin/work")
+            self.git(other, "commit", "--allow-empty", "-qm", "squashed")
+        else:
+            self.git(other, "merge", "-q", "--no-ff", "-m", "merged", "origin/work")
+        self.git(other, "push", "-q", "origin", "HEAD:main")
+        self.main = self.git(other, "rev-parse", "HEAD")
+        self.forge = FakeGitLab()
+        self.forge.set(sha)
+        self.forge.mr_state.update(state="merged", merge_commit_sha=self.main)
+        delivery.register_target(s, "work", HOST, PROJECT, IID, ["test"])
+        patcher = patch.object(delivery, "Transport", return_value=self.forge)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.forge.dates[sha] = time.time() - 60
+        new_goal(s)
+        return s, sha
+
+    def test_development_starts_again_from_the_merged_branch(self):
+        for squash in (False, True):
+            with self.subTest(squash=squash), TemporaryDirectory() as d:
+                s, sha = self.delivered(d, squash)
+                got = self.check(s, "timer:hoopoe.followup:1")
+                self.assertEqual(2, got["intent"]["authorization"]["goal_revision"])
+                self.assertEqual("development", got["intent"]["input"]["role"])
+                tree = s.row("SELECT * FROM worktrees")
+                self.assertEqual((self.tree["branch"] + "-g2", self.main), (tree["branch"], tree["base"]))
+                self.assertEqual((tree["branch"], self.main), (self.git(self.root, "symbolic-ref", "--short", "HEAD"),
+                                                              self.git(self.root, "rev-parse", "HEAD")))
+                self.assertEqual(sha, self.git(self.root, "rev-parse", self.tree["branch"]), "the old branch stays")
+                with self.assertRaisesRegex(Conflict, "no user-registered delivery target"):
+                    delivery.target(s, "work")
+                self.assertIn("needs its own MR", s.row("SELECT body FROM outbox WHERE id LIKE 'mr-spent:%'")["body"])
+                self.assertNotIn("intent", self.check(s, "timer:hoopoe.followup:2"))
+                self.assertEqual(1, len(s.rows("SELECT id FROM outbox WHERE id LIKE 'mr-spent:%'")))
+
+    def test_work_outside_the_merged_mr_stays_where_it_is(self):
+        for change in ("dirty", "commit"):
+            with self.subTest(change=change), TemporaryDirectory() as d:
+                s, _ = self.delivered(d)
+                (Path(self.root)/"more").write_text("not merged")
+                if change == "commit":
+                    self.git(self.root, "add", "more")
+                    self.git(self.root, "commit", "-qm", "more")
+                head = self.git(self.root, "rev-parse", "HEAD")
+                self.assertIn("intent", self.check(s, "timer:hoopoe.followup:1"))
+                self.assertEqual((self.tree["branch"], head), (self.git(self.root, "symbolic-ref", "--short", "HEAD"),
+                                                              self.git(self.root, "rev-parse", "HEAD")))
+                self.assertTrue((Path(self.root)/"more").exists())
+
+    def test_an_origin_that_cannot_be_read_is_retried(self):
+        with TemporaryDirectory() as d:
+            s, _ = self.delivered(d)
+            (Path(d)/"origin.git").rename(Path(d)/"away")
+            got = self.check(s, "timer:hoopoe.followup:1")
+            self.assertNotIn("intent", got)
+            self.assertIn("cannot start the new Goal from the merged MR", got["reason"])
+            hang = subprocess.TimeoutExpired("git fetch", 60)
+            real = native_pipeline.lifecycle.git
+            with patch.object(native_pipeline.lifecycle, "git", lambda path, *a: (_ for _ in ()).throw(hang) if a[0] == "fetch" else real(path, *a)):
+                self.assertIn("git timed out", self.check(s, "timer:hoopoe.followup:hang")["reason"])
+            (Path(d)/"away").rename(Path(d)/"origin.git")
+            self.assertIn("intent", self.check(s, "timer:hoopoe.followup:2"))
+
+    def test_an_origin_without_the_merge_is_not_a_start(self):
+        with TemporaryDirectory() as d:
+            s, _ = self.delivered(d)
+            self.git(Path(d)/"origin.git", "update-ref", "refs/heads/main", self.tree["base"])
+            got = self.check(s, "timer:hoopoe.followup:1")
+            self.assertNotIn("intent", got)
+            self.assertIn("origin does not contain it", got["reason"])
+            self.assertEqual(self.tree["branch"], self.git(self.root, "symbolic-ref", "--short", "HEAD"))
+            self.git(Path(d)/"other", "push", "-qf", "origin", "HEAD:main")
+            self.assertIn("intent", self.check(s, "timer:hoopoe.followup:2"))
+
+    def test_a_deleted_target_branch_falls_back_to_the_default_branch(self):
+        with TemporaryDirectory() as d:
+            s, _ = self.delivered(d)
+            self.forge.mr_state["target_branch"] = "stacked"
+            self.assertIn("intent", self.check(s, "timer:hoopoe.followup:1"))
+            self.assertEqual(self.main, s.row("SELECT base FROM worktrees")["base"])
+
+    def test_a_taken_branch_name_is_left_alone(self):
+        with TemporaryDirectory() as d:
+            s, sha = self.delivered(d)
+            taken = self.tree["branch"] + "-g2"
+            self.git(self.root, "branch", taken, self.tree["base"])
+            self.assertIn("intent", self.check(s, "timer:hoopoe.followup:1"))
+            self.assertEqual({"branch": taken + "-2", "base": self.main}, s.row("SELECT branch,base FROM worktrees"))
+            self.assertEqual(self.tree["base"], self.git(self.root, "rev-parse", taken))
+            # The Goal after that one is numbered from the original name again.
+            new_goal(s, goal="A third goal")
+            s._event("mr-spent:next", "work", "delivery.target_spent", {"candidate": self.main, "branch": "main", "mergeCommit": None})
+            self.agent.records.pop()
+            self.assertIn("intent", self.check(s, "timer:hoopoe.followup:2"))
+            self.assertEqual(self.tree["branch"] + "-g3", s.row("SELECT branch FROM worktrees")["branch"])
+
+    def test_a_conflicting_branch_name_leaves_the_worktree_clean(self):
+        with TemporaryDirectory() as d:
+            s, _ = self.delivered(d)
+            (Path(d)/"other"/"new.txt").write_text("from main")
+            self.git(Path(d)/"other", "add", "new.txt")
+            self.git(Path(d)/"other", "commit", "-qm", "more on main")
+            self.git(Path(d)/"other", "push", "-q", "origin", "HEAD:main")
+            self.git(self.root, "branch", self.tree["branch"] + "-g2/topic")
+            self.assertIn("intent", self.check(s, "timer:hoopoe.followup:1"))
+            self.assertEqual(self.tree["branch"] + "-g2-2", s.row("SELECT branch FROM worktrees")["branch"])
+            self.assertEqual("", self.git(self.root, "status", "--porcelain"))
+            self.assertTrue((Path(self.root)/"new.txt").exists())
+
+    def test_a_branch_the_user_named_like_a_goal_is_switched_too(self):
+        for name in ("work-g2", "work-g2-3"):
+            with self.subTest(name=name), TemporaryDirectory() as d:
+                s, _ = self.delivered(d)
+                self.git(self.root, "branch", "-m", name)
+                s.db.execute("UPDATE worktrees SET branch=?", (name,))
+                self.assertIn("intent", self.check(s, "timer:hoopoe.followup:1"))
+                self.assertEqual({"branch": name + "-g2", "base": self.main}, s.row("SELECT branch,base FROM worktrees"))
+
+    def test_a_fast_forward_merge_starts_once(self):
+        with TemporaryDirectory() as d:
+            s, sha = self.delivered(d)
+            self.git(Path(d)/"origin.git", "update-ref", "refs/heads/main", sha)
+            self.forge.mr_state.update(merge_commit_sha=None, squash_commit_sha=None)
+            self.assertIn("intent", self.check(s, "timer:hoopoe.followup:1"))
+            self.assertEqual({"branch": self.tree["branch"] + "-g2", "base": sha}, s.row("SELECT branch,base FROM worktrees"))
+            (Path(self.root)/"begun").write_text("work on the new Goal")
+            native_pipeline._start_fresh_branch(s, "work", self.root)
+            self.assertEqual(self.tree["branch"] + "-g2", s.row("SELECT branch FROM worktrees")["branch"])
+
+    def test_a_half_switched_worktree_is_never_developed_on(self):
+        with TemporaryDirectory() as d:
+            s, _ = self.delivered(d)
+            real = native_pipeline.lifecycle.git
+
+            def killed(path, *args):
+                if args[0] != "switch":
+                    return real(path, *args)
+                (Path(path)/"half").write_text("from main")
+                raise subprocess.TimeoutExpired("git switch", 60)
+            with patch.object(native_pipeline.lifecycle, "git", killed):
+                self.assertIn("git timed out", self.check(s, "timer:hoopoe.followup:1")["reason"])
+            for n in (2, 3):
+                got = self.check(s, "timer:hoopoe.followup:%d" % n)
+                self.assertNotIn("intent", got)
+                self.assertIn("run git switch " + self.tree["branch"] + "-g2", got["reason"])
+            (Path(self.root)/"half").unlink()
+            self.assertIn("intent", self.check(s, "timer:hoopoe.followup:4"))
+            self.assertEqual(self.main, s.row("SELECT base FROM worktrees")["base"])
+
+    def test_a_candidate_of_the_old_goal_never_reaches_the_new_goals_review(self):
+        with TemporaryDirectory() as d:
+            s, _, _ = self.goal(d)
+            got = self.check(s, self.settled())
+            self.assertEqual("review", got["intent"]["input"]["role"], "Development of the old Goal is done, its Review is due")
+            self.assertEqual(["completed", "active", "pending"], self.stages(s))
+            self.agent.records[-1]["state"] = "denied"
+            new_goal(s)
+            self.assertEqual(["pending", "pending", "pending"], self.stages(s))
+            got = self.check(s, "timer:hoopoe.followup:1")
+            self.assertEqual(("development", 2), (got["intent"]["input"]["role"], got["intent"]["authorization"]["goal_revision"]))
+
+    def test_an_ignored_file_is_not_overwritten(self):
+        with TemporaryDirectory() as d:
+            s, _ = self.delivered(d)
+            other = Path(d)/"other"
+            (other/"local.cfg").write_text("from main")
+            self.git(other, "add", "local.cfg")
+            self.git(other, "commit", "-qm", "track")
+            self.git(other, "push", "-q", "origin", "HEAD:main")
+            exclude = Path(self.git(self.root, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude"))
+            exclude.parent.mkdir(exist_ok=True)
+            exclude.write_text("local.cfg\n")
+            (Path(self.root)/"local.cfg").write_text("mine")
+            self.assertRegex(self.check(s, "timer:hoopoe.followup:1")["reason"], "cannot start the new Goal.*local.cfg")
+            self.assertEqual("mine", (Path(self.root)/"local.cfg").read_text())
+
+    def test_a_worktree_in_use_is_not_switched(self):
+        with TemporaryDirectory() as d:
+            s, _ = self.delivered(d)
+            with patch.object(native_execution, "reserve_lane", side_effect=Conflict("reconcile the existing Worker")):
+                self.assertIn("reconcile the existing Worker", self.check(s, "timer:hoopoe.followup:1")["reason"])
+            self.assertEqual(self.tree["branch"], self.git(self.root, "symbolic-ref", "--short", "HEAD"))
+
+    def test_a_developed_goal_still_reports_its_merged_mr(self):
+        with TemporaryDirectory() as d, patch(__name__ + ".new_goal"):
+            s, _ = self.delivered(d)
+            self.assertEqual("bound MR is merged", self.check(s, "timer:hoopoe.followup:1")["reason"])
+
+    def test_development_does_not_wait_for_an_open_mr(self):
+        for state in ("merged", "closed"):
+            with self.subTest(state=state), TemporaryDirectory() as d:
+                s, sha = self.delivered(d)
+                self.forge.mr_state.update(state=state)
+                self.forge.set("e" * 40)  # the forge rebased the old work after the Goal changed
+                self.forge.mr_state.update(state=state, merge_commit_sha=self.main if state == "merged" else None)
+                self.assertIn("intent", self.check(s, "timer:hoopoe.followup:1"))
+                self.agent.dispatch_effects(s, self.wire)
+                self.check(s, self.settled())
+                self.agent.dispatch_effects(s, self.wire)
+                self.check(s, self.settled())
+                self.assertEqual(["completed", "completed", "pending"], self.stages(s), "its Review is read too")
+                self.assertEqual("bound MR is " + state, self.check(s, "timer:hoopoe.followup:2")["reason"])
+
+    def test_development_waits_until_the_old_merge_is_settled(self):
+        with TemporaryDirectory() as d:
+            s, _ = self.delivered(d)
+            s.db.execute("INSERT INTO actions(id,todo_id,generation,revision,kind,target,intent,state,updated) "
+                         "VALUES('m','work',0,1,'merge','{}','{}','unknown',0)")
+            got = self.check(s, "timer:hoopoe.followup:1")
+            self.assertEqual(("bound MR is merged", False), (got["reason"], "intent" in got))
+            s.db.execute("UPDATE actions SET state='confirmed',goal_revision=1 WHERE id='m'")
+            self.assertIn("intent", self.check(s, "timer:hoopoe.followup:2"))
+            self.assertEqual(self.main, s.row("SELECT base FROM worktrees")["base"])
+
+    def test_a_crash_after_the_switch_is_completed(self):
+        with TemporaryDirectory() as d:
+            s, _ = self.delivered(d)
+            finish, calls = native_pipeline._finish_fresh_branch, []
+
+            def stop(*args):
+                calls.append(args)
+                if self.git(self.root, "symbolic-ref", "--short", "HEAD").endswith("-g2") and len(calls) < 9:
+                    calls.extend([None] * 9)
+                    raise Conflict("Core stopped")
+                return finish(*args)
+            with patch.object(native_pipeline, "_finish_fresh_branch", stop):
+                self.assertNotIn("intent", self.check(s, "timer:hoopoe.followup:1"))
+            self.assertEqual(self.tree["branch"], s.row("SELECT branch FROM worktrees")["branch"])
+            self.assertIn("intent", self.check(s, "timer:hoopoe.followup:2"))
+            self.assertEqual(self.main, s.row("SELECT base FROM worktrees")["base"])
+
+    def test_a_running_old_turn_keeps_its_branch(self):
+        with TemporaryDirectory() as d:
+            s, _ = self.delivered(d)
+            self.turn()[1].update(state="received", outcome=None)
+            got = self.check(s, "timer:hoopoe.followup:1")
+            self.assertEqual("the previous goal revision still has a native turn in flight", got["reason"])
+            self.assertEqual(self.tree["branch"], self.git(self.root, "symbolic-ref", "--short", "HEAD"))
 
 
 class GoalRevisionMergeTests(DeliveryCase):

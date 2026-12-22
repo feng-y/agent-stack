@@ -111,10 +111,9 @@ def _forge_receipts(s,todo,facts):
     forge, ci = facts.get("merge",{}), facts.get("ci",{})
     if not forge.get("confirmed") or forge["status"] not in ("opened","merged"):
         return {}
-    if s.row("SELECT 1 FROM inbox WHERE todo_id=? AND kind='pipeline.observed' AND json_extract(payload,'$.stage')='merge' "
-             "AND json_extract(payload,'$.goal_revision')<>? AND json_extract(payload,'$.current.candidate')=?",
-             (todo,s.todo(todo)["work_revision"],forge["candidate"])):
-        return {}  # An earlier Goal already had this head; it is no progress on the current one.
+    from .pipeline_observed import earlier_goal
+    if earlier_goal(s,todo,forge["candidate"],forge.get("committed")):
+        return {}
     candidate = [delivery.target(s,todo),delivery.contract(s.todo(todo)),forge["candidate"],forge["base"],forge["branch"]]
     refs = {"implementation":"forge:" + sha256(encode(candidate).encode()).hexdigest()}
     if ci.get("status")=="passed" and ci.get("confirmed"):

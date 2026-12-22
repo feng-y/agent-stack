@@ -69,7 +69,28 @@ def observe_forge(s,todo,target,mr):
     _save(s,todo,"merge",target,{"status":status,"confirmed":status not in ("unknown", "missing-merge-sha"),
           "candidate":mr["sha"],"base":mr["diff_refs"]["base_sha"],"branch":mr["target_branch"],
           "pipeline":head_pipeline.get("id") if isinstance(head_pipeline,dict) else None,"mergeCommit":merged if _sha(merged) else None,
-          "source":mr["web_url"],"reason":reason})
+          "source":mr["web_url"],"reason":reason,**({"committed":mr["committed"]} if mr.get("committed") else {})})
+
+
+def goal_start(s,todo):
+    """When the current Goal began, if the bound MR may hold work of an earlier one. Else None: the first Goal
+    takes its MR as it is, and an MR the user bound under the current Goal is theirs to count."""
+    revision=s.todo(todo)["work_revision"]
+    row=s.row("SELECT g.confirmed_at AS began,d.registered FROM goal_revisions g JOIN delivery_targets d ON d.todo_id=g.todo_id"
+              " WHERE g.todo_id=? AND g.revision=? AND EXISTS(SELECT 1 FROM goal_revisions e WHERE e.todo_id=g.todo_id"
+              " AND e.confirmed_at IS NOT NULL AND e.revision<g.revision)",(todo,revision))
+    return row["began"] if row and row["registered"]<row["began"] else None
+
+
+def earlier_goal(s,todo,head,committed):
+    """True when this MR head is no work on the current Goal: Core saw it under another one, or it was committed before.
+
+    A head without a time was recorded before Core read it; the next readback dates it."""
+    began=goal_start(s,todo)
+    return began is not None and ((committed or began)<began or bool(s.row(
+        "SELECT 1 FROM inbox WHERE todo_id=? AND kind='pipeline.observed' AND json_extract(payload,'$.stage')='merge' "
+        "AND json_extract(payload,'$.goal_revision')<>? AND json_extract(payload,'$.current.candidate')=?",
+        (todo,s.todo(todo)["work_revision"],head))))
 
 
 def unconfirmed_forge(s,todo,target,reason):
