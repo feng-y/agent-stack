@@ -537,9 +537,10 @@ export class NativeRuntimeHost {
     });
   }
   /** Rules out a turn that has not arrived: a submit still on its way is refused before any process starts. */
-  withdraw(turnId: string): { withdrawn: boolean } {
+  withdraw(turnId: string, instance: string): { withdrawn: boolean } {
     if (!idOk(turnId)) throw new Error('invalid_native_turn');
     return this.tx(() => {
+      if (!this.db.prepare('SELECT 1 FROM runtime_meta WHERE instance=?').get(instance)) throw new Error('native_instance_changed');
       if (this.db.prepare('SELECT 1 FROM runtime_turn WHERE id=? UNION ALL SELECT 1 FROM runtime_followup WHERE id=?').get(turnId,turnId))
         return { withdrawn:false };
       this.db.prepare('INSERT OR IGNORE INTO runtime_withdrawn(turn) VALUES(?)').run(turnId);

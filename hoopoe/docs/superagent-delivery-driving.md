@@ -78,7 +78,7 @@ Each must fail on the wrong design and pass on the right one. Both options must 
 7. **Wrong stage or task.** A settled event names a turn of another Task, or a stage that is not the current one. No state change.
 8. **Stale candidate.** A Review turn passes candidate SHA A after a repair produced B. The pass does not certify B, and no MR is opened or merged for A.
 5. **Lost launch.** The host restarts after spawning a Worker and before association. The launch Effect is unknown; no second Worker starts; `reconcile_launches` associates the original exactly once.
-6. **Lost dispatch.** A dispatch row exists and the host has no turn. State stays `waiting_native_receipt`; nothing is resent (`native_pipeline.py:226-229`).
+6. **Lost dispatch.** A dispatch row exists and the host has no turn. The pinned host withdraws the turn id, so a late submit is refused, and Core dispatches under a new id. While that host cannot answer, the state stays `waiting_native_receipt` and nothing is resent (`native_pipeline.dispatch_status`).
 9. **Forged control event.** Application code calls the generic `submit` with `source:'control'` and `payload.control`, or with a forged `timer.due`. The event starts a Run, and the control handler is not called.
 
 ## Decision
@@ -100,7 +100,7 @@ So A, as written above, changes. `_step` keeping its own state in `inbox` marker
 
 | Kind | Does | Receipt | `status` probe | idempotent |
 | --- | --- | --- | --- | --- |
-| `hoopoe.dispatch` | Submit one turn (development, local-review, review or repair) to a native Worker. | Host turn id and epoch | The pinned host shows the turn, or withdraws its id and refuses it from then on (`absent`); another host or none leaves it unknown | false: unknown is never resent. A withdrawn turn is dispatched under a new id, at most three times |
+| `hoopoe.dispatch` | Submit one turn (development, local-review, review or repair) to a native Worker. | Host turn id and epoch | The pinned host shows the turn, or withdraws its id and refuses it from then on (`absent`); no host leaves it unknown, and so does another host unless a person recorded that no Worker of the pinned one is running | false: unknown is never resent. A withdrawn turn is dispatched under a new id, at most three times |
 | `hoopoe.open_mr` | `delivery.open_candidate_mr` | MR iid, head and base | Forge readback by source branch | false |
 | `hoopoe.launch` | Start an HC Worker | Terminal address | `reconcile_launches` association | false |
 | `hoopoe.pipeline` (exists) | phase, review, merge, reconcile | existing | existing | true |

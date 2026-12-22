@@ -1974,10 +1974,10 @@ class Store:
         return {"queued":event_id,"todo":todo_id,**payload}
 
     def _resolve_dispatch(self, todo_id, operation_id, outcome, evidence):
-        """The follow-up, not the Chief, settles a native dispatch. The host confirms one by itself, so a person can only rule it out."""
+        """Record a person's word for `native_pipeline.dispatch_status`, which uses it only once another host answers for the pinned one."""
         from . import superagent_effects
         if outcome!="absent":
-            raise Conflict("the Runtime confirms a dispatch by itself; a person can only settle that it never ran")
+            raise Conflict("the Runtime confirms a dispatch by itself; a person can only say that it is not running")
         self.todo(todo_id)
         unknown=[e["operationId"] for e in superagent_effects.dispatches(self,todo_id) if e["state"]=="unknown"]
         if operation_id not in unknown:
@@ -1986,9 +1986,9 @@ class Store:
         event_id="dispatch-resolve:"+uuid.uuid4().hex
         with self.tx():
             self._event(event_id,todo_id,"dispatch.resolve",payload)
-            # A record for the follow-up, never a wake for the Chief.
-            self.db.execute("UPDATE inbox SET settled=1,disposition='queued' WHERE id=?",(event_id,))
-        return {"queued":event_id,"todo":todo_id,**payload}
+            # Evidence for the next probe, never a wake for the Chief.
+            self.db.execute("UPDATE inbox SET settled=1,disposition='evidence' WHERE id=?",(event_id,))
+        return {"recorded":event_id,"todo":todo_id,**payload}
 
     def recheck_environment(self, action_id, generation, evidence):
         with self.tx():

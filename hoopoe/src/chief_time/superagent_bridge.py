@@ -184,8 +184,11 @@ def dispatch(req):
 
 
 def dispatch_status(req):
-    from . import native_pipeline
-    return native_pipeline.dispatch_status(req, _plan_host(req))
+    from . import native_pipeline, web_api
+    with closing(web_api.open_store(Path(req["root"]))) as store:
+        ruled_out = bool(store.row("SELECT 1 FROM inbox WHERE todo_id=? AND kind='dispatch.resolve' AND json_extract(payload,'$.operationId')=?",
+                                   (req["todo"], req.get("operationId"))))
+    return native_pipeline.dispatch_status(req, _plan_host(req), ruled_out)
 
 
 def bound(store, todo_id, address):

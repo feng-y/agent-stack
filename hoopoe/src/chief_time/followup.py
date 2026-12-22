@@ -71,12 +71,6 @@ def waits(s):
     return result
 
 
-def resolutions(s):
-    """A person's word on unknown dispatches that SuperAgent has not settled yet."""
-    return [{"todo":r["todo_id"],**{k:decode(r["payload"])[k] for k in ("operationId","evidence")}} for r in s.rows(
-        "SELECT todo_id,payload FROM inbox WHERE kind='dispatch.resolve' AND disposition='queued' ORDER BY created,rowid")]
-
-
 def projection(s,todo):
     row = s.row("SELECT payload FROM inbox WHERE todo_id=? AND kind=? ORDER BY created DESC,rowid DESC LIMIT 1",(todo,KIND))
     work = target(s,todo)
@@ -141,10 +135,6 @@ def _reconcile(s, profile, todo, event, next_due, effects):
     # A replay means SuperAgent did not commit this event, so a proposed dispatch may be lost: propose it again.
     if recorded and "proposed" not in decode(recorded["payload"]):
         return decode(recorded["payload"])
-    settled = [e["operationId"] for e in effects or () if e["state"] != "unknown"]
-    with s.tx():
-        s.db.execute("UPDATE inbox SET disposition='applied' WHERE todo_id=? AND kind='dispatch.resolve' AND disposition='queued'"
-                     " AND json_extract(payload,'$.operationId') IN (SELECT value FROM json_each(?))",(todo,encode(settled)))
     routed = task_feedback.route(s,profile,todo)
     work = target(s,todo)
     if not work:
@@ -289,7 +279,7 @@ def tick(catalog,stop,receipts=(),catch_up=None):
                         try:settled = (catch_up(w["socket"],{"op":"wait","task":w["task"],"after":0,"timeoutMs":0}) or {}).get("settled")
                         except Conflict:settled = None
                         if settled:found.append({"todo":w["todo"],"eventId":receipt_id(w["task"],settled["turn"])})
-                    batch.append({"root":str(root),"profile":s.profile()["id"],"tasks":due,"receipts":found,"resolutions":resolutions(s)})
+                    batch.append({"root":str(root),"profile":s.profile()["id"],"tasks":due,"receipts":found})
                     watched += [{"root":str(root),**w} for w in pending]
         except (OSError,sqlite3.Error,Conflict,ValueError,TypeError,KeyError,ApiError):
             continue

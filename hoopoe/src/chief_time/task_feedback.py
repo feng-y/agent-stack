@@ -142,7 +142,8 @@ def receipt(s,row):
                    "AND json_extract(payload,'$.feedback')=?", (todo,message))
     if repair:
         result.update(state="feedback_repair_queued", repair=repair["id"])
-    dispatch = next((e for e in superagent_effects.dispatches(s,todo) if message in e["input"]["feedback"]), None)
+    dispatch = next((e for e in superagent_effects.dispatches(s,todo) if message in e["input"]["feedback"]
+                     and (e["state"],e.get("settledBy")) != ("failed","status")), None)  # not one the host withdrew
     if dispatch:
         turn = dispatch["input"]["turn"]
         result.update(state="feedback_dispatch_pending", dispatch=turn)

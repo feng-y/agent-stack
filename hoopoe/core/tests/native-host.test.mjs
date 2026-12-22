@@ -91,8 +91,10 @@ test('a withdrawn turn never starts, also after a restart, and a turn that arriv
   const db=join(root,'exec.db'),progs={claude:{executable:'claude'},codex:{executable:'codex'}};
   const first=new NativeRuntimeHost(db,progs,openers);
   first.register('work',root,{runtime:'codex'});
-  assert.deepEqual(first.withdraw('late'),{withdrawn:true});
-  assert.deepEqual(first.withdraw('late'),{withdrawn:true});
+  const {instance}=first.inspect('work');
+  assert.throws(()=>first.withdraw('late','another host'),/native_instance_changed/);
+  assert.deepEqual(first.withdraw('late',instance),{withdrawn:true});
+  assert.deepEqual(first.withdraw('late',instance),{withdrawn:true});
   await assert.rejects(first.submit('work','late','write',1),/native_turn_withdrawn/);
   await first.close();
   const next=new NativeRuntimeHost(db,progs,openers);
@@ -101,7 +103,7 @@ test('a withdrawn turn never starts, also after a restart, and a turn that arriv
     assert.equal(calls.length,0,'no process was started for it');
     assert.equal(next.inspect('work').turns.length,0);
     await next.submit('work','late.a2','write',1);
-    assert.deepEqual(next.withdraw('late.a2'),{withdrawn:false});
+    assert.deepEqual(next.withdraw('late.a2',instance),{withdrawn:false});
   } finally {await next.close();rmSync(root,{recursive:true,force:true});}
 });
 

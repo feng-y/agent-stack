@@ -271,14 +271,16 @@ class DispatchEffectTest(unittest.TestCase):
             with self.assertRaisesRegex(Conflict, "native_turn_withdrawn"):
                 self.wire(late)
 
-    def test_another_host_proves_nothing_and_the_user_can_rule_the_dispatch_out(self):
+    def probe(self, s, record):
+        return superagent_bridge.dispatch_status({"root": str(s.root), "todo": "work", **{
+            k: record[k] for k in ("operationId", "input", "authorization")}})["status"]
+
+    def test_another_host_proves_nothing_until_the_user_rules_the_dispatch_out(self):
         with TemporaryDirectory() as d:
             s, _, _ = self.lost_dispatch(d)
             first, = self.agent.records
             first["input"]["instance"] = "a host whose database is gone"
-            s.change_todo("work", s.todo("work")["revision"], goal="A different goal", acceptance="Another")
-            self.agent.dispatch_effects(s, self.wire)
-            self.assertEqual((first["state"], self.wire.withdrawn), ("unknown", set()))
+            self.assertEqual("unknown", self.probe(s, first))
             with self.assertRaisesRegex(Conflict, "confirms a dispatch by itself"):
                 s.queue_effect_resolution("work", first["operationId"], "confirmed", "seen")
             with self.assertRaisesRegex(Conflict, "no unknown dispatch.*" + first["operationId"]):
@@ -286,13 +288,44 @@ class DispatchEffectTest(unittest.TestCase):
             wakes = len(s.pending_events())
             s.queue_effect_resolution("work", first["operationId"], "absent", "no Worker process is left")
             self.assertEqual(wakes, len(s.pending_events()), "the Chief is not woken for it")
-            queued = {"todo": "work", "operationId": first["operationId"], "evidence": "no Worker process is left"}
-            self.assertEqual([queued], followup.resolutions(s))
-            self.check(s, "timer:hoopoe.followup:1")
-            self.assertEqual([queued], followup.resolutions(s), "kept until SuperAgent settles it")
-            first.update(state="failed", settledBy="person")
-            self.assertEqual(2, self.check(s, "timer:hoopoe.followup:2")["intent"]["authorization"]["goal_revision"])
-            self.assertEqual([], followup.resolutions(s))
+            self.assertEqual("absent", self.probe(s, first))
+            self.assertEqual(set(), self.wire.withdrawn)
+            self.assertEqual("unknown", self.probe(s, {**first, "operationId": "hoopoe.dispatch:other"}))
+
+    def test_the_users_word_never_beats_a_turn_the_host_has(self):
+        with TemporaryDirectory() as d:
+            s, _, late = self.lost_dispatch(d)
+            first, = self.agent.records
+            self.wire(late)
+            self.turn()[1].update(state="received", outcome=None)
+            s.change_todo("work", s.todo("work")["revision"], goal="A different goal", acceptance="Another")
+            s.queue_effect_resolution("work", first["operationId"], "absent", "I saw no Worker")
+            with patch.object(native_execution, "local_request", side_effect=Conflict("host unavailable")):
+                self.assertEqual("unknown", self.probe(s, first))
+            self.assertEqual("confirmed", self.probe(s, first))
+            self.agent.dispatch_effects(s, self.wire)
+            got = self.check(s, "timer:hoopoe.followup:1")
+            self.assertEqual("the previous goal revision still has a native turn in flight", got["reason"])
+            self.assertNotIn("intent", got)
+
+    def test_a_note_goes_with_the_attempt_that_runs(self):
+        with TemporaryDirectory() as d:
+            s, _, _ = self.goal(d)
+            note = "3" * 32
+            task_feedback.accept(s, "work", "Mind the edge case", note)
+            self.check(s, self.settled())
+            first = self.agent.records[-1]
+            self.assertEqual([note], first["input"]["feedback"])
+            first["state"] = "unknown"
+            self.check(s, "timer:hoopoe.followup:down")
+            self.assertEqual("bound", s.row("SELECT disposition FROM inbox WHERE id=?", ("task-feedback:" + note,))["disposition"])
+            self.agent.dispatch_effects(s, self.wire)
+            self.check(s, "timer:hoopoe.followup:up")
+            second = self.agent.records[-1]
+            self.assertEqual((first["input"]["turn"] + ".a2", [note]), (second["input"]["turn"], second["input"]["feedback"]))
+            self.assertIn("Mind the edge case", second["input"]["text"])
+            row = s.row("SELECT * FROM inbox WHERE id=?", ("task-feedback:" + note,))
+            self.assertEqual(second["input"]["turn"], task_feedback.receipt(s, row)["dispatch"])
 
     def test_a_lost_dispatch_stays_unknown_while_the_host_is_away_and_is_never_resent(self):
         with TemporaryDirectory() as d:
@@ -312,7 +345,7 @@ class DispatchEffectTest(unittest.TestCase):
             self.assertEqual(record["state"], "unknown")
             with patch.object(native_execution, "configured_socket", lambda: self.socket), \
                     patch.object(native_execution, "local_request", lambda _, req: self.wire(req)):
-                request = {"root": str(s.root), "todo": "work", "input": record["input"], "authorization": record["authorization"]}
+                request = {"root": str(s.root), "todo": "work", "operationId": record["operationId"], "input": record["input"], "authorization": record["authorization"]}
                 with patch.object(native_execution, "local_request", side_effect=Conflict("host unavailable")):
                     self.assertEqual(superagent_bridge.dispatch_status(request), {"status": "unknown"})
 

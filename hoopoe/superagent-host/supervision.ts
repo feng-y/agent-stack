@@ -9,9 +9,7 @@ import { probe, viaBridge, type Bridge, type Input } from './chief.ts';
 export type FollowupTask = { todo: string; intervalMs: number };
 /** A settled native turn, identified as `native-turn:<task>:<turn>:settled`, that should check its Todo now. */
 export type SettledReceipt = { todo: string; eventId: string };
-/** The user's word that a dispatch the host cannot speak for never ran. */
-export type Resolution = { todo: string; operationId: string; evidence: string };
-type Profile = { root: string; profile: string; tasks: FollowupTask[]; receipts?: SettledReceipt[]; resolutions?: Resolution[] };
+type Profile = { root: string; profile: string; tasks: FollowupTask[]; receipts?: SettledReceipt[] };
 const scheduleId = 'hoopoe.followup';
 const scopeFor = (owner: string, todo: string): Scope => ({ module: 'hoopoe-followup', owner, workRef: todo });
 
@@ -46,7 +44,7 @@ export function dispatchExecutor(bridge: Bridge): EffectExecutor {
   };
 }
 
-export async function supervise({ root, profile, tasks, receipts = [], resolutions = [] }: Profile, now = Date.now(), bridge: Bridge = bridgeFor(root)) {
+export async function supervise({ root, profile, tasks, receipts = [] }: Profile, now = Date.now(), bridge: Bridge = bridgeFor(root)) {
   if (!tasks.length) return;
   const directory = join(root, 'superagent');
   mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -104,10 +102,6 @@ export async function supervise({ root, profile, tasks, receipts = [], resolutio
       if (!watched.has(receipt.todo) || !receipt.eventId.startsWith('native-turn:')) continue;
       await agent.submitControl(scopeFor(profile, receipt.todo), { eventId: receipt.eventId, source: 'native', kind: 'native.settled',
         occurredAt: now, workRef: receipt.todo, payload: {} }, 'delivery.reconcile');
-    }
-    for (const { todo, operationId, evidence } of resolutions) {
-      if (watched.has(todo) && operationId.startsWith(DISPATCH + ':'))
-        await agent.resolveEffect(scopeFor(profile, todo), operationId, 'absent', evidence);
     }
     await agent.tick(now);
     // The first pass may dispatch; its settlement is a control event, checked now and not at the next fallback.

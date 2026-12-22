@@ -40,7 +40,7 @@ async function call(host:NativeRuntimeHost,m:Record<string,unknown>) {
       return host.select(task,pick(m),num(m,'epoch'),model);
     }
     case 'submit': return host.submit(task,str(m,'turn'),str(m,'text'),num(m,'epoch'));
-    case 'withdraw': return host.withdraw(str(m,'turn'));
+    case 'withdraw': return host.withdraw(str(m,'turn'),str(m,'instance'));
     case 'enqueue': {
       const x=m.scope===undefined?null:object(m.scope);
       return host.enqueue(task,str(m,'turn'),str(m,'text'),num(m,'epoch'),

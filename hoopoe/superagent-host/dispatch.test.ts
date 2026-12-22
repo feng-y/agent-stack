@@ -6,7 +6,7 @@ import { after, test } from 'node:test';
 import { listCommittedEffects, type Scope } from '@superagent/core';
 import { openSqliteDocumentReader } from '@superagent/core/adapters/sqlite';
 import type { Bridge } from './chief.ts';
-import { supervise, type Resolution } from './supervision.ts';
+import { supervise } from './supervision.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'hoopoe-dispatch-'));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -35,8 +35,8 @@ function host(name: string, execute: () => { code: number; reply: Record<string,
     return { code: 2, reply: { message: 'unexpected ' + request.op } };
   };
   const root = join(dir, name);
-  const pass = (now: number, receipts: Array<{ todo: string; eventId: string }> = [], resolutions: Resolution[] = []) =>
-    supervise({ root, profile, tasks: [{ todo: 'work', intervalMs: 60_000 }], receipts, resolutions }, now, bridge);
+  const pass = (now: number, receipts: Array<{ todo: string; eventId: string }> = []) =>
+    supervise({ root, profile, tasks: [{ todo: 'work', intervalMs: 60_000 }], receipts }, now, bridge);
   const ops = (op: string) => calls.filter(call => call.op === op);
   const committed = async () => {
     const reader = openSqliteDocumentReader(join(root, 'superagent', 'superagent.db'));
@@ -121,16 +121,4 @@ test('a dispatch the host withdrew is settled as never sent and the decider is t
   assert.deepEqual((await committed()).map(effect => [effect.state, effect.settledBy]), [['failed', 'status']]);
   const told = ops('pipeline_followup').find(check => (check.event as string).endsWith(':failed'))!.effects as Array<Record<string, unknown>>;
   assert.deepEqual([told[0]!.state, told[0]!.settledBy], ['failed', 'status']);
-});
-
-test('a person rules out a dispatch the host cannot speak for', async () => {
-  const { pass, ops, committed } = host('person', () => ({ code: 3, reply: { message: 'native command result unconfirmed' } }));
-  await pass(1_000);
-  const word = { todo: 'work', operationId: intent.operationId, evidence: 'no Worker process is left' };
-  await pass(2_000, [], [word]);
-  await pass(3_000, [], [word]);
-  assert.deepEqual((await committed()).map(effect => [effect.state, effect.settledBy, effect.personEvidence]),
-    [['failed', 'person', word.evidence]]);
-  assert.equal(ops('pipeline_followup').filter(check => (check.event as string).endsWith(':failed')).length, 1);
-  assert.equal(ops('dispatch').length, 1);
 });
