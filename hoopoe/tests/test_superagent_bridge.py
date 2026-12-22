@@ -398,6 +398,21 @@ class SuperAgentBridgeTests(unittest.TestCase):
         self.assertEqual(reply["ci"]["candidate"],"b"*40)
         self.assertNotEqual(reply["ci"]["status"],"passed")
 
+    def test_delivery_reconcile_sees_a_new_head_while_an_old_ask_is_pending(self):
+        from chief_time import delivery as d
+        gl=self.delivery_todo()
+        req={"op":"delivery_reconcile","root":self.root,"todo":"todo-a"}
+        with mock.patch.object(d,"Transport",return_value=gl):
+            call(req)
+            t=self.store.todo("todo-a")
+            self.store.ask("todo-a",t["revision"],self.store.profile()["generation"],"merge "+"a"*40+"?","old candidate")
+            self.assertFalse(self.store.ready(self.store.todo("todo-a")))
+            gl.set("b"*40,status="running")
+            reply=call(req)[1]
+        self.assertEqual(reply["forge"]["candidate"],"b"*40)
+        self.assertEqual(reply["ci"]["candidate"],"b"*40)
+        self.assertNotEqual(reply["ci"]["status"],"passed")
+
     def test_delivery_reconcile_unknown_candidate_stays_unconfirmed(self):
         from chief_time import delivery as d
         gl=self.delivery_todo()
