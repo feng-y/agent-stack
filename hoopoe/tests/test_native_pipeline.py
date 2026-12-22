@@ -218,6 +218,18 @@ class NativePipelineTest(unittest.TestCase):
                 self.assertEqual(len(set(wire.sends)),2)
                 self.assertEqual(len(wire.sends),2)
 
+    def test_last_native_receipt_stays_pending_to_wake_the_chief_on_any_pipeline(self):
+        with TemporaryDirectory() as d:
+            s, sha, plan = self.fixture(d,pipeline.DEFAULT)
+            wire = Wire(sha)
+            with closing(s):
+                for _ in range(5):
+                    got = native_pipeline.step(s,"work",plan,wire)
+                self.assertEqual(got["state"],"verified")
+                self.assertEqual([(e["kind"],e["id"].rsplit(":",1)[1],e["todo_id"]) for e in s.pending_events()
+                                  if e["kind"].startswith("pipeline.")],
+                                 [("pipeline.native_verified","verification","work")])
+
     def test_uncertain_turn_does_not_replay_or_promote(self):
         with TemporaryDirectory() as d:
             s, sha, plan = self.fixture(d,pipeline.DEFAULT)

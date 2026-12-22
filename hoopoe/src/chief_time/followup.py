@@ -132,13 +132,14 @@ def _reconcile(s, profile, todo, event, next_due, effects):
         raise Conflict("follow-up Profile identity changed")
     ident = "pipeline-followup:"+sha256(encode([profile,todo,event]).encode()).hexdigest()
     recorded = s.row("SELECT payload FROM inbox WHERE id=? AND todo_id=?",(ident,todo))
-    if recorded:
+    # A replay means SuperAgent did not commit this event, so a proposed dispatch may be lost: propose it again.
+    if recorded and "proposed" not in decode(recorded["payload"]):
         return decode(recorded["payload"])
     routed = task_feedback.route(s,profile,todo)
     work = target(s,todo)
     if not work:
         return {"state":"inbox_only","routed":routed}
-    reason, advanced, step = None, [], None
+    reason, advanced, step, intent = None, [], None, None
     readbacks = {}
     attempt = next(iter(dispatch_receipts.project(s,todo)),None)
     report = (attempt or {}).get("report") or {}
@@ -191,7 +192,9 @@ def _reconcile(s, profile, todo, event, next_due, effects):
                     if step["state"] == "stage_completed":
                         advanced.append(step["stage"])
                     candidate = step.get("candidate") or candidate
-                    reason = step.get("reason")
+                    # The receipt that settles a turn also proposes the next dispatch; no timer is needed.
+                    due = step.get("next") or step
+                    reason, intent = due.get("reason"), due.get("intent")
                 else:
                     reason = plan.get("checkpoint",{}).get("reason")
     elif not work["mr"]:
@@ -202,6 +205,7 @@ def _reconcile(s, profile, todo, event, next_due, effects):
               **({"feedbackRouted":routed} if routed else {}),
               **({"readbacks":readbacks} if readbacks else {}),
               **({"dispatch":attempt["id"]} if attempt else {}),
+              **({"proposed":intent["operationId"]} if intent else {}),
               **({k:step[k] for k in ("stage","turn","receipt") if k in step} if step else {})}
     with s.tx():
         s._event(ident,todo,KIND,result)
@@ -209,8 +213,7 @@ def _reconcile(s, profile, todo, event, next_due, effects):
         if (handoff.meta(s.root).get("pipeline") or {}).get("ownerTodoId") == todo:
             s.db.execute("UPDATE timers SET cancelled=1 WHERE todo_id=? AND id LIKE 'watch:%' "
                          "AND fired=0 AND cancelled=0",(todo,))
-    # The intent is not kept in the row above: a replayed event waits for the next check to propose it again.
-    return {**result,"intent":step["intent"]} if step and "intent" in step else result
+    return {**result,"intent":intent} if intent else result
 
 
 def _read_release(s,todo,facts,transport):

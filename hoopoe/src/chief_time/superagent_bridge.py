@@ -656,17 +656,22 @@ def ask(req):
     return {"status": "confirmed", "receipt": {"revision": t["revision"], "decision": t["decision"], **fence(req["revision"], t["revision"])}}
 
 
-def phase_args(req):
-    return (req.get("phaseKey") or "", req.get("phaseTitle") or "", req.get("phaseOrdinal") or 0,
-            req.get("status") or "pending", req.get("acceptance") or "", req.get("evidence") or [])
+def record_stage(store, req):
+    """The Chief names a bound stage by its `phaseKey`; the Pipeline definition owns title, order and acceptance."""
+    from . import handoff, pipeline
+    if type(req.get("revision")) is not int:
+        raise Rejected("a stage write requires the decided Todo revision")
+    with handoff.catalog_lock(store.root.parent):
+        binding = handoff.meta(store.root).get("pipeline")
+        stage = next((d["id"] for d in (binding or {}).get("stages", ()) if pipeline.key(binding, d["id"]) == req.get("phaseKey")), None)
+        return pipeline.record(store, binding, req["todo"], stage, req.get("status") or "pending", req.get("evidence") or [],
+                               store.profile()["generation"], req["revision"], req.get("operationId"))
 
 
 def phase_row(store, todo, req):
-    """The stored phase this request names, or None when it differs from what the request writes."""
-    key, title, ordinal, status_, acceptance, evidence = phase_args(req)
-    row = store.row("SELECT * FROM phases WHERE todo_id=? AND phase_key=?", (todo, key))
-    if not row or (row["title"], row["ordinal"], row["status"], row["acceptance"],
-                   decode(row["evidence"])) != (title, ordinal, status_, acceptance, list(evidence)):
+    """The stored stage this request names, or None when it differs from what the request writes."""
+    row = store.row("SELECT * FROM phases WHERE todo_id=? AND phase_key=?", (todo, req.get("phaseKey")))
+    if not row or (row["status"], decode(row["evidence"])) != (req.get("status") or "pending", req.get("evidence") or []):
         return None
     return {**row, "evidence": decode(row["evidence"])}
 
@@ -716,8 +721,7 @@ def pipeline(req):
         todo = req["todo"]
         generation = store.profile()["generation"]
         if op == "phase":
-            row = store.upsert_phase(todo, *phase_args(req), generation=generation, expected_revision=req.get("revision"),
-                                     write_key=req.get("operationId"))
+            row = record_stage(store, req)
             return {"status": "confirmed", "receipt": {"operation": "phase", "phase": row, **own_fence(store, req)}}
         transport = delivery.Transport()
         if op == "review":

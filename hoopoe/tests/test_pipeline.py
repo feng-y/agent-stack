@@ -321,8 +321,12 @@ class DeliveryPipelineTests(unittest.TestCase):
                 g=s.activate(binding("t-chief",1),auto=True)["generation"]
                 path,_=self._worktree(s,d,"work")
                 bound=handoff.meta(root)["pipeline"]
-                s.upsert_phase("work",pipeline.key(bound,"production"),"fake",400,"completed",
-                               evidence=["unverified string"],generation=g)
+                with self.assertRaisesRegex(Conflict,"written through pipeline.record"):
+                    s.upsert_phase("work",pipeline.key(bound,"production"),"fake",400,"completed",
+                                   evidence=["unverified string"],generation=g)
+                with s.tx():
+                    s._upsert_phase_row("work",pipeline.key(bound,"production"),"fake",400,"completed","",
+                                        ["unverified string"],None)
                 self.assertEqual(pipeline.project(s,bound)["stages"][-1]["status"],"unverified")
                 s.bind("work",binding("t-live1",4),path)
                 expect=s.todo("work")["revision"]

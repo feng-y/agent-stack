@@ -1055,8 +1055,6 @@ def main():
                 out(pipeline.record(s,pipeline_handoff.meta(s.root).get("pipeline"),a.id,a.stage,a.status,a.evidence,a.generation,a.revision))
         elif c=="phase-set":
             actor(s,h,a.generation)
-            if a.phase_key.startswith("delivery/"):
-                raise Conflict("use pipeline-set for bound delivery stages")
             out(s.upsert_phase(a.id,a.phase_key,a.title,a.ordinal,a.status,a.acceptance,a.evidence,
                                generation=a.generation,expected_revision=a.revision))
         elif c=="work-item-set":

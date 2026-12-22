@@ -55,17 +55,10 @@ class DispatchEffectTest(unittest.TestCase):
             receipt = self.settled()
             first = self.check(s, receipt)
             self.assertEqual(first["advanced"], ["implementation"])
-            self.assertEqual(self.check(s, receipt), first, "the replay returns the recorded check")
-            profile = s.profile()["id"]
-            # The host stops after the decider answered and before the intent is recorded; the event is delivered again.
-            lost = followup.reconcile(s, profile, "work", "timer:hoopoe.followup:1", time.time()+60, self.agent.dispatches(s, "work"))
-            replayed = followup.reconcile(s, profile, "work", "timer:hoopoe.followup:1", time.time()+60, self.agent.dispatches(s, "work"))
-            self.assertNotIn("intent", replayed)
+            self.assertEqual(first["intent"]["input"]["stage"], "verification", "the receipt itself proposes the next dispatch")
+            self.assertNotIn("intent", self.check(s, receipt), "the next dispatch is already recorded")
+            self.assertNotIn("intent", self.check(s, "timer:hoopoe.followup:1"))
             self.assertEqual(len(self.wire.sends), 1, "the decider itself sends nothing")
-            again = self.check(s, "timer:hoopoe.followup:2")
-            self.assertEqual(again["intent"]["operationId"], lost["intent"]["operationId"])
-            self.assertEqual(again["intent"]["operationId"], "hoopoe.dispatch:" + again["turn"])
-            self.assertNotIn("intent", self.check(s, "timer:hoopoe.followup:3"))
             self.agent.dispatch_effects(s, self.wire)
             self.agent.dispatch_effects(s, self.wire)
             self.assertEqual(len(self.wire.sends), 2)
@@ -73,6 +66,39 @@ class DispatchEffectTest(unittest.TestCase):
             self.assertEqual(len(s.rows("SELECT id FROM inbox WHERE kind='pipeline.native_verified'")), 1)
             self.assertFalse(s.rows("SELECT id FROM inbox WHERE kind=? AND json_extract(payload,'$.intent') IS NOT NULL",
                                     (followup.KIND,)), "the follow-up row keeps no copy of the dispatch")
+
+    def test_receipts_alone_drive_every_native_stage_without_a_fallback_timer(self):
+        with TemporaryDirectory() as d:
+            s, _, _ = self.goal(d)
+            first = self.check(s, self.settled())
+            self.assertEqual((first["advanced"], first["intent"]["input"]["stage"]), (["implementation"], "verification"))
+            self.agent.dispatch_effects(s, self.wire)
+            last = self.check(s, self.settled())
+            self.assertEqual((last["advanced"], "intent" in last), (["verification"], False))
+            self.assertEqual(self.stages(s), ["completed", "completed", "pending"])
+            self.assertEqual(self.checkpoint(s), "verified")
+            self.assertEqual([e["kind"] for e in s.pending_events() if e["kind"].startswith("pipeline.")],
+                             ["pipeline.native_verified"])
+            self.assertEqual(len(self.wire.sends), 2)
+
+    def test_a_restart_before_the_intent_is_recorded_proposes_the_same_dispatch_from_the_same_receipt(self):
+        with TemporaryDirectory() as d:
+            s, _, _ = self.goal(d)
+            receipt, profile = self.settled(), s.profile()["id"]
+            self.agent.dispatching = False
+            # The host dies after Core answered: SuperAgent recorded nothing and delivers the receipt again.
+            lost = followup.reconcile(s, profile, "work", receipt, time.time()+60, self.agent.dispatches(s, "work"))
+            with closing(Store(s.root)) as restarted:
+                again = self.check(restarted, receipt)
+                self.assertEqual(again["intent"], lost["intent"])
+                self.assertNotIn("intent", self.check(restarted, receipt))
+                for _ in range(2):
+                    self.agent.dispatch_effects(restarted, self.wire)
+                self.assertEqual(self.stages(restarted), ["completed", "active", "pending"])
+                self.assertEqual(self.check(restarted, self.settled())["advanced"], ["verification"])
+                self.assertEqual(len(restarted.rows("SELECT id FROM inbox WHERE kind='pipeline.native_verified'")), 2)
+            self.assertEqual([r["state"] for r in self.agent.records], ["confirmed", "confirmed"])
+            self.assertEqual(len(self.wire.sends), 2)
 
     def test_a_manual_profile_refuses_the_native_pipeline_instead_of_leaving_a_pending_dispatch(self):
         with TemporaryDirectory() as d:
@@ -85,19 +111,23 @@ class DispatchEffectTest(unittest.TestCase):
             self.assertEqual(self.wire.sends, [])
 
     def test_a_receipt_and_the_fallback_timer_in_one_batch_start_one_dispatch(self):
+        # Whichever comes first both seals the stage and proposes the next dispatch; the other changes nothing.
         for order in (("receipt", "timer"), ("timer", "receipt")):
             with self.subTest(order=order), TemporaryDirectory() as d:
                 s, _, _ = self.goal(d)
                 events = {"receipt": self.settled(), "timer": "timer:hoopoe.followup:1"}
                 batch = [self.check(s, events[name]) for name in order] + [self.check(s, "timer:hoopoe.followup:2")]
                 self.assertEqual([r["advanced"] for r in batch], [["implementation"], [], []])
-                self.assertEqual(["intent" in r for r in batch], [False, True, False])
+                self.assertEqual(["intent" in r for r in batch], [True, False, False])
                 self.assertEqual(len(self.wire.sends), 1, "nothing is sent while the batch is handled")
                 self.agent.dispatch_effects(s, self.wire)
                 self.assertEqual(len(self.wire.sends), 2)
                 self.assertEqual(len({r["operationId"] for r in self.agent.records}), 2)
                 self.assertEqual(self.check(s, self.settled())["advanced"], ["verification"])
                 self.assertEqual(len(self.wire.sends), 2)
+
+    def checkpoint(self, s):
+        return s.row("SELECT json_extract(payload,'$.checkpoint.state') AS state FROM inbox WHERE id='native-pipeline:work'")["state"]
 
     def test_a_late_receipt_of_an_earlier_dispatch_changes_no_stage(self):
         with TemporaryDirectory() as d:

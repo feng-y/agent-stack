@@ -351,7 +351,28 @@ def advance_readback(s,binding,todo,forge,ci):
     return advanced
 
 
-def record(s, binding, todo, stage_id, status, evidence, generation, revision):
+# A native plan runs the first two stages of its Pipeline: Development and its independent Review.
+NATIVE_STAGES = 2
+
+
+def record(s, binding, todo, stage_id, status, evidence, generation, revision, write_key=None):
+    """A Chief's stage write, whichever engine carries it."""
+    from . import delivery
+    with s.tx():
+        s.check_generation(generation)
+        plan = s.row("SELECT json_extract(payload,'$.contract') AS contract FROM inbox WHERE id=?",("native-pipeline:"+todo,))
+        # A plan pinned to an earlier contract never runs again, so it no longer owns its stages.
+        if (plan and plan["contract"] == delivery.contract(s.todo(todo)) and binding
+                and any(d["id"] == stage_id for d in binding["stages"][:NATIVE_STAGES])):
+            raise Conflict("Core records this stage from its native receipt")
+        return write_stage(s,binding,todo,stage_id,status,evidence,revision,write_key)
+
+
+def write_stage(s, binding, todo, stage_id, status, evidence=(), revision=None, write_key=None):
+    """The gated write of one bound stage, in the caller's transaction."""
+    from .schema11 import PHASE_STATUS
+    if status not in PHASE_STATUS:
+        raise Conflict("unknown phase status")
     if not valid_binding(binding):
         raise Conflict("this task has no valid bound Pipeline")
     definition = next(((i,d) for i,d in enumerate(binding["stages"]) if d["id"] == stage_id),None)
@@ -383,8 +404,7 @@ def record(s, binding, todo, stage_id, status, evidence, generation, revision):
         raise Conflict("Pipeline already recorded by a different Todo")
     if any(stage["status"] != "pending" for stage in p["stages"][i+1:]) and status != "completed":
         raise Conflict("cannot reopen an earlier stage while later stages are recorded")
-    return s.upsert_phase(todo,key(binding,stage_id),d["title"],i,status,d["acceptance"],evidence,
-                          generation=generation,expected_revision=revision)
+    return s._upsert_phase_row(todo,key(binding,stage_id),d["title"],i,status,d["acceptance"],evidence,revision,write_key)
 
 
 def claimed_rook_wake(s,todo,generation,wake):
