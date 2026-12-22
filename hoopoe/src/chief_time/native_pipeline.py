@@ -257,7 +257,7 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
                 for message in pinned["feedback"]:
                     s.db.execute("UPDATE inbox SET disposition='bound' WHERE id=? AND todo_id=? AND disposition=?",
                                  ("task-feedback:"+message, todo, task_feedback.ROUTED))
-        if outcome != "confirmed":
+        if outcome != "confirmed" and not (outcome in ("claimed", "unknown") and _arrived(pinned, request)):
             observation["state"] = ("dispatched" if outcome in ("pending", "claimed") else
                                     "unconfirmed" if outcome == "unknown" else "failed")
             seen.update(turn=turn_id, task=runtime_task, observation=observation)
@@ -494,11 +494,17 @@ def _start_fresh_branch(s, todo, root):
     Work that is not in that MR is left alone: then Development goes on where the worktree stands. The choice is
     recorded before the switch, so a worktree that was only half switched is never taken for the user's work."""
     owned, ident, spent = _spent(s, todo, root)
-    start = spent.get("start")
-    if (not spent or start and owned["branch"] == start["branch"]
-            or lifecycle._read(root, "rev-parse", "HEAD") != spent["candidate"]):
+    start, revision = spent.get("start"), s.todo(todo)["work_revision"]
+    if not spent or start and owned["branch"] == start["branch"]:
         return
     clean = lifecycle._read(root, "status", "--porcelain") == ""
+    if start and not clean:
+        raise Conflict("the switch of this worktree to %s was interrupted. If no git process is running there, remove a leftover "
+                       "index.lock and the files git had begun to copy, or commit your own work; Core then goes on" % start["branch"])
+    if lifecycle._read(root, "rev-parse", "HEAD") != spent["candidate"]:
+        return
+    if start and start.get("goal_revision") != revision:
+        start = None  # chosen for a Goal that was changed again before the switch
 
     def git(what, *args):
         try:
@@ -521,24 +527,30 @@ def _start_fresh_branch(s, todo, root):
         earlier = s.row("SELECT json_extract(payload,'$.start.original') AS name FROM inbox WHERE todo_id=? AND kind='delivery.target_spent'"
                         " AND json_extract(payload,'$.start.branch')=?", (todo, owned["branch"]))
         original = earlier["name"] if earlier else owned["branch"]
-        name = original + "-g" + str(s.todo(todo)["work_revision"])
+        name = original + "-g" + str(revision)
         for n in range(1, 21):
             branch = name if n == 1 else name + "-" + str(n)
             try:
                 # Fails on a taken or conflicting name without touching the files; that branch is someone's.
                 git(failed, "branch", "--no-track", branch, base)
                 break
-            except Conflict:
-                if n == 20:
+            except Conflict as exc:
+                if n == 20 or isinstance(exc.__cause__, subprocess.TimeoutExpired):
                     raise
-        start = {"branch": branch, "base": base, "original": original}
+        start = {"branch": branch, "base": base, "original": original, "goal_revision": revision}
         with s.tx():
             s.db.execute("UPDATE inbox SET payload=? WHERE id=?", (encode({**spent, "start": start}), ident))
-    elif not clean:
-        raise Conflict("the worktree has changes from before it was switched to %s; commit them to go on without the switch, "
-                       "or run git switch %s" % (start["branch"], start["branch"]))
     git(failed, "switch", "--no-overwrite-ignore", start["branch"])
     _finish_fresh_branch(s, todo, root)
+
+
+def _arrived(pinned, request):
+    """The pinned host has this turn, although its submit has no recorded answer: Core may have stopped in between."""
+    try:
+        snap = request({"op": "state", "task": pinned["task"]})
+    except Conflict:
+        return False
+    return snap.get("instance") == pinned["instance"] and any(turn["id"] == pinned["turn"] for turn in snap["turns"])
 
 
 def _basis(t):

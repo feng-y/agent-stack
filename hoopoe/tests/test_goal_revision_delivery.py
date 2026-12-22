@@ -545,6 +545,35 @@ class SpentMergeRequestTests(unittest.TestCase):
             native_pipeline._start_fresh_branch(s, "work", self.root)
             self.assertEqual(self.tree["branch"] + "-g2", s.row("SELECT branch FROM worktrees")["branch"])
 
+    def test_a_goal_changed_again_before_the_switch_starts_from_the_newest_main(self):
+        with TemporaryDirectory() as d:
+            s, _ = self.delivered(d)
+            real = native_pipeline.lifecycle.git
+            with patch.object(native_pipeline.lifecycle, "git", lambda path, *a: subprocess.CompletedProcess(a, 1, "", "refused")
+                              if a[0] == "switch" else real(path, *a)):
+                self.assertIn("refused", self.check(s, "timer:hoopoe.followup:1")["reason"])
+            other = Path(d)/"other"
+            self.git(other, "commit", "--allow-empty", "-qm", "newer")
+            self.git(other, "push", "-q", "origin", "HEAD:main")
+            new_goal(s, goal="A third goal")
+            self.assertIn("intent", self.check(s, "timer:hoopoe.followup:2"))
+            self.assertEqual({"branch": self.tree["branch"] + "-g3", "base": self.git(other, "rev-parse", "HEAD")},
+                             s.row("SELECT branch,base FROM worktrees"))
+
+    def test_a_git_that_hangs_is_not_asked_for_twenty_names(self):
+        with TemporaryDirectory() as d:
+            s, _ = self.delivered(d)
+            real, asked = native_pipeline.lifecycle.git, []
+
+            def hang(path, *args):
+                if args[:2] != ("branch", "--no-track"):
+                    return real(path, *args)
+                asked.append(args)
+                raise subprocess.TimeoutExpired("git branch", 60)
+            with patch.object(native_pipeline.lifecycle, "git", hang):
+                self.assertIn("git timed out", self.check(s, "timer:hoopoe.followup:1")["reason"])
+            self.assertEqual(1, len(asked))
+
     def test_a_half_switched_worktree_is_never_developed_on(self):
         with TemporaryDirectory() as d:
             s, _ = self.delivered(d)
@@ -560,7 +589,12 @@ class SpentMergeRequestTests(unittest.TestCase):
             for n in (2, 3):
                 got = self.check(s, "timer:hoopoe.followup:%d" % n)
                 self.assertNotIn("intent", got)
-                self.assertIn("run git switch " + self.tree["branch"] + "-g2", got["reason"])
+                self.assertRegex(got["reason"], "switch of this worktree to " + self.tree["branch"] + "-g2 was interrupted.*index.lock")
+            (Path(self.root)/"mine").write_text("a commit beside the leftovers")
+            self.git(self.root, "add", "mine")
+            self.git(self.root, "commit", "-qm", "mine")
+            self.assertIn("was interrupted", self.check(s, "timer:hoopoe.followup:committed")["reason"])
+            self.git(self.root, "reset", "-q", "--hard", "HEAD~1")
             (Path(self.root)/"half").unlink()
             self.assertIn("intent", self.check(s, "timer:hoopoe.followup:4"))
             self.assertEqual(self.main, s.row("SELECT base FROM worktrees")["base"])
