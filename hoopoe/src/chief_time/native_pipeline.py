@@ -509,14 +509,14 @@ def _start_fresh_branch(s, todo, root):
         except subprocess.TimeoutExpired as exc:
             raise Conflict(what + ": git timed out") from exc
         if done.returncode:
-            raise Conflict(what + ": " + (done.stderr.strip().splitlines() or ["git failed"])[-1][:200])
+            raise Conflict(what + ": " + (" ".join(done.stderr.split()) or "git failed")[:300])
     start = "cannot start the new Goal from the merged MR"
     try:
         git(start, "fetch", "--no-tags", "origin", "refs/heads/" + spent["branch"])
     except Conflict:
         git(start, "fetch", "--no-tags", "origin", "HEAD")  # a stacked MR's target branch may be gone by now
     # A fork or a lagging mirror would lose the delivered work.
-    git(start + ": origin does not have it yet", "merge-base", "--is-ancestor", spent["mergeCommit"] or spent["candidate"], "FETCH_HEAD")
+    git(start + ": origin does not contain it", "merge-base", "--is-ancestor", spent["mergeCommit"] or spent["candidate"], "FETCH_HEAD")
     git(start, "switch", "--no-track", "--no-overwrite-ignore", "-c", branch, "FETCH_HEAD")
     _finish_fresh_branch(s, todo, root)
 

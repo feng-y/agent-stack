@@ -485,7 +485,7 @@ class SpentMergeRequestTests(unittest.TestCase):
             self.git(Path(d)/"origin.git", "update-ref", "refs/heads/main", self.tree["base"])
             got = self.check(s, "timer:hoopoe.followup:1")
             self.assertNotIn("intent", got)
-            self.assertIn("origin does not have it yet", got["reason"])
+            self.assertIn("origin does not contain it", got["reason"])
             self.assertEqual(self.tree["branch"], self.git(self.root, "symbolic-ref", "--short", "HEAD"))
             self.git(Path(d)/"other", "push", "-qf", "origin", "HEAD:main")
             self.assertIn("intent", self.check(s, "timer:hoopoe.followup:2"))
@@ -509,7 +509,7 @@ class SpentMergeRequestTests(unittest.TestCase):
             exclude.parent.mkdir(exist_ok=True)
             exclude.write_text("local.cfg\n")
             (Path(self.root)/"local.cfg").write_text("mine")
-            self.assertIn("cannot start the new Goal", self.check(s, "timer:hoopoe.followup:1")["reason"])
+            self.assertRegex(self.check(s, "timer:hoopoe.followup:1")["reason"], "cannot start the new Goal.*local.cfg")
             self.assertEqual("mine", (Path(self.root)/"local.cfg").read_text())
 
     def test_a_worktree_in_use_is_not_switched(self):
@@ -532,6 +532,23 @@ class SpentMergeRequestTests(unittest.TestCase):
                 self.forge.set("e" * 40)  # the forge rebased the old work after the Goal changed
                 self.forge.mr_state.update(state=state, merge_commit_sha=self.main if state == "merged" else None)
                 self.assertIn("intent", self.check(s, "timer:hoopoe.followup:1"))
+                self.agent.dispatch_effects(s, self.wire)
+                self.check(s, self.settled())
+                self.agent.dispatch_effects(s, self.wire)
+                self.check(s, self.settled())
+                self.assertEqual(["completed", "completed", "pending"], self.stages(s), "its Review is read too")
+                self.assertEqual("bound MR is " + state, self.check(s, "timer:hoopoe.followup:2")["reason"])
+
+    def test_development_waits_until_the_old_merge_is_settled(self):
+        with TemporaryDirectory() as d:
+            s, _ = self.delivered(d)
+            s.db.execute("INSERT INTO actions(id,todo_id,generation,revision,kind,target,intent,state,updated) "
+                         "VALUES('m','work',0,1,'merge','{}','{}','unknown',0)")
+            got = self.check(s, "timer:hoopoe.followup:1")
+            self.assertEqual(("bound MR is merged", False), (got["reason"], "intent" in got))
+            s.db.execute("UPDATE actions SET state='confirmed',goal_revision=1 WHERE id='m'")
+            self.assertIn("intent", self.check(s, "timer:hoopoe.followup:2"))
+            self.assertEqual(self.main, s.row("SELECT base FROM worktrees")["base"])
 
     def test_a_crash_after_the_switch_is_completed(self):
         with TemporaryDirectory() as d:
