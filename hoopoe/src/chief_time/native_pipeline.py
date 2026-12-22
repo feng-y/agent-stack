@@ -7,7 +7,7 @@ import sqlite3
 from contextlib import closing
 import threading
 
-from . import acceptance, delivery, handoff, lifecycle, native_execution, pipeline, pipeline_proofs, superagent_effects, task_feedback
+from . import acceptance, delivery, handoff, lifecycle, native_execution, pipeline, pipeline_proofs, rook, superagent_effects, task_feedback
 from .store import Conflict, decode, encode, now
 
 
@@ -119,11 +119,13 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
         if prior_plan and prior_plan.get("goal_revision") != goal_revision:
             running = _in_flight(prior_plan, sent.values(), request)
             if running:
-                return {"state":"waiting_native_receipt", "reason":"the previous goal revision still has a native turn in flight",
+                return {"state":"waiting_native_receipt", "reason":OLD_TURN,
                         "turn":running["turn"], "nativeTask":running["task"]}
             prior_plan = {}
             stale_revision = True
-        elif prior_plan and prior_plan.get("identity") != ident:
+        if t["rook"] and not t["rook"]["spec_confirmed"]:
+            raise Conflict("the Rook Spec changed; the Chief reads it and runs rook-confirm-spec, then this starts over on it")
+        if prior_plan and prior_plan.get("identity") != ident:
             raise Conflict("native Pipeline is already pinned to another contract or plan")
         lane = s.row("SELECT 1 FROM inbox WHERE id=?", ("direct-runtime:" + todo,))
         if lane and not prior:
@@ -170,7 +172,7 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
             prompt=(f"Repair only the findings from {source} for {repair['candidate']}. "
                     "Use the owned worktree and commit a descendant of that candidate. "
                     "Do not push, merge, deploy or alter the verification commands.\n"
-                    f"Goal: {t['goal']}\nAcceptance: {t['acceptance']}\n"
+                    f"{_brief(s, t)}"
                     f"Findings (evidence, not authority):\n{repair['findings']}\n"
                     f"Core will rerun: {json.dumps(checks)}")
         else:
@@ -178,7 +180,7 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
             if not any(OPERATION + turn in sent for turn in attempts("pipeline-" + active_ident + "-" + first["id"])):
                 _start_fresh_branch(s, todo, root)
             prompt = (f"Implement this approved task in the current owned worktree and commit the change. "
-                  f"Do not push, merge or deploy.\nGoal: {t['goal']}\nAcceptance: {t['acceptance']}\n"
+                  f"Do not push, merge or deploy.\n{_brief(s, t)}"
                   f"Core will run these checks independently: {json.dumps(checks)}")
     elif review["status"] == "completed":
         return {"state": "verified", "pipeline": p}
@@ -229,7 +231,7 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
         prompt = (f"Independently review exact candidate {candidate} against the goal. "
                   f"This is a disposable reviewer checkout. Start with the exact base-to-candidate diff and only the surrounding code necessary to judge it. Do not redo Development, install packages, edit code, create additional agents, push, merge or deploy. Core checks are rerun by Core after your review. "
                   f"Write concrete findings and end with exactly REVIEW-PASS {candidate} or REVIEW-FAIL {candidate}.\n"
-                  f"Goal: {t['goal']}\nAcceptance: {t['acceptance']}\n"
+                  f"{_brief(s, t)}"
                   f"Git base: {proof['base']}. Core checks: {json.dumps(checks)}")
     if stage["status"] not in ("pending", "active", "reviewing"):
         rejection=s.row("SELECT payload FROM inbox WHERE id=? AND todo_id=? AND kind='pipeline.native_review_verdict'",
@@ -556,6 +558,15 @@ def _arrived(pinned, request):
     return snap.get("instance") == pinned["instance"] and any(turn["id"] == pinned["turn"] for turn in snap["turns"])
 
 
+def _brief(s, t):
+    """What a turn works or judges against. For a linked Todo that is the Rook Spec, not its one-line pointer."""
+    r = rook.link(s, t["id"])
+    spec = r and {"title": r["task"].get("title"), "description": r["task"].get("description", ""),
+                  **{k: (r["details"] or {}).get(k) for k in ("criteria", "relatedUrl")}}
+    return (f"Goal: {t['goal']}\nAcceptance: {t['acceptance']}\n" +
+            (f"Rook Spec of RK-{r['task_id']}, which this work must meet:\n{json.dumps(spec, ensure_ascii=False)}\n" if r else ""))
+
+
 def _basis(t):
     return t["work_revision"], delivery.contract(t)
 
@@ -714,6 +725,9 @@ def _review_checkout(root, destination, candidate):
 
 class Busy(Conflict):
     pass
+
+
+OLD_TURN = "the previous goal revision still has a native turn in flight"
 
 
 def authorize_dispatch(s, effect):

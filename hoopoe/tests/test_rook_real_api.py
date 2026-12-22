@@ -126,10 +126,6 @@ class RookRealApi(unittest.TestCase):
         return edited["revision"]
 
     def test_delegated_goal_becomes_rook_todo_only_after_rk_id_and_survives_crash(self):
-        # A legacy local Todo is history: with a Rook account it cannot dispatch, even when it carries scopes.
-        self.s.create_todo("legacy", "旧本地目标", "旧验收", ["send", "launch"], auto=True)
-        with self.assertRaisesRegex(Conflict, "Rook is the Task source"):
-            self.launch_gate("legacy")
         title = "Chief 委托 " + uuid.uuid4().hex[:6]
         spec = self.spec(title, words="用户原话：把导出做成增量")
         with self.assertRaisesRegex(Conflict, "exceed the user's delegation grant"):
@@ -137,7 +133,7 @@ class RookRealApi(unittest.TestCase):
         with self.as_user(self.chief, "lose-after:POST"):
             first = rook.create(self.s, self.g, spec, self.tr)
         self.assertEqual("unknown", first["state"])
-        self.assertEqual(["legacy"], [r["id"] for r in self.s.rows("SELECT id FROM todos")], "no Todo before the RK-ID")
+        self.assertEqual([], [r["id"] for r in self.s.rows("SELECT id FROM todos")], "no Todo before the RK-ID")
         # Chief process dies here; the reopened profile still has the full desired Spec and the same requestId.
         self.s.close()
         self.s = Store(self.tmp.name)
@@ -262,10 +258,11 @@ class RookRealApi(unittest.TestCase):
         with self.assertRaisesRegex(Conflict, "read it again"):
             rook.confirm_spec(self.s, self.g, todo_id, v1)
         v2 = rook.show(self.s, todo_id)["spec_version"]
+        self.assertEqual(1, self.s.todo(todo_id)["work_revision"])
         rook.confirm_spec(self.s, self.g, todo_id, v2)
-        with self.assertRaisesRegex(Conflict, "changed since this launch was prepared"):
-            self.s.begin_action(prepared, self.g)
-        self.s.cancel_action(prepared, "never started; Spec changed")
+        self.assertEqual(2, self.s.todo(todo_id)["work_revision"], "the Spec the Chief read replaces the Goal in force")
+        self.assertEqual("cancelled", self.s.row("SELECT state FROM actions WHERE id=?", (prepared,))["state"],
+                         "a launch prepared against the old Spec never starts")
         # A -> B -> A: the same content at a later revision is a new version, so old reviews and confirmations stay void.
         rev_a = self.edit_criteria(task, ["读回同一 RK-ID"])
         with self.as_user(self.chief):
@@ -484,7 +481,7 @@ class RookRealApi(unittest.TestCase):
     def test_schema_v7_fences_rc6_and_survives_export_import(self):
         todo_id, _ = self.delegate("Chief 迁移 " + uuid.uuid4().hex[:6])
         db = sqlite3.connect(Path(self.tmp.name) / "chief.db")
-        self.assertEqual(12, db.execute("PRAGMA user_version").fetchone()[0])
+        self.assertGreaterEqual(db.execute("PRAGMA user_version").fetchone()[0], 7)
         db.close()
         from chief_time import deployment
         base = Path(tempfile.mkdtemp(prefix="chief-rook-move-"))

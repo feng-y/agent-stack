@@ -34,7 +34,9 @@ def target(s, todo):
     if not plan and not mr and bound.get("ownerTodoId") != todo:
         return None
     checkpoint = plan.get("checkpoint",{}) if plan else {}
-    fast = plan and (task_feedback.has_repair(s,todo) or (
+    # A plan of an earlier Goal has the new one to start, unless it waits for the receipt of its last turn.
+    changed = plan and plan.get("goal_revision") != t["work_revision"] and checkpoint.get("reason") != native_pipeline.OLD_TURN
+    fast = plan and (task_feedback.has_repair(s,todo) or changed and s.ready(t) or (
         checkpoint.get("state") not in ("verified","blocked",*NATIVE_WAIT)
         and (checkpoint.get("state") != "awaiting_forge_review" or mr or plan["config"].get("open_mr"))))
     return {"todo":todo,"intervalMs":3000 if fast else 60000,"plan":plan,"mr":mr}

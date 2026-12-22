@@ -60,6 +60,25 @@ class RookSchema(unittest.TestCase):
         finally:
             s.close()
 
+    def test_a_todo_of_a_rook_project_is_polled(self):
+        script = self.base / "rook-chat.py"
+        task = {"id": 7, "title": "t", "description": "", "status": "in_progress", "revision": 5,
+                "projectId": "2f5e2d06-0394-4546-9b82-b17956dd505d"}
+        script.write_text("import json,sys\ntask=%r\nprint(json.dumps({'getTask':{'task':task},'getTaskDetails':{'task':task,'revision':5,"
+                          "'details':{'criteria':['c'],'relatedUrl':''}}}.get(json.load(sys.stdin)['action'],{'items':[],'next':None})))" % task)
+        s = Store(self.base / "p")
+        try:
+            s.activate(binding("t1", 1), auto=True)
+            s.db.execute("INSERT INTO rook_account(slot,username,script,node,machine,script_sha,interface_sha,scopes,interval,configured)"
+                         " VALUES(1,'u',?,?,'','x','y','[]',60,0)", (str(script), sys.executable))
+            s.db.execute("INSERT INTO timers(id,todo_id,due,payload) VALUES('rook.poll',NULL,0,'{}')")
+            with s.tx():
+                todo = rook._new_todo(s, task, "goal", {})
+            self.assertNotIn("error", rook.poll(s, force=True)[0])
+            self.assertEqual((5, None), (rook.link(s, todo)["revision"], rook.link(s, todo)["error"]))
+        finally:
+            s.close()
+
     def test_rook_reopening_a_done_task_reopens_the_completed_todo(self):
         # Unit coverage with rook-chat-shaped replies: the isolated Rook cannot reopen a done collaboration Task.
         s = Store(self.base / "p")

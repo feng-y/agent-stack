@@ -69,7 +69,8 @@ class RookChat:
     def __init__(self, account, hc=None, cwd=None):
         self.account = account
         self.hc = hc
-        self.cwd = str(Path(cwd).expanduser().resolve()) if cwd else ""
+        # The project of a Todo created through Rook is a Rook project id, not a directory.
+        self.cwd = str(Path(cwd).expanduser().resolve()) if cwd and cwd.startswith(("/", "~")) else ""
         self.skill_root, self.load_mode, self.fallback_reason = self._discover_skill()
 
     def _discover_skill(self):
@@ -375,10 +376,9 @@ def _observe(s, todo_id, d, *, cursor=None, confirm=False):
     sha = spec_sha(d["task"], d["details"])
     rev = r["spec_rev"] if sha == r["spec_sha"] else d["revision"]
     changed = bool(r["spec_sha"]) and sha != r["spec_sha"]
-    confirmed = ("%s@%s" % (sha, rev)) if confirm else r["confirmed"]
-    s.db.execute("UPDATE rook_tasks SET revision=?,status=?,task=?,details=?,spec_sha=?,spec_rev=?,confirmed=?,observed=?,error=NULL"
+    s.db.execute("UPDATE rook_tasks SET revision=?,status=?,task=?,details=?,spec_sha=?,spec_rev=?,observed=?,error=NULL"
                  + (",cursor=?" if cursor is not None else "") + " WHERE todo_id=?",
-                 (d["revision"], d["task"]["status"], encode(d["task"]), encode(d["details"]), sha, rev, confirmed, now(),
+                 (d["revision"], d["task"]["status"], encode(d["task"]), encode(d["details"]), sha, rev, now(),
                   *([cursor] if cursor is not None else []), todo_id))
     t = s.row("SELECT status,revision FROM todos WHERE id=?", (todo_id,))
     if t["status"] == "completed" and r["status"] == "done" and d["task"]["status"] != "done":
@@ -394,6 +394,23 @@ def _observe(s, todo_id, d, *, cursor=None, confirm=False):
             s._event("rook-spec:%s:%s" % (r["task_id"], d["revision"]), todo_id, "rook.spec_changed",
                      {"task": "RK-%s" % r["task_id"], "revision": d["revision"], "spec_version": "%s@%s" % (sha, rev),
                       "effect": "dispatch and review acceptance are blocked until rook-confirm-spec"})
+    if confirm:
+        _confirm(s, todo_id)
+    return True
+
+
+def _confirm(s, todo_id):
+    """Inside a tx: put the observed Spec in force. One that replaces an earlier Spec is a change of the Goal:
+    it starts a Goal revision, so the work and evidence of the old Spec stay history. False: the Todo is over."""
+    r, t = s.row("SELECT * FROM rook_tasks WHERE todo_id=?", (todo_id,)), s.todo(todo_id)
+    if r["confirmed"] == version(r):
+        return True
+    if r["confirmed"] and t["goal_revision"] is not None:
+        if t["status"] in ("completed", "cancelled"):
+            return False
+        base = t["spec_ref"].split("#spec=")[0]
+        s._change_todo(todo_id, t["revision"], spec_ref="%s#spec=%s@%s" % (base, r["spec_sha"][:12], r["spec_rev"]))
+    s.db.execute("UPDATE rook_tasks SET confirmed=? WHERE todo_id=?", (version(r), todo_id))
     return True
 
 
@@ -422,7 +439,7 @@ def show(s, todo_id):
 
 
 def confirm_spec(s, generation, todo_id, spec_version):
-    """The Chief read the current Rook Spec at this version; dispatch may use it. Voided reviews stay void."""
+    """The Chief read the current Rook Spec at this version; it takes effect. Voided reviews stay void."""
     with s.tx():
         if generation is not None:
             s.check_generation(generation)
@@ -433,7 +450,8 @@ def confirm_spec(s, generation, todo_id, spec_version):
             raise Conflict("Rook Spec is now %s; read it again before confirming" % version(r))
         if not fresh(s, r):
             raise Conflict("Rook observation is stale or unavailable; refresh first")
-        s.db.execute("UPDATE rook_tasks SET confirmed=? WHERE todo_id=?", (spec_version, todo_id))
+        if not _confirm(s, todo_id):
+            raise Conflict("this Todo is over; confirm the new Spec once its Rook Task is reopened")
     return show(s, todo_id)
 
 
