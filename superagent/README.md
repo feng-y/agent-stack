@@ -45,7 +45,9 @@ retiring the duplicate path; do not create a parallel subsystem for each consume
 - `EffectStore` / `EffectDispatcher`: durable external operations. A completed Run returns effect
   intents. They commit with the event ack and execute after commit through a host executor that
   rechecks authorization. An unknown outcome is resolved by status, idempotent requeue or a person,
-  never by a blind resend. Every settlement wakes the source session with a receipt event.
+  never by a blind resend. Every settlement wakes the source session with a receipt event. An
+  intent recorded with `control` sends that receipt event to the model-free control lane instead,
+  the same way a control timer does, so a deterministic host handler receives it and no Run starts.
 - Native decisions: a completed Run returns `waits`, which open in the same transaction as its
   ack. An approval wait with a `delivery` turns the person's approve or deny into one delivery
   Effect. The dispatcher spends the wait with `claimDecision` right before the executor runs, so a
@@ -77,6 +79,22 @@ only, and an independent `write` runs in its own transaction instead of disappea
 one's rollback. Reusing a transaction means passing its context; a nested transaction must pass it
 explicitly, and a context from another store or a finished transaction is rejected. Keep
 transactions short and do not await model calls, RPCs or tools inside one.
+
+### Committed reads
+
+A process that does not run SuperAgent can read committed state without opening a writer.
+TypeScript uses `openSqliteDocumentReader(path)` with `listCommittedTimers(reader, scope)` or
+`listCommittedEffects(reader, scope)`. Another language reads the SQLite table directly, read-only:
+
+```sql
+SELECT content FROM superagent_document_v1
+ WHERE document_scope = 'superagent-effect' AND owner_id = :owner
+```
+
+Each `content` is one JSON `EffectRecord`. Filter on `scope.module` and `scope.workRef`. These
+fields are the contract: `operationId`, `kind`, `target`, `input`, `control`, `scope`, `state`,
+`attempts`, `uncertain`, `receipt`, `error`, `settledBy`, `createdAt` and `updatedAt`.
+`test/effect-control.test.ts` pins this query. Never write to the table from outside SuperAgent.
 
 ### Offline migration between backends
 

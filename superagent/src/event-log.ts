@@ -61,7 +61,8 @@ function eventDocumentId(scope: Scope, eventId: string) {
   return scopeId(scope) + ':' + createHash('sha256').update(eventId).digest('hex').slice(0, 40);
 }
 
-const controlName = /^[a-z][a-z0-9.-]{0,63}$/;
+/** The name a host gives a control route. */
+export const controlName = /^[a-z][a-z0-9.-]{0,63}$/;
 
 function sameEvent(record: EventRecord, event: AgentEvent, control: string | undefined) {
   return (record.control ?? '') === (control ?? '') && record.source === event.source && record.kind === event.kind &&

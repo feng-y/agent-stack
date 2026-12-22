@@ -3,6 +3,7 @@ import { SuperAgentError } from './errors.js';
 import type { Clock, DocumentStore, Logger, TransactionContext } from './ports.js';
 import { checkedScope, scopeId, type Scope } from './scope.js';
 import type { DeferredAdmission, DeferredAnswer, DeferredDecision, DeferredOperation } from './deferred.js';
+import { controlName } from './event-log.js';
 
 /**
  * One authorized external operation. Everything except `operationId` and `kind` is opaque to core
@@ -20,6 +21,8 @@ export type EffectIntent = {
   maxAttempts?: number;
   /** Delivers a person's answer to this wait; the dispatcher claims it right before the call. */
   wait?: EffectWait;
+  /** Routes this effect's settlement event to the model-free control lane under this name, as a control timer does. */
+  control?: string;
 };
 export type EffectWait = { waitId: string; decision: DeferredDecision; operation: DeferredOperation; answers?: DeferredAnswer[] };
 /** The dispatcher's view of Deferred: spend the answer of one wait, or learn that nothing may be delivered. */
@@ -89,7 +92,8 @@ const text = (value: unknown, max: number) =>
 function checkedIntent(intent: EffectIntent): number {
   const maxAttempts = intent?.maxAttempts ?? 3;
   if (!intent || !text(intent.operationId, 200) || !text(intent.kind, 100) || !text(intent.target, 500) ||
-    intent.authorization === undefined || !Number.isSafeInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 10) {
+    intent.authorization === undefined || !Number.isSafeInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 10 ||
+    intent.control !== undefined && (typeof intent.control !== 'string' || !controlName.test(intent.control))) {
     throw new SuperAgentError(400, 'invalid_effect');
   }
   return maxAttempts;
@@ -97,9 +101,21 @@ function checkedIntent(intent: EffectIntent): number {
 
 const digestOf = (intent: EffectIntent, maxAttempts: number) => createHash('sha256')
   .update(JSON.stringify([intent.kind, intent.target, intent.input ?? null, intent.authorization, maxAttempts,
-    ...(intent.wait ? [intent.wait] : [])])).digest('hex');
+    ...(intent.wait ? [intent.wait] : []), ...(intent.control ? [{ control: intent.control }] : [])])).digest('hex');
 const documentId = (scope: Scope, operationId: string) =>
   scopeId(scope) + ':' + createHash('sha256').update(operationId).digest('hex').slice(0, 40);
+
+/** Read the committed effects of a scope without joining or starting a write transaction, in record order. */
+export async function listCommittedEffects(documents: Pick<DocumentStore, 'read'>, scope: Scope): Promise<EffectRecord[]> {
+  checkedScope(scope);
+  const { value: index } = await documents.read<string[]>(indexScope, scopeId(scope), scope.owner, () => []);
+  const records: EffectRecord[] = [];
+  for (const operationId of index) {
+    const { value } = await documents.read<EffectRecord | null>(effectScope, documentId(scope, operationId), scope.owner, () => null);
+    if (value) records.push(value);
+  }
+  return records;
+}
 
 export class EffectStore {
   constructor(private readonly documents: DocumentStore, private readonly clock: Clock = () => Date.now()) {}
@@ -125,7 +141,7 @@ export class EffectStore {
       const record: EffectRecord = {
         operationId: intent.operationId, kind: intent.kind, target: intent.target,
         ...(intent.input !== undefined ? { input: intent.input } : {}), authorization: intent.authorization,
-        ...(intent.wait ? { wait: intent.wait } : {}),
+        ...(intent.wait ? { wait: intent.wait } : {}), ...(intent.control ? { control: intent.control } : {}),
         scope, state: 'pending', digest, attempts: 0, maxAttempts, dueAt: now, uncertain: false,
         ...(source ? { source } : {}), createdAt: now, updatedAt: now,
       };

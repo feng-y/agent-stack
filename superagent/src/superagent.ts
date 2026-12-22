@@ -118,7 +118,7 @@ export class SuperAgent {
   }
 
   private async submitReceipt(scope: Scope, record: EffectRecord, db: TransactionContext): Promise<void> {
-    await this.events.submitWithin(db, scope, {
+    const event = {
       eventId: 'effect:' + record.operationId + ':' + record.attempts + ':' + record.state,
       source: 'effect', kind: 'effect.' + record.state, occurredAt: record.updatedAt,
       payload: { operationId: record.operationId, kind: record.kind, target: record.target, state: record.state,
@@ -126,7 +126,9 @@ export class SuperAgent {
         ...(record.error ? { error: record.error } : {}), ...(record.settledBy ? { settledBy: record.settledBy } : {}),
         ...(record.personEvidence ? { personEvidence: record.personEvidence } : {}) },
       ...(record.source?.sessionId ? { sessionId: record.source.sessionId } : {}),
-    });
+    };
+    if (record.control) await this.events.submitControlWithin(db, scope, event, record.control);
+    else await this.events.submitWithin(db, scope, event);
   }
 
   /** Executes due effects and reconciles unknown ones. */
