@@ -154,6 +154,21 @@ class CriterionEvidenceTests(Case):
     def test_output_that_is_not_text_does_not_lose_the_result(self):
         self.assertEqual({"exit": 0, "tail": "\ufffd"}, superagent_bridge.run(["printf", "\\377"], str(self.repo)))
 
+    def test_a_command_that_cannot_fail_is_no_check(self):
+        g = self.s.profile()["generation"]
+        for argv in (["true"], ["/bin/true"], [":"], ["echo", "ok"], ["git", "status"]):
+            wanted = [{"text": "docs updated", "check": argv}]
+            with self.assertRaisesRegex(Conflict, "proves nothing"):
+                self.s.propose_goal("work", self.todo()["revision"], g, acceptance=wanted, basis="b")
+            with self.assertRaisesRegex(Conflict, "proves nothing"):
+                self.s.change_todo("work", self.todo()["revision"], acceptance=wanted)
+        self.s.change_todo("work", self.todo()["revision"], acceptance=[{"text": "docs updated", "check": ["git", "diff", "--check"]}])
+
+    def test_every_run_counts_and_the_last_one_decides(self):
+        for op, code, result in (("one", 0, "passed"), ("two", 1, "failed"), ("three", 0, "passed")):
+            self.check(exit=code, op=op)
+            self.assertEqual(result, self.results()["c1"])
+
     def test_a_repeated_check_is_recorded_once(self):
         self.check()
         self.check()
@@ -243,8 +258,8 @@ class CriterionEvidenceTests(Case):
 
     def test_a_chief_s_check_needs_the_user_and_a_discarded_one_is_forgotten(self):
         g = self.s.profile()["generation"]
-        t = self.s.propose_goal("work", self.todo()["revision"], g, acceptance=[{"text": "docs updated", "check": ["true"]}], basis="simpler")
-        self.assertIn("docs updated：true", self.s.row("SELECT body FROM outbox WHERE id LIKE 'goal:%'")["body"])
+        t = self.s.propose_goal("work", self.todo()["revision"], g, acceptance=[{"text": "docs updated", "check": ["test", "-f", "docs"]}], basis="simpler")
+        self.assertIn("docs updated：test -f docs", self.s.row("SELECT body FROM outbox WHERE id LIKE 'goal:%'")["body"])
         self.assertEqual([CHECK, None], [c.get("check") for c in t["criteria"]])
         self.s.discard_goal("work", 2)
         t = self.s.change_todo("work", self.todo()["revision"], acceptance=["docs updated"])

@@ -33,6 +33,11 @@ def texts(acceptance):
     return out
 
 
+# Commands that succeed whatever the work looks like. This stops the obvious ones, not `sh -c true`:
+# the user confirms every check, and accepting needs the user or an independent Review.
+PROVES_NOTHING = (("true",), (":",), ("echo",), ("printf",), ("sleep",), ("git", "status"), ("git", "log"))
+
+
 def items(acceptance, confirmed=()):
     """Criteria as {text, check?}. Text alone keeps the check the user confirmed for the same text."""
     rows = [{"text": x} if isinstance(x, str) else {k: x[k] for k in ("text", "check") if x.get(k)}
@@ -46,6 +51,8 @@ def items(acceptance, confirmed=()):
         if argv is not None and (not isinstance(argv, list) or len(argv) > 64
                                  or any(not isinstance(a, str) or not a or "\0" in a for a in argv)):
             raise Conflict("a criterion's check is one command as a list of arguments")
+        if argv and any((argv[0].rsplit("/", 1)[-1], *argv[1:len(p)]) == p for p in PROVES_NOTHING):
+            raise Conflict("this check succeeds whatever the work looks like, so it proves nothing: " + " ".join(argv))
     return rows
 
 
