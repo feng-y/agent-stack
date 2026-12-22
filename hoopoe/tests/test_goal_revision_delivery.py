@@ -44,6 +44,16 @@ class GoalRevisionDeliveryTests(DispatchEffectTest):
             self.assertNotEqual("native Pipeline is already pinned to another contract or plan",
                                 result.get("reason"))
 
+    def test_followup_retires_settled_old_plan_after_goal_change(self):
+        with TemporaryDirectory() as d:
+            s, _, _ = self.goal(d)
+            s.change_todo("work", s.todo("work")["revision"], goal="A different goal",
+                          acceptance="A different acceptance")
+            self.agent.dispatching = False
+            self.check(s, "timer:hoopoe.followup:revision")
+            plan = native_pipeline.decode(s.row("SELECT payload FROM inbox WHERE id='native-pipeline:work'")["payload"])
+            self.assertEqual(2, plan["goal_revision"])
+
     def test_same_receipt_is_one_ledger_row_across_goal_change(self):
         with TemporaryDirectory() as d:
             s, _, _ = self.goal(d)
@@ -56,6 +66,21 @@ class GoalRevisionDeliveryTests(DispatchEffectTest):
             self.assertFalse(duplicate["current"])
             self.assertEqual(1, s.row("SELECT COUNT(*) AS n FROM receipt_ledger")["n"])
             self.assertEqual(["pending", "pending", "pending"], self.stages(s))
+
+    def test_old_receipt_cannot_advance_a_settled_current_turn(self):
+        with TemporaryDirectory() as d:
+            s, _, plan = self.goal(d)
+            old_receipt = self.settled()
+            s.change_todo("work", s.todo("work")["revision"], goal="A different goal",
+                          acceptance="A different acceptance")
+            self.agent.dispatching = False
+            pending = self.step(s, plan)
+            self.agent.record(s, pending)
+            self.agent.dispatch_effects(s, self.wire)
+            before = self.stages(s)
+            result = self.check(s, old_receipt)
+            self.assertEqual([], result["advanced"])
+            self.assertEqual(before, self.stages(s))
 
 
 if __name__ == "__main__":

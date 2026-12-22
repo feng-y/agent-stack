@@ -191,7 +191,10 @@ class GoalTest(unittest.TestCase):
         with sqlite3.connect(path) as db:
             db.execute("PRAGMA user_version=12")
         db.close()
-        self.s = Store(self.root)
+        before = path.read_bytes()
+        with self.assertRaisesRegex(Conflict, "schema 12"):
+            Store(self.root)
+        self.assertEqual(before, path.read_bytes())
 
     def test_cli_proposes_confirms_and_refuses_a_managed_agent(self):
         self.confirmed()

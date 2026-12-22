@@ -91,6 +91,7 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
         # No adoption or durable fence for an unbound or drifted candidate.
         adopted_forge = _rook_candidate(s,todo,proof,transport)
     marker = "native-pipeline:" + todo
+    stale_revision = False
     with s.tx():
         if not auto_profile(s.profile()):
             raise Conflict("native Pipeline runs only while the Profile is in auto mode")
@@ -115,6 +116,7 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
             if old_active:
                 return {"state":"waiting_native_receipt", "reason":"the previous goal revision still has a native turn in flight"}
             prior_plan = {}
+            stale_revision = True
         elif prior_plan and prior_plan.get("identity") != ident:
             raise Conflict("native Pipeline is already pinned to another contract or plan")
         lane = s.row("SELECT 1 FROM inbox WHERE id=?", ("direct-runtime:" + todo,))
@@ -145,6 +147,8 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
         if operator:
             s.db.execute("UPDATE chief SET health='unbound' WHERE mode='stopped' AND binding IS NULL "
                          "AND health='operator stopped'")
+    if stale_revision:
+        return {"state":"plan_reset", "goal_revision":goal_revision}
     if first["status"] == "completed" and task_feedback.has_repair(s,todo):
         applied = _feedback_repair(s,todo,binding,p,ident,active_ident,round_no,root,contract,request,transport,sent)
         if applied:
@@ -741,9 +745,10 @@ def resume_plan(s,todo,plan,socket_path,request,*,transport=None,effects=None):
     checkpoint = plan.get("checkpoint",{})
     blocked = checkpoint.get("state") == "blocked" and checkpoint.get("reason") != "original native dispatch unconfirmed"
     repair_pending = task_feedback.has_repair(s,todo)
+    stale_revision = s.todo(todo)["goal_revision"] != plan.get("goal_revision")
     if (s.profile()["transfer_id"] or s.profile()["id"] != plan.get("profile") or
-            plan.get("socket") != socket_path or (not repair_pending and (blocked or checkpoint.get("state") == "verified")) or
-            not s.ready(s.todo(todo)) or s.todo(todo)["goal_revision"] != plan.get("goal_revision")):
+            plan.get("socket") != socket_path or (not stale_revision and not repair_pending and
+            (blocked or checkpoint.get("state") == "verified")) or not s.ready(s.todo(todo))):
         return None
     options = {"socket_path":socket_path,"transport":transport,"effects":effects}
     result = step(s,todo,plan["config"],request,**options)
