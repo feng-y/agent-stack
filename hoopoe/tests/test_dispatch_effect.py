@@ -74,6 +74,16 @@ class DispatchEffectTest(unittest.TestCase):
             self.assertFalse(s.rows("SELECT id FROM inbox WHERE kind=? AND json_extract(payload,'$.intent') IS NOT NULL",
                                     (followup.KIND,)), "the follow-up row keeps no copy of the dispatch")
 
+    def test_a_manual_profile_refuses_the_native_pipeline_instead_of_leaving_a_pending_dispatch(self):
+        with TemporaryDirectory() as d:
+            s, _, plan = native.NativePipelineTest().fixture(d, pipeline.DEFAULT)
+            self.addCleanup(s.close)
+            self.socket, self.wire = str(Path(d)/"native.sock"), native.Wire("unused")
+            s.set_mode("manual")
+            with self.assertRaisesRegex(Conflict, "native Pipeline runs only while the Profile is in auto mode"):
+                self.step(s, plan, operator=True)
+            self.assertEqual(self.wire.sends, [])
+
     def test_a_receipt_and_the_fallback_timer_in_one_batch_start_one_dispatch(self):
         for order in (("receipt", "timer"), ("timer", "receipt")):
             with self.subTest(order=order), TemporaryDirectory() as d:
