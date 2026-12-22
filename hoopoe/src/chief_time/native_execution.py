@@ -139,6 +139,14 @@ def active_pipeline_lane(s,todo):
     dev, review, *_=p["stages"]
     plan=decode(marker["payload"])
     ident=plan["identity"]
+    revision=s.todo(todo)["work_revision"]
+    def dispatched(turn):
+        receipt=sent[OPERATION+turn]["input"]
+        return {"stage":receipt["stage"],"task":receipt["task"],"receipt":receipt,"cwd":receipt["cwd"]}
+    if plan["goal_revision"]!=revision:
+        # The new Goal waits for this turn, so the user must still reach it.
+        turn=str((plan.get("checkpoint") or {}).get("turn"))
+        return dispatched(turn) if OPERATION+turn in sent else {"stage":dev["id"]}
     repair=_latest_repair(s,todo,ident)
     suffix=ident[:16] + ("-r"+str(repair["round"]) if repair else "")
     active_ident=ident + ("-r"+str(repair["round"]) if repair else "")
@@ -147,7 +155,8 @@ def active_pipeline_lane(s,todo):
     is_review = is_formal or (dev["status"]=="completed" and local_review)
     stage=review if is_review else dev
     if not is_review and not repair:
-        return {"stage":dev["id"]}
+        turn="pipeline-"+ident+"-"+dev["id"]
+        return dispatched(turn) if revision>1 and OPERATION+turn in sent else {"stage":dev["id"]}
     if is_review:
         role="local-review" if local_review and OPERATION+"pipeline-"+active_ident+"-"+review["id"] not in sent else "review"
         cwd=str(s.root/("native-"+role+"-"+suffix))
@@ -159,7 +168,7 @@ def active_pipeline_lane(s,todo):
     if not dispatch:
         return {"stage":stage["id"]}
     receipt=dispatch["input"]
-    expected=s.profile()["id"]+":"+todo+":"+role+":"+suffix
+    expected=s.profile()["id"]+":"+todo+(":"+str(revision) if revision>1 else "")+":"+role+":"+suffix
     if receipt["task"]!=expected or receipt["cwd"]!=cwd:
         raise Conflict("native Pipeline "+role+" binding changed")
     return {"stage":stage["id"],"task":expected,"receipt":receipt,"cwd":cwd}

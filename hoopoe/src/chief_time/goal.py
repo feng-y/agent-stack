@@ -58,6 +58,19 @@ def current(s, todo_id):
     return _row(s, todo_id, "confirmed_at IS NOT NULL")
 
 
+def work_revision(s, live):
+    """The revision delivery records bind to: where the goal, criteria and spec_ref in force began.
+
+    A change of authority alone starts a new Goal revision but keeps the work done so far."""
+    began = live["revision"]
+    for r in s.rows("SELECT revision,goal,criteria,spec_ref FROM goal_revisions WHERE todo_id=? AND confirmed_at IS NOT NULL"
+                    " AND revision<? ORDER BY revision DESC", (live["todo_id"], live["revision"])):
+        if (r["goal"], decode(r["criteria"]), r["spec_ref"]) != (live["goal"], live["criteria"], live["spec_ref"]):
+            break
+        began = r["revision"]
+    return began
+
+
 def draft(s, todo_id):
     return _row(s, todo_id, "confirmed_at IS NULL AND discarded_at IS NULL")
 
@@ -69,6 +82,7 @@ def fields(s, todo_id):
     return {"goal": shown["goal"], "criteria": shown["criteria"],
             "acceptance": "\n".join(c["text"] for c in shown["criteria"]), "spec_ref": shown["spec_ref"],
             "authority": live["authority"] if live else [], "goal_revision": live["revision"] if live else None,
+            "work_revision": work_revision(s, live) if live else None,
             "goal_draft": {k: open_draft[k] for k in ("revision", "goal", "criteria", "spec_ref", "authority", "basis", "created")}
                           if open_draft else None}
 

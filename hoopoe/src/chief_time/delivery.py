@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS delivery_targets (
 );
 CREATE TABLE IF NOT EXISTS delivery_reviews (
   id TEXT PRIMARY KEY, todo_id TEXT NOT NULL REFERENCES todos(id),
+  goal_revision INTEGER,
   target TEXT NOT NULL, head_sha TEXT NOT NULL, target_branch TEXT NOT NULL,
   base_sha TEXT NOT NULL, contract TEXT NOT NULL, reviewer TEXT NOT NULL,
   state TEXT NOT NULL CHECK(state IN ('open','passed','failed','invalidated')),
@@ -393,8 +394,9 @@ def _remote_mr(transport, tgt, *, owned=None):
 
 
 def _binding(t, tgt_ref, mr):
-    return {"target": tgt_ref, "head_sha": mr["sha"], "target_branch": mr["target_branch"],
-            "base_sha": mr["diff_refs"]["base_sha"], "contract": contract(t)}
+    return {"goal_revision": t["work_revision"], "target": tgt_ref, "head_sha": mr["sha"],
+            "target_branch": mr["target_branch"], "base_sha": mr["diff_refs"]["base_sha"],
+            "contract": contract(t)}
 
 
 def _same(r, b):
@@ -535,9 +537,9 @@ def open_review(s, transport, todo_id, reviewer):
             raise Conflict("a live review already binds this candidate to another reviewer")
         if not live:
             rid = uuid.uuid4().hex
-            s.db.execute("INSERT INTO delivery_reviews(id,todo_id,target,head_sha,target_branch,base_sha,contract,reviewer,state,created,updated)"
-                         " VALUES(?,?,?,?,?,?,?,?,'open',?,?)",
-                         (rid, todo_id, b["target"], b["head_sha"], b["target_branch"], b["base_sha"], b["contract"], reviewer, now(), now()))
+            s.db.execute("INSERT INTO delivery_reviews(id,todo_id,goal_revision,target,head_sha,target_branch,base_sha,contract,reviewer,state,created,updated)"
+                         " VALUES(?,?,?,?,?,?,?,?,?,'open',?,?)",
+                         (rid, todo_id, b["goal_revision"], b["target"], b["head_sha"], b["target_branch"], b["base_sha"], b["contract"], reviewer, now(), now()))
             live = s.row("SELECT * FROM delivery_reviews WHERE id=?", (rid,))
     live["request"] = (
         f"Independent review {live['id']} for Todo {todo_id}\n"
@@ -585,7 +587,8 @@ def _collect_verdicts(s,todo=None,binding=None):
             continue
         t = s.todo(r["todo_id"])
         tgt = s.row("SELECT 1 FROM delivery_targets WHERE todo_id=?", (r["todo_id"],))
-        if not tgt or contract(t) != r["contract"] or _target_ref(s, r["todo_id"]) != r["target"]:
+        if (not tgt or r["goal_revision"] != t["work_revision"] or contract(t) != r["contract"]
+                or _target_ref(s, r["todo_id"]) != r["target"]):
             _invalidate(s, r["todo_id"], None, "contract or delivery target changed")
             continue
         for m in s.rows("SELECT id,body FROM group_native WHERE worker_id=? AND role='worker'"
@@ -819,7 +822,8 @@ def completion_ready(s,t,*,delivery_evidence=None,confirmed_by=None,
     for a in s.rows("SELECT * FROM actions WHERE todo_id=? AND kind='merge' AND state='confirmed'",(t["id"],)):
         intent=decode(a["intent"]);receipt=decode(a["receipt"]) or {}
         r=s.row("SELECT * FROM delivery_reviews WHERE id=? AND state='passed'",(intent.get("review"),))
-        if (r and decode(a["target"])==ref and r["target"]==encode(tgt)
+        if (r and a["goal_revision"] == t["work_revision"]
+                and decode(a["target"])==ref and r["target"]==encode(tgt)
                 and r["contract"]==contract(t) and r["head_sha"]==intent.get("sha")
                 and receipt.get("sha")==r["head_sha"] and receipt.get("merge_commit_sha")):
             return True

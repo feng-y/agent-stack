@@ -177,26 +177,38 @@ def _reconcile(s, profile, todo, event, next_due, effects):
     if current["decision"] or current["unmet_dependencies"]:
         reason = reason or "waiting for the existing decision or dependency"
     elif plan and not reason:
-        configured = native_execution.configured_socket()
-        path = str(Path(configured).expanduser().absolute()) if configured else None
-        if not path or path != plan.get("socket"):
-            reason = "the original Workspace Runtime socket is unavailable"
+        checkpoint = plan.get("checkpoint", {})
+        expected_task = checkpoint.get("nativeTask")
+        if not expected_task and effects:
+            effect = next((e for e in effects if e.get("input", {}).get("turn") == checkpoint.get("turn")), None)
+            expected_task = effect and effect.get("input", {}).get("task")
+        proposed = decode(recorded["payload"]).get("proposed") if recorded else None
+        proposal_missing = proposed and not any(e.get("operationId") == proposed for e in (effects or ()))
+        if (event.startswith("native-turn:") and event != receipt_id(expected_task, checkpoint.get("turn"))
+                and not proposal_missing):
+            reason = "receipt belongs to an earlier native turn"
+            step = {"turn": checkpoint.get("turn")}
         else:
-            try:
-                step = native_pipeline.resume_plan(s,todo,plan,path,lambda req:native_execution.local_request(path,req),
-                                                   transport=transport if work["mr"] else None,effects=effects)
-            except Conflict as exc:
-                reason = str(exc)
+            configured = native_execution.configured_socket()
+            path = str(Path(configured).expanduser().absolute()) if configured else None
+            if not path or path != plan.get("socket"):
+                reason = "the original Workspace Runtime socket is unavailable"
             else:
-                if step:
-                    if step["state"] == "stage_completed":
-                        advanced.append(step["stage"])
-                    candidate = step.get("candidate") or candidate
-                    # The receipt that settles a turn also proposes the next dispatch; no timer is needed.
-                    due = step.get("next") or step
-                    reason, intent = due.get("reason"), due.get("intent")
+                try:
+                    step = native_pipeline.resume_plan(s,todo,plan,path,lambda req:native_execution.local_request(path,req),
+                                                       transport=transport if work["mr"] else None,effects=effects)
+                except Conflict as exc:
+                    reason = str(exc)
                 else:
-                    reason = plan.get("checkpoint",{}).get("reason")
+                    if step:
+                        if step["state"] == "stage_completed":
+                            advanced.append(step["stage"])
+                        candidate = step.get("candidate") or candidate
+                        # The receipt that settles a turn also proposes the next dispatch; no timer is needed.
+                        due = step.get("next") or step
+                        reason, intent = due.get("reason"), due.get("intent")
+                    else:
+                        reason = plan.get("checkpoint",{}).get("reason")
     elif not work["mr"]:
         reason = ("awaiting verification of the reported candidate" if report
                   else "awaiting durable evidence for the current Pipeline stage")

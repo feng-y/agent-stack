@@ -110,20 +110,21 @@ def guard_repair(s, todo, worker, predecessor, *, ignore=None):
 def project(s, todo):
     if not todo:
         return []
+    current_goal_revision = s.todo(todo)["work_revision"]
     rows = s.rows("""
         SELECT a.id,a.state,a.association,a.target,a.receipt,a.worker_id,w.address,w.observed,
                a.created,a.rowid AS ordering
         FROM actions a LEFT JOIN workers w ON a.worker_id=w.worker_id
-        WHERE a.todo_id=? AND a.kind='launch' AND json_extract(a.intent,'$.dispatch_receipts')=1
+        WHERE a.todo_id=? AND (a.goal_revision IS NULL OR a.goal_revision=?) AND a.kind='launch' AND json_extract(a.intent,'$.dispatch_receipts')=1
         ORDER BY a.created DESC,a.rowid DESC
-    """, (todo,))
+    """, (todo,current_goal_revision))
     repairs = s.rows("""
         SELECT a.id,a.state,a.target,a.worker_id,w.address,w.observed,
                a.created,a.rowid AS ordering,json_extract(a.intent,'$.repair_of') AS predecessor
         FROM actions a LEFT JOIN workers w ON a.worker_id=w.worker_id
-        WHERE a.todo_id=? AND a.kind='send' AND json_extract(a.intent,'$.repair_of') IS NOT NULL
+        WHERE a.todo_id=? AND (a.goal_revision IS NULL OR a.goal_revision=?) AND a.kind='send' AND json_extract(a.intent,'$.repair_of') IS NOT NULL
           AND a.state IN ('prepared','unknown','confirmed')
-    """, (todo,))
+    """, (todo,current_goal_revision))
     views = {}
     for row in sorted(rows + repairs, key=lambda r: (r["created"], r["ordering"])):
         dispatch = row["id"]
@@ -158,17 +159,17 @@ def project(s, todo):
 
 def development_observation(s, todo):
     """Observe the current managed HC development input; not a stage verdict."""
-    if not todo or s.transferred_out(todo):
+    if not todo or not s.row("SELECT 1 FROM todos WHERE id=?",(todo,)) or s.transferred_out(todo):
         return None
     launch = s.row("""
         SELECT a.id,a.created,a.state,a.association,w.worker_id,w.native_session,
                w.binding,json_extract(a.intent,'$.runtime.kind') AS runtime
           FROM actions a LEFT JOIN workers w ON w.todo_id=a.todo_id AND w.worker_id=a.worker_id
-         WHERE a.todo_id=? AND a.kind='launch'
+         WHERE a.todo_id=? AND (a.goal_revision IS NULL OR a.goal_revision=?) AND a.kind='launch'
            AND json_extract(a.intent,'$.dispatch_receipts')=1
            AND COALESCE(json_extract(a.intent,'$.runtime.role'),'development')='development'
          ORDER BY a.created DESC,a.rowid DESC LIMIT 1
-    """,(todo,))
+    """,(todo,s.todo(todo)["work_revision"]))
     if not launch or launch["state"]!="confirmed" or launch["association"]!="bound" or not launch["worker_id"]:
         return None
     route = s.row("SELECT route_state FROM workers WHERE todo_id=? AND worker_id=?", (todo,launch["worker_id"]))

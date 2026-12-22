@@ -56,7 +56,8 @@ def accept(s, todo, body, message_id, *, profile=None, action="", candidate="", 
             raise Conflict("Task has ended")
         if kind == "repair" and not {"launch","send","worktree"}.issubset(t["authority"]):
             raise Forbidden("Task has no Development authority")
-        s._event(ident, todo, KIND, {**payload, "contract":delivery.contract(t)})
+        s._event(ident, todo, KIND, {**payload, "goal_revision":t["work_revision"],
+                                     "contract":delivery.contract(t)})
         # The canonical note and its wake carrier commit together. A bound
         # terminal Chief consumes the carrier in its usual scoped Inbox wake;
         # SuperAgent/direct Pipeline does not also claim this same note.
@@ -96,7 +97,9 @@ def pending(s, todo):
 
 
 def has_repair(s,todo):
-    return any(decode(row["payload"])["kind"] == "repair" for row in pending(s,todo))
+    revision=s.todo(todo)["work_revision"]
+    return any((payload := decode(row["payload"]))["kind"] == "repair" and
+               payload.get("goal_revision") == revision for row in pending(s,todo))
 
 
 def receipt(s,row):
@@ -163,10 +166,11 @@ def receipt(s,row):
 def current_candidate(s,todo):
     return s.row("SELECT json_extract(i.payload,'$.candidate') AS candidate, "
                 "json_extract(i.payload,'$.turn') AS action FROM inbox i JOIN phases p ON "
-                "p.todo_id=i.todo_id AND EXISTS (SELECT 1 FROM json_each(p.evidence) "
+                "p.todo_id=i.todo_id AND p.goal_revision=? AND EXISTS (SELECT 1 FROM json_each(p.evidence) "
                 "WHERE value=json_extract(i.payload,'$.receipt')) "
                 "WHERE i.todo_id=? AND i.kind='pipeline.native_verified' AND p.ordinal=0 "
-                "AND p.status='completed' ORDER BY i.created DESC,i.rowid DESC LIMIT 1", (todo,))
+                "AND p.status='completed' ORDER BY i.created DESC,i.rowid DESC LIMIT 1",
+                (s.todo(todo)["work_revision"], todo))
 
 
 def timeline(s,todo,limit):

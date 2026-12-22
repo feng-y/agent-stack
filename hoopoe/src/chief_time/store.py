@@ -27,8 +27,8 @@ GRANT_TARGET=("host","runtime","home","claude_dir","operation")
 MERGE_MARKER="<!-- chief:decision=merge -->"
 PRODUCT_MARKER="<!-- chief:decision=product -->"
 MERGE_ASK=re.compile(r"(?i)\bmerge\b|合入|合并")
-# v12 keeps the Goal in goal_revisions. Older Profiles are not migrated: the release that wrote one still opens it.
-SCHEMA_VERSION=12
+# v13 keeps Goal revision bindings in the delivery records. Older Profiles are not migrated.
+SCHEMA_VERSION=14
 
 
 def now():
@@ -134,7 +134,7 @@ CREATE TABLE IF NOT EXISTS timers (
 );
 CREATE TABLE IF NOT EXISTS actions (
   id TEXT PRIMARY KEY, wake_id TEXT REFERENCES wakes(id), todo_id TEXT NOT NULL REFERENCES todos(id),
-  generation INTEGER NOT NULL, revision INTEGER NOT NULL, kind TEXT NOT NULL,
+  generation INTEGER NOT NULL, revision INTEGER NOT NULL, goal_revision INTEGER, kind TEXT NOT NULL,
   target TEXT NOT NULL, intent TEXT NOT NULL,
   state TEXT NOT NULL CHECK(state IN ('prepared','unknown','confirmed','absent','cancelled')),
   receipt TEXT, updated REAL NOT NULL, association TEXT,
@@ -169,6 +169,7 @@ CREATE INDEX IF NOT EXISTS group_native_time ON group_native(created,id);
 -- Business projection only: execution truth remains SuperAgent EventLog/Effect receipts.
 CREATE TABLE IF NOT EXISTS dispatches (
   id TEXT PRIMARY KEY, todo_id TEXT NOT NULL REFERENCES todos(id),
+  goal_revision INTEGER,
   attempt INTEGER NOT NULL DEFAULT 1, retry_of TEXT,
   worker_id TEXT, target TEXT NOT NULL, candidate_sha TEXT,
   run_id TEXT, receipt_id TEXT,
@@ -634,7 +635,11 @@ class Store:
         if not self.db.in_transaction:
             raise Conflict("phase write must be in the enclosing transaction")
         t=self.todo(todo_id)
-        row=self.row("SELECT * FROM phases WHERE todo_id=? AND phase_key=?",(todo_id,phase_key))
+        goal_revision = t["work_revision"]
+        if goal_revision is None:
+            raise Conflict("the user has not confirmed this Goal")
+        row=self.row("SELECT * FROM phases WHERE todo_id=? AND phase_key=? AND goal_revision=?",
+                     (todo_id,phase_key,goal_revision))
         unchanged=bool(row) and (row["title"],row["ordinal"],row["status"],row["acceptance"],
                                  decode(row["evidence"]))==(title,ordinal,status,acceptance,list(evidence))
         if expected_revision is not None and t["revision"]!=expected_revision:
@@ -651,9 +656,9 @@ class Store:
                             " WHERE id=?",(title,ordinal,status,acceptance,encode(list(evidence)),stamp,row["id"]))
         else:
             row={"id":uuid.uuid4().hex}
-            self.db.execute("INSERT INTO phases(id,todo_id,phase_key,ordinal,title,status,acceptance,evidence,updated_by,created,updated)"
-                            " VALUES(?,?,?,?,?,?,?,?,'chief',?,?)",
-                            (row["id"],todo_id,phase_key,ordinal,title,status,acceptance,encode(list(evidence)),stamp,stamp))
+            self.db.execute("INSERT INTO phases(id,todo_id,goal_revision,phase_key,ordinal,title,status,acceptance,evidence,updated_by,created,updated)"
+                            " VALUES(?,?,?,?,?,?,?,?,?,'chief',?,?)",
+                            (row["id"],todo_id,goal_revision,phase_key,ordinal,title,status,acceptance,encode(list(evidence)),stamp,stamp))
         # The revision is the phase contract's fence: a write with the old
         # value must not land after this one. No gate or dispatch is replayed.
         self.db.execute("UPDATE todos SET revision=revision+1,updated=? WHERE id=?",(stamp,todo_id))
@@ -816,6 +821,7 @@ class Store:
                 self.db.execute("INSERT INTO artifacts(id,todo_id,source_key,title,category,created_by,created,updated)"
                                 " VALUES(?,?,?,?,?,?,?,?)",
                                 (artifact_id,owner,source_key,title or a["title"],category,created_by,stamp,stamp))
+            version_key += ":goal-" + str(t["work_revision"])
             v=self.row("SELECT * FROM artifact_versions WHERE artifact_id=? AND version_key=?",(artifact_id,version_key))
             if v:
                 version_id=v["id"]
@@ -826,15 +832,15 @@ class Store:
             else:
                 version_id=uuid.uuid4().hex
                 if "path" in a:
-                    self.db.execute("INSERT INTO artifact_versions(id,artifact_id,version_key,kind,path,sha256,size,source_kind,source_id,pinned_by,created)"
-                                    " VALUES(?,?,?,'file',?,?,?,?,?,?,?)",
+                    self.db.execute("INSERT INTO artifact_versions(id,artifact_id,version_key,kind,path,sha256,size,source_kind,source_id,pinned_by,goal_revision,created)"
+                                    " VALUES(?,?,?,'file',?,?,?,?,?,?,?,?)",
                                     (version_id,artifact_id,version_key,a["path"],a["sha256"],a["size"],
-                                     source_kind,source_id,pinned_by,stamp))
+                                     source_kind,source_id,pinned_by,t["work_revision"],stamp))
                 else:
-                    self.db.execute("INSERT INTO artifact_versions(id,artifact_id,version_key,kind,url,version,source_kind,source_id,pinned_by,created)"
-                                    " VALUES(?,?,?,'url',?,?,?,?,?,?)",
+                    self.db.execute("INSERT INTO artifact_versions(id,artifact_id,version_key,kind,url,version,source_kind,source_id,pinned_by,goal_revision,created)"
+                                    " VALUES(?,?,?,'url',?,?,?,?,?,?,?)",
                                     (version_id,artifact_id,version_key,a["url"],a["version"],
-                                     source_kind,source_id,pinned_by,stamp))
+                                     source_kind,source_id,pinned_by,t["work_revision"],stamp))
                 if source_id:
                     self.db.execute("INSERT INTO artifact_links(artifact_id,version_id,link_kind,link_id,created) VALUES(?,?,?,?,?)",
                                     (artifact_id,version_id,link_kind,source_id,stamp))
@@ -1070,7 +1076,8 @@ class Store:
         return self.todo(todo_id)
 
     def _candidate_completion_ready(self, t):
-        phases = self.rows("SELECT status FROM phases WHERE todo_id=? ORDER BY ordinal,id", (t["id"],))
+        phases = self.rows("SELECT status FROM phases WHERE todo_id=? AND goal_revision=? ORDER BY ordinal,id",
+                           (t["id"], t["work_revision"]))
         if not phases:
             return
         if any(p["status"] != "completed" for p in phases):
@@ -1692,15 +1699,15 @@ class Store:
         state = "prepared"
         row = self.row("SELECT id FROM dispatches WHERE id=?", (dispatch_id,))
         if row:
-            self.db.execute("UPDATE dispatches SET todo_id=?,worker_id=?,target=?,candidate_sha=?,state=?,updated=? WHERE id=?",
-                            (todo_id, worker_id, encode(target), candidate_sha, state, now(), dispatch_id))
+            self.db.execute("UPDATE dispatches SET todo_id=?,goal_revision=?,worker_id=?,target=?,candidate_sha=?,state=?,updated=? WHERE id=?",
+                            (todo_id, self.todo(todo_id)["work_revision"], worker_id, encode(target), candidate_sha, state, now(), dispatch_id))
         else:
             previous = self.row("SELECT id,attempt,state FROM dispatches WHERE todo_id=? ORDER BY created DESC LIMIT 1", (todo_id,))
             attempt = (previous["attempt"] + 1) if previous else 1
             retry_of = previous["id"] if previous and previous["state"] in ("failed", "unknown") else None
-            self.db.execute("INSERT INTO dispatches(id,todo_id,attempt,retry_of,worker_id,target,candidate_sha,state,created,updated)"
-                            " VALUES(?,?,?,?,?,?,?,?,?,?)",
-                            (dispatch_id,todo_id,attempt,retry_of,worker_id,encode(target),candidate_sha,state,now(),now()))
+            self.db.execute("INSERT INTO dispatches(id,todo_id,goal_revision,attempt,retry_of,worker_id,target,candidate_sha,state,created,updated)"
+                            " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                            (dispatch_id,todo_id,self.todo(todo_id)["work_revision"],attempt,retry_of,worker_id,encode(target),candidate_sha,state,now(),now()))
         return dispatch_id
 
     def _sync_dispatch(self, action_id, state, receipt=None):
@@ -1774,12 +1781,12 @@ class Store:
                     raise Conflict("action id already belongs to different intent")
                 if previous["state"] not in ("absent","cancelled"):
                     raise Conflict("action already recorded: "+previous["state"])
-                self.db.execute("UPDATE actions SET generation=?,revision=?,wake_id=?,state='prepared',receipt=NULL,target=?,native_session=?,updated=?,association=?,rook_spec=? WHERE id=?",
-                                (generation,revision,wake_id,encode(target),sid,now(),association,spec,action_id))
+                self.db.execute("UPDATE actions SET generation=?,revision=?,goal_revision=?,wake_id=?,state='prepared',receipt=NULL,target=?,native_session=?,updated=?,association=?,rook_spec=? WHERE id=?",
+                                (generation,revision,t["work_revision"],wake_id,encode(target),sid,now(),association,spec,action_id))
             else:
-                self.db.execute("INSERT INTO actions(id,wake_id,todo_id,generation,revision,kind,target,intent,state,updated,created,worker_id,native_session,association,rook_spec)"
-                                " VALUES(?,?,?,?,?,?,?,?,'prepared',?,?,?,?,?,?)",
-                                (action_id,wake_id,todo_id,generation,revision,kind,encode(target),encode(intent),now(),now(),wid,sid,association,spec))
+                self.db.execute("INSERT INTO actions(id,wake_id,todo_id,generation,revision,goal_revision,kind,target,intent,state,updated,created,worker_id,native_session,association,rook_spec)"
+                                " VALUES(?,?,?,?,?,?,?,?,?,'prepared',?,?,?,?,?,?)",
+                                (action_id,wake_id,todo_id,generation,revision,t["work_revision"],kind,encode(target),encode(intent),now(),now(),wid,sid,association,spec))
             self._project_dispatch(action_id, todo_id, kind, target, intent, wid)
 
     def grant_environment(self, todo_id, host, runtime, home, claude_dir, operation, version, fingerprint):

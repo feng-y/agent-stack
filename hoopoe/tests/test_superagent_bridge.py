@@ -244,14 +244,15 @@ class SuperAgentBridgeTests(unittest.TestCase):
         own=self.artifact()
         from chief_time import delivery
         self.store.event("native-pipeline:todo-a","todo-a","pipeline.native_plan",
-                         {"contract":delivery.contract(self.store.todo("todo-a"))})
+                         {"goal_revision":1,"contract":delivery.contract(self.store.todo("todo-a"))})
         for request in (self.stage("implementation",evidence=[own]),self.stage("implementation","blocked")):
             self.assertIn("Core records this stage from its native receipt",
                           self.pipeline("pipeline","phase",**request)[1]["message"])
         self.assertEqual(self.stored(),[])
-        # The user changed the contract: that plan can never run again, so it no longer owns the stages.
+        # The user changed the Goal: that plan can never run again, so it no longer owns the stages.
         self.store.change_todo("todo-a",self.revision(),acceptance="a changed acceptance")
-        self.assertEqual(self.pipeline("pipeline","phase",**self.stage("implementation",evidence=[own]))[1].get("status"),"confirmed")
+        self.assertIn("evidence",self.pipeline("pipeline","phase",**self.stage("implementation",evidence=[own]))[1]["message"])
+        self.assertEqual(self.pipeline("pipeline","phase",**self.stage("implementation",evidence=[self.artifact()]))[1].get("status"),"confirmed")
 
     def test_pipeline_status_reads_the_core_row_of_its_own_operation(self):
         from chief_time import delivery

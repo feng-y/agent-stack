@@ -89,7 +89,7 @@ class NativeExecutionRoutingTests(unittest.TestCase):
                 with s.tx():
                     s._upsert_phase_row("work",pipeline.key(binding,first["id"]),first["title"],0,
                                         "completed",first["acceptance"],["artifact:"+artifact["versionId"]],s.todo("work")["revision"])
-                    s._event("native-pipeline:work","work","pipeline.native_plan",{"identity":ident})
+                    s._event("native-pipeline:work","work","pipeline.native_plan",{"goal_revision":1,"identity":ident})
                     s._upsert_phase_row("work",pipeline.key(binding,"verification"),stage["title"],2,"active",stage["acceptance"],[],s.todo("work")["revision"])
                 sent=patch.object(superagent_effects,"dispatches",lambda *_:[{
                     "operationId":"hoopoe.dispatch:pipeline-"+ident+"-verification","state":"confirmed",

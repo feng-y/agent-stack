@@ -89,7 +89,7 @@ def _artifact(s, todo, ref):
     if not isinstance(ref, str) or not ref.startswith("artifact:"):
         return False
     return bool(s.row("SELECT 1 FROM artifact_versions v JOIN artifacts a ON a.id=v.artifact_id "
-                      "WHERE v.id=? AND a.todo_id=?", (ref[9:], todo)))
+                      "WHERE v.id=? AND a.todo_id=? AND v.goal_revision=?", (ref[9:], todo, s.todo(todo)["work_revision"])))
 
 
 def _development_dispatched(s, owner):
@@ -101,9 +101,9 @@ def _development_dispatched(s, owner):
         JOIN todos t ON t.id=a.todo_id
         JOIN workers w ON w.worker_id=a.worker_id AND w.todo_id=a.todo_id
         JOIN worktrees wt ON wt.todo_id=a.todo_id AND wt.path=w.worktree AND wt.state='owned'
-        WHERE a.todo_id=? AND a.kind='launch' AND a.state='confirmed' AND a.association='bound'
+        WHERE a.todo_id=? AND a.goal_revision=? AND a.kind='launch' AND a.state='confirmed' AND a.association='bound'
           AND w.route_state='bound' AND t.status IN ('active','reviewing','blocked') AND t.mode<>'paused'
-    """, (owner,)))
+    """, (owner, s.todo(owner)["work_revision"])))
 
 
 def _forge_receipts(s,todo,facts):
@@ -111,6 +111,10 @@ def _forge_receipts(s,todo,facts):
     forge, ci = facts.get("merge",{}), facts.get("ci",{})
     if not forge.get("confirmed") or forge["status"] not in ("opened","merged"):
         return {}
+    if s.row("SELECT 1 FROM inbox WHERE todo_id=? AND kind='pipeline.observed' AND json_extract(payload,'$.stage')='merge' "
+             "AND json_extract(payload,'$.goal_revision')<>? AND json_extract(payload,'$.current.candidate')=?",
+             (todo,s.todo(todo)["work_revision"],forge["candidate"])):
+        return {}  # An earlier Goal already had this head; it is no progress on the current one.
     candidate = [delivery.target(s,todo),delivery.contract(s.todo(todo)),forge["candidate"],forge["base"],forge["branch"]]
     refs = {"implementation":"forge:" + sha256(encode(candidate).encode()).hexdigest()}
     if ci.get("status")=="passed" and ci.get("confirmed"):
@@ -128,6 +132,7 @@ def project(s, binding):
         return None
     # Pinned contract is authoritative; never classify a task by project name.
     owner = binding.get("ownerTodoId")
+    current_goal_revision = s.todo(owner)["work_revision"] if owner else None
     typed=binding["id"]==ROOK
     from . import pipeline_observed
     observed_facts = {} if workspace_pipelines.valid_binding(binding) else pipeline_observed.current(s,owner)
@@ -145,8 +150,13 @@ def project(s, binding):
     direct_input=any(r["epoch"]==epoch and r["event"].get("kind")=="input" for r in direct)
     stages, prev_done, current = [], True, None
     for index, d in enumerate(binding["stages"]):
-        records = s.rows("SELECT todo_id,status,evidence,created,updated FROM phases WHERE phase_key=? "
-                         "AND (? IS NULL OR todo_id=?)", (key(binding, d["id"]), owner, owner))
+        if owner:
+            records = s.rows("SELECT todo_id,status,evidence,created,updated FROM phases WHERE phase_key=? "
+                             "AND goal_revision=? AND todo_id=?",
+                             (key(binding, d["id"]), current_goal_revision, owner))
+        else:
+            records = s.rows("SELECT todo_id,status,evidence,created,updated FROM phases WHERE phase_key=?",
+                             (key(binding, d["id"]),))
         records = [r for r in records if not s.transferred_out(r["todo_id"])]
         row = records[0] if len(records) == 1 else None
         evidence = decode(row["evidence"]) if row else []
@@ -218,6 +228,9 @@ def project(s, binding):
                                       "local Review passed; awaiting the exact MR for formal Review"}
     if forge:
         blocker = forge.get("reason")
+        if (not blocker and owner and not typed and not forge_refs and forge.get("confirmed")
+                and forge["status"] in ("opened","merged")):
+            blocker = "the MR head belongs to an earlier Goal; awaiting a new commit"
         if typed and current is None:
             current = next((stage["id"] for stage in stages if stage["status"]=="pending"),None)
             result["currentId"] = current
@@ -317,7 +330,7 @@ def advance_readback(s,binding,todo,forge,ci):
         if review["status"] not in ("pending","active","reviewing"):
             return advanced
         review_row = s.row("SELECT * FROM delivery_reviews WHERE todo_id=? AND state='passed'", (todo,))
-        binding_now = {"target":encode(delivery.target(s,todo)),"contract":delivery.contract(s.todo(todo)),
+        binding_now = {"goal_revision":s.todo(todo)["work_revision"],"target":encode(delivery.target(s,todo)),"contract":delivery.contract(s.todo(todo)),
                        "head_sha":forge["candidate"],"base_sha":forge["base"],"target_branch":forge["branch"]}
         if review_row and delivery._same(review_row,binding_now):
             receipt = pipeline_proofs.attest(s,binding,todo,"review",{"review_id":review_row["id"]})
@@ -328,8 +341,11 @@ def advance_readback(s,binding,todo,forge,ci):
 
     implementation, verification, delivery_stage = stages
     refs = _forge_receipts(s,todo,{"merge":forge,"ci":ci or {}})
+    if not refs:
+        return advanced
     for stage,prefix in ((implementation,"forge:"),(verification,"ci:")):
-        row = s.row("SELECT status,evidence FROM phases WHERE todo_id=? AND phase_key=?",(todo,key(binding,stage["id"])))
+        row = s.row("SELECT status,evidence FROM phases WHERE todo_id=? AND goal_revision=? AND phase_key=?",
+                    (todo,s.todo(todo)["work_revision"],key(binding,stage["id"])))
         evidence = decode(row["evidence"]) if row else []
         managed = not row or row["status"]=="pending" or (len(evidence)==1 and evidence[0].startswith((prefix,"forge:")))
         if not managed:
@@ -360,9 +376,10 @@ def record(s, binding, todo, stage_id, status, evidence, generation, revision, w
     from . import delivery
     with s.tx():
         s.check_generation(generation)
-        plan = s.row("SELECT json_extract(payload,'$.contract') AS contract FROM inbox WHERE id=?",("native-pipeline:"+todo,))
-        # A plan pinned to an earlier contract never runs again, so it no longer owns its stages.
-        if (plan and plan["contract"] == delivery.contract(s.todo(todo)) and binding
+        plan = s.row("SELECT json_extract(payload,'$.goal_revision') AS goal_revision, "
+                     "json_extract(payload,'$.contract') AS contract FROM inbox WHERE id=?",("native-pipeline:"+todo,))
+        # A plan pinned to an earlier Goal or Rook Spec never runs again, so it no longer owns its stages.
+        if (plan and (plan["goal_revision"],plan["contract"]) == (s.todo(todo)["work_revision"],delivery.contract(s.todo(todo))) and binding
                 and any(d["id"] == stage_id for d in binding["stages"][:NATIVE_STAGES])):
             raise Conflict("Core records this stage from its native receipt")
         return write_stage(s,binding,todo,stage_id,status,evidence,revision,write_key)
@@ -382,6 +399,11 @@ def write_stage(s, binding, todo, stage_id, status, evidence=(), revision=None, 
     if owner and owner != todo:
         raise Conflict("only the bound delivery Todo may record this Pipeline")
     i, d = definition
+    current_goal_revision = s.todo(todo)["work_revision"]
+    if any(s.row("SELECT 1 FROM phases p, json_each(p.evidence) e "
+            "WHERE p.todo_id=? AND p.goal_revision<>? AND e.value=?",
+            (todo, current_goal_revision, ref)) for ref in evidence):
+        raise Conflict("stage evidence belongs to an earlier Goal revision")
     p = project(s,binding)
     typed=binding["id"]==ROOK
     proof=pipeline_proofs.read(s,todo,binding,stage_id,evidence) if typed else None

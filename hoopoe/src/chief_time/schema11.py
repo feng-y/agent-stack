@@ -47,6 +47,7 @@ BEGIN SELECT RAISE(ABORT, 'decision agent is not bound to this Todo'); END;
 CREATE TABLE phases (
   id TEXT PRIMARY KEY,
   todo_id TEXT NOT NULL REFERENCES todos(id) ON DELETE CASCADE,
+  goal_revision INTEGER,
   phase_key TEXT NOT NULL,
   ordinal INTEGER NOT NULL,
   title TEXT NOT NULL,
@@ -56,9 +57,9 @@ CREATE TABLE phases (
   updated_by TEXT NOT NULL CHECK(updated_by = 'chief'),
   created REAL NOT NULL,
   updated REAL NOT NULL,
-  UNIQUE(todo_id, phase_key)
+  UNIQUE(todo_id, phase_key, goal_revision)
 );
-CREATE INDEX phases_todo_order ON phases(todo_id, ordinal, id);
+CREATE INDEX phases_todo_order ON phases(todo_id, goal_revision, ordinal, id);
 
 -- One row per Agent checklist item. agent_id is the stable worker_id; it is
 -- intentionally not a foreign key because detach deletes workers rows while
@@ -155,6 +156,7 @@ CREATE TABLE artifact_versions (
   source_kind TEXT NOT NULL CHECK(source_kind IN ('worker_post','review_report','chief_cite','user_attach')),
   source_id TEXT,
   pinned_by TEXT NOT NULL CHECK(pinned_by IN ('chief','user','reviewer')),
+  goal_revision INTEGER,
   created REAL NOT NULL,
   invalidated_at REAL,
   invalidated_reason TEXT,
