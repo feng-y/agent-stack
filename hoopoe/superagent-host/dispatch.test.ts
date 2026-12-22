@@ -21,7 +21,7 @@ const intent = {
   input: { todo: 'work', stage: 'implementation', role: 'development', task: receipt.task, turn, cwd: '/owned', instance: 'host-1',
     epoch: 1, runtime: 'codex', text: 'Implement', feedback: [] },
 };
-type Seen = { state: string; receipt?: unknown; input: Record<string, unknown> };
+type Seen = { state: string; receipt?: unknown; authorization?: unknown; input: Record<string, unknown> };
 
 /** A decider that asks for the dispatch on every check, however often it is asked: SuperAgent alone must keep it to one. */
 function host(name: string, execute: () => { code: number; reply: Record<string, unknown> }) {
@@ -65,6 +65,9 @@ test('the follow-up records the dispatch intent, executes it once, and its settl
   const afterSettlement = checks.find(check => (check.event as string).startsWith('effect:'))!.effects as Seen[];
   assert.deepEqual(before, [], 'the first check sees no dispatch');
   assert.deepEqual(afterSettlement.map(effect => [effect.state, effect.receipt, effect.input.turn]), [['confirmed', receipt, turn]]);
+  assert.deepEqual(afterSettlement[0]!.authorization, intent.authorization, 'the decider tells an old plan by its authorization');
+  assert.deepEqual(Object.keys(afterSettlement[0]!).sort(), ['authorization', 'error', 'input', 'operationId', 'receipt', 'state'],
+    'the fields of WIRE in hoopoe/tests/test_dispatch_effect.py');
   assert.equal('text' in afterSettlement[0]!.input, false, 'the prompt is not sent back on every check');
 
   // The same settled receipt again, a new fallback timer and a decider that still asks: no second effect.
