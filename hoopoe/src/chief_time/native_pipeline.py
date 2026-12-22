@@ -1,9 +1,7 @@
 """Core-owned, opt-in native development/verification for a bound Pipeline."""
 import hashlib
-import itertools
 import json
 from pathlib import Path
-import re
 import subprocess
 import sqlite3
 from contextlib import closing
@@ -472,43 +470,35 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
             "receipt": ref, "pipeline": pipeline.project(s, binding)}
 
 
-def _fresh_branch(s, todo, path):
-    """The owned worktree, the spent MR and the name the current Goal's branch starts with, or None once it is on it."""
-    owned = s.row("SELECT * FROM worktrees WHERE todo_id=? AND path=? AND state='owned'", (todo, path))
-    revision = s.todo(todo)["work_revision"]
-    spent = s.row("SELECT payload FROM inbox WHERE todo_id=? AND kind='delivery.target_spent' ORDER BY created DESC LIMIT 1", (todo,))
-    if not owned or not spent:
-        return None
-    name = re.sub(r"-g\d+(-\d+)?$", "", owned["branch"]) + "-g" + str(revision)
-    return None if _named(owned["branch"], name) else (owned, decode(spent["payload"]), name)
-
-
-def _named(branch, name):
-    """`name` itself, or `name-2` and so on when another branch already had it."""
-    return bool(branch) and re.fullmatch(re.escape(name) + r"(-\d+)?", branch) is not None
+def _spent(s, todo, path):
+    """The owned worktree and the MR last spent on an earlier Goal. Its `start` is the branch Core chose for the next one."""
+    owned = s.row("SELECT * FROM worktrees WHERE todo_id=? AND path=? AND state='owned'", (todo, path)) if isinstance(path, str) else None
+    row = s.row("SELECT id,payload FROM inbox WHERE todo_id=? AND kind='delivery.target_spent' ORDER BY created DESC,rowid DESC LIMIT 1",
+                (todo,)) if owned else None
+    return (owned, row["id"], decode(row["payload"])) if row else (owned, None, {})
 
 
 def _finish_fresh_branch(s, todo, path):
-    """Record the branch the worktree is on, also when Core stopped between the switch and the record."""
-    planned = _fresh_branch(s, todo, path) if isinstance(path, str) else None
-    branch = lifecycle._read(path, "symbolic-ref", "--short", "HEAD") if planned else None
-    if planned and _named(branch, planned[2]):
+    """Record the chosen branch once the worktree is on it, also when Core stopped right after the switch."""
+    owned, _, spent = _spent(s, todo, path)
+    start = spent.get("start")
+    if start and owned["branch"] != start["branch"] == lifecycle._read(path, "symbolic-ref", "--short", "HEAD"):
         with s.tx():
             s.db.execute("UPDATE worktrees SET branch=?,base=?,updated=? WHERE path=? AND todo_id=?",
-                         (branch, lifecycle._read(path, "rev-parse", "HEAD"), now(), path, todo))
+                         (start["branch"], start["base"], now(), path, todo))
 
 
 def _start_fresh_branch(s, todo, root):
     """After an MR was merged for an earlier Goal, develop from the branch it went into. The old branch stays.
 
-    Work that is not in that MR is left alone: then Development goes on where the worktree stands."""
-    planned = _fresh_branch(s, todo, root)
-    if not planned:
+    Work that is not in that MR is left alone: then Development goes on where the worktree stands. The choice is
+    recorded before the switch, so a worktree that was only half switched is never taken for the user's work."""
+    owned, ident, spent = _spent(s, todo, root)
+    start = spent.get("start")
+    if (not spent or start and owned["branch"] == start["branch"]
+            or lifecycle._read(root, "rev-parse", "HEAD") != spent["candidate"]):
         return
-    _, spent, name = planned
-    if (lifecycle._read(root, "rev-parse", "HEAD") != spent["candidate"] or lifecycle._read(root, "status", "--porcelain") != ""
-            or lifecycle._read(root, "remote", "get-url", "origin") is None):
-        return
+    clean = lifecycle._read(root, "status", "--porcelain") == ""
 
     def git(what, *args):
         try:
@@ -517,17 +507,37 @@ def _start_fresh_branch(s, todo, root):
             raise Conflict(what + ": git timed out") from exc
         if done.returncode:
             raise Conflict(what + ": " + (" ".join(done.stderr.split()) or "git failed")[:300])
-    start = "cannot start the new Goal from the merged MR"
-    try:
-        git(start, "fetch", "--no-tags", "origin", "refs/heads/" + spent["branch"])
-    except Conflict:
-        git(start, "fetch", "--no-tags", "origin", "HEAD")  # a stacked MR's target branch may be gone by now
-    # A fork or a lagging mirror would lose the delivered work.
-    git(start + ": origin does not contain it", "merge-base", "--is-ancestor", spent["mergeCommit"] or spent["candidate"], "FETCH_HEAD")
-    # A branch of that name is someone's work, or was left by a switch that did not finish: neither is touched.
-    branch = next(b for b in itertools.chain([name], (name + "-" + str(n) for n in itertools.count(2)))
-                  if lifecycle._read(root, "rev-parse", "--verify", "--quiet", "refs/heads/" + b) is None)
-    git(start, "switch", "--no-track", "--no-overwrite-ignore", "-c", branch, "FETCH_HEAD")
+    failed = "cannot start the new Goal from the merged MR"
+    if not start:
+        if not clean or lifecycle._read(root, "remote", "get-url", "origin") is None:
+            return
+        try:
+            git(failed, "fetch", "--no-tags", "origin", "refs/heads/" + spent["branch"])
+        except Conflict:
+            git(failed, "fetch", "--no-tags", "origin", "HEAD")  # a stacked MR's target branch may be gone by now
+        base = lifecycle._read(root, "rev-parse", "FETCH_HEAD")
+        # A fork or a lagging mirror would lose the delivered work.
+        git(failed + ": origin does not contain it", "merge-base", "--is-ancestor", spent["mergeCommit"] or spent["candidate"], base)
+        earlier = s.row("SELECT json_extract(payload,'$.start.original') AS name FROM inbox WHERE todo_id=? AND kind='delivery.target_spent'"
+                        " AND json_extract(payload,'$.start.branch')=?", (todo, owned["branch"]))
+        original = earlier["name"] if earlier else owned["branch"]
+        name = original + "-g" + str(s.todo(todo)["work_revision"])
+        for n in range(1, 21):
+            branch = name if n == 1 else name + "-" + str(n)
+            try:
+                # Fails on a taken or conflicting name without touching the files; that branch is someone's.
+                git(failed, "branch", "--no-track", branch, base)
+                break
+            except Conflict:
+                if n == 20:
+                    raise
+        start = {"branch": branch, "base": base, "original": original}
+        with s.tx():
+            s.db.execute("UPDATE inbox SET payload=? WHERE id=?", (encode({**spent, "start": start}), ident))
+    elif not clean:
+        raise Conflict("the worktree has changes from before it was switched to %s; commit them to go on without the switch, "
+                       "or run git switch %s" % (start["branch"], start["branch"]))
+    git(failed, "switch", "--no-overwrite-ignore", start["branch"])
     _finish_fresh_branch(s, todo, root)
 
 

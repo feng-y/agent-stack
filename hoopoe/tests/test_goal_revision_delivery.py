@@ -512,6 +512,59 @@ class SpentMergeRequestTests(unittest.TestCase):
             self.assertIn("intent", self.check(s, "timer:hoopoe.followup:2"))
             self.assertEqual(self.tree["branch"] + "-g3", s.row("SELECT branch FROM worktrees")["branch"])
 
+    def test_a_conflicting_branch_name_leaves_the_worktree_clean(self):
+        with TemporaryDirectory() as d:
+            s, _ = self.delivered(d)
+            (Path(d)/"other"/"new.txt").write_text("from main")
+            self.git(Path(d)/"other", "add", "new.txt")
+            self.git(Path(d)/"other", "commit", "-qm", "more on main")
+            self.git(Path(d)/"other", "push", "-q", "origin", "HEAD:main")
+            self.git(self.root, "branch", self.tree["branch"] + "-g2/topic")
+            self.assertIn("intent", self.check(s, "timer:hoopoe.followup:1"))
+            self.assertEqual(self.tree["branch"] + "-g2-2", s.row("SELECT branch FROM worktrees")["branch"])
+            self.assertEqual("", self.git(self.root, "status", "--porcelain"))
+            self.assertTrue((Path(self.root)/"new.txt").exists())
+
+    def test_a_branch_the_user_named_like_a_goal_is_switched_too(self):
+        for name in ("work-g2", "work-g2-3"):
+            with self.subTest(name=name), TemporaryDirectory() as d:
+                s, _ = self.delivered(d)
+                self.git(self.root, "branch", "-m", name)
+                s.db.execute("UPDATE worktrees SET branch=?", (name,))
+                self.assertIn("intent", self.check(s, "timer:hoopoe.followup:1"))
+                self.assertEqual({"branch": name + "-g2", "base": self.main}, s.row("SELECT branch,base FROM worktrees"))
+
+    def test_a_fast_forward_merge_starts_once(self):
+        with TemporaryDirectory() as d:
+            s, sha = self.delivered(d)
+            self.git(Path(d)/"origin.git", "update-ref", "refs/heads/main", sha)
+            self.forge.mr_state.update(merge_commit_sha=None, squash_commit_sha=None)
+            self.assertIn("intent", self.check(s, "timer:hoopoe.followup:1"))
+            self.assertEqual({"branch": self.tree["branch"] + "-g2", "base": sha}, s.row("SELECT branch,base FROM worktrees"))
+            (Path(self.root)/"begun").write_text("work on the new Goal")
+            native_pipeline._start_fresh_branch(s, "work", self.root)
+            self.assertEqual(self.tree["branch"] + "-g2", s.row("SELECT branch FROM worktrees")["branch"])
+
+    def test_a_half_switched_worktree_is_never_developed_on(self):
+        with TemporaryDirectory() as d:
+            s, _ = self.delivered(d)
+            real = native_pipeline.lifecycle.git
+
+            def killed(path, *args):
+                if args[0] != "switch":
+                    return real(path, *args)
+                (Path(path)/"half").write_text("from main")
+                raise subprocess.TimeoutExpired("git switch", 60)
+            with patch.object(native_pipeline.lifecycle, "git", killed):
+                self.assertIn("git timed out", self.check(s, "timer:hoopoe.followup:1")["reason"])
+            for n in (2, 3):
+                got = self.check(s, "timer:hoopoe.followup:%d" % n)
+                self.assertNotIn("intent", got)
+                self.assertIn("run git switch " + self.tree["branch"] + "-g2", got["reason"])
+            (Path(self.root)/"half").unlink()
+            self.assertIn("intent", self.check(s, "timer:hoopoe.followup:4"))
+            self.assertEqual(self.main, s.row("SELECT base FROM worktrees")["base"])
+
     def test_a_candidate_of_the_old_goal_never_reaches_the_new_goals_review(self):
         with TemporaryDirectory() as d:
             s, _, _ = self.goal(d)
