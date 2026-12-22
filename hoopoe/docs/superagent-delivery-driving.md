@@ -1,6 +1,6 @@
 # Driving delivery on the SuperAgent engine
 
-Status: decided 2026-12-21, see [Decision](#decision). Phase A step 1 and the dispatch half of step 2 are implemented.
+Status: decided 2026-12-21, see [Decision](#decision). Phase A steps 1 and 2 are implemented.
 
 Scope: item 4 of phase A of the A → B plan (see [Decision](#decision)): the event-driven Pipeline. Replies, Answer/Approve and receipts (item 3) and hc Worker retire (item 5) are separate PRs.
 
@@ -116,11 +116,11 @@ So A, as written above, changes. `_step` keeping its own state in `inbox` marker
 | Marker | Today | Becomes |
 | --- | --- | --- |
 | `native-pipeline-dispatch:*` / `pipeline.native_dispatch` | dispatch fence and receipt | `hoopoe.dispatch` Effect |
-| `pipeline.native_repair_requested` | repair decision | a `hoopoe.dispatch` intent with role repair |
+| `pipeline.native_repair_requested` | repair decision | stays: Hoopoe's decision fact, written once; the repair turn it starts is a `hoopoe.dispatch` Effect with role repair |
 | `pipeline.native_verified` | duplicates the stage receipt | deleted; `pipeline_stage_receipts` and `phases` stay |
 | `pipeline.native_review_verdict` (rejected) | verdict | a typed stage receipt with outcome rejected, alongside `delivery_reviews` for a formal Review |
 | `pipeline.native_local_review` | local Review receipt | a typed stage receipt `local-review` |
-| `native-pipeline:<todo>` checkpoint | derived state | derived on read from Effects and receipts; not stored |
+| `native-pipeline:<todo>` checkpoint | derived state | derived from Effects and receipts; since step 2 it also holds the Worker observation the last step saw |
 | `native-pipeline:<todo>` config, `direct-runtime:<todo>` lane | plan and exclusivity | stay as Hoopoe's plan fact, one row |
 
 Readers to migrate: `pipeline.py:215-299`, `task_feedback.py:64-161`, `web_api.py:574`, `store.py:1804`.
@@ -135,8 +135,8 @@ Readers to migrate: `pipeline.py:215-299`, `task_feedback.py:64-161`, `web_api.p
 Phase A:
 
 1. Receipt push. Native host `wait` op, reader, settled event, and the Host-only `submitControl` entry in SuperAgent. The fallback timer becomes a deadline. Counterexamples 1-4, 6, 7 and 9.
-2. `hoopoe.dispatch` Effect and the deterministic decider. Migrate the dispatch and repair markers and delete them, with all their readers. Counterexamples 2-4 and 6-8 again on the Effect path.
-   Done for the dispatch marker. Old-engine dispatch rows are not read: an in-flight old dispatch is not migrated. The repair marker follows in its own change. A native Pipeline now runs only while the Profile is in auto mode; in manual mode `ct native-pipeline` fails with a Conflict.
+2. `hoopoe.dispatch` Effect and the deterministic decider. Migrate the dispatch marker and delete it, with all its readers. Counterexamples 2-4 and 6-8 again on the Effect path.
+   Done. Old-engine dispatch rows are not read: an in-flight old dispatch is not migrated. The repair marker stays (decided 2026-12-21): it records a decision before any dispatch exists, and Python only reads Effects, so it cannot become one. A native Pipeline now runs only while the Profile is in auto mode; in manual mode `ct native-pipeline` fails with a Conflict.
 3. `hoopoe.open_mr` and `hoopoe.launch` Effects. Counterexample 5.
 4. Plan start from the SuperAgent Chief. Then delete `ct native-pipeline`, `host.ts` `deliveryControl` and `resume_review`, under the condition below.
 5. Real 1c acceptance on SuperAgent with Claude and Codex Workers.
