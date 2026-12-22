@@ -100,12 +100,16 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
         if prior_plan and prior_plan.get("goal_revision") != goal_revision:
             checkpoint = prior_plan.get("checkpoint") or {}
             old_turn = checkpoint.get("turn")
-            old_effect = next((e for e in superagent_effects.dispatches(s, todo)
-                               if (old_turn and e.get("input", {}).get("turn") == old_turn)
-                               or e.get("authorization", {}).get("plan") == prior_plan.get("identity")), None)
+            effects = superagent_effects.dispatches(s, todo)
+            old_effect = next((e for e in effects if old_turn and e.get("input", {}).get("turn") == old_turn), None)
+            if not old_effect:
+                old_effect = next((e for e in reversed(effects)
+                                   if e.get("authorization", {}).get("plan") == prior_plan.get("identity")), None)
             if not old_turn and old_effect:
                 old_turn = old_effect.get("input", {}).get("turn")
-            old_active = checkpoint.get("state") in ("dispatch_pending", "dispatched", "running", "waiting_native_receipt")
+            old_active = checkpoint.get("state") in ("dispatched", "running", "waiting_native_receipt")
+            if old_effect and old_effect.get("state") not in ("confirmed", "unknown"):
+                old_active = False
             if old_effect and old_effect.get("state") == "confirmed":
                 try:
                     old_state = request({"op":"state", "task":old_effect["input"]["task"]})
@@ -114,7 +118,8 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
                 except Conflict:
                     old_active = True
             if old_active:
-                return {"state":"waiting_native_receipt", "reason":"the previous goal revision still has a native turn in flight"}
+                return {"state":"waiting_native_receipt", "reason":"the previous goal revision still has a native turn in flight",
+                        "turn":old_turn, "nativeTask":old_effect.get("input", {}).get("task")}
             prior_plan = {}
             stale_revision = True
         elif prior_plan and prior_plan.get("identity") != ident:
@@ -419,7 +424,8 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
                 "receipt": ref, "pipeline": pipeline.project(s, binding)}
     with s.tx():
         current = s.todo(todo)
-        if not s.ready(current) or delivery.contract(current) != contract:
+        if (not s.ready(current) or current["goal_revision"] != goal_revision or
+                delivery.contract(current) != contract):
             raise Conflict("Todo changed before the verification receipt was applied")
         if lifecycle._read(root, "rev-parse", "HEAD") != candidate:
             raise Conflict("development candidate changed before sealing")
@@ -671,7 +677,7 @@ def _checkpoint(s, todo, result, seen):
     if not row:
         return
     plan = decode(row["payload"])
-    state = {k:result[k] for k in ("state","stage","turn","reason","verdict","candidate","round") if k in result}
+    state = {k:result[k] for k in ("state","stage","turn","nativeTask","reason","verdict","candidate","round") if k in result}
     if seen:
         prior = plan.get("checkpoint",{})
         was = prior.get("observation") or {}

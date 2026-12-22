@@ -38,7 +38,7 @@ def _save(s, todo, stage, target, fact):
     # A repeated legitimate state cycle has a different predecessor; identical retries are no-ops.
     previous_at = prior["updated"] if prior else 0
     updated = max(now(),previous_at+0.000001)
-    event_id = "pipeline-observed:" + sha256(encode([todo,previous_at,snapshot]).encode()).hexdigest()
+    event_id = "pipeline-observed:" + sha256(encode([todo,goal_revision,previous_at,snapshot]).encode()).hexdigest()
     if s.row("SELECT 1 FROM inbox WHERE id=?", (event_id,)):
         return False
     s._event(event_id,todo,"pipeline.observed",snapshot)

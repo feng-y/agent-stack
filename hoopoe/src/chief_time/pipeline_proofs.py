@@ -25,8 +25,8 @@ def _text_id(value):
 def _artifact(s,todo,version,category):
     return s.row("SELECT a.id,v.id,v.kind,v.path,v.sha256 FROM artifact_versions v "
                  "JOIN artifacts a ON a.id=v.artifact_id WHERE v.id=? AND a.todo_id=? "
-                 "AND a.category=? AND a.invalidated_at IS NULL AND v.invalidated_at IS NULL",
-                 (version,todo,category))
+                 "AND a.category=? AND v.goal_revision=? AND a.invalidated_at IS NULL AND v.invalidated_at IS NULL",
+                 (version,todo,category,s.todo(todo)["goal_revision"]))
 
 
 def attest(s,binding,todo,stage,attestation,*,coordinator=None):

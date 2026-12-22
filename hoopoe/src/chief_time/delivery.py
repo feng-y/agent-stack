@@ -822,7 +822,8 @@ def completion_ready(s,t,*,delivery_evidence=None,confirmed_by=None,
     for a in s.rows("SELECT * FROM actions WHERE todo_id=? AND kind='merge' AND state='confirmed'",(t["id"],)):
         intent=decode(a["intent"]);receipt=decode(a["receipt"]) or {}
         r=s.row("SELECT * FROM delivery_reviews WHERE id=? AND state='passed'",(intent.get("review"),))
-        if (r and decode(a["target"])==ref and r["target"]==encode(tgt)
+        if (r and a["goal_revision"] == t["goal_revision"]
+                and decode(a["target"])==ref and r["target"]==encode(tgt)
                 and r["contract"]==contract(t) and r["head_sha"]==intent.get("sha")
                 and receipt.get("sha")==r["head_sha"] and receipt.get("merge_commit_sha")):
             return True

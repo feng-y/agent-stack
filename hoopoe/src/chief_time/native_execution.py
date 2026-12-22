@@ -159,7 +159,8 @@ def active_pipeline_lane(s,todo):
     if not dispatch:
         return {"stage":stage["id"]}
     receipt=dispatch["input"]
-    expected=s.profile()["id"]+":"+todo+":"+role+":"+suffix
+    revision_suffix = (":" + str(s.todo(todo)["goal_revision"])) if s.todo(todo)["goal_revision"] > 1 else ""
+    expected=s.profile()["id"]+":"+todo+revision_suffix+":"+role+":"+suffix
     if receipt["task"]!=expected or receipt["cwd"]!=cwd:
         raise Conflict("native Pipeline "+role+" binding changed")
     return {"stage":stage["id"],"task":expected,"receipt":receipt,"cwd":cwd}

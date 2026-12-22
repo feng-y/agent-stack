@@ -40,9 +40,42 @@ class GoalRevisionDeliveryTests(DispatchEffectTest):
             s, _, plan = self.goal(d)
             s.change_todo("work", s.todo("work")["revision"], goal="A different goal",
                           acceptance="A different acceptance")
+            self.agent.records[0]["state"] = "denied"
+            self.agent.dispatching = False
+            self.step(s, plan)
             result = self.step(s, plan)
-            self.assertNotEqual("native Pipeline is already pinned to another contract or plan",
-                                result.get("reason"))
+            self.assertEqual("dispatch_pending", result["state"])
+            self.assertEqual(2, result["intent"]["authorization"]["goal_revision"])
+
+    def test_pending_old_dispatch_is_not_waited_on(self):
+        with TemporaryDirectory() as d:
+            s, _, plan = self.goal(d)
+            self.agent.records[0]["state"] = "pending"
+            s.change_todo("work", s.todo("work")["revision"], goal="A different goal",
+                          acceptance="A different acceptance")
+            self.agent.dispatching = False
+            self.step(s, plan)
+            result = self.step(s, plan)
+            self.assertEqual("dispatch_pending", result["state"])
+
+    def test_running_old_verification_turn_blocks_new_dispatch_and_keeps_native_task(self):
+        with TemporaryDirectory() as d:
+            s, _, plan = self.goal(d)
+            self.agent.dispatching = False
+            self.step(s, plan)
+            self.agent.record(s, self.step(s, plan))
+            verification = self.agent.records[-1]
+            task = verification["input"]["task"]
+            turn = verification["input"]["turn"]
+            self.agent.dispatch_effects(s, self.wire)
+            self.wire.sessions[task]["turns"][-1].update(state="received", outcome=None)
+            s.change_todo("work", s.todo("work")["revision"], goal="A different goal",
+                          acceptance="A different acceptance")
+            result = self.step(s, plan)
+            self.assertEqual("waiting_native_receipt", result["state"])
+            self.assertEqual(turn, result["turn"])
+            stored = native_pipeline.decode(s.row("SELECT payload FROM inbox WHERE id='native-pipeline:work'")["payload"])
+            self.assertEqual(task, stored["checkpoint"]["nativeTask"])
 
     def test_followup_retires_settled_old_plan_after_goal_change(self):
         with TemporaryDirectory() as d:
@@ -53,19 +86,6 @@ class GoalRevisionDeliveryTests(DispatchEffectTest):
             self.check(s, "timer:hoopoe.followup:revision")
             plan = native_pipeline.decode(s.row("SELECT payload FROM inbox WHERE id='native-pipeline:work'")["payload"])
             self.assertEqual(2, plan["goal_revision"])
-
-    def test_same_receipt_is_one_ledger_row_across_goal_change(self):
-        with TemporaryDirectory() as d:
-            s, _, _ = self.goal(d)
-            first = s.record_receipt("work", "native-turn", "turn-1", {"status": "succeeded"}, 1)
-            s.change_todo("work", s.todo("work")["revision"], goal="A different goal",
-                          acceptance="A different acceptance")
-            duplicate = s.record_receipt("work", "native-turn", "turn-1", {"status": "succeeded"}, 1)
-            self.assertFalse(first["duplicate"])
-            self.assertTrue(duplicate["duplicate"])
-            self.assertFalse(duplicate["current"])
-            self.assertEqual(1, s.row("SELECT COUNT(*) AS n FROM receipt_ledger")["n"])
-            self.assertEqual(["pending", "pending", "pending"], self.stages(s))
 
     def test_old_receipt_cannot_advance_a_settled_current_turn(self):
         with TemporaryDirectory() as d:

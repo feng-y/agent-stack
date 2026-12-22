@@ -28,7 +28,7 @@ MERGE_MARKER="<!-- chief:decision=merge -->"
 PRODUCT_MARKER="<!-- chief:decision=product -->"
 MERGE_ASK=re.compile(r"(?i)\bmerge\b|合入|合并")
 # v13 keeps Goal revision bindings in the delivery records. Older Profiles are not migrated.
-SCHEMA_VERSION=13
+SCHEMA_VERSION=14
 
 
 def now():
@@ -126,11 +126,6 @@ CREATE TABLE IF NOT EXISTS inbox (
   id TEXT PRIMARY KEY, todo_id TEXT REFERENCES todos(id), kind TEXT NOT NULL,
   payload TEXT NOT NULL, created REAL NOT NULL, wake_id TEXT REFERENCES wakes(id),
   settled INTEGER NOT NULL DEFAULT 0, disposition TEXT, topic_id TEXT REFERENCES topics(id)
-);
-CREATE TABLE IF NOT EXISTS receipt_ledger (
-  id TEXT PRIMARY KEY, todo_id TEXT NOT NULL REFERENCES todos(id), goal_revision INTEGER NOT NULL,
-  kind TEXT NOT NULL, receipt_key TEXT NOT NULL, payload TEXT NOT NULL, created REAL NOT NULL,
-  UNIQUE(todo_id, kind, receipt_key)
 );
 CREATE TABLE IF NOT EXISTS timers (
   id TEXT PRIMARY KEY, todo_id TEXT REFERENCES todos(id), due REAL NOT NULL,
@@ -376,32 +371,6 @@ class Store:
         return (t["goal_revision"] is not None and t["mode"]=="auto" and t["status"] not in ("completed","cancelled")
                 and not t["decision"] and not t["unmet_dependencies"]
                 and not self.transferred_out(t["id"]))
-
-    def _record_receipt(self, todo_id, kind, receipt_key, payload, goal_revision, current=None):
-        current = self.todo(todo_id) if current is None else current
-        if type(goal_revision) is not int:
-            raise Conflict("receipt requires a goal revision")
-        if not self.row("SELECT 1 FROM goal_revisions WHERE todo_id=? AND revision=?",
-                        (todo_id, goal_revision)):
-            raise Conflict("unknown goal revision")
-        existing = self.row("SELECT * FROM receipt_ledger WHERE todo_id=? AND kind=? AND receipt_key=?",
-                            (todo_id, kind, receipt_key))
-        if existing:
-            return {**existing, "duplicate": True, "current": existing["goal_revision"] == current["goal_revision"]}
-        ident = "receipt:" + todo_id + ":" + kind + ":" + receipt_key
-        self.db.execute("INSERT INTO receipt_ledger(id,todo_id,goal_revision,kind,receipt_key,payload,created) "
-                        "VALUES(?,?,?,?,?,?,?)",
-                        (ident, todo_id, goal_revision, kind, receipt_key, encode(payload), now()))
-        return {"id": ident, "todo_id": todo_id, "goal_revision": goal_revision,
-                "kind": kind, "receipt_key": receipt_key, "payload": encode(payload),
-                "duplicate": False, "current": goal_revision == current["goal_revision"]}
-
-    def record_receipt(self, todo_id, kind, receipt_key, payload, goal_revision):
-        """Persist an effect receipt once, while marking whether it belongs to the current Goal."""
-        if not isinstance(kind, str) or not kind or not isinstance(receipt_key, str) or not receipt_key:
-            raise Conflict("receipt kind and key are required")
-        with self.tx():
-            return self._record_receipt(todo_id, kind, receipt_key, payload, goal_revision)
 
     def _dependencies(self,todo_id,items):
         if not isinstance(items,list) or any(not isinstance(d,str) or not d for d in items):
@@ -852,6 +821,7 @@ class Store:
                 self.db.execute("INSERT INTO artifacts(id,todo_id,source_key,title,category,created_by,created,updated)"
                                 " VALUES(?,?,?,?,?,?,?,?)",
                                 (artifact_id,owner,source_key,title or a["title"],category,created_by,stamp,stamp))
+            version_key += ":goal-" + str(t["goal_revision"])
             v=self.row("SELECT * FROM artifact_versions WHERE artifact_id=? AND version_key=?",(artifact_id,version_key))
             if v:
                 version_id=v["id"]
@@ -862,15 +832,15 @@ class Store:
             else:
                 version_id=uuid.uuid4().hex
                 if "path" in a:
-                    self.db.execute("INSERT INTO artifact_versions(id,artifact_id,version_key,kind,path,sha256,size,source_kind,source_id,pinned_by,created)"
-                                    " VALUES(?,?,?,'file',?,?,?,?,?,?,?)",
+                    self.db.execute("INSERT INTO artifact_versions(id,artifact_id,version_key,kind,path,sha256,size,source_kind,source_id,pinned_by,goal_revision,created)"
+                                    " VALUES(?,?,?,'file',?,?,?,?,?,?,?,?)",
                                     (version_id,artifact_id,version_key,a["path"],a["sha256"],a["size"],
-                                     source_kind,source_id,pinned_by,stamp))
+                                     source_kind,source_id,pinned_by,t["goal_revision"],stamp))
                 else:
-                    self.db.execute("INSERT INTO artifact_versions(id,artifact_id,version_key,kind,url,version,source_kind,source_id,pinned_by,created)"
-                                    " VALUES(?,?,?,'url',?,?,?,?,?,?)",
+                    self.db.execute("INSERT INTO artifact_versions(id,artifact_id,version_key,kind,url,version,source_kind,source_id,pinned_by,goal_revision,created)"
+                                    " VALUES(?,?,?,'url',?,?,?,?,?,?,?)",
                                     (version_id,artifact_id,version_key,a["url"],a["version"],
-                                     source_kind,source_id,pinned_by,stamp))
+                                     source_kind,source_id,pinned_by,t["goal_revision"],stamp))
                 if source_id:
                     self.db.execute("INSERT INTO artifact_links(artifact_id,version_id,link_kind,link_id,created) VALUES(?,?,?,?,?)",
                                     (artifact_id,version_id,link_kind,source_id,stamp))
@@ -2246,11 +2216,6 @@ class Store:
                 return
             if not a or a["state"]!="unknown":
                 raise Conflict("only in-flight/uncertain actions can be reconciled")
-            goal_revision = a["goal_revision"]
-            if goal_revision is not None:
-                receipt_key = hashlib.sha256((state + ":" + encode(receipt)).encode()).hexdigest()
-                self._record_receipt(a["todo_id"], "action_result", action_id + ":" + receipt_key,
-                                     receipt, goal_revision)
             self.db.execute("UPDATE actions SET state=?,receipt=?,updated=? WHERE id=?",
                             (state,encode(receipt),now(),action_id))
             self._sync_dispatch(action_id, state, receipt)

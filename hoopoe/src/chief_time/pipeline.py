@@ -335,7 +335,8 @@ def advance_readback(s,binding,todo,forge,ci):
     implementation, verification, delivery_stage = stages
     refs = _forge_receipts(s,todo,{"merge":forge,"ci":ci or {}})
     for stage,prefix in ((implementation,"forge:"),(verification,"ci:")):
-        row = s.row("SELECT status,evidence FROM phases WHERE todo_id=? AND phase_key=?",(todo,key(binding,stage["id"])))
+        row = s.row("SELECT status,evidence FROM phases WHERE todo_id=? AND goal_revision=? AND phase_key=?",
+                    (todo,s.todo(todo)["goal_revision"],key(binding,stage["id"])))
         evidence = decode(row["evidence"]) if row else []
         managed = not row or row["status"]=="pending" or (len(evidence)==1 and evidence[0].startswith((prefix,"forge:")))
         if not managed:
