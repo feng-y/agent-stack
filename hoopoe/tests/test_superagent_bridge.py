@@ -187,14 +187,76 @@ class SuperAgentBridgeTests(unittest.TestCase):
             self.assertEqual(self.pipeline("pipeline","merge")[0],2)
             self.assertEqual(self.pipeline("pipeline_status","merge")[0],2)
 
-    def test_a_null_phase_ordinal_writes_and_reads_back_as_zero(self):
-        phase={"phaseKey":"build","phaseTitle":"Build","phaseOrdinal":None,"status":"active"}
-        self.assertEqual(self.pipeline("pipeline","phase",**phase)[1]["receipt"]["phase"]["ordinal"],0)
-        self.assertEqual(self.pipeline("pipeline_status","phase",**phase)[1]["status"],"confirmed")
+    def stage(self,stage,status="completed",evidence=(),pipeline_id=None):
+        from chief_time import pipeline
+        return {"phaseKey":"delivery/"+(pipeline_id or pipeline.DEFAULT)+"/"+stage,"status":status,"evidence":list(evidence)}
+
+    def bind_pipeline(self,owner="todo-a"):
+        """Bind the generic Pipeline to this Profile's Todo."""
+        from chief_time import pipeline
+        (Path(self.root)/"thread.json").write_text(json.dumps({"pipeline":pipeline.bind(todo_id=owner)}))
+
+    def artifact(self,todo="todo-a"):
+        path=Path(self.tmp.name)/(todo+".txt")
+        path.write_text("evidence of "+todo)
+        return "artifact:"+self.store.pin_artifact(todo,path=str(path),created_by="user",pinned_by="user",source_kind="user_attach")["versionId"]
+
+    def stored(self):
+        return [(r["phase_key"].rsplit("/",1)[1],r["status"]) for r in self.store.rows("SELECT * FROM phases ORDER BY ordinal")]
+
+    def test_a_chief_stage_write_passes_the_pipeline_gate(self):
+        self.bind_pipeline()
+        self.store.create_todo("todo-b","goal","acceptance",[],auto=True)
+        own,foreign=self.artifact(),self.artifact("todo-b")
+        refused={
+            "forged evidence":(self.stage("implementation",evidence=["not-an-artifact"]),"unowned artifact"),
+            "forged artifact id":(self.stage("implementation",evidence=["artifact:"+"0"*32]),"unowned artifact"),
+            "evidence of another Todo":(self.stage("implementation",evidence=[foreign]),"unowned artifact"),
+            "no evidence":(self.stage("implementation"),"at least one pinned artifact"),
+            "skipped earlier stage":(self.stage("delivery",evidence=[own]),"earlier Pipeline stage not completed"),
+            "skipped to active":(self.stage("verification","active"),"earlier Pipeline stage not completed"),
+            "another Pipeline":(self.stage("implementation",evidence=[own],pipeline_id="rook-delivery@1"),"stage not in bound Pipeline"),
+            "a phase outside the Pipeline":({"phaseKey":"build","status":"active"},"stage not in bound Pipeline"),
+            "unknown status":(self.stage("implementation","done",[own]),"unknown phase status"),
+        }
+        for name,(request,message) in refused.items():
+            with self.subTest(name):
+                code,reply=self.pipeline("pipeline","phase",**request)
+                self.assertEqual((code,reply["error"]),(2,"Conflict"))
+                self.assertIn(message,reply["message"])
+                self.assertEqual(self.stored(),[])
+        for stage in ("implementation","verification","delivery"):
+            self.assertEqual(self.pipeline("pipeline","phase",**self.stage(stage,evidence=[own]))[1]["status"],"confirmed")
+        self.assertEqual(self.stored(),[("implementation","completed"),("verification","completed"),("delivery","completed")])
+
+    def test_a_stage_write_needs_the_bound_todo_and_the_decided_revision(self):
+        self.bind_pipeline("todo-b")
+        self.assertIn("only the bound delivery Todo",
+                      self.pipeline("pipeline","phase",**self.stage("implementation","active"))[1]["message"])
+        self.bind_pipeline()
+        for revision,message in ((self.revision()-1,"todo revision changed"),(None,"decided Todo revision")):
+            code,reply=self.pipeline("pipeline","phase",**{**self.stage("implementation","active"),"revision":revision})
+            self.assertIn(message,reply.get("message") or reply["error"])
+        self.assertEqual(self.stored(),[])
+
+    def test_the_chief_cannot_record_a_stage_core_runs_on_native_workers(self):
+        self.bind_pipeline()
+        own=self.artifact()
+        from chief_time import delivery
+        self.store.event("native-pipeline:todo-a","todo-a","pipeline.native_plan",
+                         {"contract":delivery.contract(self.store.todo("todo-a"))})
+        for request in (self.stage("implementation",evidence=[own]),self.stage("implementation","blocked")):
+            self.assertIn("Core records this stage from its native receipt",
+                          self.pipeline("pipeline","phase",**request)[1]["message"])
+        self.assertEqual(self.stored(),[])
+        # The user changed the contract: that plan can never run again, so it no longer owns the stages.
+        self.store.change_todo("todo-a",self.revision(),acceptance="a changed acceptance")
+        self.assertEqual(self.pipeline("pipeline","phase",**self.stage("implementation",evidence=[own]))[1].get("status"),"confirmed")
 
     def test_pipeline_status_reads_the_core_row_of_its_own_operation(self):
         from chief_time import delivery
-        phase={"phaseKey":"build","phaseTitle":"Build","phaseOrdinal":1,"status":"active"}
+        self.bind_pipeline()
+        phase=self.stage("implementation","active")
         self.assertEqual(self.pipeline("pipeline_status","reconcile"),(0,{"status":"absent"}))
         self.assertEqual(self.pipeline("pipeline_status","phase",**phase),(0,{"status":"unknown"}))
         self.assertEqual(self.pipeline("pipeline","phase",**phase)[1]["status"],"confirmed")
@@ -237,7 +299,8 @@ class SuperAgentBridgeTests(unittest.TestCase):
         update={"op":"update","root":self.root,"todo":"todo-a","operationId":"op-u","revision":r,"next_action":"verify"}
         self.assertEqual(call(update)[1]["receipt"]["fence"],{"from":r,"to":r+1})
         self.assertEqual(call(update)[1]["receipt"]["fence"],{"from":r,"to":r+1},"a replay after a lost receipt")
-        phase={"phaseKey":"build","phaseTitle":"Build","phaseOrdinal":1,"status":"active","revision":r+1}
+        self.bind_pipeline()
+        phase={**self.stage("implementation","active"),"revision":r+1}
         for op in ("pipeline","pipeline","pipeline_status"):
             self.assertEqual(self.pipeline(op,"phase",**phase)[1]["receipt"]["fence"],{"from":r+1,"to":r+2},op)
         self.store.change_todo("todo-a",r+2,next_action="verify")
@@ -253,7 +316,8 @@ class SuperAgentBridgeTests(unittest.TestCase):
 
     def test_a_phase_already_in_place_proves_no_write_after_a_person_moved_the_revision(self):
         r=self.revision()
-        phase={"phaseKey":"build","phaseTitle":"Build","phaseOrdinal":1,"status":"active"}
+        self.bind_pipeline()
+        phase=self.stage("implementation","active")
         call({"op":"pipeline","root":self.root,"todo":"todo-a","operationId":"op-earlier","operation":"phase","revision":r,**phase})
         self.store.change_todo("todo-a",r+1,next_action="a person's note")
         for op in ("pipeline","pipeline_status"):

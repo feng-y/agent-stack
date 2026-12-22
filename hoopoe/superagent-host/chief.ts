@@ -21,7 +21,6 @@ export type Action = {
   kind: ActionKind; target: string | null; text: string | null; argv: string[] | null; status: string | null;
   nextAction: string | null; evidence: string[] | null; delivery: string | null; question: string | null; basis: string | null;
   options: string[] | null; seconds: number | null; operation?: typeof PIPELINE_OPERATIONS[number] | null; phaseKey?: string | null;
-  phaseTitle?: string | null; phaseOrdinal?: number | null;
 };
 export type Decision = { summary: string; actions: Action[] };
 
@@ -33,7 +32,7 @@ export const DECISION_SCHEMA = {
     summary: { type: 'string' },
     actions: { type: 'array', items: {
       type: 'object', additionalProperties: false,
-      required: ['kind', 'target', 'text', 'argv', 'status', 'nextAction', 'evidence', 'delivery', 'question', 'basis', 'options', 'seconds', 'operation', 'phaseKey', 'phaseTitle', 'phaseOrdinal'],
+      required: ['kind', 'target', 'text', 'argv', 'status', 'nextAction', 'evidence', 'delivery', 'question', 'basis', 'options', 'seconds', 'operation', 'phaseKey'],
       properties: {
         kind: { type: 'string', enum: ['send', 'check', 'update', 'ask', 'followup', 'repair', 'permission', 'pipeline'] },
         target: nullable({ type: 'string' }), text: nullable({ type: 'string' }), argv: nullable(strings),
@@ -41,7 +40,6 @@ export const DECISION_SCHEMA = {
         nextAction: nullable({ type: 'string' }), evidence: nullable(strings), delivery: nullable({ type: 'string' }), question: nullable({ type: 'string' }),
         basis: nullable({ type: 'string' }), options: nullable(strings), seconds: nullable({ type: 'number' }),
         operation: nullable({ type: 'string', enum: PIPELINE_OPERATIONS }), phaseKey: nullable({ type: 'string' }),
-        phaseTitle: nullable({ type: 'string' }), phaseOrdinal: nullable({ type: 'integer' }),
       },
     } },
   },
@@ -198,8 +196,7 @@ export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () =
       } else if (action.kind === 'pipeline' && action.operation) {
         intents.push({ operationId, kind: 'hoopoe.pipeline', target: todo, authorization,
           input: { todo, revision, operation: action.operation, target: action.target, text: action.text, argv: action.argv,
-            evidence: action.evidence, phaseKey: action.phaseKey, phaseTitle: action.phaseTitle, phaseOrdinal: action.phaseOrdinal,
-            status: action.status } });
+            evidence: action.evidence, phaseKey: action.phaseKey, status: action.status } });
       } else if (action.kind === 'followup' && action.seconds) {
         await input.followUp({ scheduleId: `chief:${eventDigest}:${index}`, workRef: todo,
           dueAt: Date.now() + Math.max(30, action.seconds) * 1000, payload: { reason: action.text ?? 'Chief follow-up' } });

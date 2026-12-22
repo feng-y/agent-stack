@@ -208,8 +208,7 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
         return {"state": "blocked", "stage": stage["id"], "pipeline": p}
     with s.tx():
         if stage["status"] == "pending" and not local_review:
-            s._upsert_phase_row(todo, pipeline.key(binding, stage["id"]), stage["title"], stage["ordinal"],
-                                "active", stage["acceptance"], [], s.todo(todo)["revision"])
+            pipeline.write_stage(s, binding, todo, stage["id"], "active")
     turn_id = "pipeline-" + active_ident + "-" + ("local-review" if local_review else stage["id"])
     effect = sent.get(OPERATION + turn_id)
     pinned = effect["input"] if effect else {}
@@ -351,8 +350,7 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
                                       candidate,turn_id,turn.get("response"))
                         return {"state":"repair_queued","stage":first["id"],"turn":turn_id,"verdict":"rejected",
                                 "candidate":candidate,"round":round_no+1}
-                    s._upsert_phase_row(todo,pipeline.key(binding,stage["id"]),stage["title"],stage["ordinal"],
-                                        "blocked",stage["acceptance"],[],current["revision"])
+                    pipeline.write_stage(s,binding,todo,stage["id"],"blocked")
                 return {"state":"blocked","stage":stage["id"],"reason":"independent Review found a blocker",
                         "turn":turn_id,"verdict":"rejected","candidate":candidate}
             return {"state": "blocked", "stage": stage["id"], "reason": "independent Review did not return a valid verdict for this candidate", "turn": turn_id}
@@ -416,8 +414,7 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
                          (receipt_id,todo,forge_binding["target"],candidate,forge_binding["target_branch"],proof["base"],
                           contract,runtime_task,ref,now(),now()))
             ref = pipeline_proofs.attest(s, binding, todo, "review", {"review_id":receipt_id})["ref"]
-        s._upsert_phase_row(todo, pipeline.key(binding, stage["id"]), stage["title"], stage["ordinal"],
-                            "completed", stage["acceptance"], [ref], s.todo(todo)["revision"])
+        pipeline.write_stage(s, binding, todo, stage["id"], "completed", [ref])
         event_id = active_ident + ":" + stage["id"]
         s._event(event_id, todo, "pipeline.native_verified", {**evidence, "receipt": ref})
         # The last stage Core runs leaves its receipt pending: that event, not a timer, wakes the Chief.
@@ -455,9 +452,9 @@ def _queue_repair(s,todo,binding,stages,ident,round_no,candidate,action,findings
         "plan":ident,"round":round_no,"candidate":candidate,"reviewTurn":action,
         "findings":findings, **({"feedback":feedback} if feedback else {})})
     s.db.execute("UPDATE inbox SET settled=1 WHERE id=?", (repair_id,))
-    for phase,status in ((first,"active"),(review,"pending")):
-        s._upsert_phase_row(todo,pipeline.key(binding,phase["id"]),phase["title"],phase["ordinal"],
-                            status,phase["acceptance"],[],s.todo(todo)["revision"])
+    # Later stage first: an earlier stage cannot reopen while a later one is recorded.
+    for phase,status in ((review,"pending"),(first,"active")):
+        pipeline.write_stage(s,binding,todo,phase["id"],status)
     if feedback:
         s._publish(repair_id,todo,"task.feedback_repair","Task Feedback repair queued for "+candidate)
 
@@ -713,6 +710,7 @@ def resume_workspace(catalog, socket_path, request, stop=None):
 
 
 def resume_plan(s,todo,plan,socket_path,request,*,transport=None,effects=None):
+    """One step of a pinned plan. When it settles a turn, `next` is the step that turn makes due."""
     checkpoint = plan.get("checkpoint",{})
     blocked = checkpoint.get("state") == "blocked" and checkpoint.get("reason") != "original native dispatch unconfirmed"
     repair_pending = task_feedback.has_repair(s,todo)
@@ -720,7 +718,15 @@ def resume_plan(s,todo,plan,socket_path,request,*,transport=None,effects=None):
             plan.get("socket") != socket_path or (not repair_pending and (blocked or checkpoint.get("state") == "verified")) or
             not s.ready(s.todo(todo)) or delivery.contract(s.todo(todo)) != plan.get("contract")):
         return None
-    return step(s,todo,plan["config"],request,socket_path=socket_path,transport=transport,effects=effects)
+    options = {"socket_path":socket_path,"transport":transport,"effects":effects}
+    result = step(s,todo,plan["config"],request,**options)
+    if result["state"] in ("stage_completed","repair_queued"):
+        try:
+            result["next"] = step(s,todo,plan["config"],request,**options)
+        except Conflict as exc:
+            # The settled stage stands; `step` recorded why the next one waits.
+            result["next"] = {"state":"waiting","reason":str(exc)}
+    return result
 
 
 WAIT_MS = 60_000

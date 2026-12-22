@@ -75,6 +75,28 @@ test('the follow-up records the dispatch intent, executes it once, and its settl
   assert.equal(ops('pipeline_followup').filter(check => check.event === settled.eventId).length, 1, 'a replayed receipt is one event');
 });
 
+test('one settled receipt dispatches the next stage in its own pass, before the fallback timer is due', async () => {
+  const next = 'pipeline-plan-verification';
+  const calls: Array<Record<string, unknown>> = [];
+  const bridge: Bridge = async request => {
+    calls.push(request);
+    if (request.op === 'pipeline_followup') {
+      return { code: 0, reply: (request.event as string).startsWith('native-turn:')
+        ? { state: 'watching', advanced: ['implementation'], intent: { ...intent, operationId: 'hoopoe.dispatch:' + next, input: { ...intent.input, turn: next } } }
+        : { state: 'watching' } };
+    }
+    if (request.op === 'authorize') return { code: 0, reply: { decision: 'allow' } };
+    return { code: 0, reply: { status: 'confirmed', receipt: { ...receipt, turn: next } } };
+  };
+  const pass = (now: number, receipts: Array<{ todo: string; eventId: string }> = []) =>
+    supervise({ root: join(dir, 'chained'), profile, tasks: [{ todo: 'work', intervalMs: 60_000 }], receipts }, now, bridge);
+  await pass(1_000);
+  calls.length = 0;
+  await pass(2_000, [{ todo: 'work', eventId: 'native-turn:profile-1:work:' + turn + ':settled' }]);
+  assert.deepEqual(calls.filter(call => call.op === 'dispatch').map(call => call.operationId), ['hoopoe.dispatch:' + next]);
+  assert.deepEqual(calls.filter(call => call.op === 'pipeline_followup').map(call => (call.event as string).split(':')[0]), ['native-turn', 'effect']);
+});
+
 test('a dispatch whose outcome is unknown is probed, stays unknown and is never executed again', async () => {
   const { pass, ops, committed } = host('unknown', () => ({ code: 3, reply: { message: 'native command result unconfirmed' } }));
   await pass(1_000);

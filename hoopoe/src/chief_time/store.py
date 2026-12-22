@@ -733,6 +733,8 @@ class Store:
         if generation is None:raise Conflict("phase write requires a Chief generation")
         if not isinstance(phase_key,str) or not phase_key.strip() or len(phase_key)>100:
             raise Conflict("phase_key must be 1..100 characters")
+        if phase_key.startswith("delivery/"):
+            raise Conflict("a bound delivery stage is written through pipeline.record")
         if not isinstance(title,str) or not title.strip() or len(title)>200:
             raise Conflict("phase title must be 1..200 characters")
         if status not in PHASE_STATUS:raise Conflict("unknown phase status")
