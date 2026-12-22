@@ -31,7 +31,7 @@ sleep 2
 ct add s1-todo "S1 ingestion check" --acceptance "event reaches SuperAgent" --allow send --auto >/dev/null
 ct bind s1-todo "$W" >/dev/null
 identity_before=$(q "SELECT worker_id,binding,route_state FROM workers")
-authority_before=$(q "SELECT authority,revision FROM todos")
+authority_before=$(q "SELECT g.authority,g.revision,t.revision FROM todos t JOIN goal_revisions g ON g.todo_id=t.id")
 
 started=$(ct start --engine superagent)
 check "start --engine superagent engages the Profile" "$(echo "$started" | python3 -c 'import json,sys;d=json.load(sys.stdin);print(d["engine"],d["chief"]["mode"])')" "superagent auto"
@@ -63,7 +63,7 @@ check "orphaned host keeps driver.lock" "$([ -n "$(host)" ] && echo alive) $(ct 
 ct stop >/dev/null; sleep 14
 check "stop ends the host" "$(pgrep -f "chief_time --root $R driver|host.ts --root $R" | wc -l)" "0"
 check "Worker identity unchanged" "$(q "SELECT worker_id,binding,route_state FROM workers")" "$identity_before"
-check "Todo authority unchanged" "$(q "SELECT authority,revision FROM todos")" "$authority_before"
+check "Todo authority unchanged" "$(q "SELECT g.authority,g.revision,t.revision FROM todos t JOIN goal_revisions g ON g.todo_id=t.id")" "$authority_before"
 
 hc kill "$W" >/dev/null 2>&1; sleep 1; hc rm "$W" >/dev/null 2>&1; hc rm "$D" >/dev/null 2>&1
 check "disposable terminals removed" "$(hc ls --json --label sa-p2=s1 | python3 -c 'import json,sys;print(len(json.load(sys.stdin)["terminals"]))')" "0"

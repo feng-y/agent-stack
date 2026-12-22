@@ -1117,7 +1117,7 @@ class Store:
                     raise Conflict("todo is not automatically managed")
                 if status == "cancelled":
                     raise Conflict("only the user can cancel a goal")
-                if any(x is not None for x in (mode,goal,acceptance,authority,priority,project,spec_ref,depends_on,decision)):
+                if any(x is not None for x in (mode,goal,acceptance,authority,priority,project,spec_ref,depends_on,decision,confirm_revision)):
                     raise Conflict("automatic chief cannot change user authority or goal; use ask for decisions")
                 if topic is not None and t["topic_id"] and topic != t["topic_id"]:
                     raise Conflict("an automatic Chief cannot move a Todo to another Topic; ask the user")
@@ -1130,6 +1130,9 @@ class Store:
                     raise Conflict("Todo awaits dependency or user decision")
             if authority is not None and not set(authority) <= AUTHORITY:
                 raise Conflict("unknown automatic action scope")
+            first_goal = t["goal_revision"] is None and any(x is not None for x in (goal,acceptance,spec_ref,authority))
+            if first_goal and None in (goal,acceptance,authority):
+                raise Conflict("this Goal is not confirmed: confirm its draft, or state goal, acceptance and authority together")
             if confirm_revision is not None:
                 chosen = goals.settle(self,todo_id,confirm_revision,"confirmed_at")
                 goal,acceptance,spec_ref,authority = (chosen["goal"],[c["text"] for c in chosen["criteria"]],
@@ -1185,7 +1188,7 @@ class Store:
             if status == "completed":
                 from .pipeline import guard_completion
                 guard_completion(self, t, new)
-            new_goal = confirm_revision is None and (
+            new_goal = confirm_revision is None and (first_goal or
                 criteria!=[c["text"] for c in t["criteria"]] or any(new[k]!=t[k] for k in ("goal","spec_ref","authority")))
             if new_goal:
                 goals.write(self,todo_id,new["goal"],criteria,new["spec_ref"],new["authority"],"user",confirmed=True)
@@ -1199,6 +1202,8 @@ class Store:
                     new["decision"]=None
                     new["decision_id"]=None
                     new["decision_basis"]=None
+                    if status is None and new["status"]=="blocked":
+                        new["status"]="active"
                 new["decision_answer"]=None
                 if new["status"]=="completed" and status!="completed":
                     new["status"]="reviewing"

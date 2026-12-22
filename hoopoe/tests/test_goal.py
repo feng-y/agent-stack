@@ -102,6 +102,36 @@ class GoalTest(unittest.TestCase):
         self.s.discard_goal("t", 2)
         self.assertEqual(1, self.s.row(notice)["seen"])
 
+    def test_a_replaced_draft_closes_its_notice(self):
+        t = self.confirmed()
+        for goal in ("ship B", "ship C"):
+            t = self.s.propose_goal("t", t["revision"], self.g, goal=goal, basis="why")
+        self.s.change_todo("t", t["revision"], goal="ship D")
+        self.assertEqual(0, self.s.row("SELECT COUNT(*) n FROM outbox WHERE kind='goal.proposed' AND seen=0")["n"])
+
+    def test_an_automatic_caller_cannot_confirm(self):
+        t = self.confirmed()
+        t = self.s.propose_goal("t", t["revision"], self.g, goal="ship B", basis="why")
+        with self.assertRaisesRegex(Conflict, "cannot change user authority or goal"):
+            self.s.change_todo("t", t["revision"], generation=self.g, confirm_revision=2)
+        self.assertEqual(1, self.s.todo("t")["goal_revision"])
+
+    def test_editing_an_unconfirmed_goal_never_guesses_its_authority(self):
+        t = self.s.create_todo("t", "ship A", "tests pass", ["send"], auto=True, draft=True)
+        for partial in ({"goal": "ship B"}, {"authority": ["merge"]}, {"goal": "ship A"}):
+            with self.assertRaisesRegex(Conflict, "not confirmed"):
+                self.s.change_todo("t", t["revision"], **partial)
+        t = self.s.change_todo("t", t["revision"], goal="ship A", acceptance="tests pass", authority=[])
+        self.assertEqual((2, [], None), (t["goal_revision"], t["authority"], t["goal_draft"]))
+
+    def test_confirming_closes_an_open_ask_and_the_goal_runs_again(self):
+        t = self.confirmed()
+        t = self.s.propose_goal("t", t["revision"], self.g, goal="ship B", basis="why")
+        t = self.s.ask("t", t["revision"], self.g, "A or B?", "impact")
+        self.assertEqual("needs_you", t["goal_state"])
+        t = self.s.confirm_goal("t", 2)
+        self.assertEqual(("running", None, True), (t["goal_state"], t["decision"], self.s.ready(t)))
+
     def test_discarding_a_draft_keeps_the_confirmed_goal(self):
         t = self.confirmed()
         t = self.s.propose_goal("t", t["revision"], self.g, goal="ship B", basis="why")

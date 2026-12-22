@@ -82,8 +82,9 @@ def write(s, todo_id, goal, acceptance, spec_ref, authority, proposed_by, basis=
     # Ids stay unique over the whole history, and a returning criterion gets its own id back.
     seen = {c["id"]: c for r in s.rows("SELECT criteria FROM goal_revisions WHERE todo_id=? ORDER BY revision", (todo_id,))
             for c in decode(r["criteria"])}
-    s.db.execute("UPDATE goal_revisions SET discarded_at=? WHERE todo_id=? AND confirmed_at IS NULL AND discarded_at IS NULL",
-                 (now(), todo_id))
+    replaced = draft(s, todo_id)
+    if replaced:
+        settle(s, todo_id, replaced["revision"], "discarded_at")
     s.db.execute("INSERT INTO goal_revisions(todo_id,revision,goal,criteria,spec_ref,authority,proposed_by,basis,created,confirmed_at)"
                  " VALUES(?,?,?,?,?,?,?,?,?,?)",
                  (todo_id, number, goal, encode(criteria(acceptance, seen.values())), spec_ref, encode(list(authority)),
