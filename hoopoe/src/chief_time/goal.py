@@ -112,8 +112,11 @@ def fields(s, todo_id):
                           if open_draft else None}
 
 
-def write(s, todo_id, goal, wanted, spec_ref, authority, proposed_by, basis="", confirmed=False):
-    """Inside a tx: append the next revision. It replaces an open draft."""
+def write(s, todo_id, goal, wanted, spec_ref, authority, proposed_by, basis="", confirmed=False, relayed=None):
+    """Inside a tx: append the next revision. It replaces an open draft.
+
+    `relayed` is the Todo whose change the Chief, not the user, puts in force: that carries the user's
+    acceptance grant over, and neither renews one the user took back nor reads a new one."""
     from . import acceptance
     if not goal.strip():
         raise Conflict("goal and acceptance are required")
@@ -128,7 +131,9 @@ def write(s, todo_id, goal, wanted, spec_ref, authority, proposed_by, basis="", 
     s.db.execute("INSERT INTO goal_revisions(todo_id,revision,goal,criteria,spec_ref,authority,proposed_by,basis,created,confirmed_at,acceptance_pipeline)"
                  " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                  (todo_id, number, goal, encode(criteria(wanted, seen.values())), spec_ref, encode(list(authority)),
-                  proposed_by, basis, now(), now() if confirmed else None, acceptance.grant(s, todo_id) if confirmed else None))
+                  proposed_by, basis, now(), now() if confirmed else None,
+                  None if not confirmed or relayed and acceptance.sent_back(s, relayed) else
+                  relayed["acceptance_pipeline"] if relayed else acceptance.grant(s, todo_id)))
     return number
 
 

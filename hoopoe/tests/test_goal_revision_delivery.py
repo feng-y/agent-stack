@@ -5,7 +5,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from chief_time import delivery, followup, handoff, native_execution, native_pipeline, pipeline, pipeline_observed
+from chief_time import delivery, followup, handoff, native_execution, native_pipeline, pipeline, pipeline_observed, rook
 from chief_time.store import Conflict
 from test_delivery import A, B, DeliveryCase, FakeGitLab, HOST, IID, PROJECT
 import test_delivery_reconcile
@@ -14,6 +14,17 @@ import test_dispatch_effect
 
 def new_goal(s, todo="work", goal="A different goal"):
     s.change_todo(todo, s.todo(todo)["revision"], goal=goal, acceptance="Acceptance of " + goal)
+
+
+def rook_spec(s, revision, *criteria, confirm=False, status="in_progress"):
+    """What a poll of Rook RK-7 (or, with `confirm`, the readback of one's own edit) records."""
+    task = {"id": 7, "title": "Export", "description": "Export the report", "status": status}
+    with s.tx():
+        if not rook.link(s, "work"):
+            rook._link_row(s, "work", task)
+        rook._observe(s, "work", {"revision": revision, "task": task,
+                                  "details": {"criteria": list(criteria), "relatedUrl": ""}}, confirm=confirm)
+    return rook.show(s, "work")["spec_version"]
 
 
 def pin(s, name="evidence"):
@@ -212,12 +223,113 @@ class GoalRevisionDeliveryTests(unittest.TestCase):
     def test_a_turn_of_an_earlier_rook_spec_completes_nothing(self):
         with TemporaryDirectory() as d:
             s, _, _ = self.goal(d)
-            s.db.execute("INSERT INTO rook_tasks(todo_id,task_id,revision,status,task,spec_sha,spec_rev,observed,linked)"
-                         " VALUES('work',7,2,'in_progress','{}','bbbbbbbb',2,1,1)")
+            rook_spec(s, 2, "CSV")
             got = self.check(s, self.settled())
-            self.assertEqual(([], "native Pipeline is already pinned to another contract or plan"),
-                             (got["advanced"], got["reason"]))
+            self.assertEqual([], got["advanced"])
+            self.assertIn("the Rook Spec changed", got["reason"])
             self.assertEqual(["active", "pending", "pending"], self.stages(s))
+
+    def spec_goal(self, d):
+        """A Goal linked to RK-7 whose first Spec was developed and reviewed."""
+        case = test_dispatch_effect.native.NativePipelineTest
+        fixture = case.fixture
+
+        def linked(*args):
+            made = fixture(*args)
+            rook_spec(made[0], 2, "CSV", confirm=True)
+            return made
+        with patch.object(case, "fixture", linked):
+            s, _, _ = self.goal(d)
+        self.check(s, self.settled())
+        self.agent.dispatch_effects(s, self.wire)
+        self.check(s, self.settled())
+        self.assertEqual(["completed", "completed", "pending"], self.stages(s))
+        return s
+
+    def test_a_confirmed_rook_spec_change_develops_again_on_the_new_spec(self):
+        with TemporaryDirectory() as d:
+            s = self.spec_goal(d)
+            self.assertEqual((1, 60000), (s.todo("work")["work_revision"], followup.targets(s)[0]["intervalMs"]))
+            version = rook_spec(s, 5, "CSV", "Excel too")
+            self.assertEqual(1, s.todo("work")["work_revision"], "nobody has read the new Spec yet")
+            self.assertNotIn("intent", self.check(s, "timer:hoopoe.followup:unread"))
+
+            rook.confirm_spec(s, None, "work", version)
+
+            self.assertEqual((2, ["pending"] * 3), (s.todo("work")["work_revision"], self.stages(s)))
+            self.assertEqual([None], [c["result"] for c in s.todo("work")["criterion_evidence"]])
+            self.assertEqual(3000, followup.targets(s)[0]["intervalMs"], "the new Spec does not wait for the fallback check")
+            sent = self.check(s, "timer:hoopoe.followup:read")["intent"]["input"]
+            self.assertEqual("implementation", sent["stage"])
+            self.assertIn("Excel too", sent["text"])
+
+    def test_a_new_goal_does_not_start_on_a_rook_spec_nobody_read(self):
+        with TemporaryDirectory() as d:
+            s = self.spec_goal(d)
+            rook_spec(s, 5, "Excel")
+            new_goal(s)
+            got = self.check(s, "timer:hoopoe.followup:0")
+            self.assertNotIn("intent", got)
+            self.assertIn("the Rook Spec changed", got["reason"])
+
+    def test_the_reviewer_gets_the_rook_spec(self):
+        with TemporaryDirectory() as d:
+            self.spec_goal(d)
+            self.assertIn('"criteria": ["CSV"]', self.agent.records[-1]["input"]["text"])
+
+    def test_a_returning_rook_spec_is_a_change_and_a_repeated_confirmation_is_not(self):
+        with TemporaryDirectory() as d:
+            s = self.spec_goal(d)
+            rook_spec(s, 5, "Excel")
+            back = rook_spec(s, 6, "CSV")  # A, then B that nobody confirmed, then A again
+            for _ in range(2):
+                rook.confirm_spec(s, None, "work", back)
+                self.assertEqual(2, s.todo("work")["goal_revision"])
+            rook.confirm_spec(s, None, "work", rook_spec(s, 7, "PDF"))
+            self.assertEqual((3, 1), (s.todo("work")["work_revision"], s.todo("work")["spec_ref"].count("#spec=")))
+
+    def test_a_chiefs_own_write_does_not_confirm_a_spec_it_did_not_read(self):
+        with TemporaryDirectory() as d:
+            s = self.spec_goal(d)
+            rook_spec(s, 5, "Excel", confirm=True)  # the readback after `rook-update` of the plan
+            self.assertFalse(s.todo("work")["rook"]["spec_confirmed"])
+            self.assertEqual(1, s.row("SELECT COUNT(*) n FROM inbox WHERE kind='rook.spec_changed'")["n"])
+            self.assertNotIn("intent", self.check(s, "timer:hoopoe.followup:0"))
+
+    def test_a_goal_that_cannot_start_yet_is_not_checked_every_few_seconds(self):
+        with TemporaryDirectory() as d:
+            s = self.spec_goal(d)
+            new_goal(s)
+            with patch.object(native_execution, "configured_socket", lambda: None):
+                self.assertEqual(3000, followup.targets(s)[0]["intervalMs"])
+                self.assertIn("socket is unavailable", self.check(s, "timer:hoopoe.followup:0")["reason"])
+                self.assertEqual(60000, followup.targets(s)[0]["intervalMs"])
+
+    def test_a_spec_change_does_not_reopen_a_finished_todo(self):
+        with TemporaryDirectory() as d:
+            s = self.spec_goal(d)
+            s.db.execute("UPDATE todos SET status='completed' WHERE id='work'")
+            rook_spec(s, 5, "CSV", status="done")
+            version = rook_spec(s, 6, "Excel", status="done")
+            with self.assertRaisesRegex(Conflict, "this Todo is over"):
+                rook.confirm_spec(s, None, "work", version)
+            self.assertEqual(("completed", 1), (s.todo("work")["status"], s.todo("work")["goal_revision"]))
+            rook_spec(s, 7, "Excel")
+            rook.confirm_spec(s, None, "work", version)
+            self.assertEqual(("active", 2), (s.todo("work")["status"], s.todo("work")["goal_revision"]))
+
+    def test_a_changed_goal_is_checked_soon_but_its_old_turn_is_not_polled(self):
+        with TemporaryDirectory() as d:
+            s, _, _ = self.goal(d)
+            self.check(s, self.settled())
+            self.agent.dispatch_effects(s, self.wire)
+            old, turn = self.turn()
+            turn.update(state="received", outcome=None)
+            self.check(s, "timer:hoopoe.followup:0")
+            new_goal(s)
+            self.assertEqual(3000, followup.targets(s)[0]["intervalMs"])
+            self.check(s, "timer:hoopoe.followup:1")
+            self.assertEqual(60000, followup.targets(s)[0]["intervalMs"])
 
     def test_a_plan_that_adopted_development_develops_the_new_goal(self):
         with TemporaryDirectory() as d:

@@ -28,7 +28,7 @@ def goal(d):
 def plan(s, socket, state, task="plan:dev"):
     s._event("native-pipeline:work","work","pipeline.native_plan",{})
     s.db.execute("UPDATE inbox SET payload=? WHERE id='native-pipeline:work'",(json.dumps({
-        "identity":"plan","config":{},"profile":s.profile()["id"],"socket":socket,
+        "identity":"plan","goal_revision":s.todo("work")["work_revision"],"config":{},"profile":s.profile()["id"],"socket":socket,
         "checkpoint":{"state":state,"stage":"implementation","turn":"turn-1","nativeTask":task}}),))
     s.db.commit()
 
