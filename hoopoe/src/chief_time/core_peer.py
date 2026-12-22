@@ -254,11 +254,11 @@ def local_call(catalog, op, args):
             fields = {"state": {"goal"}, "agent": {"goal", "agent"}, "message": {"goal", "profile", "messageId", "body"},
                       "artifact": {"goal", "profile", "artifact", "version"},
                       "decision": {"goal", "profile", "todoId", "decisionId", "expectedRevision", "answer"},
-                      "goal": {"goal", "profile", "todoId", "action", "revision"},
+                      "goal": {"goal", "profile", "todoId", "action", "revision", "seen"},
                       "runtime-select":{"goal","profile","role","choice","model","expect"},"task-start":{"goal","profile"}}
             optional = (web.MESSAGE_OPTIONS.keys() - {"profile"} | {"recipient"}) if op == "message" else set()
             if (not isinstance(op,str) or op not in fields or not fields[op] <= set(args) <= fields[op] | optional
-                    or not all(isinstance(x,str) and (x or k in optional or k in ("model","expect")) for k,x in args.items())):
+                    or not all(isinstance(x,str) and (x or k in optional or k in ("model","expect","seen")) for k,x in args.items())):
                 return fail(400, "invalid arguments")
             root = web.goal_root(catalog, args["goal"])
             if not (root / "chief.db").is_file():
@@ -298,8 +298,7 @@ def local_call(catalog, op, args):
                         return fail(409, "Goal identity changed")
                     if not re.fullmatch(r"[0-9]{1,16}", args["revision"], re.ASCII):
                         return fail(400, "invalid Goal action")
-                    group.human_only(store)
-                    data = web.post_goal(store, {**{k: args[k] for k in ("todoId", "action")}, "revision": int(args["revision"])})
+                    data = web.post_goal(store, {**{k: args[k] for k in ("todoId", "action", "seen")}, "revision": int(args["revision"])})
                 elif op == "message":
                     if store.profile()["id"] != args["profile"]:
                         return fail(409, "Goal identity changed")

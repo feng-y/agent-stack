@@ -6,10 +6,13 @@ const STATE: Record<GoalState, string> = {
 };
 export const goalStateText = (todo: TodoDto) => todo.goalState ? STATE[todo.goalState] ?? todo.goalState : '';
 
+/** A command with its argument boundaries visible. */
+export const commandText = (argv: string[]) => argv.map(a => /^[\w@%+=:,./-]+$/.test(a) ? a : JSON.stringify(a)).join(' ');
+
 /** What only the user can do on this Goal now. A Goal whose acceptance the Chief asked for is answered on that Ask. */
 export function goalForUser(todo: TodoDto): 'confirm' | 'accept' | null {
   if (todo.mode === 'paused' || todo.status === 'completed' || todo.status === 'cancelled') return null;
-  return todo.goalDraft ? 'confirm' : todo.goalState === 'acceptance' && !todo.decision ? 'accept' : null;
+  return todo.goalDraft ? 'confirm' : todo.evidenceSeen ? 'accept' : null;
 }
 
 const RESULT = { passed: '通过', failed: '未通过', waived: '你已接受未满足' };

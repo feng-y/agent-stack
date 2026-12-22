@@ -110,7 +110,7 @@ def route(handler, method, parts, query):
             body = handler.body({"profile": str, "todoId": str, "decisionId": str, "expectedRevision": int, "answer": str})
             op, args = "decision", {**args, **body, "expectedRevision": str(body["expectedRevision"])}
         elif method == "POST" and tail[2:] == ["goal"]:
-            body = handler.body({"profile": str, "todoId": str, "action": str, "revision": int})
+            body = handler.body({"profile": str, "todoId": str, "action": str, "revision": int, "seen": str})
             op, args = "goal", {**args, **body, "revision": str(body["revision"])}
         elif method == "POST" and tail[2:] == ["messages"]:
             from .web_api import MESSAGE_OPTIONS

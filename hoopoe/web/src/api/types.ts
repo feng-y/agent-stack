@@ -116,6 +116,7 @@ export interface GoalDraftDto {
   authority: string[];
   basis: string;
   created: Epoch;
+  chiefAccepts: boolean; // confirming lets the Chief accept the result in the user's place
   criteria: Pick<CriterionDto, 'id' | 'text' | 'check'>[];
 }
 
@@ -123,6 +124,7 @@ export interface GoalActionInput {
   todoId: string;
   action: 'confirm' | 'discard' | 'accept';
   revision: number; // the draft the user read; for accept the Todo revision
+  seen: string; // for accept the evidence the user read, else empty
 }
 
 export interface TodoDto {
@@ -136,6 +138,7 @@ export interface TodoDto {
   revision: number;
   goalState?: GoalState; // absent from a Core older than this Web, like the two below
   criteria?: CriterionDto[]; // of the Goal in force; empty while no Goal is confirmed
+  evidenceSeen?: string | null; // set while the user can accept: what the criteria above showed
   goalDraft?: GoalDraftDto | null; // proposed by the Chief, in force only after the user confirms it
   specRef: string;
   nextAction: string;

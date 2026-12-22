@@ -164,7 +164,7 @@ class WebApiTest(unittest.TestCase):
                                                   acceptance=[{"text": "suite", "check": ["make", "test"]}], basis="the user said so")
             route = "machines/local/goals/first/goal"
             act = lambda action, revision, **other: self.request(route, {"profile": profile, "todoId": "work", "action": action,
-                                                                         "revision": revision, **other})
+                                                                         "revision": revision, "seen": "", **other})
             waiting = lambda: self.request("goals")[1][0]["goalsForUser"]
             self.assertEqual(0, waiting())
             propose("second goal")
@@ -172,7 +172,7 @@ class WebApiTest(unittest.TestCase):
             self.assertEqual(("running", 1), (todo["goalState"], waiting()))
             self.assertEqual((2, "second goal", [{"id": "c2", "text": "suite", "check": ["make", "test"]}], "the user said so"),
                              tuple(todo["goalDraft"][k] for k in ("revision", "goal", "criteria", "basis")))
-            self.assertEqual(403, self.request(route, {"profile": profile, "todoId": "work", "action": "confirm", "revision": 2},
+            self.assertEqual(403, self.request(route, {"profile": profile, "todoId": "work", "action": "confirm", "revision": 2, "seen": ""},
                                                origin="https://not-local.test")[0])
             self.assertEqual([409, 400, 409], [act("confirm", 1)[0], act("approve", 2)[0], act("confirm", 2, profile="other")[0]])
             self.assertEqual(1, s.todo("work")["goal_revision"], "none of these changed the Goal")
@@ -180,15 +180,26 @@ class WebApiTest(unittest.TestCase):
             propose("third goal")
             status, todo, _ = act("confirm", 3)
             self.assertEqual((200, "third goal", None, 0), (status, todo["goal"], todo["goalDraft"], waiting()))
-            status, refused, _ = act("accept", s.todo("work")["revision"])
-            self.assertEqual(409, status)
-            self.assertIn("suite", refused["error"]["message"])
+            shown = lambda: self.request("machines/local/goals/first/state")[1]["todos"][0]
+            self.assertIsNone(shown()["evidenceSeen"], "nothing is proven yet")
+            self.assertEqual([400, 409], [act("accept", s.todo("work")["revision"], seen=seen)[0] for seen in ("", "guessed")])
             t = s.todo("work")
             with s.tx():
                 acceptance.by_person(s, t, t["criterion_evidence"], {"by": "user"})
-            self.assertEqual(1, waiting(), "a proven Goal waits for the user")
-            with patch("chief_time.pipeline.guard_completion"):
-                status, todo, _ = act("accept", s.todo("work")["revision"])
+            self.assertEqual((1, "acceptance"), (waiting(), shown()["goalState"]), "a proven Goal waits for the user")
+            with patch("chief_time.pipeline.guard_completion", side_effect=Conflict("delivery is open")):
+                self.assertEqual((0, "running", None), (waiting(), shown()["goalState"], shown()["evidenceSeen"]),
+                                 "a proven Goal whose Pipeline is not through is not offered for acceptance")
+            seen = shown()["evidenceSeen"]
+            with s.tx():
+                acceptance.by_person(s, t, t["criterion_evidence"], {"by": "user", "reason": "later"}, waive=True)
+            self.assertEqual(409, act("accept", s.todo("work")["revision"], seen=seen)[0], "the evidence changed after the user read it")
+            other = handoff.create(self.catalog, "other", "Chief Time", "other")
+            with closing(Store(other)) as o:
+                o.activate({"address": "t-foreign", "app": "codex"}, auto=True)
+            with patch.dict(os.environ, {"HC_TERMINAL_ID": "t-foreign"}):
+                self.assertEqual(409, act("accept", s.todo("work")["revision"], seen=shown()["evidenceSeen"])[0], "an Agent of another Thread")
+            status, todo, _ = act("accept", s.todo("work")["revision"], seen=shown()["evidenceSeen"])
             self.assertEqual((200, "completed", "complete", 0), (status, todo["status"], todo["goalState"], waiting()))
 
     def test_versioned_template_routes_use_owning_core_and_existing_auth(self):

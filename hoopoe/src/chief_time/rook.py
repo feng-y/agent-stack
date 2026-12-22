@@ -428,9 +428,10 @@ def _confirm(s, todo_id):
     if r["confirmed"] == version(r):
         return True
     running = s.row("SELECT 1 FROM inbox WHERE id=?", ("native-pipeline:" + todo_id,))  # pinned before the link
-    if (r["confirmed"] or running) and t["goal_revision"] is not None:
-        if t["status"] in ("completed", "cancelled"):
-            return False
+    over = t["status"] in ("completed", "cancelled")
+    if over and r["confirmed"]:
+        return False
+    if (r["confirmed"] or running) and not over and t["goal_revision"] is not None:
         base = t["spec_ref"].split("#spec=")[0]
         s._change_todo(todo_id, t["revision"], spec_ref="%s#spec=%s@%s" % (base, r["spec_sha"][:12], r["spec_rev"]), relayed=True)
     s.db.execute("UPDATE rook_tasks SET confirmed=? WHERE todo_id=?", (version(r), todo_id))
