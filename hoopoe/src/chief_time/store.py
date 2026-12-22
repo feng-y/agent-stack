@@ -1250,19 +1250,8 @@ class Store:
                     completion_ready(self,t,delivery_evidence=delivery_evidence,confirmed_by=confirmed_by,
                                      confirmation_basis=confirmation_basis,confirmed=confirmed)
                 if generation is not None:
-                    # A Todo with a bound Pipeline cannot be completed from a
-                    # stale Rook/Worker "done" observation. Require every
-                    # stage's typed receipt to belong to the current sealed
-                    # candidate before changing the authoritative Todo state.
                     from . import handoff, pipeline as pipeline_mod
                     bound = (handoff.meta(self.root).get("pipeline") or {})
-                    if (bound.get("ownerTodoId") == t["id"] and
-                            bound.get("id") == pipeline_mod.ROOK):
-                        projected = pipeline_mod.project(self, bound)
-                        identity = projected.get("candidateIdentity") or {}
-                        if (not identity.get("sealed") or not identity.get("candidate") or
-                            any(stage.get("status") != "completed" for stage in projected.get("stages", ()))):
-                            raise Conflict("completion requires every Pipeline stage sealed against the current candidate")
                     from .rook import completion_ready as rook_done
                     rook_done(self,t)
                     if bound.get("id") == pipeline_mod.ROOK:

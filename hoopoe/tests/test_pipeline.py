@@ -456,7 +456,7 @@ class StalePipelineCandidateTests(unittest.TestCase):
             with closing(Store(root)) as s:
                 generation = s.activate(binding("chief", 1), auto=True)["generation"]
                 todo = s.todo("work")
-                with self.assertRaisesRegex(Conflict, "every Pipeline stage sealed against the current candidate"):
+                with self.assertRaisesRegex(Conflict, "formal Pipeline acceptance: development"):
                     s.change_todo("work", todo["revision"], generation=generation,
                                   status="completed", evidence=["stale worker done"])
                 self.assertEqual("pending", s.todo("work")["status"])
@@ -482,3 +482,32 @@ class StalePipelineCandidateTests(unittest.TestCase):
                             with self.assertRaisesRegex(Conflict, "every Pipeline stage sealed against the current candidate"):
                                 change()
                     self.assertEqual(expected, s.todo("work")["status"])
+
+    def test_a_standard_pipeline_completes_on_its_stages_without_candidate_sealing(self):
+        with TemporaryDirectory() as d:
+            root = handoff.create(Path(d) / "goals", "task", "Standard", "Task",
+                                  pipeline_id=pipeline.DEFAULT, owner_todo_id="work",
+                                  initial_todo={"goal": "fix", "acceptance": "proof",
+                                                "authority": ["send"]})
+            with closing(Store(root)) as s:
+                generation = s.activate(binding("chief", 1), auto=True)["generation"]
+                view = {"stages": [{"id": x["id"], "status": "completed"}
+                                   for x in pipeline.TEMPLATES[pipeline.DEFAULT]["stages"]]}
+                with patch.object(pipeline, "project", return_value=view):
+                    s.change_todo("work", s.todo("work")["revision"], generation=generation,
+                                  status="completed", evidence=["generic pipeline done"])
+                self.assertEqual("completed", s.todo("work")["status"])
+
+    def test_a_pipeline_without_a_projection_cannot_complete_the_todo(self):
+        with TemporaryDirectory() as d:
+            root = handoff.create(Path(d) / "goals", "task", "Standard", "Task",
+                                  pipeline_id=pipeline.DEFAULT, owner_todo_id="work",
+                                  initial_todo={"goal": "fix", "acceptance": "proof",
+                                                "authority": ["send"]})
+            with closing(Store(root)) as s:
+                generation = s.activate(binding("chief", 1), auto=True)["generation"]
+                with patch.object(pipeline, "project", return_value=None):
+                    with self.assertRaisesRegex(Conflict, "valid pinned Pipeline"):
+                        s.change_todo("work", s.todo("work")["revision"], generation=generation,
+                                      status="completed", evidence=["malformed projection"])
+                self.assertEqual("pending", s.todo("work")["status"])

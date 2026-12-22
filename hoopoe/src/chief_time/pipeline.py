@@ -544,3 +544,7 @@ def guard_completion(s, current, proposed):
         proof = stage.get("receipt")
         if stage["status"] != "completed" or (proof and not pipeline_proofs.still_current(s, current["id"], proof)):
             raise Conflict("Todo completion requires formal Pipeline acceptance: " + stage["id"])
+    # Candidate sealing is a proof policy of the Pipelines whose projection exposes a candidate, not of every Pipeline.
+    identity = projected.get("candidateIdentity")
+    if identity is not None and not (identity["sealed"] and identity["candidate"]):
+        raise Conflict("Todo completion requires every Pipeline stage sealed against the current candidate")
