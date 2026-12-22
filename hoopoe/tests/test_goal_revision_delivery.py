@@ -229,7 +229,7 @@ class GoalRevisionDeliveryTests(unittest.TestCase):
             self.assertIn("the Rook Spec changed", got["reason"])
             self.assertEqual(["active", "pending", "pending"], self.stages(s))
 
-    def spec_goal(self, d):
+    def spec_goal(self, d, stop_after=2):
         """A Goal linked to RK-7 whose first Spec was developed and reviewed."""
         case = test_dispatch_effect.native.NativePipelineTest
         fixture = case.fixture
@@ -240,6 +240,8 @@ class GoalRevisionDeliveryTests(unittest.TestCase):
             return made
         with patch.object(case, "fixture", linked):
             s, _, _ = self.goal(d)
+        if stop_after == 1:
+            return s
         self.check(s, self.settled())
         self.agent.dispatch_effects(s, self.wire)
         self.check(s, self.settled())
@@ -295,6 +297,67 @@ class GoalRevisionDeliveryTests(unittest.TestCase):
             self.assertFalse(s.todo("work")["rook"]["spec_confirmed"])
             self.assertEqual(1, s.row("SELECT COUNT(*) n FROM inbox WHERE kind='rook.spec_changed'")["n"])
             self.assertNotIn("intent", self.check(s, "timer:hoopoe.followup:0"))
+
+    def rook_says(self, status="in_progress", error=None):
+        """A live read of RK-7 by Core itself, as when no Chief runs to poll."""
+        task = {"id": 7, "title": "Export", "description": "Export the report", "status": status}
+        reads = []
+
+        def tr(action, **fields):
+            reads.append(action)
+            if error == "incomplete":
+                return {"task": task}
+            return {"error": error} if error else {"task": task, "revision": 3, "details": {"criteria": ["CSV"], "relatedUrl": ""}}
+        patcher = patch.object(rook, "transport", lambda s: tr)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return reads
+
+    def test_no_turn_is_proposed_while_rook_holds_the_task(self):
+        for status, error, why in (("done", None, "is done"), ("planning", None, "plan is not confirmed"),
+                                   ("in_progress", "multica_dns_unavailable", "is unavailable"),
+                                   ("in_progress", "incomplete", "incomplete answer")):
+            with self.subTest(why), TemporaryDirectory() as d:
+                s = self.spec_goal(d, stop_after=1)
+                s.db.execute("UPDATE rook_tasks SET observed=0")
+                self.rook_says(status, error)
+                got = self.check(s, self.settled())
+                self.assertEqual(["implementation"], got["advanced"], "the finished turn still counts")
+                self.assertNotIn("intent", got)
+                self.assertIn(why, got["reason"])
+                with patch.object(followup.task_feedback, "has_repair", lambda *_: True):
+                    self.assertEqual(60000, followup.target(s, "work")["intervalMs"], "a queued repair waits too")
+                self.assertEqual(60000, followup.targets(s)[0]["intervalMs"])
+                self.rook_says()  # Rook allows it again: the next check sees that, however fresh the refusal is
+                self.assertEqual("verification", self.check(s, "timer:hoopoe.followup:back")["intent"]["input"]["stage"])
+
+    def test_a_recorded_dispatch_waits_while_rook_holds_the_task(self):
+        with TemporaryDirectory() as d:
+            s = self.spec_goal(d, stop_after=1)
+            self.check(s, self.settled())
+            effect = self.agent.records[-1]
+            self.assertEqual("allow", native_pipeline.authorize_dispatch(s, effect))
+            for change in ("status='done'", "status='planning'", "error='down'", "observed=0"):
+                with self.subTest(change):
+                    s.db.execute("SAVEPOINT held")
+                    s.db.execute("UPDATE rook_tasks SET " + change)
+                    self.assertEqual("defer", native_pipeline.authorize_dispatch(s, effect))
+                    s.db.execute("ROLLBACK TO held")
+                    s.db.execute("RELEASE held")
+            s.db.execute("UPDATE rook_tasks SET observed=0")
+            effect["state"] = "pending"
+            self.rook_says("done")
+            self.assertIn("is done", self.check(s, "timer:hoopoe.followup:1")["reason"])
+            self.rook_says()
+            self.assertIsNone(self.check(s, "timer:hoopoe.followup:2")["reason"])
+            self.assertEqual("allow", native_pipeline.authorize_dispatch(s, effect))
+
+    def test_a_fresh_observation_is_not_read_again(self):
+        with TemporaryDirectory() as d:
+            s = self.spec_goal(d, stop_after=1)
+            reads = self.rook_says()
+            self.assertIn("intent", self.check(s, self.settled()))
+            self.assertEqual([], reads)
 
     def test_a_goal_that_cannot_start_yet_is_not_checked_every_few_seconds(self):
         with TemporaryDirectory() as d:

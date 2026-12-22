@@ -229,11 +229,53 @@ class RookRealApi(unittest.TestCase):
         self.assertEqual("created", first["state"], first)
         task = int(first["todo"].split("-")[1])
         self.edit_criteria(task, ["读回同一 RK-ID", "用户先改验收"])
+        self.assertEqual([], self.events("rook.spec_changed"))
         with self.as_user(self.chief):
             done = rook.advance(self.s, self.g, first["intent"], self.tr)
         self.assertEqual(("blocked", "the Rook Task changed after creation; read it and confirm or update it explicitly"),
                          (done["state"], done["reason"]))
         self.assertIn("用户先改验收", rook.show(self.s, first["todo"])["spec"]["criteria"], "the user's edit stands")
+        with self.as_user(self.chief):
+            rook.update(self.s, self.g, first["todo"], {"plan": "Chief 的进度"}, self.tr)
+            self.assertEqual("blocked", rook.advance(self.s, self.g, first["intent"], self.tr)["state"], "writing progress is not reading the Spec")
+            before = len(self.events("rook.spec_changed"))
+            self.edit_criteria(task, ["读回同一 RK-ID", "用户再改验收"])
+            rook.poll(self.s, self.tr, force=True)
+            self.assertEqual(before + 1, len(self.events("rook.spec_changed")), "a blocked creation still hears of the user's edit")
+            rook.confirm_spec(self.s, self.g, first["todo"], rook.show(self.s, first["todo"])["spec_version"])
+            self.assertEqual("ready", rook.advance(self.s, self.g, first["intent"], self.tr)["state"])
+
+    def test_creation_confirms_the_revision_a_concurrent_poll_already_saw(self):
+        real, seen = rook._observe, []
+
+        def raced(s, todo_id, d, **options):
+            if options.get("confirm") and not seen:
+                seen.append(1)
+                real(s, todo_id, {**d, "revision": d["revision"] + 1})
+                said = self.call(self.chief, "messageTask", taskId=int(todo_id.split("-")[1]), revision=d["revision"],
+                                 text="同时留言", requestId=str(uuid.uuid4()))
+                self.assertNotIn("error", said)
+            return real(s, todo_id, d, **options)
+
+        with mock.patch.object(rook, "_observe", raced):
+            todo_id, _ = self.delegate("Chief 竞态 " + uuid.uuid4().hex[:6])
+        self.assertTrue(rook.show(self.s, todo_id)["spec_confirmed"])
+
+    def test_a_title_the_user_changed_during_creation_is_read_first(self):
+        renamed, real = [], self.tr
+
+        def tr(action, **fields):
+            got = real(action, **fields)
+            if action == "confirmTaskPlan":
+                renamed.append(1)  # the user renames the Task right after the plan was confirmed
+            if renamed and action == "getTaskDetails" and "task" in got:
+                got = {**got, "task": {**got["task"], "title": "用户改名"}, "revision": got["revision"] + 1}
+            return got
+
+        with self.as_user(self.chief):
+            done = rook.create(self.s, self.g, self.spec("Chief 改名 " + uuid.uuid4().hex[:6]), tr)
+        self.assertEqual("blocked", done["state"], done)
+        self.assertFalse(rook.show(self.s, done["todo"])["spec_confirmed"])
 
     def test_over_long_delegation_is_rejected_before_any_rook_effect(self):
         with self.assertRaisesRegex(Conflict, "delegation is 2001 chars; a Rook activity message is limited to 2000"):
