@@ -676,13 +676,10 @@ def dispatch_status(effect, request, ruled_out=False):
     word that no Worker of it is running (`ruled_out`) settle the dispatch."""
     pinned = effect["input"]
     try:
-        snap = request({"op": "state", "task": pinned["task"]})
-        if snap.get("instance") != pinned["instance"]:
-            return {"status": "absent" if ruled_out else "unknown"}
         withdrawn = request({"op": "withdraw", "task": pinned["task"], "turn": pinned["turn"],
                              "instance": pinned["instance"]})["withdrawn"]
-    except Conflict:
-        return {"status": "unknown"}
+    except Conflict as exc:
+        return {"status": "absent" if ruled_out and str(exc) == "native_instance_changed" else "unknown"}
     if withdrawn:
         return {"status": "absent"}
     return {"status": "confirmed", "receipt": {k: pinned[k] for k in ("instance", "task", "turn", "epoch")}}

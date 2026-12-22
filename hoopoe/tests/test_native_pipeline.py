@@ -15,15 +15,21 @@ class Wire:
         self.sessions, self.sends, self.sha, self.withdrawn = {}, [], sha, set()
         self.settle = "succeeded"
 
+    instance = None  # the double's `state` names none, so a dispatch pins None
+
     def __call__(self, req):
         k = req["task"]
         op = req["op"]
+        if op == "withdraw" and req["instance"] != self.instance:
+            raise Conflict("native_instance_changed")
         if op == "register":
             found = self.sessions.setdefault(k, {"task": {
                 "id": k, "cwd": req["worktree"], "runtime": req["runtime"],
                 "model": req.get("model"), "epoch": 1, "readOnly": int(req.get("readOnly", False)),
                 "permissionMode": req.get("permissionMode"), "session": None}, "turns": [], "pending": []})
             return found["task"]
+        if k not in self.sessions:
+            raise Conflict("native_task_not_registered")
         s = self.sessions[k]
         if op == "state":
             return s

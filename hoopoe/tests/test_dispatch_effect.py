@@ -279,7 +279,8 @@ class DispatchEffectTest(unittest.TestCase):
         with TemporaryDirectory() as d:
             s, _, _ = self.lost_dispatch(d)
             first, = self.agent.records
-            first["input"]["instance"] = "a host whose database is gone"
+            self.wire.instance = "a host with a new database"
+            self.wire.sessions.clear()
             self.assertEqual("unknown", self.probe(s, first))
             with self.assertRaisesRegex(Conflict, "confirms a dispatch by itself"):
                 s.queue_effect_resolution("work", first["operationId"], "confirmed", "seen")
