@@ -443,6 +443,29 @@ def review_dto(s, t, r):
             "current": bool(current), "updated": r["updated"]}
 
 
+INBOX_ASK = {"accept": "accept", "merge": "decide", "scope": "decide", "retire": "decide"}
+INBOX_HEALTH = {"chief native dialog pending": "fix", "chief approval pending": "fix",
+                "chief runtime rate limited": "resume", "chief runtime error": "resume"}
+
+
+def inbox(s, m, health, todos, asks):
+    """What this Thread needs from the user, by the action it takes: answer, align, decide, fix, resume or accept."""
+    items = [{"kind": INBOX_ASK.get(a["kind"], "answer"), "id": "ask-" + a["id"], "title": a["question"][:400],
+              "since": a["created"]} for a in asks]
+    for t in todos:
+        if t["mode"] == "paused" or t["status"] in TERMINAL or s.transferred_out(t["id"]):
+            continue
+        if t["goal_draft"]:
+            items.append({"kind": "align", "id": "goal-" + t["id"], "title": t["goal_draft"]["goal"][:400],
+                          "since": t["goal_draft"]["created"]})
+        elif t["goal_state"] == "acceptance" and acceptance.ready(s, t, acceptance.current(s, t)):
+            items.append({"kind": "accept", "id": "goal-" + t["id"], "title": t["goal"][:400], "since": t["updated"]})
+    prompt = (m.get("chiefStart") or {}).get("prompt")
+    if prompt or health in INBOX_HEALTH:
+        items.append({"kind": "fix" if prompt else INBOX_HEALTH[health], "id": "", "title": prompt or health, "since": None})
+    return items
+
+
 def thread_summary(root):
     m = handoff.meta(root)
     with closing(open_store(root)) as s:
@@ -454,9 +477,8 @@ def thread_summary(root):
         statuses = [r["status"] for r in s.rows("SELECT id,status FROM todos") if not s.transferred_out(r["id"])]
         todos = [s.todo(r["id"]) for r in s.rows("SELECT id FROM todos")]
         work = work_state(s, todos, v["asks"])
-        mine = sum(t["mode"] != "paused" and t["status"] not in TERMINAL and not s.transferred_out(t["id"])
-                   and (bool(t["goal_draft"]) or t["goal_state"] == "acceptance" and acceptance.ready(s, t, acceptance.current(s, t)))
-                   for t in todos)
+        waiting = inbox(s, m, p["health"], todos, v["asks"])
+        mine = sum(x["id"].startswith("goal-") for x in waiting)
         projected = pipeline.project(s, m.get("pipeline")) or {}
         delivery = projected.get("delivery")
         stage = next(({k: p[k] for k in ("id", "title", "status")} for p in projected.get("stages", [])
@@ -470,7 +492,7 @@ def thread_summary(root):
             "title": m.get("title") or root.name,
             "source": m.get("source"), "goal": thread_goal(m),
             "chief": {"mode": p["mode"], "health": p["health"], "bound": bool(p["binding"])},
-            "chiefStart": m.get("chiefStart"), "counts": v["counts"], "goalsForUser": mine, "progress": prog,
+            "chiefStart": m.get("chiefStart"), "counts": v["counts"], "goalsForUser": mine, "inbox": waiting, "progress": prog,
             "decision": {"firstId": asks[0]["id"] if asks else "",
                          "firstQuestion": asks[0]["question"] if asks else "",
                          "threadAsks": v["counts"]["threadAsks"]},

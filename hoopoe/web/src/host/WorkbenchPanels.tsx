@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   clampPanelWidth, fitWorkbenchWidths, otherPanel, panelWidthLimit, readWidthPreferences,
-  WORKBENCH_PANELS, WORKBENCH_WIDTH_KEY, type WorkbenchPanel,
+  WORKBENCH_PANELS, type WorkbenchPanel,
 } from './workbenchLayout.ts';
+import { readWidths, writeWidths } from './store/browser.ts';
 
 type Drag = { panel: WorkbenchPanel; pointer: number; startX: number; startWidth: number; opposite: number; element: HTMLDivElement };
 const PANEL_NAMES = {
@@ -16,10 +17,7 @@ export function WorkbenchPanels({ narrow, navigation, details, onFold, children 
   const body = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
   const [contentWidth, setContentWidth] = useState(() => window.innerWidth);
-  const [preferences, setPreferences] = useState(() => {
-    try { return readWidthPreferences(localStorage.getItem(WORKBENCH_WIDTH_KEY)); }
-    catch { return readWidthPreferences(null); }
-  });
+  const [preferences, setPreferences] = useState(() => readWidthPreferences(readWidths()));
   const [preview, setPreview] = useState<{ panel: WorkbenchPanel; width: number } | null>(null);
   const open = { navigation, details };
 
@@ -47,7 +45,7 @@ export function WorkbenchPanels({ narrow, navigation, details, onFold, children 
   function save(panel: WorkbenchPanel, width: number) {
     const next = { ...preferences, [panel]: width, priority: panel };
     setPreferences(next);
-    try { localStorage.setItem(WORKBENCH_WIDTH_KEY, JSON.stringify(next)); } catch { /* optional storage */ }
+    writeWidths(next);
   }
 
   // Fit directly from the preferences, never saving temporary viewport constraints.

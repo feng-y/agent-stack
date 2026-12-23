@@ -20,8 +20,10 @@ export function AskCard({ message, decisionId }: { message: MessageDto; decision
     })}/>;
 }
 
-export function DecisionCard({ decisionId, state, created, fallback, disabled, focused, answer: submit, refresh, openReport }: {
+export function DecisionCard({ decisionId, state, created, fallback, disabled, focused, compact, folded, answer: submit, refresh, openReport }: {
   decisionId: string; state: StateDto; created: number; fallback?: MessageDto; disabled?: boolean; focused?: boolean;
+  compact?: boolean; // the Workbench chat: every card is a line that opens; its scope folds too
+  folded?: boolean; // an open card that is not the next one to answer
   answer: (input: AnswerDecisionInput) => Promise<unknown>; refresh: () => void;
   openReport?: (id: string, versionId: string) => void;
 }) {
@@ -35,8 +37,11 @@ export function DecisionCard({ decisionId, state, created, fallback, disabled, f
   const [sending, setSending] = useState<string | null>(null);
   const [failure, setFailure] = useState<{ code: ApiErrorCode; message: string } | null>(null);
   const [fallbackQuestion, ...fallbackBasis] = (fallback?.body ?? '').split('\n');
-  const question = decisionText(ask?.question ?? fallbackQuestion ?? '');
-  const basis = decisionText(ask?.basis ?? fallbackBasis.join('\n'));
+  const asked = decisionText(ask?.question ?? fallbackQuestion ?? '');
+  // The question itself is the title; what follows it reads as the explanation.
+  const end = compact ? asked.search(/[？?](?![\w=])/) + 1 : 0;
+  const question = end ? asked.slice(0, end) : asked;
+  const basis = [end ? asked.slice(end).trim() : '', decisionText(ask?.basis ?? fallbackBasis.join('\n'))].filter(Boolean).join('\n\n');
 
   async function reply(text: string) {
     if (!ask || !text.trim() || sending || disabled) return;
@@ -54,19 +59,27 @@ export function DecisionCard({ decisionId, state, created, fallback, disabled, f
   }
 
   const status = ask?.state === 'answered' || answer ? 'resolved' : ask?.state === 'open' ? 'open' : 'superseded';
-  return (
-    <section className="ct-card ct-ask" id={'ask-' + decisionId} data-ask={decisionId} data-status={status}
+  const facts = todo ? (
+    <dl className="ct-ask-facts">
+      <dt>授权范围</dt>
+      <dd>{todo.authority.length ? todo.authority.map(a => <span className="ct-chip" key={a}>{a}</span>) : '未记录'}</dd>
+      <dt>验收条件</dt>
+      <dd>{todo.acceptance || '未记录'}</dd>
+    </dl>
+  ) : null;
+  const card = (
+    <section className="ct-card ct-ask" id={compact ? undefined : 'ask-' + decisionId} data-ask={decisionId} data-status={status}
       data-focused={focused || undefined} tabIndex={-1}>
       <div className="ct-row">
         {status === 'open' ? <span className="ct-pending">● 待你处理</span>
           : status === 'resolved' ? <span className="ct-done">✓ 已答复</span>
           : <span className="ct-meta">已失效</span>}
-        {todo && <span className="ct-meta">类别 {todo.id}</span>}
+        {todo && !compact && <span className="ct-meta">类别 {todo.id}</span>}
         <span className="ct-grow" />
       </div>
       <h3>{question}</h3>
       <div className="ct-ask-basis"><span>Chief 说明</span>{basis.trim() ? <Markdown text={basis} /> : '未记录建议'}</div>
-      {ask?.candidate ? <p className="ct-meta">候选：<b>{ask.candidate}</b></p> : null}
+      {ask?.candidate ? <p className="ct-meta">候选：<b title={ask.candidate}>{compact ? ask.candidate.replace(/\b([0-9a-f]{8})[0-9a-f]{12,}\b/g, '$1') : ask.candidate}</b></p> : null}
       {ask?.checklist.length ? (
         <div className="ct-ask-basis">
           <span>交付检查</span>
@@ -83,14 +96,7 @@ export function DecisionCard({ decisionId, state, created, fallback, disabled, f
             : <span className="ct-warn-text"> · 未记录当时报告版本（缺口），不能定位到版本</span>}
         </p>
       ) : null}
-      {todo ? (
-        <dl className="ct-ask-facts">
-          <dt>授权范围</dt>
-          <dd>{todo.authority.length ? todo.authority.map(a => <span className="ct-chip" key={a}>{a}</span>) : '未记录'}</dd>
-          <dt>验收条件</dt>
-          <dd>{todo.acceptance || '未记录'}</dd>
-        </dl>
-      ) : null}
+      {compact && facts ? <details className="ct-ask-scope"><summary>授权范围和验收条件</summary>{facts}</details> : facts}
       <p className="ct-meta">
         {agent ? `${agent.handle} · ${agent.runtime}` : ask ? 'Thread 级' : ''}{agent || ask ? ' · ' : ''}{formatClock(created)}
       </p>
@@ -135,4 +141,10 @@ export function DecisionCard({ decisionId, state, created, fallback, disabled, f
       ) : <p className="ct-meta">此事项已由后续变更取代，无需处理。</p>}
     </section>
   );
+  if (!compact) return card;
+  return <details className="ct-ask-fold" id={'ask-' + decisionId} data-status={status} tabIndex={-1} open={status === 'open' && !folded}>
+    <summary><span className={status === 'open' ? 'ct-pending' : status === 'resolved' ? 'ct-done' : 'ct-meta'}>{status === 'open' ? '待你处理' : status === 'resolved' ? '✓ 已答复' : '已失效'}</span> {question}
+      {answer && <b> {answer.body}</b>}</summary>
+    {card}
+  </details>;
 }

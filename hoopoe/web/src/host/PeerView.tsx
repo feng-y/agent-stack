@@ -1,12 +1,12 @@
 import { DecisionCard } from '../features/chat/AskCard.tsx';
-import { Criteria, GoalCard } from '../features/progress/GoalCard.tsx';
-import { goalForUser, goalStateText } from '../features/progress/goal.ts';
+import { GoalCard } from '../features/progress/GoalCard.tsx';
+import { goalForUser } from '../features/progress/goal.ts';
 import { decisionText } from '../features/chat/provenance.ts';
 import { NativeInteraction } from './NativeInteraction.tsx';
 import type { DirectRuntimeState } from '../api/http.js';
 
 import { useEffect, useId, useRef, useState, type RefObject } from 'react';
-import { ChevronRight, MessageSquare, PanelLeft, PanelRight, Pin, Plus, Search, Settings, X } from 'lucide-react';
+import { ArrowUp, PanelLeft, PanelRight, Plus, Settings, X } from 'lucide-react';
 import { agentGroups, candidateEvidence, deliveryReport, evidenceLink } from './report.ts';
 import { peers } from '../api/http.ts';
 import { useRead } from './useRead.ts';
@@ -17,7 +17,16 @@ import './settings-workbench.css';
 import type { AgentDetailDto, ChannelDto, RuntimeChoicesDto, StateDto, ThreadSummary } from '../api/types.ts';
 import { Markdown } from '../components/Markdown.tsx';
 import { ChatMessage } from '../features/chat/ChatMessage.tsx';
-import { assignmentSections, agentRuntimeName, agentUpdate, channelTasks, excerpt, goalName, pipelineFocus, stageTimes, taskBrief, taskBuckets, UNOWNED, workbenchChat } from './workbench.ts';
+import { channelTasks, chatEvents, excerpt, firstThread, goalName, headline, INBOX_LABEL, agentRuntimeName, pipelineFocus, reportSentence, shortHashes, stageTimes, taskBrief, threadReport, tidy, UNOWNED, workbenchChat, workspaceInbox } from './workbench.ts';
+import { executionOf, recordsOf } from './model/source.ts';
+import { railModel, STAGE_LABEL, WORKER_STATE } from './model/rail.ts';
+import { sidebarModel, sortTasks, TASK_FILTERS, type TaskFilter } from './model/sidebar.ts';
+import { clock, date, dayTime, elapsed } from './model/time.ts';
+import { closeTab, DEFAULT_WORKSPACE_KEY, openTab, readFolded, readProjects, readTabs, writeFolded, writeProjects, writeTabs, type Folded, type ProjectPreference } from './store/browser.ts';
+import { EventLine, MessageMap, ProgressReport } from './view/Conversation.tsx';
+import { Rail } from './view/Rail.tsx';
+import { Sidebar } from './view/Sidebar.tsx';
+import { TabStrip } from './view/TabStrip.tsx';
 import { label } from '../components/ui.tsx';
 import { workStatusText } from '../components/coreText.ts';
 import { deliver, draftKey, newMessageId, pendingKey, readPending } from '../module/send.ts';
@@ -37,19 +46,10 @@ export function settingsRoute(value: string | null): SettingsRoute | null {
   return WORKSPACE_SETTINGS.find(([id]) => id === value)?.[0] ?? null;
 }
 
-export const DEFAULT_WORKSPACE_KEY = 'workbench:default-core';
-
 function useFolded() {
-  const [folded, setFolded] = useState(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem('hoopoe.workbench.layout.v3') ?? '{}');
-      return { catalog: saved?.catalog === true, context: saved?.context === true };
-    } catch { return { catalog: false, context: false }; }
-  });
-  const toggle = (panel: keyof typeof folded) => setFolded(old => ({...old,[panel]:!old[panel]}));
-  useEffect(() => {
-    try { localStorage.setItem('hoopoe.workbench.layout.v3',JSON.stringify(folded)); } catch { /* storage optional */ }
-  },[folded]);
+  const [folded, setFolded] = useState(readFolded);
+  const toggle = (panel: keyof Folded) => setFolded(old => ({ ...old, [panel]: !old[panel] }));
+  useEffect(() => writeFolded(folded), [folded]);
   return { ...folded, toggle };
 }
 
@@ -70,15 +70,6 @@ function WorkspaceSwitch({ machine, onSelect }: { machine: string; onSelect: (id
       {down && <small role="status">已登记工作区暂不可读</small>}
     </div>
   </div>;
-}
-
-type ProjectPreference = { expanded?: boolean; pinned?: boolean };
-
-function readProjectPreferences(store: DraftStore, key: string): Record<string, ProjectPreference> {
-  try {
-    const saved = JSON.parse(store.get(key) ?? '{}');
-    return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
-  } catch { return {}; }
 }
 
 export function MachineSettings({ machine, onSelect }: { machine: string; onSelect: (id: string) => void }) {
@@ -523,14 +514,8 @@ function MachineList({ machine, onSelect }: { machine: string; onSelect: (id: st
 }
 
 
-const CLOCK = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-const DATE = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-const date = (value?: number | null) => value && Number.isFinite(value) ? DATE.format(value * 1000) : '';
 const nativeId = (machine: string, address: string) => /^t[0-9a-z]+$/i.test(address) ? machine + '/' + address : address;
-const phaseLabels: Record<string, string> = { unverified: '待核验', pending: '未开始', active: '进行中', reviewing: '评审中', completed: '已完成', blocked: '阻塞' };
-
-const WORKBENCH_TABS = [['all','全部任务'],['attention','待我决定'],['active','正在推进'],['follow','需跟进'],['history','历史任务']] as const;
-type WorkbenchTab = typeof WORKBENCH_TABS[number][0];
+type WorkbenchTab = TaskFilter;
 
 const EMPTY_TASK={title:'',goal:'',acceptance:'',pipeline:'',scope:'observe',bot:''};
 type TaskForm=typeof EMPTY_TASK;
@@ -628,7 +613,8 @@ function TaskCreator({machine,channel,disabled,store,created,openImmediately,onC
   }
 }
 
-function WorkspaceTaskCreator({machine,projects,disabled,store,created}:{
+function WorkspaceTaskCreator({machine,projects,disabled,store,created,request}:{
+  request?:{project:string|null}|null; // opened from elsewhere: no button of its own
   machine:string;projects:ChannelDto[];disabled:boolean;store:DraftStore;created:(id:string,channel:string)=>void;
 }) {
   const dialog=useRef<HTMLDialogElement>(null);
@@ -637,12 +623,14 @@ function WorkspaceTaskCreator({machine,projects,disabled,store,created}:{
   const onlyProject=projects.length===1?projects[0]?.name:undefined;
   const chosen=onlyProject??project;
   const close=()=>confirm('');
+  const open=()=>{if(onlyProject) confirm(onlyProject);else dialog.current?.showModal();};
+  useEffect(()=>{
+    if(!request) return;
+    if(request.project) confirm(request.project); else open();
+  },[request]);
   return <>
-    <button type="button" className="peer-create-task" disabled={disabled||!projects.length} aria-haspopup="dialog"
-      onClick={()=>{
-        if(onlyProject) confirm(onlyProject);
-        else dialog.current?.showModal();
-      }}>交办任务</button>
+    {request===undefined&&<button type="button" className="peer-create-task" disabled={disabled||!projects.length} aria-haspopup="dialog"
+      onClick={open}>交办任务</button>}
     <dialog ref={dialog} className="peer-progress-dialog peer-runtime-picker" aria-labelledby="choose-task-project">
       <div className="peer-dialog-head"><h2 id="choose-task-project">选择任务所属项目</h2>
         <button type="button" className="ct-icon-button" aria-label="取消选择项目" onClick={()=>dialog.current?.close()}><X size={16}/></button></div>
@@ -776,29 +764,55 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
     if (narrow) setNarrowPanel(open => open === panel ? null : panel);
     else folded.toggle(panel === 'navigation' ? 'catalog' : 'context');
   };
-  const preferencesKey = `hoopoe.project-navigation:${machine}`;
-  const [preferences, setPreferences] = useState(() => readProjectPreferences(draftStore, preferencesKey));
+  const [preferences, setPreferences] = useState(() => readProjects(draftStore, machine));
   const updateProject = (name: string, change: ProjectPreference) => {
     const next = { ...preferences, [name]: { ...preferences[name], ...change } };
     setPreferences(next);
-    draftStore.set(preferencesKey, JSON.stringify(next));
+    writeProjects(draftStore, machine, next);
   };
+  const [tabs, setTabs] = useState(() => readTabs(draftStore, machine));
+  const keepTabs = (next: string[]) => { setTabs(next); writeTabs(draftStore, machine, next); };
+  useEffect(() => { if (goal && !tabs.includes(goal)) keepTabs(openTab(tabs, goal)); }, [goal, tabs]);
+  const [creating, create] = useState<{ project: string | null } | null>(null);
+  const searchBox = useRef<HTMLInputElement>(null);
   const tasks = (data ?? []).filter((t): t is Exclude<ThreadSummary, {unavailable: true}> => !t.unavailable);
   const selected = goal ? tasks.find(t => t.thread === goal) : undefined;
   const current = selected ? selected.channel ?? UNOWNED : channel;
-  const unowned = channelTasks(tasks, UNOWNED);
   const closePanels = () => setNarrowPanel(null);
   const pick = (id: string | null) => { setWorkspaceTab('all'); onChannel(id); closePanels(); };
   const focusWorkspace = (tab: WorkbenchTab) => { setWorkspaceTab(tab); if(goal || channel!==null) onChannel(null); closePanels(); };
-  const workspaceBuckets=taskBuckets(tasks);
+  const [focusCardId, setFocusCard] = useState('');
+  // The first look is a conversation. Choosing the task list afterwards stays on the list.
+  const landed = useRef(Boolean(goal || channel || settings));
+  useEffect(() => {
+    if (landed.current || !data) return;
+    landed.current = true;
+    const first = firstThread(tasks);
+    if (first) onOpen(first.thread, first.channel ?? null);
+  }, [data]);
   const countsFresh=data!==undefined&&!down;
-  const openTask = (id: string, project: string | null) => { onOpen(id, project); closePanels(); };
+  const openTask = (id: string, project: string | null, card = '') => { setFocusCard(card); onOpen(id, project); closePanels(); };
   const openSettings = (route: SettingsRoute | null) => { onSettings(route); closePanels(); };
   const selectWorkspace = (id: string) => { closePanels(); onMachine(id); };
-  const projects = [
-    ...(channels.data ?? []).map(c => ({ name: c.name, title: c.name, display: c.name })),
-    ...(unowned.length ? [{ name: UNOWNED, title: '未归属', display: '未归属' }] : []),
-  ].sort((a, b) => Number(!!preferences[b.name]?.pinned) - Number(!!preferences[a.name]?.pinned));
+  const sidebar = sidebarModel({ tasks, unreadable: data?.filter(t => t.unavailable).length ?? 0, channels: channels.data ?? [], preferences, goal, project: current, query: search });
+  const openTabs = tabs.flatMap(id => { const t = tasks.find(x => x.thread === id); return t ? [{ id, name: goalName(id, t.title, t.goal), current: goal === id }] : []; });
+  const openFromTab = (id: string) => openTask(id, tasks.find(t => t.thread === id)?.channel ?? null);
+  const shutTab = (id: string) => {
+    const { tabs: rest, next } = closeTab(tabs, id);
+    keepTabs(rest);
+    if (goal !== id) return;
+    if (next) openFromTab(next); else focusWorkspace('all');
+  };
+  useEffect(() => {
+    const find = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k' || settings) return;
+      event.preventDefault();
+      if (!sidebarOpen) togglePanel('navigation');
+      requestAnimationFrame(() => searchBox.current?.focus());
+    };
+    window.addEventListener('keydown', find);
+    return () => window.removeEventListener('keydown', find);
+  });
   const recordChannel = (entry: ChannelDto) => {
     channels.setData(old => {
       const current = old ?? [];
@@ -815,7 +829,6 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
     setPreferred(id);
     return true;
   };
-  const query = search.trim().toLocaleLowerCase();
   const openReport = () => reportDialog.current?.showModal();
   return <div data-chief-time="" className="ct-root peer-root peer-v3 peer-apple" onKeyDown={event => {
     if (event.key !== 'Escape' || !panelOpen || (event.target instanceof Element && event.target.closest('dialog'))) return;
@@ -831,7 +844,9 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
         title={sidebarOpen ? '折叠侧栏' : '展开侧栏'} onClick={() => togglePanel('navigation')}>
         <PanelLeft size={18} aria-hidden="true"/>
       </button>
-      <b>Hoopoe</b><span className="peer-grow"/>
+      <TabStrip tabs={openTabs} page={goal ? null : current === null ? '任务工作台' : current === UNOWNED ? '未归属' : current}
+        onOpen={openFromTab} onClose={shutTab} onNew={channels.data?.length && canLink ? () => create({ project: info?.name ?? null }) : null}/>
+      <span className="peer-grow"/>
       {goal && <>
         <button type="button" className="peer-plain" aria-haspopup="dialog" disabled={!hasState} onClick={openReport}>查看交付</button>
         <button ref={detailsToggle} type="button" className="peer-ctl peer-panel-toggle" onClick={() => togglePanel('details')} aria-controls="peer-task-context"
@@ -845,78 +860,23 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
       togglePanel(panel);
       (panel === 'navigation' ? sidebarToggle : detailsToggle).current?.focus();
     }}>
-    <nav id="peer-workspace-sidebar" className="peer-tasks" data-mobile-open={sidebarOpen || undefined} aria-label="项目与任务">
-      <WorkspaceSwitch machine={machine} onSelect={selectWorkspace}/>
-      <section className="peer-workspace-overview" aria-label="工作区任务概览">
-        <div><small>任务概览</small><button type="button" className="peer-plain"
-          aria-current={!goal&&current===null&&workspaceTab==='all'?'page':undefined}
-          onClick={()=>focusWorkspace('all')}>全部任务</button></div>
-        <div className="peer-workspace-counters">
-          {WORKBENCH_TABS.filter(([key])=>key!=='all'&&key!=='history').map(([key,label])=>
-            <button key={key} type="button" aria-pressed={!goal&&current===null&&workspaceTab===key}
-              data-status={key} onClick={()=>focusWorkspace(key)}>
-              <b>{countsFresh?workspaceBuckets[key].length:'—'}</b><span>{label}</span>
-            </button>)}
-        </div>
-        {!countsFresh&&<small role="status">{down?'任务状态待核对':'正在读取任务状态'}</small>}
-      </section>
-      <label className="peer-search"><Search size={14}/>
-        <input type="search" aria-label="搜索任务" placeholder="搜索任务" value={search} onChange={e => setSearch(e.target.value)}/>
-      </label>
-      <div className="peer-task-list">
-        {channels.down && <p className="peer-muted" role="status">项目暂不可读{channels.data ? '，显示上次读取的结果' : ''}。</p>}
-        {!query && <div className="peer-project-heading"><small>项目</small>
-          <button type="button" className="peer-project-action" aria-haspopup="dialog" aria-label="关联已有 repo 目录"
-            title="关联已有 repo 目录" disabled={!canLink} onClick={openLink}><Plus size={14}/></button>
-        </div>}
-        {!query && projects.some(project => preferences[project.name]?.pinned) && <small className="peer-tree-label">置顶</small>}
-        {projects.map(project => {
-          const children = channelTasks(tasks, project.name).sort((a, b) => b.updated - a.updated).filter(task =>
-            !query || [task.title, task.goal, task.thread, project.name].some(value => value?.toLocaleLowerCase().includes(query)));
-          if (query && !children.length) return null;
-          const expanded = !!query || (preferences[project.name]?.expanded ?? current === project.name);
-          const pinned = preferences[project.name]?.pinned === true;
-          return <div className="peer-project" key={project.name}>
-            <div className="peer-project-header">
-              <button type="button" className="peer-project-row" aria-label={project.title} aria-expanded={expanded}
-                onClick={() => updateProject(project.name, { expanded: !expanded })}>
-                <ChevronRight size={13}/><span>{project.display}</span>
-                {countsFresh && <small className="peer-project-count">{children.length}</small>}
-              </button>
-              <button type="button" className="peer-project-action" aria-label={`置顶 ${project.title}`} aria-pressed={pinned}
-                title={pinned ? '取消置顶' : '置顶'} onClick={() => updateProject(project.name, { pinned: !pinned })}><Pin size={13}/></button>
-              <button type="button" className="peer-project-action" aria-label={`打开 ${project.title} 项目`}
-                title="打开项目" onClick={() => pick(project.name)}><ChevronRight size={14}/></button>
-            </div>
-            {expanded && <div className="peer-project-threads" role="group" aria-label={`${project.title} 的任务`}>
-              {children.map(task => <button type="button" className="peer-project-row peer-thread-tree-row" key={task.thread}
-                aria-current={goal === task.thread ? 'page' : undefined}
-                onClick={() => openTask(task.thread, task.channel ?? null)}>
-                <MessageSquare size={12} aria-hidden="true"/><span>{goalName(task.thread, task.title, task.goal)}</span>
-              </button>)}
-              {!children.length && <p className="peer-muted">{down ? '任务暂不可读' : data ? '暂无任务' : '正在读取任务…'}</p>}
-            </div>}
-          </div>;
-        })}
-        {query && !tasks.some(task => [task.title, task.goal, task.thread, task.channel].some(value => value?.toLocaleLowerCase().includes(query)))
-          && <p className="peer-muted">没有匹配的任务</p>}
-        {data?.some(t => t.unavailable) && <p className="peer-muted">{data.filter(t => t.unavailable).length} 个任务暂不可读</p>}
-        {!query && <button type="button" className="peer-plain peer-archive-link" aria-current={!goal&&current===null&&workspaceTab==='history'?'page':undefined}
-          onClick={()=>focusWorkspace('history')}>历史任务</button>}
-      </div>
-      <footer className="peer-sidebar-settings" aria-label="设置入口">
-        <button type="button" className="peer-sidebar-setting" onClick={() => openSettings('workspace')}>
-          <Settings size={15} aria-hidden="true"/> 设置
-        </button>
-      </footer>
-    </nav>
+    <Sidebar model={sidebar} open={sidebarOpen} fresh={countsFresh} filter={!goal && current === null ? workspaceTab : null}
+      notice={countsFresh ? '' : down ? '任务状态待核对' : '正在读取任务状态'}
+      projectNotice={channels.down ? `项目暂不可读${channels.data ? '，显示上次读取的结果' : ''}。` : ''}
+      query={search} searchBox={searchBox} canLink={canLink} canCreate={canLink && Boolean(channels.data?.length)}
+      workspace={<WorkspaceSwitch machine={machine} onSelect={selectWorkspace}/>}
+      onQuery={setSearch} onFilter={focusWorkspace} onCreate={() => create({ project: info?.name ?? null })} onLink={openLink}
+      onExpand={(name, expanded) => updateProject(name, { expanded })} onPin={(name, pinned) => updateProject(name, { pinned })}
+      onProject={pick} onThread={openTask} onSettings={() => openSettings('workspace')}/>
+    <WorkspaceTaskCreator machine={machine} projects={channels.data ?? []} disabled={!canLink} store={draftStore} request={creating}
+      created={(id, project) => { refreshTasks(v => v + 1); openTask(id, project); }}/>
     {narrow && (sidebarOpen || contextOpen) && <button className="peer-scrim" type="button" aria-label="关闭侧栏面板" onClick={closePanels}/>}
     <ChannelLinker machine={machine} dialog={linkDialog} disabled={!canLink} linked={entry => {
           recordChannel(entry);
           updateProject(entry.name, { expanded: true });
           pick(entry.name);
         }}/>
-    {goal ? <PeerThread key={JSON.stringify([machine, goal])} machine={machine} goal={goal}
+    {goal ? <PeerThread key={JSON.stringify([machine, goal])} machine={machine} goal={goal} focus={focusCardId}
       channel={selected ? selected.channel ?? null : channel} onChannel={pick}
       title={selected && goalName(selected.thread, selected.title, selected.goal)} draftStore={draftStore} contextOpen={contextOpen} panelOpen={panelOpen}
       reportDialog={reportDialog} onReportReady={setHasState} onClosePanels={closePanels} onConfigure={() => openSettings('execution')}/> :
@@ -926,7 +886,7 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
         unauthenticated={error === 'unauthenticated' || channels.error === 'unauthenticated'} store={draftStore}
         emptyWorkspace={current === null && channels.data?.length === 0} onLink={openLink} onRetry={retry}
         onSettings={() => openSettings('project')}
-        onOpen={id => openTask(id, tasks.find(task => task.thread === id)?.channel ?? null)}
+        onOpen={(id, card) => openTask(id, tasks.find(task => task.thread === id)?.channel ?? null, card)}
         created={(id, project) => { refreshTasks(v => v + 1); openTask(id, project); }}/>}
     </WorkbenchPanels>
     </>}
@@ -937,20 +897,21 @@ function ChannelPage({ machine, channel, info, tasks, loading, down, unauthentic
   machine: string; channel: string | null; info?: ChannelDto; tasks: Exclude<ThreadSummary, {unavailable: true}>[]; panelOpen: boolean;
   loading: boolean; down: boolean; unauthenticated: boolean; emptyWorkspace: boolean;
   projects: ChannelDto[]; workspaceTab: WorkbenchTab; clearWorkspaceTab:()=>void;
-  onLink: () => void; onRetry: () => void; onSettings: () => void; store: DraftStore; onOpen: (id: string) => void; created: (id: string, channel: string) => void;
+  onLink: () => void; onRetry: () => void; onSettings: () => void; store: DraftStore; onOpen: (id: string, card?: string) => void; created: (id: string, channel: string) => void;
 }) {
   const [projectTab, setProjectTab] = useState<WorkbenchTab>('all');
   const tab = channel===null?workspaceTab:projectTab;
-  const buckets = taskBuckets([...tasks].sort((a, b) => b.updated - a.updated));
+  const buckets = sortTasks([...tasks].sort((a, b) => b.updated - a.updated));
   const priority = [...new Set([...buckets.attention, ...buckets.follow, ...buckets.active, ...buckets.all])];
   const visible = tab === 'all' ? priority : buckets[tab];
+  const inbox = tab === 'attention' ? workspaceInbox(tasks) : [];
   const title = channel === null ? '任务工作台' : channel === UNOWNED ? '未归属' : channel;
   return <main className="ct-main peer-channel" aria-label={title} inert={panelOpen}>
     <header className="peer-chat-heading peer-channel-head">
       <div><h1>{title}</h1>
         <small>{info ? <>源 repo <code>{info.repo}</code> · worktree 根目录 <code>{info.worktreeRoot}</code></>
           : channel === UNOWNED ? '交办时没有记录 Channel 的任务。不按文本推断 repo。'
-          : channel === null ? '先看待你决定的任务，也可从项目直接打开具体任务。' : down ? 'Channel 状态未确认。' : loading ? '正在读取…' : '这台 Core 没有登记此 Channel。'}</small></div>
+          : channel === null ? '先看待你处理的事，也可从项目直接打开具体任务。' : down ? 'Channel 状态未确认。' : loading ? '正在读取…' : '这台 Core 没有登记此 Channel。'}</small></div>
       {info && <div className="peer-channel-actions">
         <button type="button" className="ct-button" onClick={onSettings}>项目设置</button>
         <TaskCreator machine={machine} channel={info.name} disabled={down || loading} store={store} created={id=>created(id,info.name)}/>
@@ -959,11 +920,11 @@ function ChannelPage({ machine, channel, info, tasks, loading, down, unauthentic
         disabled={down||loading} store={store} created={created}/>}
     </header>
     {channel === null && tab!=='all' && <div className="peer-filters" aria-label="工作区任务分类">
-      <span>筛选：{WORKBENCH_TABS.find(([key])=>key===tab)?.[1]}</span>
+      <span>筛选：{TASK_FILTERS.find(([key])=>key===tab)?.[1]}</span>
       <button type="button" onClick={clearWorkspaceTab}>清除筛选</button>
     </div>}
     {channel !== null && tasks.length > 0 && <div className="peer-filters" aria-label="任务分类">
-      {WORKBENCH_TABS.map(([id,name])=><button type="button" key={id} aria-pressed={tab===id}
+      {TASK_FILTERS.map(([id,name])=><button type="button" key={id} aria-pressed={tab===id}
         onClick={()=>setProjectTab(id)}>{name}{buckets[id].length?<small>{buckets[id].length}</small>:null}</button>)}
     </div>}
     <div className="ct-scroll peer-channel-list">
@@ -971,15 +932,21 @@ function ChannelPage({ machine, channel, info, tasks, loading, down, unauthentic
         {unauthenticated ? <>浏览器会话已失效。请使用所属 Core 提供的工作台链接重新连接。</>
           : <>工作区暂不可用{tasks.length || info ? '，保留上次读取的结果' : ''}。 <button type="button" className="ct-button" onClick={onRetry}>重试</button></>}
       </p>}
-      {!down && !loading && emptyWorkspace && <div className="peer-conversation-empty">
+      {!down && !loading && emptyWorkspace && !inbox.length && <div className="peer-conversation-empty">
         <strong>此工作区还没有 Channel</strong><p>关联已有的 repo 后，即可在 Channel 交办任务。</p>
         <button type="button" className="ct-button" aria-haspopup="dialog" onClick={onLink}>关联已有项目</button>
       </div>}
-      {visible.length > 0 && <table className="peer-thread-table"><thead><tr><th>任务</th><th>当前阶段</th><th>状态</th><th>更新</th></tr></thead>
+      {inbox.length > 0 && <table className="peer-thread-table peer-inbox-table"><thead><tr><th>要做什么</th><th>事项</th><th>任务</th><th>开始等待</th></tr></thead>
+        <tbody>{inbox.map(item => <tr key={item.task.thread + item.kind + item.id}>
+          <td><span className="peer-inbox-kind" data-kind={item.kind}>{INBOX_LABEL[item.kind]}</span></td>
+          <td><button type="button" className="peer-thread-link" onClick={() => onOpen(item.task.thread, item.id)}>{item.text}</button></td>
+          <td>{goalName(item.task.thread, item.task.title, item.task.goal)}</td><td>{date(item.since) || '未记录'}</td>
+        </tr>)}</tbody></table>}
+      {visible.length > 0 && !inbox.length && <table className="peer-thread-table"><thead><tr><th>任务</th><th>当前阶段</th><th>状态</th><th>更新</th></tr></thead>
         <tbody>{visible.map(t => <tr key={t.thread}>
           <td><button type="button" className="peer-thread-link" onClick={() => onOpen(t.thread)}>{goalName(t.thread, t.title, t.goal)}</button>
             {channel === null && <small>{t.channel ? t.channel : '未归属'}</small>}</td>
-          <td>{t.stage ? `${t.stage.title} · ${phaseLabels[t.stage.status] || t.stage.status}` : t.pipeline ? '无当前阶段' : '未绑定 Pipeline'}</td>
+          <td>{t.stage ? `${t.stage.title} · ${STAGE_LABEL[t.stage.status] || t.stage.status}` : t.pipeline ? '无当前阶段' : '未绑定 Pipeline'}</td>
           <td>{t.delivery?.status === 'live' ? '已上线' : t.counts.asks ? `待你决定 · ${t.counts.asks}` : workStatusText(t.workStatus)}</td>
           <td>{date(t.updated)}</td>
         </tr>)}</tbody></table>}
@@ -1071,7 +1038,7 @@ function TaskReport({ state, goal, deepLink, openArtifact }: { state: StateDto; 
       <div className="peer-title-row"><h1>{goalName(goal, thread.title, thread.goal)}</h1><span className="peer-status" data-state={live ? 'completed' : thread.workStatus}>{live ? '已上线' : r.status}</span></div>
       <p className="peer-report-by">{deepLink ? <a href={deepLink}>{goal}</a> : goal}{date(thread.updated) && <time dateTime={new Date(thread.updated*1000).toISOString()}>任务状态记录于 {date(thread.updated)} · 北京时间</time>}</p>
       <dl className="peer-metrics" data-known={r.times.some(Boolean) || undefined}>{times.map(([key,value])=><div key={key}><dt>{key}</dt><dd>{date(value) || '未记录'}</dd></div>)}</dl>
-      {phases.length ? <ol className="peer-phases" aria-label={phaseHeading}>{phases.map(p=><li key={p.id} data-state={p.status}><b>{p.title}{p.status==='completed' ? ' ✓' : ''}</b><small>{live && p.status !== 'completed' ? '原门禁未归档' : phaseLabels[p.status] || p.status}</small></li>)}</ol>
+      {phases.length ? <ol className="peer-phases" aria-label={phaseHeading}>{phases.map(p=><li key={p.id} data-state={p.status}><b>{p.title}{p.status==='completed' ? ' ✓' : ''}</b><small>{live && p.status !== 'completed' ? '原门禁未归档' : STAGE_LABEL[p.status] || p.status}</small></li>)}</ol>
         : <p className="peer-report-gap">未记录流水线阶段。</p>}
       <p className="peer-report-next-line"><b>下一步</b> {next}</p>
     </header>
@@ -1146,24 +1113,24 @@ function Supervision({ state }: { state: StateDto }) {
   const labels = { unregistered: '尚未登记', watching: '监督中', waiting: '等待核对', paused: '已暂停', ended: '已结束' };
   return <section aria-label="后台监督">
     <p>后台监督 · {labels[evidence.state]}</p>
-    {evidence.lastCheckedAt && <p>上次核对 <time dateTime={new Date(evidence.lastCheckedAt * 1000).toISOString()}>{date(evidence.lastCheckedAt)}</time></p>}
+    {evidence.lastCheckedAt && <p>· 上次核对 <time dateTime={new Date(evidence.lastCheckedAt * 1000).toISOString()}>{date(evidence.lastCheckedAt)}</time></p>}
     {evidence.nextCheckAt && <p>下次核对 <time dateTime={new Date(evidence.nextCheckAt * 1000).toISOString()}>{date(evidence.nextCheckAt)}</time>
       {evidence.nextCheckDue && <span> · 已到期</span>}</p>}
   </section>;
 }
 
+/** The Worker of the current stage when no Agent is bound, as a native Pipeline runs it. */
 function RuntimeObservation({state,stale}:{state:StateDto;stale:boolean}) {
   const {thread}=state;
   const evidence=thread.pipeline?.workerObservation;
   const stage=pipelineFocus(thread.pipeline).current;
   const shown=evidence?.stage===stage?.id?evidence:undefined;
-  const mark=shown?({dispatched:'已派发，等待接手回执',received:'Worker 已接手',finished:'Worker 已结束，待阶段验收',
-    failed:'Worker 执行失败',unconfirmed:'原派发结果未确认',candidate_reported:'候选已回报，待阶段验收'}[shown.state]):'当前阶段没有绑定的接手回执';
+  const mark=shown?WORKER_STATE[shown.state]:'当前阶段没有绑定的接手回执';
   return <section className="peer-runtime-observation" aria-label="运行观察">
     <h2>运行观察</h2>
     {stale&&<p role="status">连接中断，仅显示上次读回</p>}
     <p><b>Pipeline</b> · {stage?.title??'无当前阶段'}</p>
-    {thread.supervision?<Supervision state={state}/>:<p>后台监督 · 未记录</p>}
+    {!thread.supervision&&<p>后台监督 · 未记录</p>}
     {thread.supervisionBacklog && <p role="status">
       {thread.supervisionBacklog.candidateCount ? '候选回执已入队，尚未处理' : 'Worker 完成回执已入队，尚未处理'}
       {' · '}{thread.supervisionBacklog.pendingCount} 条 · 最早 {date(thread.supervisionBacklog.oldestQueuedAt)}
@@ -1175,32 +1142,22 @@ function RuntimeObservation({state,stale}:{state:StateDto;stale:boolean}) {
   </section>;
 }
 
-function elapsed(start: number, end: number) {
-  if (end < start) return '';
-  const minutes = Math.floor((end - start) / 60);
-  if (minutes < 1) return '不足 1 分钟';
-  const days = Math.floor(minutes / 1440);
-  const hours = Math.floor(minutes / 60) % 24;
-  return days ? `${days} 天 ${hours} 小时` : hours ? `${hours} 小时 ${minutes % 60} 分钟` : `${minutes} 分钟`;
-}
-
 type OpenArtifact = (id: string, version: string) => void;
 type ExactProof = ReturnType<typeof candidateEvidence>['proofs'][number];
 
 function ProofLink({ proof, open, stale = false }: { proof: ExactProof; open: OpenArtifact; stale?: boolean }) {
   return <button type="button" className="peer-proof" aria-haspopup="dialog" onClick={() => open(proof.id, proof.version)}>
-    {proof.title} · {stale ? '上次核验' : '已核验'} · <code title={proof.candidate}>{proof.candidate.slice(0, 10)}</code> · {proof.artifactTitle} ↗
+    <span title={proof.candidate}>{proof.title} {stale ? '上次核验' : '已核验'}</span> · {tidy(proof.artifactTitle).replace(new RegExp(`^${proof.candidate.slice(0, 7)}[0-9a-f]*\\s*[·:：-]?\\s*`), '')} ↗
   </button>;
 }
 
-function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh, onConfigure, dialog, focusDecision, focusGoal, openArtifact }: {
+function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh, onConfigure, dialog, stagesDialog, focusDecision, focusGoal, openArtifact }: {
   state: StateDto; goal: string; deepLink?: string; machine: string; down: boolean;
-  refresh: () => void; onConfigure: () => void; dialog: RefObject<HTMLDialogElement | null>; focusDecision: (id: string) => void; focusGoal: (todoId: string) => void; openArtifact: OpenArtifact;
+  refresh: () => void; onConfigure: () => void; dialog: RefObject<HTMLDialogElement | null>; stagesDialog: RefObject<HTMLDialogElement | null>; focusDecision: (id: string) => void; focusGoal: (todoId: string) => void; openArtifact: OpenArtifact;
 }) {
   const { thread } = state;
   const r = deliveryReport(state);
   const brief = taskBrief(state);
-  const stagesDialog = useRef<HTMLDialogElement>(null);
   const times = [['接管时间',r.times[0]], ['约定交付',r.times[1]], ['实际交付',r.times[2]]] as const;
   const phases = thread.pipeline?.stages ?? [];
   const live = thread.pipeline?.delivery;
@@ -1251,7 +1208,7 @@ function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh, onCo
       ? '等待当前阶段的独立 Review 回执' : brief.action;
   return <section className="peer-task-strip" aria-label="任务进展">
     <div className="peer-task-strip-line">
-      <strong>{active?.title ?? (next ? `待开始 · ${next.title}` : live ? '交付完成' : '未记录当前阶段')}{stageElapsed && ` · ${stageElapsed}`}</strong>
+      <strong>{active?.title ?? (next ? `待开始 · ${next.title}` : live ? '交付完成' : thread.pipeline ? '未记录当前阶段' : '')}{stageElapsed && ` · ${stageElapsed}`}</strong>
       {(down || !active || brief.decision || runtimeBlock || active.status === 'blocked') &&
         <span className="peer-strip-status">{down ? 'Core 离线' : taskStatus}</span>}
       <div className="peer-task-strip-next">下一步：{down ? '恢复连接后核对'
@@ -1259,7 +1216,7 @@ function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh, onCo
         : brief.goalTodoId ? <button className="peer-plain" type="button" onClick={() => focusGoal(brief.goalTodoId!)}>{brief.action}</button>
         : canStart && !live
           ? <StartTask key={state.served.profileId} machine={machine} goal={goal} state={state} disabled={down} refresh={refresh}/>
-          : <>{waiting && active?.status === 'pending' ? '等待核对' : nextAction}{start === 'configure' && !live &&
+          : <>{waiting && active?.status === 'pending' ? '等待核对' : <span title={nextAction}>{excerpt(tidy(nextAction), 46)}</span>}{start === 'configure' && !live &&
             <button type="button" className="peer-thread-link" onClick={onConfigure}>打开默认执行设置</button>}</>}</div>
       <button type="button" className="peer-badge peer-strip-open" aria-haspopup="dialog" onClick={()=>stagesDialog.current?.showModal()}>查看 Pipeline ↗</button>
     </div>
@@ -1295,7 +1252,7 @@ function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh, onCo
       </p>}
       {phases.length
         ? <><h3>交付 Pipeline <small>{thread.pipeline?.name}</small></h3><ol aria-label="流水线">{phases.map(p=><li key={p.id} data-state={evidence.stageStatus(p)} aria-current={p.id === active?.id ? 'step' : undefined} data-next={p.id === next?.id || undefined}>
-          <div className="peer-stage-label"><span title={p.title}>{p.title}</span><small>{p.id === active?.id ? '当前 · ' : p.id === next?.id ? '下一阶段 · ' : ''}{live && p.status !== 'completed' ? (!p.observed ? '回执未归档' : '') : <>{p.observed && '门禁 · '}{evidence.stageStatus(p) === 'unverified' ? '待核对' : phaseLabels[p.status] || p.status}</>}</small></div>
+          <div className="peer-stage-label"><span title={p.title}>{p.title}</span><small>{p.id === active?.id ? '当前 · ' : p.id === next?.id ? '下一阶段 · ' : ''}{live && p.status !== 'completed' ? (!p.observed ? '回执未归档' : '') : <>{p.observed && '门禁 · '}{evidence.stageStatus(p) === 'unverified' ? '待核对' : STAGE_LABEL[p.status] || p.status}</>}</small></div>
           {p.observed && <small title={`${p.observed.candidate} · ${p.observed.run || p.observed.source}`}>
             实际进度 · {({created:'已创建发布单',merged:'已合入',opened:'MR 已开启',closed:'MR 已关闭',building:'构建中',deploying:'部署中',live:'已上线',deployed:'已部署',evaluating:'评估中',passed:'评估通过',failed:'失败',blocked:'阻塞','missing-merge-sha':'缺少合入 SHA','wrong-target':'目标分支不符',unknown:'待核对'} as Record<string,string>)[p.observed.status] || p.observed.status}
           </small>}
@@ -1387,8 +1344,10 @@ function StageTimes({ stage }: { stage: NonNullable<StateDto['thread']['pipeline
   </>;
 }
 
-function PeerThread({ machine, goal, channel, onChannel, title, deepLink, draftStore, contextOpen, panelOpen, onConfigure, reportDialog, onReportReady, onClosePanels }: {
-  machine: string; goal: string; channel?: string | null; onChannel: (channel: string) => void; title?: string; deepLink?: string; draftStore: DraftStore;
+const EVENTS_SHOWN = 8;
+
+function PeerThread({ machine, goal, focus, channel, onChannel, title, deepLink, draftStore, contextOpen, panelOpen, onConfigure, reportDialog, onReportReady, onClosePanels }: {
+  machine: string; goal: string; focus: string; channel?: string | null; onChannel: (channel: string) => void; title?: string; deepLink?: string; draftStore: DraftStore;
   contextOpen: boolean; panelOpen: boolean; onConfigure: () => void; reportDialog: RefObject<HTMLDialogElement | null>;
   onReportReady: (ready: boolean) => void; onClosePanels: () => void;
 }) {
@@ -1397,6 +1356,7 @@ function PeerThread({ machine, goal, channel, onChannel, title, deepLink, draftS
   const { data: state, down } = useRead(read, refresh);
   const [agent, selectAgent] = useState<string | null>();
   const artifactDialog = useRef<HTMLDialogElement>(null);
+  const stagesDialog = useRef<HTMLDialogElement>(null);
   const [artifact, selectArtifact] = useState<{ id: string; version: string }>();
   const openArtifact = (id: string, version: string) => {
     selectArtifact({ id, version });
@@ -1408,11 +1368,17 @@ function PeerThread({ machine, goal, channel, onChannel, title, deepLink, draftS
   const chat = state ? workbenchChat(state, sent) : null;
   const include = (row: NonNullable<typeof chat>['history'][number]) => !(row.kind === 'user' && row.m.id.startsWith('outbox:answer:'));
   const items = (fullHistory ? chat?.history : chat?.featured)?.filter(include) ?? [];
+  // Older events come back with the older messages.
+  const wakes = new Set(items.flatMap(row => row.m.relation?.startsWith('chief-wake:') ? [row.m.relation.slice(11)] : row.m.id.startsWith('outbox:wake:') ? [row.m.id.slice(12)] : []));
+  // Reports always stay: dropping one breaks the story. Only the quiet lines are limited.
+  const recorded = state ? chatEvents(state, wakes) : [];
+  const lines = new Set(recorded.filter(e => !e.body).slice(fullHistory ? 0 : -EVENTS_SHOWN));
+  const events = recorded.filter(e => e.body || lines.has(e));
   const hidden = (chat?.history.filter(include).length ?? 0) - (chat?.featured.filter(include).length ?? 0);
   const groups = agentGroups(state?.thread.agents ?? []);
   const evidence = state && candidateEvidence(state);
   const latestProof = evidence?.proofs.at(-1);
-  const brief = state && taskBrief(state);
+  const rail = state && railModel(recordsOf(state), executionOf(state, down), Math.floor(Date.now() / 1000));
   const represented = new Set(items.flatMap(row => row.kind === 'ask' ? [row.decisionId] : []));
   const reloadState = () => reload(x => x + 1);
   const focusDecision = (id: string) => focusCard('ask-' + id);
@@ -1420,6 +1386,7 @@ function PeerThread({ machine, goal, channel, onChannel, title, deepLink, draftS
     onClosePanels();
     requestAnimationFrame(() => {
       const card = document.getElementById(id);
+      if (card instanceof HTMLDetailsElement) card.open = true;
       card?.focus({preventScroll: true});
       card?.scrollIntoView({block: 'nearest'});
     });
@@ -1428,13 +1395,29 @@ function PeerThread({ machine, goal, channel, onChannel, title, deepLink, draftS
     onReportReady(Boolean(state));
     return () => onReportReady(false);
   }, [Boolean(state), onReportReady]);
-  const decision = (id: string, created: number) => state && <DecisionCard key={id} state={state} decisionId={id} created={created}
+  const nextAsk = focus.startsWith('ask-') && state?.thread.asks.some(a => 'ask-' + a.id === focus) ? focus.slice(4)
+    : [...(state?.thread.asks ?? [])].sort((a, b) => a.created - b.created)[0]?.id;
+  const decision = (id: string, created: number) => state && <DecisionCard key={id} compact folded={id !== nextAsk} state={state} decisionId={id} created={created}
     disabled={down || state.profile.frozen} refresh={reloadState} openReport={openArtifact}
     answer={input => peers.answer(machine, goal, state.served.profileId, input)}/>;
   const shownAgent = agent;
   const last = items.at(-1)?.m.id;
   const atBottom = useRef(true);
   const follow = useRef(false);
+  const waiting = state ? [
+    ...[...state.thread.asks].sort((a, b) => a.created - b.created).map(ask => ({ id: 'ask-' + ask.id, text: headline(ask.question, 70) })),
+    ...state.todos.filter(goalForUser).map(todo => ({ id: 'goal-' + todo.id, text: (goalForUser(todo) === 'confirm' ? '确认目标：' : '验收：') + excerpt(todo.goalDraft?.goal ?? todo.goal, 60) })),
+  ] : [];
+  // Open on the card that was asked for, else on the first one waiting for the user, else on the latest message.
+  const placed = useRef<string>(undefined);
+  useEffect(() => {
+    const el = log.current;
+    if (!el || placed.current === focus) return;
+    placed.current = focus;
+    const card = focus || waiting.length ? document.getElementById(focus || waiting[0]!.id) : null;
+    if (card && el.contains(card)) el.scrollTop += card.getBoundingClientRect().top - el.getBoundingClientRect().top - 8;
+    else el.scrollTop = el.scrollHeight;
+  }, [Boolean(state), focus]);
   useEffect(() => {
     const el = log.current;
     if (!el || !atBottom.current || !last) return;
@@ -1445,11 +1428,9 @@ function PeerThread({ machine, goal, channel, onChannel, title, deepLink, draftS
       {down && <p className="peer-offline" role="status">任务 Core 暂不可用{state ? `，下方为 ${date(state.served.servedAt)} 同步的状态` : ''}。<button className="ct-button" type="button" onClick={() => reload(x => x + 1)}>重试</button></p>}
       {state ? <>
         <header className="peer-chat-heading">
-          <div className="peer-thread-path">{channel ? <button type="button" className="peer-plain"
-            onClick={() => onChannel(channel)}>{channel}</button> : '未归属'} <span aria-hidden="true">/</span> 任务</div>
           <h1>{goalName(goal,state.thread.title,state.thread.goal)}</h1>
           <FixedTaskProgress state={state} goal={goal} deepLink={deepLink} machine={machine} down={down}
-            refresh={reloadState} onConfigure={onConfigure} dialog={reportDialog} focusDecision={focusDecision} focusGoal={id => focusCard('goal-' + id)} openArtifact={openArtifact}/>
+            refresh={reloadState} onConfigure={onConfigure} dialog={reportDialog} stagesDialog={stagesDialog} focusDecision={focusDecision} focusGoal={id => focusCard('goal-' + id)} openArtifact={openArtifact}/>
         </header>
         <div className="ct-chat peer-chat" aria-label="Hoopoe 对话">
           {(fullHistory || hidden > 0) && <div className="peer-chat-bar">
@@ -1464,21 +1445,30 @@ function PeerThread({ machine, goal, channel, onChannel, title, deepLink, draftS
             if (el) atBottom.current = el.scrollHeight - el.clientHeight - el.scrollTop < 72;
           }}>
             <section className="peer-conversation">
-              {!items.length && <div className="peer-conversation-empty"><strong>还没有监管消息</strong><p>可以给 Hoopoe 补充要求或附上证据，消息会记录在当前任务。</p></div>}
-              {items.map(row => row.kind === 'ask' ? decision(row.decisionId, row.m.created) : <ChatMessage
-                key={row.m.id} own={row.kind === 'user'} body={row.m.body}
-                timestamp={new Date(row.m.created * 1000).toISOString()} clock={CLOCK.format(row.m.created * 1000)}
+              {!items.length && !events.length && <div className="peer-conversation-empty"><strong>还没有监管消息</strong><p>可以给 Hoopoe 补充要求或附上证据，消息会记录在当前任务。</p></div>}
+              {[...items.map(row => ({ at: row.m.created, row, event: undefined })), ...events.map(event => ({ at: event.at, row: undefined, event }))]
+                .sort((a, b) => a.at - b.at).map(({ row, event }) => event ? <EventLine key={event.id} event={event}/>
+                : row!.kind === 'ask' ? decision(row!.decisionId, row!.m.created) : (row => <ChatMessage
+                key={row.m.id} own={row.kind === 'user'} body={row.kind === 'user' ? row.m.body : shortHashes(row.m.body)}
+                timestamp={new Date(row.m.created * 1000).toISOString()} clock={clock(row.m.created)}
                 receipt={row.kind === 'user' && row.m.state ? label(row.m.state) : undefined}
                 tags={row.kind === 'user' && row.m.feedbackReceipt?.candidate ? <span className="ct-chip">
                   {row.m.feedbackReceipt.verificationStage === 'local-review' ? '新候选已通过本地复审 · ' : ''}
                   <code>{row.m.feedbackReceipt.candidate}</code>
                 </span> : undefined}>
-              </ChatMessage>)}
+              </ChatMessage>)(row!))}
+              <ProgressReport report={threadReport(state)} sentence={reportSentence(state)} readAt={state.served.servedAt} stale={down}/>
               {latestProof && <div className="peer-material-milestone" aria-label={down ? '上次核验的阶段里程碑' : '已核验的阶段里程碑'}><ProofLink proof={latestProof} open={openArtifact} stale={down}/></div>}
               {state.thread.asks.filter(ask => !represented.has(ask.id)).map(ask => decision(ask.id, ask.created))}
               {state.todos.map(todo => <GoalCard key={'goal-' + todo.id} todo={todo} disabled={down || state.profile.frozen} refresh={reloadState}
                 act={input => peers.actOnGoal(machine, goal, state.served.profileId, input)}/>)}
             </section>
+          </div>
+          <MessageMap log={log} count={items.length + events.length}/>
+          <div className="peer-chips">
+            {channel ? <button type="button" aria-label={channel} title="打开项目" onClick={() => onChannel(channel)}>#{channel}</button> : <span>未归属</span>}
+            {rail!.crew && <span>{rail!.crew}</span>}
+            {waiting.length > 0 && <button type="button" className="peer-waiting" onClick={() => focusCard(waiting[0]!.id)}>{waiting.length} 件事等你：{waiting[0]!.text}</button>}
           </div>
           <PeerComposer key={state.served.profileId} state={state} machine={machine} goal={goal} store={draftStore} down={down}
             onSent={id => { rememberSent(previous => new Set([...previous, `input:${id}`])); atBottom.current = true; follow.current = true; reload(x => x + 1); }} />
@@ -1487,23 +1477,9 @@ function PeerThread({ machine, goal, channel, onChannel, title, deepLink, draftS
     </main>
     <aside id="peer-task-context" className="peer-agents peer-task-context" data-mobile-open={contextOpen || undefined} aria-label="任务详情">
       {state ? <>
-        <section aria-label="当前阶段和下一步">
-          <h2>{evidence?.current?.title ?? (state.thread.pipeline?.delivery ? '交付完成' : '当前阶段')}</h2>
-          <p>{down ? 'Core 离线，恢复连接后核对' : evidence?.current ? phaseLabels[evidence.current.status] || '待核对' : '无活动阶段'}</p>
-          {brief?.action && <p>下一步：{brief.action}</p>}
-        </section>
-        {state.todos.filter(todo => todo.goalState && todo.status !== 'cancelled').map(todo => <section key={todo.id} aria-label="目标与验收">
-          <h2>目标 · {goalStateText(todo)}</h2>
-          <p>{excerpt(todo.goal, 118)}</p>
-          <Criteria todo={todo}/>
-        </section>)}
-        {(!!state.thread.asks.length || state.todos.some(goalForUser)) && <section aria-label="待我决定">
-          <h2>待我决定</h2>
-          {state.todos.filter(goalForUser).map(todo => <button key={'goal-' + todo.id} type="button" className="peer-plain"
-            onClick={() => focusCard('goal-' + todo.id)}>{goalForUser(todo) === 'confirm' ? '确认目标' : '验收目标'}：{excerpt(todo.goalDraft?.goal ?? todo.goal, 60)} ↗</button>)}
-          {state.thread.asks.map(ask => <button key={ask.id} type="button"
-            className="peer-plain" onClick={() => focusDecision(ask.id)}>{excerpt(decisionText(ask.question), 78)} ↗</button>)}
-        </section>}
+        <Rail model={rail!} supervision={<Supervision state={state}/>} shownAgent={shownAgent ?? null}
+          onAgent={id => selectAgent(shownAgent === id ? null : id)} onStages={state.thread.pipeline ? () => stagesDialog.current?.showModal() : null}
+          agentDetail={id => <PeerAgent key={id} machine={machine} goal={goal} agent={id} state={state}/>}>
         <section aria-label="当前候选证据">
           <h2>当前候选证据</h2>
           {evidence?.identity?.candidate && <p><code title={evidence.identity.candidate}>{evidence.identity.candidate.slice(0, 10)}</code></p>}
@@ -1515,28 +1491,11 @@ function PeerThread({ machine, goal, channel, onChannel, title, deepLink, draftS
           {evidence?.proofs.map(proof => <p key={proof.receipt + proof.version}><ProofLink proof={proof} open={openArtifact} stale={down}/></p>)}
           <button type="button" className="peer-plain" aria-haspopup="dialog" onClick={() => reportDialog.current?.showModal()}>历史与其他记录 ↗</button>
         </section>
-        <RuntimeObservation state={state} stale={down}/>
         <details className="peer-worker-details" aria-label="远端 Agent 状态">
           <summary>Worker 与运行详情 ↗</summary>
+          <RuntimeObservation state={state} stale={down}/>
           {state.thread.pipeline?.directRuntime &&
             <DirectRuntimeChat key={state.served.profileId+'-native'} profile={state.served.profileId} machine={machine} goal={goal} changed={()=>reload(x=>x+1)}/>}
-      {state && !groups.live.length && <div className="peer-agents-empty"><strong>当前没有执行中的 Agent</strong><p>派发后，这里会显示分工、HC ID 和回执。</p></div>}
-      {state && assignmentSections(state, groups.live).map(group => <section className="peer-assignment" key={group.key}>
-        <h3 title={group.name}>{excerpt(group.name,64)}</h3>
-        {group.agents.map(a => {
-          const update = agentUpdate(state, a);
-          return <div className="peer-agent" key={a.id}>
-            <button type="button" className="peer-agent-head" aria-expanded={shownAgent === a.id} onClick={() => selectAgent(shownAgent === a.id ? null : a.id)}>
-              <span className="peer-agent-identity"><code>{nativeId(machine, a.address) || '未记录 HC ID'}</code><span className="peer-agent-state">HC · {update.hc}</span></span>
-              <small>{agentRuntimeName(a.runtime)} · {update.turn === 'idle' ? '空闲' : label(update.turn)}</small>
-              {update.receipt && <small>Action 回执 · {label(update.receipt.state)} · {date(update.receipt.updated)}</small>}
-              {update.text && <span className="peer-agent-note">{update.text}</span>}
-              {update.at && <small className="peer-agent-time">{date(update.at)}</small>}
-            </button>
-            {shownAgent === a.id && <PeerAgent key={a.id} machine={machine} goal={goal} agent={a.id} state={state} />}
-          </div>;
-        })}
-      </section>)}
       {state && groups.history.length > 0 && <details className="peer-fold peer-agent-history"><summary>历史与退役 · {groups.history.length}</summary>
         {groups.history.map(a=><div className="peer-agent" key={a.id}>
           <button type="button" className="peer-agent-head" aria-expanded={shownAgent===a.id} onClick={()=>selectAgent(shownAgent===a.id ? null : a.id)}>
@@ -1546,6 +1505,7 @@ function PeerThread({ machine, goal, channel, onChannel, title, deepLink, draftS
       </details>}
       {state && (groups.live.length > 0 || groups.history.length > 0) && <p className="peer-muted">Agent 已结束，不等于任务已验收。</p>}
         </details>
+        </Rail>
       </> : <p role="status">{down ? '任务详情暂不可读' : '正在读取任务详情…'}</p>}
     </aside>
     <dialog ref={artifactDialog} className="peer-progress-dialog" aria-labelledby="peer-artifact-title" onClose={() => selectArtifact(undefined)}>
@@ -1763,16 +1723,17 @@ function PeerComposer({ state, machine, goal, store, down, onSent }: {
       }}>Skill</button>
       <button type="button" className="ct-icon-button" aria-label="关闭链接输入" onClick={() => setLink(null)}><X size={14} /></button>
     </div>}
+    <textarea ref={editor} className="ct-textarea" rows={1} aria-label={task ? '任务反馈' : '发给远端 Hoopoe 的消息'} placeholder={task ? '给 Hoopoe 补充要求或证据…' : '给 Hoopoe 发消息…'}
+      readOnly={Boolean(pending) || state.profile.frozen} value={draft} onChange={e => { setDraft(e.target.value); store.set(dk, e.target.value); }} />
     <div className="peer-compose-row">
       <button type="button" className="peer-plain" aria-label="添加证据链接"
         disabled={!!pending || down || state.profile.frozen} onClick={() => setLink(link === null ? '' : null)}><Plus size={16}/></button>
-    <textarea ref={editor} className="ct-textarea" rows={1} aria-label={task ? '任务反馈' : '发给远端 Hoopoe 的消息'} placeholder={task ? '给 Hoopoe 补充要求或证据…' : '给 Hoopoe 发消息…'}
-      readOnly={Boolean(pending) || state.profile.frozen} value={draft} onChange={e => { setDraft(e.target.value); store.set(dk, e.target.value); }} />
+      <span className="peer-grow"/>
       {(repair || pending?.candidate || candidate) && <button type="button" className="ct-button"
         aria-pressed={Boolean(repair || pending?.kind === 'repair')} disabled={Boolean(pending) || state.profile.frozen}
         onClick={() => setRepair(repair ? null : candidate)}>
         {repair || pending?.candidate ? '返修 ' + (repair?.candidate ?? pending?.candidate)?.slice(0, 12) : '请求返修'}
       </button>}
-      <button type="submit" className="ct-send" aria-label={pending ? '用原消息 ID 重试' : '发送到远端'} disabled={sending || down || !draft.trim() || state.profile.frozen}>发送</button></div>
+      <button type="submit" className="ct-send" aria-label={pending ? '用原消息 ID 重试' : '发送到远端'} disabled={sending || down || !draft.trim() || state.profile.frozen}><ArrowUp size={16} aria-hidden="true"/></button></div>
   </form>;
 }

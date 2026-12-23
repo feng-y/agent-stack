@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assignmentSections, agentRuntimeName, agentUpdate, channelTasks, forWorkspace, goalName, pipelineFocus, stageTimes, taskBrief, taskBuckets, taskName, UNOWNED, workbenchChat } from '../src/host/workbench.ts';
+import { agentRuntimeName, channelTasks, chatEvents, firstThread, forWorkspace, goalName, pipelineFocus, stageTimes, taskBrief, taskBuckets, taskName, reportSentence, threadLine, threadReport, tidy, UNOWNED, workbenchChat, workspaceInbox } from '../src/host/workbench.ts';
 import { decisionText } from '../src/features/chat/provenance.ts';
 import type { AgentDto, MessageDto, PipelineDto, StateDto, ThreadSummary, TodoDto } from '../src/api/types.ts';
 const m = (id: string, kind: MessageDto['kind'], other: Partial<MessageDto> = {}) =>
@@ -41,27 +41,7 @@ test('keep just-sent input and exact native reply even without Todo evidence; ne
   assert.deepEqual(workbenchChat(s,new Set(['input:new'])).featured.map(r=>r.m.id),['input:new','native:reply']);
 });
 
-test('use actual review binding and result; never promote outdated review or repeated Todo text',()=>{
-  const s=state([]);
-  const a={id:'a',handle:'wa',todoId:'todo-a',goal:'Long repeating Todo',lastReceipt:{updated:12}} as AgentDto;
-  const b={id:'b',handle:'wb',todoId:'todo-a',lastReceipt:{updated:20}} as AgentDto;
-  s.todos=[{id:'todo-a',goal:'修复消息',latestReview:{current:true,reviewerHandle:'wb'}} as TodoDto];
-  s.thread.managementFacts=[{agentId:'a',at:15,result:'验证通过\n详情'},{agentId:'b',at:17,result:'之前的结果'}] as StateDto['thread']['managementFacts'];
-  assert.deepEqual(assignmentSections(s,[a,b]).map(g=>g.name),['修复消息','独立验收 · 修复消息']);
-  assert.equal(agentUpdate(s,a).text,'验证通过');
-  assert.equal(agentUpdate(s,a).at,15);
-  assert.equal(agentUpdate(s,b).text,'');
-  assert.equal(agentUpdate(s,b).receipt?.updated,20);
-  assert.equal(agentUpdate(s,b).at,null);
-});
-
-test('each Todo groups its own agents, with recognizable runtime names and clean decision copy',()=>{
-  const s=state([]);
-  s.todos=[{id:'todo-a'},{id:'todo-b'}] as TodoDto[];
-  const a={id:'a',handle:'wa',todoId:'todo-a'} as AgentDto;
-  const b={id:'b',handle:'wb',todoId:'todo-b'} as AgentDto;
-  assert.equal(assignmentSections(s,[a,b]).length,2);
-  assert.equal(assignmentSections(s,[a,{...b,todoId:'todo-a'}])[0]?.agents.length,2);
+test('runtime names are recognizable and decision copy is clean',()=>{
   assert.equal(agentRuntimeName('claude-code'),'Claude Code');
   assert.equal(decisionText('可以合入吗？\n<!-- chief:decision=merge -->\n证据'), '可以合入吗？\n\n证据');
 });
@@ -209,19 +189,62 @@ test('Core stage updates and external observations are distinct from start and f
   assert.deepEqual(stageTimes({...stage, status:'pending', observed}), { recordedAt:null, observedAt:5000 });
 });
 
-test('HC reachability, Runtime turn and action receipts are independent', () => {
-  const s = state([]);
-  const agent = { id:'a', routeState:'bound', nativeStatus:'idle', lastReceipt:null } as AgentDto;
-  assert.deepEqual(agentUpdate(s,agent), { hc:'上次可达', turn:'idle', receipt:null, text:'', at:null });
-  agent.nativeStatus='done';
-  assert.equal(agentUpdate(s,agent).turn,'done');
-  assert.equal(agentUpdate(s,agent).receipt,null);
-  agent.lastReceipt={id:'send',kind:'send',state:'unknown',updated:50};
-  agent.nativeStatus='missing';
-  assert.equal(agentUpdate(s,agent).hc,'不可达');
-  assert.equal(agentUpdate(s,agent).receipt?.state,'unknown');
-  agent.nativeStatus='working';
-  agent.routeState='detached';
-  assert.equal(agentUpdate(s,agent).hc,'未绑定');
-  assert.equal(agentUpdate(s,agent).turn,'unobserved');
+test('the inbox belongs to the Workspace: every Thread, the longest wait first, and that Thread opens first', () => {
+  const task = (thread: string, updated: number, inbox: unknown[], ended = false) =>
+    ({ thread, updated, inbox, ended, counts: { asks: 0 }, workStatus: 'active' }) as unknown as Exclude<ThreadSummary, { unavailable: true }>;
+  const tasks = [
+    task('new', 30, [{ kind: 'accept', id: 'goal-a', title: '导出', since: 20 }]),
+    task('old', 10, [{ kind: 'answer', id: 'ask-d', title: '用哪个方案？', since: 5 }, { kind: 'resume', id: '', title: 'chief runtime rate limited', since: null }]),
+    task('closed', 40, [{ kind: 'answer', id: 'ask-x', title: '旧问题', since: 1 }], true),
+  ];
+  assert.deepEqual(workspaceInbox(tasks).map(x => [x.task.thread, x.kind, x.text]),
+    [['old', 'resume', '模型限额用完'], ['old', 'answer', '用哪个方案？'], ['new', 'accept', '导出']]);
+  assert.equal(firstThread(tasks)?.thread, 'old');
+  assert.equal(firstThread([task('idle', 1, []), task('recent', 2, [])])?.thread, 'recent');
+  assert.equal(firstThread([]), undefined);
+});
+
+test('the conversation carries supervision, Worker progress and Pipeline steps in time order, from records only', () => {
+  const fact = (id: string, at: number, agentId: string | null, other = {}) =>
+    ({ id, at, agentId, kind: 'supervision', title: '', reason: '', action: '', result: '', nextStep: '', refs: [], ...other });
+  const s = state([m('native:ack', 'worker_post', { speaker: 't9', relation: 'chief-msg:1', body: '收到', created: 20 }),
+    m('native:p', 'worker_post', { speaker: 't9', relation: 'chief-msg:1', body: '测试 12 条通过。候选 ' + 'ab12cd34'.repeat(5), created: 31 })]);
+  s.thread.agents = [{ id: 'a1', runtime: 'codex', address: 't9', handle: 'dev' }] as AgentDto[];
+  s.thread.managementFacts = [fact('w', 30, 'a1', { title: '提交候选', result: '测试通过', nextStep: '独立复核' }), fact('s', 10, null, { action: '安排开发' }), fact('empty', 5, null)];
+  s.thread.pipeline = { id: 'p', name: 'P', currentId: 'review', stages: [
+    { id: 'development', title: '开发', status: 'completed', created: 12, updated: 32, acceptance: '', evidence: [] },
+    { id: 'review', title: 'Review', status: 'blocked', created: 33, updated: 40, acceptance: '独立核对', evidence: [] },
+    { id: 'merge', title: '合入', status: 'pending', created: 11, updated: 11, acceptance: '', evidence: [] },
+  ], observed: { blockedReason: '检查未通过' } } as unknown as PipelineDto;
+  assert.deepEqual(chatEvents(s).map(e => [e.kind, e.who, e.text]), [
+    ['supervision', 't9', '提交候选'], ['worker', 'codex', '测试 12 条通过'],
+    ['pipeline', 'Pipeline', '开发 完成'], ['pipeline', 'Pipeline', 'Review 开始'], ['pipeline', 'Pipeline', 'Review 受阻'],
+  ]);
+  assert.deepEqual(chatEvents(s).at(0)?.detail, ['结果：测试通过', '下一步：独立复核'], 'only the last of a run of supervision rounds');
+  assert.equal(chatEvents(s).at(1)?.body, '测试 12 条通过。候选 ab12cd34');
+  assert.deepEqual(chatEvents(s).at(-1)?.detail, ['检查未通过']);
+});
+
+test('the report counts recorded states and never calls an unproven item done', () => {
+  const s = state([m('native:p', 'worker_post', { speaker: 't9', body: '**完成** 5 项\n细节', created: 9 })]);
+  s.thread.agents = [{ id: 'a1', runtime: 'codex', address: 't9', group: 'active' }] as AgentDto[];
+  s.todos = [
+    { id: 'a', goal: '导出', status: 'completed', mode: 'auto' }, { id: 'b', goal: '重试', status: 'active', mode: 'auto', goalState: 'acceptance' },
+    { id: 'q', goal: '等回答', status: 'active', mode: 'auto', decision: { id: 'd' } },
+    { id: 'c', goal: '限流', status: 'active', mode: 'auto', criteria: [{ id: 'c1', text: 'x', result: 'passed' }, { id: 'c2', text: 'y', result: null }] },
+    { id: 'd', goal: '暂停的', status: 'active', mode: 'paused' }, { id: 'e', goal: '不要了', status: 'cancelled', mode: 'auto' },
+  ] as unknown as TodoDto[];
+  const r = threadReport(s);
+  assert.deepEqual([r.unit, r.done, r.rows.length], ['任务', 1, 5]);
+  assert.deepEqual(r.rows.map(x => x.state), ['wait', 'accept', 'active', 'idle', 'done']);
+  assert.equal(reportSentence(s), '5 个任务完成了 **1 个**，1 个待你验收，1 个推进中，1 个等你处理，1 个未开始。');
+  assert.deepEqual([r.rows[2]!.note, r.rows[3]!.text], ['1 / 2 条', '已暂停']);
+  assert.equal(tidy('见 [报告](/a/b.md) 与 /root/x/y.log'), '见 报告 与 y.log');
+});
+
+test('a Thread row says what it is at, waiting on the user first', () => {
+  const row = (other: object) => threadLine({ counts: { asks: 0 }, progress: { done: 1, total: 3 }, stalled: [], workStatus: 'active', ...other } as unknown as Exclude<ThreadSummary, { unavailable: true }>);
+  assert.deepEqual(row({ counts: { asks: 2 } }), { state: 'wait', text: '2 件事等你' });
+  assert.deepEqual(row({ stalled: [{}], stage: { title: 'Review', status: 'active' } }), { state: 'stop', text: '没有进展 · Review' });
+  assert.deepEqual(row({}), { state: 'run', text: '推进中 · 1 / 3 个任务' });
 });

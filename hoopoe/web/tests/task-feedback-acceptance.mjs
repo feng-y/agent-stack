@@ -16,6 +16,7 @@ try {
   if (process.argv.includes('--received')) {
     const dispatch = process.argv[process.argv.indexOf('--received')+1];
     const observation=page.getByRole('region',{name:'运行观察',exact:true});
+    await page.getByText(/Worker 与运行详情/).click();
     await observation.getByText(/Worker 已接手/).waitFor();
     await observation.getByText(dispatch,{exact:true}).waitFor();
     await observation.getByText(/Pipeline/).waitFor();
