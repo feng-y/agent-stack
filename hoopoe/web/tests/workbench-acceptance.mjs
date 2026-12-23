@@ -38,18 +38,16 @@ try {
   const readingChoices = response('runtime-choices');
   await page.getByRole('button', { name: '配置 Runtime 与模型', exact: true }).click();
   const choices = await read(readingChoices);
-  const provider = page.getByLabel('Magpie Provider');
-  await provider.getByText('模型目录可读').waitFor();
-  await provider.locator('summary').first().click();
+  const provider = page.getByRole('region', { name: 'Magpie' });
+  await provider.getByText('已连接', { exact: true }).waitFor();
   await provider.getByText(choices.magpieProvider.endpoint, { exact: true }).waitFor();
   assert.equal(choices.magpieProvider.models.length, 2);
   assert.equal(choices.nativeStartup, 'not-tested');
   const native = choices.choices.filter(c => c.source === 'native');
   assert.deepEqual(native.map(c => c.name).sort(), ['Claude Code', 'Codex']);
-  const accounts = page.getByRole('group', { name: '原生账户' });
+  const entries = page.getByRole('region', { name: '可用的执行入口' }).getByRole('listitem');
   for (const choice of native) {
-    if (choice.ready) await accounts.getByText(choice.name + ' · 原生', {exact: true}).waitFor();
-    else await accounts.getByText(choice.name + ' · 未找到 CLI', {exact: true}).waitFor({state: 'attached'});
+    await entries.filter({ hasText: choice.name + '原生程序' }).getByText(choice.ready ? '可用' : '未安装', { exact: true }).waitFor();
   }
   await shot('02-owner-core-settings');
   await page.getByRole('button', { name: '返回工作台', exact: true }).click();

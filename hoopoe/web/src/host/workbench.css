@@ -323,23 +323,6 @@ td > .ct-mark { margin-inline-end: 6px; }
 .peer-inbox-kind:is([data-kind=fix], [data-kind=resume]) { background: var(--stop-bg); color: var(--stop); } .peer-inbox-kind[data-kind=accept] { background: var(--ok-bg); color: var(--ok); }
 
 /* Settings and dialogs */
-.peer-apple .peer-settings-page { display: grid; grid-template-columns: 208px minmax(0, 1fr); }
-.peer-apple .peer-settings-nav { display: flex; flex-flow: column nowrap; align-items: stretch; align-content: start; gap: 2px; padding: 8px; border-inline-end: 1px solid var(--peer-line); background: var(--peer-side); }
-.peer-apple .peer-settings-nav > :is(button, span) { min-height: 32px; box-sizing: border-box; padding: 5px 8px; border: 0; border-radius: 8px; background: none; color: var(--peer-sub); font-size: 14px; font-weight: 400; text-align: start; }
-.peer-apple .peer-settings-nav > button:hover { background: var(--peer-soft); } .peer-apple .peer-settings-nav > [aria-current=page] { background: var(--peer-pick); color: var(--peer-text); }
-.peer-apple .peer-settings-content { width: auto; padding: 32px 40px; } .peer-apple .peer-settings-content > * { max-width: 860px; }
-[data-chief-time].peer-apple .peer-settings-content h1 { margin: 0 0 8px; font-size: 20px; line-height: 28px; }
-.peer-apple .peer-settings-content > section { margin: 0 0 16px; }
-[data-chief-time].peer-apple .peer-settings-content :is(h2, h3) { font-size: 14px; line-height: 22px; }
-[data-chief-time].peer-apple .peer-settings-content > .peer-settings-sub { margin: 0 0 16px; opacity: 1; font-size: 13px; color: var(--peer-muted); } .peer-settings-note { margin: 8px 0 0; color: var(--peer-muted); font-size: 12px; }
-.peer-apple .peer-listrow, .peer-apple .peer-settings-content .peer-provider-card { width: auto; box-sizing: border-box; margin-top: 8px; padding: 12px 16px; border: 1px solid var(--peer-line); border-radius: 12px; font-size: 13px; }
-.peer-listrow > summary, .peer-listrow-summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
-.peer-listrow > summary { cursor: pointer; } .peer-listrow > summary::-webkit-details-marker { display: none; }
-.peer-listrow > :is(p, code) { display: block; margin: 8px 0 0; overflow-wrap: anywhere; } .peer-listrow > summary + :is(p, code) { margin-top: 12px; }
-.peer-missing-runtimes { padding: 8px 0 0; color: var(--peer-muted); font-size: 12px; } .peer-missing-runtimes summary { cursor: pointer; }
-.peer-apple .peer-settings-content > .peer-runtime-inventory { padding: 0; border: 0; }
-.peer-apple .peer-settings-content select { height: 32px; box-sizing: border-box; padding: 0 8px; border: 1px solid var(--peer-line-2); border-radius: 8px; background: var(--peer-bg); color: inherit; font: inherit; font-size: 13px; }
-.peer-apple .peer-settings-list small { margin-inline-start: 8px; color: var(--peer-muted); font-size: 13px; } .peer-settings-list small small { margin: 0; }
 .peer-bar > small { color: var(--peer-muted); font-size: 12px; } .peer-bar > .peer-ctl + b { margin-inline-start: 8px; }
 .peer-apple dialog { border-radius: 12px; } .peer-apple dialog::backdrop { background: #18181b52; }
 .peer-output pre { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -371,6 +354,4 @@ td > .ct-mark { margin-inline-end: 6px; }
   .peer-task-strip-line > strong { grid-area: 1 / 1; min-width: 0; overflow-wrap: anywhere; } .peer-task-strip-line > .peer-strip-open { grid-area: 1 / 2; align-self: start; }
   .peer-apple .peer-task-strip-line > :is(.peer-strip-status, .peer-task-strip-next) { grid-column: 1 / -1; min-width: 0; justify-self: start; }
   .peer-apple .peer-body > .peer-channel { padding: 16px 12px; }
-  .peer-apple .peer-settings-page { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
-  .peer-apple .peer-settings-nav { flex-flow: row wrap; border-inline-end: 0; border-bottom: 1px solid var(--peer-line); } .peer-apple .peer-settings-content { padding: 16px; }
 }

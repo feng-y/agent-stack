@@ -85,9 +85,8 @@ try {
     const taskState = page.waitForResponse(response =>
       response.ok() && response.url() === origin + `/api/chief/v1/machines/local/goals/${goal}/state`);
     if (channel) {
-      const project = sidebar.getByRole('button', { name: channel, exact: true });
-      await project.waitFor();
-      if (await project.getAttribute('aria-expanded') !== 'true') await project.click();
+      // Entering the Workspace opens its only Thread and unfolds the project; acting earlier would race with that.
+      await page.waitForURL(url => url.searchParams.get('thread') === goal);
       await sidebar.getByRole('button', { name: 'Delivery workspace fixture', exact: true }).click();
       assert.equal(new URL(page.url()).searchParams.get('thread'), goal);
     } else await page.goto(origin + `/?machine=local&thread=${goal}`);

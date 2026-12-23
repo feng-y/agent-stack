@@ -1,0 +1,172 @@
+import { useRef, useState } from 'react';
+import { peers } from '../api/http.ts';
+import type { RuntimeBindingDto, RuntimeChoicesDto } from '../api/types.ts';
+import { FoundMagpie } from './Discovery.tsx';
+import { useRead } from './useRead.ts';
+
+type Choice = RuntimeChoicesDto['choices'][number];
+type Role = 'chief' | 'development';
+export const RUNTIME_GROUPS = [['native', '原生'], ['magpie', 'Magpie'], ['custom', '自定义']] as const;
+const ROLES = [['chief', '主控', '安排任务、跟进进展'], ['development', '开发', '写代码、跑测试']] as const;
+const KIND: Record<string, string> = { codex: 'Codex', 'claude-code': 'Claude Code' };
+
+// A custom entry is chosen by its exact version; the others by where the model comes from.
+const choiceId = (saved?: RuntimeBindingDto) => !saved ? '' : saved.source === 'native' || saved.source === 'magpie' ? `${saved.source}:${saved.kind}` : saved.ref;
+
+export function ExecutionSettings({ machine, label }: { machine: string; label: string }) {
+  const [load] = useState(() => (signal: AbortSignal) => peers.choices(machine, signal));
+  const [revision, refresh] = useState(0);
+  const { data, down } = useRead(load, revision, 15000);
+  const reload = () => refresh(v => v + 1);
+  return <>
+    <p className="peer-settings-sub">选择新任务默认用哪个程序和模型执行。正在运行的任务不受影响。</p>
+    {down && <p role="status">{label} 暂时连不上{data ? '，下面是上次读到的内容，暂不能修改。' : '。'} <button type="button" className="ct-button" onClick={reload}>重试</button></p>}
+    {!data ? !down && <p role="status">正在读取…</p> : <>
+      <section className="peer-settings-card" aria-label="新任务默认执行">
+        <h2>默认用什么跑</h2>
+        <div className="peer-exec-table">
+          {ROLES.map(([role, name, job]) => <DefaultRow key={role} {...{ machine, role, name, job, data, down, reload }}/>)}
+        </div>
+      </section>
+      <section className="peer-settings-card" aria-label="可用的执行入口">
+        <h2>可用的执行入口</h2>
+        <ul className="peer-exec-table">
+          {data.choices.filter(c => c.source !== 'magpie').map(c => <EntryRow key={c.id} choice={c}
+            usedBy={ROLES.filter(([role]) => choiceId(data.defaults?.[role]) === c.id).map(([, name]) => name)}/>)}
+        </ul>
+        <p className="peer-settings-note">「可用」表示在这台机器上找到了程序，没有检查登录和实际调用。</p>
+      </section>
+      <MagpieSettings {...{ machine, data, down, reload }}/>
+    </>}
+  </>;
+}
+
+function DefaultRow({ machine, role, name, job, data, down, reload }: {
+  machine: string; role: Role; name: string; job: string; data: RuntimeChoicesDto; down: boolean; reload: () => void;
+}) {
+  const saved = data.defaults?.[role];
+  const [edit, setEdit] = useState<{ choice: string; model: string; expect: string }>();
+  const [feedback, setFeedback] = useState('');
+  const [busy, setBusy] = useState(false);
+  const lock = useRef(false);
+  const choice = edit?.choice ?? choiceId(saved);
+  const model = edit?.model ?? saved?.model ?? '';
+  const entry = data.choices.find(c => c.id === choice);
+  const changed = Boolean(edit) && (choice !== choiceId(saved) || model !== (saved?.model ?? ''));
+  const valid = !choice || Boolean(entry?.ready && (entry.modelPolicy !== 'required' || model) && (!model || entry.models.some(m => m.id === model)));
+  const change = (next: { choice: string; model: string }) => { setEdit({ ...next, expect: edit?.expect ?? saved?.ref ?? '' }); setFeedback(''); };
+  const save = async () => {
+    if (lock.current || !edit || !valid || down) return;
+    lock.current = true; setBusy(true); setFeedback('');
+    try {
+      const receipt = await peers.setRuntimeDefault(machine, { role, choice, model, expect: edit.expect });
+      if (!receipt || Boolean(receipt[role]) !== Boolean(choice)) throw Error('没有收到可核对的回执，请刷新后核对。');
+      setFeedback(choice ? '已保存，下一个新任务生效。' : '已清除默认。');
+    } catch (error) { setFeedback(error instanceof Error ? error.message : '未确认保存，请刷新后核对。'); }
+    finally { lock.current = false; setBusy(false); setEdit(undefined); reload(); }
+  };
+  const off = busy || down || data.defaults === undefined;
+  return <form className="peer-exec-row" aria-label={name + '的默认执行'} onSubmit={e => { e.preventDefault(); void save(); }}>
+    <div><b>{name}</b><small>{job}</small></div>
+    <select aria-label={name + '的执行入口'} disabled={off} value={choice} onChange={e => change({ choice: e.target.value, model: '' })}>
+      <option value="">未设置</option>
+      {choice && !entry && <option value={choice} disabled>{choice.split('@')[0]}（已失效）</option>}
+      {RUNTIME_GROUPS.map(([group, title]) => <optgroup key={group} label={title}>
+        {data.choices.filter(c => c.source === group).map(c => <option key={c.id} value={c.id} disabled={!c.ready}>{c.name}{!c.ready && '（不可用）'}</option>)}
+      </optgroup>)}
+    </select>
+    {entry && entry.modelPolicy !== 'hidden'
+      ? <select aria-label={name + '的模型'} disabled={off} value={model} onChange={e => change({ choice, model: e.target.value })}>
+        <option value="">{entry.modelPolicy === 'optional' ? '程序自己的默认模型' : '选择模型…'}</option>
+        {model && !entry.models.some(m => m.id === model) && <option value={model} disabled>{model}（已下线）</option>}
+        {entry.models.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
+      </select>
+      : <span className="peer-muted">{entry ? '模型由这个命令决定' : ''}</span>}
+    {changed && <div className="peer-provider-actions">
+      <button type="submit" className="ct-button" disabled={off || !valid}>{busy ? '正在保存…' : '保存'}</button>
+      <button type="button" className="ct-button" disabled={busy} onClick={() => setEdit(undefined)}>取消</button>
+    </div>}
+    {feedback && <p role="status">{feedback}</p>}
+  </form>;
+}
+
+function EntryRow({ choice, usedBy }: { choice: Choice; usedBy: string[] }) {
+  return <li className="peer-exec-row" data-off={!choice.ready || undefined}>
+    <div><b>{choice.name}</b>{usedBy.map(name => <span key={name} className="peer-exec-tag">{name}默认</span>)}</div>
+    <span>{choice.source === 'native' ? '原生程序' : `自定义命令，运行 ${KIND[choice.kind] ?? choice.kind}`}</span>
+    {choice.models.length ? <Models models={choice.models}/> : <span className="peer-muted">{!choice.ready ? '' : choice.source === 'native' ? '程序自己的默认模型' : '模型由这个命令决定'}</span>}
+    <span className="peer-exec-state" data-state={choice.ready ? 'ok' : undefined}>{choice.ready ? '可用' : choice.source === 'native' ? '未安装' : choice.reason ?? '不可用'}</span>
+  </li>;
+}
+
+function Models({ models }: { models: Choice['models'] }) {
+  return <details className="peer-exec-models"><summary>{models.length} 个模型</summary>
+    <ul>{models.map(m => <li key={m.id}>{m.label}</li>)}</ul></details>;
+}
+
+function MagpieSettings({ machine, data, down, reload }: { machine: string; data: RuntimeChoicesDto; down: boolean; reload: () => void }) {
+  const [editing, setEditing] = useState(false);
+  const [status, setStatus] = useState('');
+  const provider = data.magpieProvider;
+  const saved = (count: number) => { setEditing(false); setStatus(`已连接，读到 ${count} 个模型。`); reload(); };
+  return <section className="peer-settings-card" aria-label="Magpie">
+    <div className="peer-settings-section-head">
+      <div><h2>Magpie</h2><p>通过这台机器上的 Magpie，让 Codex 和 Claude Code 使用其他模型。</p></div>
+      {provider && !editing && <div className="peer-provider-actions">
+        {Boolean(provider.configuredPort) && <button type="button" className="ct-button" onClick={() => { setStatus(''); reload(); }}>刷新模型</button>}
+        <button type="button" className="ct-button" disabled={down} onClick={() => { setStatus(''); setEditing(true); }}>{provider.configuredPort ? '更改端口' : '手动填写端口'}</button>
+      </div>}
+    </div>
+    {!provider ? <p role="status">这台机器上的 Hoopoe 版本较旧，更新后才能在这里设置。</p> : <>
+      {provider.configuredPort ? <div className="peer-exec-table"><div className="peer-exec-row">
+        <b>本机连接</b>
+        <code>{provider.endpoint}</code>
+        {provider.models.length ? <Models models={provider.models}/> : <span/>}
+        <span className="peer-exec-state" data-state={down ? undefined : provider.state === 'ready' ? 'ok' : 'stop'}>{down ? '状态未知' : provider.state === 'ready' ? '已连接' : '连接异常'}</span>
+      </div></div> : !down && !editing && <FoundMagpie machine={machine} onConnected={saved}/>}
+      {provider.error && !down && <p role="alert">{provider.error}</p>}
+      {editing && <MagpieEditor machine={machine} port={provider.port ?? 3425} expect={provider.configuredPort ?? 0}
+        credentialed={Boolean(provider.credentialed)} disabled={down} onSave={saved} onCancel={() => setEditing(false)}/>}
+      {status && <p role="status">{status}</p>}
+    </>}
+  </section>;
+}
+
+function MagpieEditor({machine,port,expect,credentialed,disabled,onSave,onCancel}: {
+  machine:string;port:number;expect:number;credentialed:boolean;disabled:boolean;onSave:(count:number)=>void;onCancel:()=>void;
+}) {
+  const [draft,setDraft]=useState(String(port));
+  const [checked,setChecked]=useState<{port:number;count:number}|null>(null);
+  const [feedback,setFeedback]=useState('');
+  const [busy,setBusy]=useState(false);
+  const locked=useRef(false);
+  const value=Number(draft);
+  const valid=/^[0-9]{1,5}$/.test(draft) && value>=1 && value<=65535;
+  async function submit(action:'probe'|'save') {
+    if(locked.current || disabled || !valid || (action==='save' && checked?.port!==value)) return;
+    locked.current=true;setBusy(true);setFeedback('');
+    if(action==='probe') setChecked(null);
+    try {
+      const r=await peers.editMagpie(machine,{action,port:value,expect});
+      if(r.port!==value || typeof r.modelCount!=='number' || r.saved!==(action==='save')) throw Error('没有收到可核对的配置回执。');
+      if(r.saved) onSave(r.modelCount);
+      else setChecked({port:value,count:r.modelCount});
+    } catch(e) {
+      setChecked(null);
+      setFeedback(e instanceof Error?e.message:'结果未确认，请刷新当前 Core 后核对。');
+    } finally {locked.current=false;setBusy(false);}
+  }
+  return <form className="peer-magpie-editor peer-settings-inset" onSubmit={e=>{e.preventDefault(); void submit('save');}}>
+    <label>Magpie 端口 <div><code>127.0.0.1:</code><input type="number" min={1} max={65535} step={1}
+      aria-label="Magpie 端口" value={draft} readOnly={credentialed} disabled={busy} onChange={e=>{setDraft(e.target.value);setChecked(null);setFeedback('');}}/></div></label>
+    {credentialed && <p>这个连接使用了密钥。要更改端口或密钥，请在这台机器上用命令行。</p>}
+    <div className="peer-provider-actions">
+      <button type="button" className="ct-button" disabled={busy || disabled || !valid} onClick={()=>void submit('probe')}>检查连接</button>
+      <button type="submit" className="ct-button" disabled={busy || disabled || !valid || checked?.port!==value}>保存</button>
+      <button type="button" className="ct-button" disabled={busy} onClick={onCancel}>取消</button>
+    </div>
+    {busy && <p role="status">正在连接…</p>}
+    {checked && <p role="status">检查通过，读到 {checked.count} 个模型。还没保存。</p>}
+    {feedback && <p role="status">{feedback}</p>}
+  </form>;
+}
