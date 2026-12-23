@@ -29,6 +29,45 @@ def run(*argv, body=None):
         return None
 
 
+ALIAS = r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}"
+
+
+def local_only(handler):
+    from urllib.parse import urlsplit
+    from .web_api import ApiError
+    # Enrollment uses the local application's SSH account. Do not offer
+    # enrollment through a reverse-proxied or public Workbench session.
+    origin = urlsplit(handler.headers.get("Origin", ""))
+    if origin.hostname not in ("localhost", "127.0.0.1", "::1") or handler.client_address[0] not in ("127.0.0.1", "::1"):
+        raise ApiError(403, "forbidden", "只能从本机工作台添加已配对的 SSH 工作区")
+
+
+def ssh_workspace(handler, alias, add):
+    """Report the Core one SSH host runs; on add, pin the identity that same connection returned."""
+    from .core_peer import identity
+    from .web_api import ApiError
+    found, peers = run("probe", alias, *(["init"] if add else [])), run("list")
+    if not isinstance(found, dict) or not isinstance(peers, list):
+        raise ApiError(503, "unavailable", "local hoopoe-core is not available")
+    reply = {"state": found.get("state")}
+    if reply["state"] == "found":
+        try:
+            here = identity(handler.server.catalog)
+        except (OSError, ValueError):
+            here = None
+        known = next((p for p in peers if p["node"] == found["node"]), None)
+        if found["node"] == here:
+            reply = {"state": "local"}
+        elif known:
+            reply = {"state": "registered", "key": known["key"], "label": known["label"]}
+        elif add:
+            saved = run("add", alias, alias, alias, found["node"], found["cli"])
+            if not isinstance(saved, dict) or saved.get("key") != alias:
+                raise ApiError(502, "unknown", "未确认新增。先刷新工作区列表；若未出现，再重新检测")
+            reply = {"state": "registered", "key": alias, "label": alias}
+    return handler.reply(200, reply)
+
+
 def route(handler, method, parts, query):
     from .web_api import ApiError
     if query:
@@ -38,15 +77,21 @@ def route(handler, method, parts, query):
         if not isinstance(peers, list):
             raise ApiError(503, "unavailable", "local hoopoe-core is not available")
         return handler.reply(200, [{"key": "local", "label": "本机", "local": True}, *peers])
+    if parts == ["machines", "ssh-hosts"] and method == "GET":
+        hosts = run("ssh-hosts")
+        if not isinstance(hosts, list):
+            raise ApiError(503, "unavailable", "local hoopoe-core is not available")
+        return handler.reply(200, hosts)
+    if parts in (["machines", "ssh-probe"], ["machines", "ssh-add"]) and method == "POST":
+        local_only(handler)
+        alias = handler.body({"ssh": str})["ssh"]
+        if not re.fullmatch(ALIAS, alias) or alias == "local":
+            raise ApiError(400, "invalid", "SSH 别名格式不正确")
+        return ssh_workspace(handler, alias, parts[1] == "ssh-add")
     if parts == ["machines"] and method == "POST":
-        from urllib.parse import urlsplit
-        # Enrollment uses the local application's SSH account. Do not offer
-        # enrollment through a reverse-proxied or public Workbench session.
-        origin = urlsplit(handler.headers.get("Origin", ""))
-        if origin.hostname not in ("localhost", "127.0.0.1", "::1") or handler.client_address[0] not in ("127.0.0.1", "::1"):
-            raise ApiError(403, "forbidden", "只能从本机工作台添加已配对的 SSH 工作区")
+        local_only(handler)
         p = handler.body(dict.fromkeys(("key","label","ssh","node","cli"), str))
-        if (p["key"] == "local" or not all(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}",p[k])
+        if (p["key"] == "local" or not all(re.fullmatch(ALIAS,p[k])
                 for k in ("key","ssh")) or not re.fullmatch(r"[0-9a-f]{32}",p["node"])
                 or not re.fullmatch(r"/[a-zA-Z0-9_./-]+/hoopoe-core",p["cli"]) or len(p["cli"]) > 600
                 or not p["label"].strip() or len(p["label"]) > 80 or re.search(r"[\x00-\x1f\x7f]",p["label"])):
@@ -60,7 +105,7 @@ def route(handler, method, parts, query):
     key = parts[1]
     tail = parts[2:]
     op, args = "", {}
-    if method == "GET" and tail in (["status"], ["goals"], ["channels"], ["runtimes"], ["runtime-choices"], ["task-options"], ["pipeline-templates"], ["bot-templates"]):
+    if method == "GET" and tail in (["status"], ["goals"], ["channels"], ["runtimes"], ["discover"], ["runtime-choices"], ["task-options"], ["pipeline-templates"], ["bot-templates"]):
         op = tail[0]
     elif method == "POST" and tail == ["channels"]:
         op,args="channel-link",handler.body({"name":str,"repo":str,"worktreeRoot":str},

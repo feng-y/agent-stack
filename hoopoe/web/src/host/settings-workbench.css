@@ -9,6 +9,7 @@
   border-radius: 12px; padding: clamp(12px, 2vw, 20px); margin-block: 14px;
   inline-size: auto; max-inline-size: none; min-inline-size: 0;
 }
+.peer-apple .peer-settings-v4 dialog.peer-runtime-picker { inline-size: min(720px, calc(100vw - 32px)); margin: auto; }
 .peer-settings-v4 .peer-runtime-picker,
 .peer-settings-v4 .peer-settings-card { overflow-wrap: anywhere; }
 .peer-settings-v4 .peer-settings-card h2,

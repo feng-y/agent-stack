@@ -4,11 +4,12 @@ import { readFile, rename, mkdir, open, unlink } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 export const PEER_PROTOCOL = 'hoopoe-core.v1';
-const slug = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/;
-const hex = /^[0-9a-f]{32}$/;
-const cliPath = /^\/[a-zA-Z0-9_.\/-]+\/hoopoe-core$/;
+export const slug = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/;
+export const hex = /^[0-9a-f]{32}$/;
+export const cliPath = /^\/[a-zA-Z0-9_.\/-]+\/hoopoe-core$/;
+export const SSH_OPTIONS = ['-T', '-oBatchMode=yes', '-oStrictHostKeyChecking=yes', '-oConnectTimeout=4'];
 export interface Peer { key: string; label: string; ssh: string; node: string; cli: string }
-export type PeerOperation = 'status' | 'goals' | 'channels' | 'channel-link' | 'state' | 'agent' | 'artifact' | 'message' | 'decision' | 'goal' | 'runtimes' | 'runtime-choices' | 'task-options' | 'pipeline-default' | 'pipeline-templates' | 'pipeline-template-write' | 'bot-templates' | 'bot-template-write' | 'bot-settings' | 'bot-save' | 'runtime-select' | 'runtime-default' | 'magpie-connect' | 'task-create' | 'task-start' | 'native-runtime-state' | 'native-runtime-select' | 'native-runtime-submit' | 'native-runtime-answer' | 'native-runtime-interrupt' | 'native-runtime-queue';
+export type PeerOperation = 'status' | 'goals' | 'channels' | 'channel-link' | 'state' | 'agent' | 'artifact' | 'message' | 'decision' | 'goal' | 'runtimes' | 'discover' | 'runtime-choices' | 'task-options' | 'pipeline-default' | 'pipeline-templates' | 'pipeline-template-write' | 'bot-templates' | 'bot-template-write' | 'bot-settings' | 'bot-save' | 'runtime-select' | 'runtime-default' | 'magpie-connect' | 'task-create' | 'task-start' | 'native-runtime-state' | 'native-runtime-select' | 'native-runtime-submit' | 'native-runtime-answer' | 'native-runtime-interrupt' | 'native-runtime-queue';
 type Args = Record<string, string>;
 export interface PeerResponse { status: number; data?: unknown; error?: string }
 type Invoke = (peer: Peer, request: string) => Promise<string>;
@@ -29,8 +30,7 @@ export function parsePeer(input: unknown): Peer {
 export function invokePeer(peer: Peer, request: string): Promise<string> {
   return new Promise((resolve, reject) => {
     // The remote program is a locally configured fixed absolute path. Arguments and user text travel only on stdin.
-    const child = execFile('ssh', ['-T', '-oBatchMode=yes', '-oStrictHostKeyChecking=yes', '-oConnectTimeout=4',
-      '--', peer.ssh, peer.cli, "peer"], { timeout: 12000, maxBuffer: 4 * 1024 * 1024 + 8192 },
+    const child = execFile('ssh', [...SSH_OPTIONS, '--', peer.ssh, peer.cli, "peer"], { timeout: 12000, maxBuffer: 4 * 1024 * 1024 + 8192 },
     (err, stdout) => err ? reject(Error('peer response unavailable')) : resolve(stdout));
     child.stdin?.on('error', () => {}); // execFile owns the outcome; a closed pipe is not proof of non-execution.
     child.stdin?.end(request);

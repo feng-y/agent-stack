@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { peers, type BotField } from '../api/http.ts';
 import { PipelineCatalog } from './PipelineCatalog.tsx';
+import { FoundBots } from './Discovery.tsx';
 import { useRead } from './useRead.ts';
 
 export function PipelineSettings({ machine }: { machine: string }) {
@@ -122,6 +123,7 @@ function BotEditor({ machine, field, channel }: { machine: string; field: BotFie
       {field === 'soul' && <p>可使用 Orca 的 SOUL.md 文本。留空沿用 Core 默认职责。</p>}
       <label>{label}<textarea rows={5} value={edit?.text ?? current.text} disabled={down || saving}
         onChange={e => change(e.target.value)}/></label>
+      {field !== 'project' && <FoundBots machine={machine} field={field} disabled={down || saving} onPick={change}/>}
       {field !== 'project' && <label>载入 Orca Markdown<input type="file" accept=".md,text/markdown,text/plain"
         disabled={down || saving} onChange={async e => {
           const file = e.target.files?.[0];

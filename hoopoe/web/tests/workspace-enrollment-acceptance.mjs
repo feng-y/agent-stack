@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {text} from 'node:stream/consumers';
 import {chromium} from 'playwright-core';
 const launch=(await text(process.stdin)).trim();
-const [node,cli,repo,trees]=process.argv.slice(2);
+const [node,cli]=process.argv.slice(2);
 const browser=await chromium.launch({executablePath:process.env.CHROME||'/usr/bin/google-chrome',args:['--no-sandbox']});
 try {
   const page=await browser.newPage();
@@ -11,20 +11,30 @@ try {
   await page.waitForFunction(()=>!location.hash);
   await page.getByRole('button',{name:'设置',exact:true}).click();
   await page.getByRole('button',{name:'新增工作区',exact:true}).click();
+  const hosts=page.getByRole('list',{name:'SSH 主机'});
+  await page.getByRole('button',{name:'检测 closed-ssh',exact:true}).waitFor();
+  await page.getByRole('button',{name:'检测全部',exact:true}).click();
+  await hosts.getByText('不能免密登录').waitFor();
+  await hosts.getByText('192.0.2.1 · 已安装 Hoopoe，还没有初始化').waitFor();
+  if (process.env.HOOPOE_TEST_SCREENSHOTS) await page.screenshot({path:process.env.HOOPOE_TEST_SCREENSHOTS+'/discover-ssh.png'});
+  await page.getByRole('button',{name:'初始化并添加 fresh-ssh',exact:true}).click();
+  await page.getByRole('button',{name:'打开 fresh-ssh',exact:true}).first().waitFor();
+  assert.equal((await page.request.post(new URL('/api/chief/v1/machines/ssh-add',launch).href,
+    {data:{ssh:'fresh-ssh'},headers:{Origin:'https://example.invalid'}})).status(),403);
   const payload={key:'fixture-host',label:'Fixture Core',ssh:'fixture-ssh',node,cli};
   const url=new URL('/api/chief/v1/machines',launch).href;
   const post=(data,origin)=>page.request.post(url,{data,headers:{Origin:origin}});
   assert.equal((await post(payload,'https://example.invalid')).status(),403);
   assert.equal((await post({...payload,node:'f'.repeat(32)},new URL(launch).origin)).status(),502);
-  assert.equal((await (await page.request.get(url)).json()).length,1);
+  assert.equal((await (await page.request.get(url)).json()).length,2);
   const names={key:'工作区标识',label:'工作区名称',ssh:'已有 SSH 别名',node:'Core ID',cli:'Core 安装路径'};
-  await page.getByText('连接核验参数',{exact:true}).click();
+  await page.getByText('手动填写连接参数',{exact:true}).click();
   for (const [key,label] of Object.entries(names)) await page.getByLabel(label,{exact:true}).fill(payload[key]);
   const response=page.waitForResponse(r=>r.url()===url && r.request().method()==='POST');
   await page.getByRole('button',{name:'核验并添加工作区',exact:true}).click();
   assert.equal((await response).status(),201);
   assert.equal((await post(payload,new URL(launch).origin)).status(),201);
-  assert.equal((await (await page.request.get(url)).json()).length,2);
+  assert.equal((await (await page.request.get(url)).json()).length,3);
   await page.getByRole('button',{name:'打开新工作区',exact:true}).click();
   await page.waitForURL(u=>u.searchParams.get('machine')==='fixture-host');
   await page.getByRole('button',{name:'关联已有项目',exact:true}).waitFor();
@@ -33,14 +43,13 @@ try {
   await page.getByRole('button',{name:'配置 Runtime 与模型',exact:true}).waitFor();
   await page.getByRole('button',{name:'工作区与项目',exact:true}).click();
   await page.getByRole('region',{name:'工作区设置入口'}).getByRole('button',{name:'关联已有项目',exact:true}).click();
-  await page.getByLabel('Channel 名称').fill('fixture-project');
-  await page.getByLabel('源 repo 路径',{exact:false}).fill(repo);
-  await page.getByLabel('worktree 根目录',{exact:false}).fill(trees);
-  await page.getByRole('dialog').getByRole('button',{name:'关联',exact:true}).click();
-  await page.waitForURL(u=>u.searchParams.get('channel')==='fixture-project' && !u.searchParams.has('settings'));
-  await page.getByRole('heading',{name:'fixture-project',exact:true}).waitFor();
+  await page.getByRole('button',{name:'关联 repo',exact:true}).waitFor();
+  if (process.env.HOOPOE_TEST_SCREENSHOTS) await page.screenshot({path:process.env.HOOPOE_TEST_SCREENSHOTS+'/discover-project.png'});
+  await page.getByRole('button',{name:'关联 repo',exact:true}).click();
+  await page.waitForURL(u=>u.searchParams.get('channel')==='repo' && !u.searchParams.has('settings'));
+  await page.getByRole('heading',{name:'repo',exact:true}).waitFor();
   await page.getByRole('button',{name:'交办任务',exact:true}).click();
-  const dialog=page.getByRole('dialog',{name:'交办任务 · fixture-project'});
+  const dialog=page.getByRole('dialog',{name:'交办任务 · repo'});
   await dialog.getByLabel('任务名').fill('Onboarding task');
   await dialog.getByLabel('交付目标').fill('Check the configured project.');
   await dialog.getByLabel('验收条件').fill('Open the same task after restart.');
@@ -50,5 +59,5 @@ try {
   await page.reload();
   await page.getByRole('heading',{name:'Onboarding task',exact:true}).waitFor();
 
-  console.log('Workspace proof: cross-origin denied, wrong identity not saved, one saved Core after a retry, project association and Task admission use the new Core after reload');
+  console.log('Workspace proof: cross-origin denied, wrong identity not saved, discovered and manual Cores saved once each, project association and Task admission use the new Core after reload');
 } finally {await browser.close();}
