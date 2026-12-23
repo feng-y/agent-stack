@@ -31,6 +31,7 @@ fi
 one="$(field "$v1" version)"
 two="$(field "$v2" version)"
 expect "$(serves)" "$one True $by $auto"
+hoopoe status
 hoopoe update | grep "已经是最新"
 
 url="file://$v2"
