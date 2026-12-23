@@ -51,7 +51,7 @@ PY
 )
 [ $# = 3 ] || fail "安装包没有通过校验，没有安装"
 version="$1" commit="$2" digest="$3"
-echo "正在安装 Hoopoe $version…"
+echo "正在安装 Hoopoe ${version}…"
 if [ ! -f "$root/releases/$commit/release-id" ]; then
   "$python" -I "$work/install-hoopoe-workbench.py" --home "$root" install "$work/hoopoe-workbench.tar.gz" --sha256 "$digest" --node "$node" >/dev/null 2>"$work/log" \
     || { cat "$work/log" >&2; fail "安装失败"; }
