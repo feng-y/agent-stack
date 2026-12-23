@@ -16,6 +16,7 @@ export function Sidebar({ model, open, fresh, notice, projectNotice, filter, que
   const count = (key: TaskFilter, dot = '') => <button key={key} type="button" aria-pressed={filter === key} data-status={key} onClick={() => onFilter(key)}>
     <span>{dot && <i className="peer-nav-dot" data-state={dot} aria-hidden="true"/>}{FILTER_LABEL[key]}</span><b>{figure(counts[key])}</b></button>;
   return <nav id="peer-workspace-sidebar" className="peer-tasks" data-mobile-open={open || undefined} aria-label="项目与任务">
+    {workspace}
     <div className="peer-entries">
       <button type="button" className="peer-entry" disabled={!canCreate} title={canCreate ? undefined : '先关联一个项目'} onClick={onCreate}><Plus size={16} aria-hidden="true"/><span>交办一件事</span></button>
       <label className="peer-entry peer-search"><Search size={16} aria-hidden="true"/>
@@ -53,7 +54,6 @@ export function Sidebar({ model, open, fresh, notice, projectNotice, filter, que
     </div>
     <footer className="peer-sidebar-settings" aria-label="设置入口">
       <button type="button" className="peer-sidebar-setting" aria-label="设置" title="设置" onClick={onSettings}><Settings size={16} aria-hidden="true"/></button>
-      {workspace}
     </footer>
   </nav>;
 }

@@ -5,9 +5,9 @@ import { fitWorkbenchWidths, panelWidthLimit, readWidthPreferences, WORKBENCH_CE
 const open = { navigation: true, details: true };
 test('workbench reserves room for the conversation at the desktop boundary', () => {
   const preferred = readWidthPreferences('{"navigation":400,"details":500}');
-  const actual = fitWorkbenchWidths(preferred, 980, open);
-  assert.deepEqual(actual, { navigation: 180, details: 240 });
-  assert.equal(980 - actual.navigation - actual.details, WORKBENCH_CENTER_MIN);
+  const actual = fitWorkbenchWidths(preferred, 1016, open);
+  assert.deepEqual(actual, { navigation: 220, details: 236 });
+  assert.equal(1016 - actual.navigation - actual.details, WORKBENCH_CENTER_MIN);
   assert.deepEqual(fitWorkbenchWidths(preferred, 2560, open), { navigation: 400, details: 500 });
 });
 test('last adjusted pane gets priority without changing preferred widths when folded', () => {
