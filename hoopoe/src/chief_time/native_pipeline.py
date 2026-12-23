@@ -374,11 +374,13 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
             lifecycle.git(root,"merge-base","--is-ancestor",repair["candidate"],candidate).returncode):
         return {"state":"blocked","stage":stage["id"],"reason":"repair did not produce a descendant of the rejected candidate","turn":turn_id}
     if stage is review:
-        response = (turn.get("response") or "").strip().splitlines()
+        response = [line.strip().strip("`*") for line in (turn.get("response") or "").strip().splitlines()]
         if snap["task"]["session"] == proof.get("session") or lifecycle._read(cwd, "rev-parse", "HEAD") != candidate:
             raise Conflict("Review is not an independent exact-candidate session")
-        if len(response) < 2 or response[-1] != "REVIEW-PASS " + candidate:
-            negative = len(response) >= 2 and response[-1] == "REVIEW-FAIL " + candidate
+        # The verdict is a line of its own, wherever the Reviewer put it. Both verdicts are none.
+        said = {word for word in ("REVIEW-PASS", "REVIEW-FAIL") if word + " " + candidate in response} if len(response) > 1 else set()
+        if said != {"REVIEW-PASS"}:
+            negative = said == {"REVIEW-FAIL"}
             if negative:
                 if typed and not local_review and _rook_candidate(s,todo,proof,transport)!=forge_binding:
                     raise Conflict("Rook MR changed before the negative Review verdict was recorded")
@@ -410,8 +412,11 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
         try:
             result = subprocess.run(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                     text=True, errors="replace", timeout=90, check=False)
-        except (OSError, subprocess.TimeoutExpired):
-            return {"state": "blocked", "stage": stage["id"], "reason": "verification could not execute"}
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            why = ("did not finish in 90 seconds" if isinstance(exc, subprocess.TimeoutExpired) else "cannot run: " + str(exc.strerror or exc))
+            return {"state": "blocked", "stage": stage["id"], "turn": turn_id, "reason": "verification could not execute: `%s` %s%s" % (
+                " ".join(argv)[:80], why, ". After a Review Core reruns the checks in a clean checkout, so a check has to prepare what it needs"
+                if stage is review else "")}
         results.append({"argv": argv, "exit": result.returncode, "output": result.stdout[-5000:]})
         if result.returncode:
             return {"state": "blocked", "stage": stage["id"], "reason": "verification failed", "checks": results}
@@ -614,9 +619,16 @@ def _rook_candidate(s, todo, proof, transport, *, previous=None):
     return delivery._binding(s.todo(todo),encode(target),observed)
 
 
+def _reopenable(s,todo,binding,after):
+    """Later stages may be redone for a repaired candidate. Rook's typed ones stand for a deployment or merge that happened."""
+    return all(stage["status"] == "pending" for stage in after) or binding["id"] != pipeline.ROOK and not s.row(
+        "SELECT 1 FROM actions WHERE todo_id=? AND kind='merge' AND state IN ('unknown','confirmed') AND goal_revision=?",
+        (todo,s.todo(todo)["work_revision"]))
+
+
 def _queue_repair(s,todo,binding,stages,ident,round_no,candidate,action,findings,feedback=None):
     first, review, *after = stages
-    if any(stage["status"] != "pending" for stage in after):
+    if not _reopenable(s,todo,binding,after):
         raise Conflict("cannot enqueue repair after downstream work has started")
     repair_id = ident+":repair:"+str(round_no)
     s._event(repair_id,todo,"pipeline.native_repair_requested",{
@@ -624,7 +636,8 @@ def _queue_repair(s,todo,binding,stages,ident,round_no,candidate,action,findings
         "findings":findings, **({"feedback":feedback} if feedback else {})})
     s.db.execute("UPDATE inbox SET settled=1 WHERE id=?", (repair_id,))
     # Later stage first: an earlier stage cannot reopen while a later one is recorded.
-    for phase,status in ((review,"pending"),(first,"active")):
+    done = [(stage,"pending") for stage in reversed(after) if stage["status"] != "pending"]
+    for phase,status in (*done,(review,"pending"),(first,"active")):
         pipeline.write_stage(s,binding,todo,phase["id"],status)
     if feedback:
         s._publish(repair_id,todo,"task.feedback_repair","Task Feedback repair queued for "+candidate)
@@ -646,7 +659,7 @@ def _feedback_repair(s,todo,binding,p,ident,active_ident,round_no,root,contract,
         expected = (proof["turn"],proof["candidate"],contract)
         if (feedback.get("goal_revision") != s.todo(todo)["work_revision"] or
                 (feedback["action"],feedback["candidate"],feedback["contract"]) != expected
-                or any(stage["status"] != "pending" for stage in p["stages"][2:])):
+                or not _reopenable(s,todo,binding,p["stages"][2:])):
             with s.tx():
                 s.db.execute("UPDATE inbox SET disposition='stale' WHERE id=?", (row["id"],))
             continue
@@ -834,6 +847,12 @@ def _checkpoint(s, todo, result, seen):
                      observation={**seen["observation"], "updatedAt": was["updatedAt"] if unchanged else now()})
     if plan.get("checkpoint") == state:
         return
+    if state.get("state") == "blocked":
+        # Nothing moves this plan on by itself: its Chief has to hear of it.
+        ident = hashlib.sha256(encode([plan["identity"], *(state.get(k) for k in ("stage","turn","reason"))]).encode()).hexdigest()
+        s._event("native-blocked:"+ident, todo, "pipeline.native_blocked",
+                 {**{k:state[k] for k in ("stage","turn","reason","candidate","verdict") if k in state},
+                  **({"checks":result["checks"]} if "checks" in result else {})})
     plan["checkpoint"] = state
     s.db.execute("UPDATE inbox SET payload=?,settled=1 WHERE id=?", (encode(plan), marker))
 

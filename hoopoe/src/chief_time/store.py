@@ -519,6 +519,9 @@ class Store:
             blocked_by_decision=t["decision"] and t["mode"]=="auto" and t["status"]=="blocked" and not t["unmet_dependencies"]
             if t["revision"]!=expected or not (self.ready(t) or blocked_by_decision):
                 raise Conflict("Todo changed or not eligible for a new decision")
+            from .task_feedback import repair_requested
+            if effective_kind=="product" and repair_requested(self,todo_id):
+                raise Conflict("the user already requested a repair of this candidate; Core runs it")
             if report_ref and not self.row("SELECT 1 FROM artifacts WHERE id=? AND todo_id=?",(report_ref,todo_id)):
                 raise Conflict("report_ref is not an artifact of this Todo")
             if report_ref and not self.row("SELECT 1 FROM artifact_versions WHERE artifact_id=?",(report_ref,)):

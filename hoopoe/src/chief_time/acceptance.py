@@ -154,7 +154,10 @@ def _state(workspace):
     from .lifecycle import _read
     if not Path(workspace).is_dir():
         return None, None
-    return _read(workspace, "rev-parse", "HEAD"), _read(workspace, "status", "--porcelain")
+    try:
+        return _read(workspace, "rev-parse", "HEAD"), _read(workspace, "status", "--porcelain")
+    except (OSError, subprocess.SubprocessError):
+        return None, None  # a workspace that does not answer proves nothing, and must not take every reader down
 
 
 def home(s, t):
@@ -188,7 +191,7 @@ def ready(s, t, rows):
     """Whether accepting now would complete the Goal; a proven Goal may still have Pipeline stages or a dependency open."""
     from .pipeline import guard_completion
     from .rook import completion_ready
-    if (t["goal_revision"] is None or t["status"] in ("completed", "cancelled") or t["mode"] == "paused" or t["decision"]
+    if (t["goal_revision"] is None or t["status"] in ("completed", "cancelled", "blocked") or t["mode"] == "paused" or t["decision"]
             or t["unmet_dependencies"] or s.transferred_out(t["id"]) or not all(map(met, rows))
             or s.row("SELECT 1 FROM actions WHERE todo_id=? AND state='unknown'", (t["id"],))):
         return False

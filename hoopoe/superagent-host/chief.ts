@@ -16,7 +16,7 @@ import type { BridgeReply } from './host.ts';
 export type Bridge = (request: Record<string, unknown>) => Promise<BridgeReply>;
 
 type ActionKind = 'send' | 'check' | 'update' | 'ask' | 'followup' | 'repair' | 'permission' | 'pipeline';
-const PIPELINE_OPERATIONS = ['phase', 'review', 'merge', 'reconcile'] as const;
+const PIPELINE_OPERATIONS = ['phase', 'review', 'merge', 'reconcile', 'spec'] as const;
 export type Action = {
   kind: ActionKind; target: string | null; text: string | null; argv: string[] | null; status: string | null;
   nextAction: string | null; evidence: string[] | null; delivery: string | null; question: string | null; basis: string | null;
