@@ -15,6 +15,7 @@ import tempfile
 import venv
 
 COMMIT = re.compile(r"[0-9a-f]{40}")
+VERSION = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 MAX = 80 * 1024 * 1024
 
@@ -66,7 +67,21 @@ def unpack(archive, temp):
     for file, digest in expected.items():
         if not isinstance(digest,str) or sha(temp/file) != digest:
             raise ValueError("release file checksum mismatch")
-    return manifest["commit"]
+    version = manifest.get("version")
+    if version is not None and not (isinstance(version, str) and VERSION.fullmatch(version)):
+        raise ValueError("unrecognized release version")
+    return manifest["commit"], version
+
+
+def stable_node(node):
+    """Homebrew deletes the versioned directory on upgrade; its opt link follows the upgrade."""
+    parts = node.parts
+    if "Cellar" in parts and len(parts) > parts.index("Cellar") + 2:
+        i = parts.index("Cellar")
+        linked = Path(*parts[:i], "opt", parts[i + 1], *parts[i + 3:])
+        if linked.exists() and linked.resolve() == node:
+            return linked
+    return node
 
 
 def activate(home, commit):
@@ -90,7 +105,7 @@ def activate(home, commit):
 def install(home, archive, digest, node):
     if not DIGEST.fullmatch(digest) or sha(archive) != digest:
         raise ValueError("archive checksum mismatch")
-    node=Path(shutil.which(node) or node).expanduser().resolve(strict=True)
+    node=stable_node(Path(shutil.which(node) or node).expanduser().resolve(strict=True))
     version=subprocess.check_output([node,"-p","process.versions.node"],text=True).strip().split(".")
     if int(version[0])!=22 or int(version[1])<20:
         raise ValueError("Node >=22.20.0 <23 required")
@@ -98,7 +113,7 @@ def install(home, archive, digest, node):
     releases.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".verify-",dir=home) as d:
         prepared=Path(d)
-        commit=unpack(archive,prepared)
+        commit,version_name=unpack(archive,prepared)
         dest=releases/commit
         dest.mkdir(mode=0o700)  # never replace a running installation
         try:
@@ -132,7 +147,7 @@ def install(home, archive, digest, node):
             core.write_text("#!/bin/sh\n" + version + "export HOOPOE_LOCAL_CLI="+shlex.quote(str(cli))+"\n"
                             'if [ "${1:-}" = serve ]; then shift; export HOOPOE_CORE_HELPER=' + shlex.quote(str(core)) +
                             '; exec "$HOOPOE_LOCAL_CLI" serve "$@"; fi\n'
-                            'case "${1:-}" in status|start|stop|restart|logs|discover) export HOOPOE_CORE_HELPER=' + shlex.quote(str(core)) +
+                            'case "${1:-}" in status|start|stop|restart|enable|disable|logs|discover|update) export HOOPOE_CORE_HELPER=' + shlex.quote(str(core)) +
                             '; exec "$HOOPOE_LOCAL_CLI" service "$@";; esac\n'
                             'if [ "${1:-}" = open ]; then shift; exec "$HOOPOE_LOCAL_CLI" open-web "$@"; fi\nexec ' +
                             shlex.join([str(node), str(dest/"core/dist/peer-cli.js")])+' "$@"\n')
@@ -143,6 +158,8 @@ def install(home, archive, digest, node):
                            env={**os.environ,"HOOPOE_PEERS":str(prepared/"empty-peers.json")})
             subprocess.run([py,"-I","-c","from chief_time.web_api import DIST; assert (DIST/'index.html').is_file()"],
                            check=True)
+            if version_name:
+                (dest/"release-version").write_text(version_name+"\n")
             (dest/"release-id").write_text(commit+"\n")
         except BaseException:
             shutil.rmtree(dest)

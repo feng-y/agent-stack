@@ -32,7 +32,7 @@ git archive "$commit" hoopoe | tar -x -C "$build/source"
 cp -R hoopoe/src/chief_time/web_dist "$build/source/hoopoe/src/chief_time/"
 "$python" -m pip wheel --no-index --no-build-isolation --no-deps --wheel-dir "$build/bundle/wheel" "$build/source/hoopoe"
 cp hoopoe/core/package.json "$build/bundle/core/"
-"$python" - "$build/bundle" "$commit" <<'PY'
+"$python" - "$build/bundle" "$commit" "${HOOPOE_VERSION:-}" <<'PY'
 import hashlib, json, sys, zipfile
 from pathlib import Path
 bundle=Path(sys.argv[1]); wheel,=list((bundle/"wheel").glob("*.whl"))
@@ -55,7 +55,7 @@ if not (bundle/"core/dist/peer-cli.js").is_file():
 if not (bundle/"herdr-tools/dist/cli.js").is_file():
     raise SystemExit("missing native receipt helper")
 files={p.relative_to(bundle).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(bundle.rglob("*")) if p.is_file()}
-(bundle/"manifest.json").write_text(json.dumps({"format":3,"commit":sys.argv[2],"files":files},sort_keys=True)+"\n")
+(bundle/"manifest.json").write_text(json.dumps({"format":3,"commit":sys.argv[2],"files":files,**({"version":sys.argv[3]} if sys.argv[3] else {})},sort_keys=True)+"\n")
 PY
 base="hoopoe-workbench-${commit:0:12}.tar.gz"
 tar -C "$build/bundle" -czf "$dest/$base" manifest.json wheel core herdr-tools superagent-host

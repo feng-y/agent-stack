@@ -1,4 +1,4 @@
-"""See and control the local Hoopoe service: `hoopoe-core status | start | stop | restart | logs | discover`."""
+"""See and control the local Hoopoe service: `hoopoe-core status | start | stop | restart | enable | disable | logs | discover | update`."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import fcntl
@@ -24,11 +24,17 @@ def release():
         return None
 
 
+def version():
+    try:
+        return (Path(sys.prefix).parent / "release-version").read_text().strip()
+    except OSError:
+        return None
+
+
 def _manager():
     # Whoever starts a stopped service again must also be the one to stop it.
-    return ("hoopoe-core" if os.environ.get("HOOPOE_DETACHED") else "supervisord" if os.environ.get("SUPERVISOR_ENABLED") else
-            "systemd" if os.environ.get("INVOCATION_ID") else
-            "launchd" if os.environ.get("XPC_SERVICE_NAME", "0") != "0" else None)
+    # Terminals inherit launchd's and systemd's own variables, so our definitions name themselves instead.
+    return os.environ.get("HOOPOE_MANAGER") or ("supervisord" if os.environ.get("SUPERVISOR_ENABLED") else None)
 
 
 @contextmanager
@@ -47,7 +53,7 @@ def recorded(catalog, origin):
             yield  # another service already owns this data and stays the one on record
             return
         f.truncate(0)
-        json.dump({"pid": os.getpid(), "origin": origin, "startedAt": int(time.time()), "release": release(), "manager": _manager()}, f)
+        json.dump({"pid": os.getpid(), "origin": origin, "startedAt": int(time.time()), "release": release(), "version": version(), "manager": _manager()}, f)
         f.flush()
         yield
 
@@ -64,7 +70,7 @@ def running(catalog):
         return None
 
 
-def _answers(origin):
+def answers(origin):
     url = urlsplit(origin)
     conn = (http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection)(url.hostname, url.port, timeout=3)
     try:
@@ -116,17 +122,18 @@ def _unrecorded(catalog):
     """A service started by a release from before the record: only its address is known."""
     try:
         origin = json.loads((Path(catalog) / ".web.json").read_text())["url"]
-        return {"origin": origin, "pid": None, "startedAt": None, "release": None, "manager": None} if _answers(origin) else None
+        return {"origin": origin, "pid": None, "startedAt": None, "release": None, "version": None, "manager": None} if answers(origin) else None
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
 
 def status(catalog):
+    from . import autostart
     service = running(catalog) or _unrecorded(catalog)
     with ThreadPoolExecutor(4) as pool:
-        answers = pool.submit(_answers, service["origin"]) if service else None
+        page = pool.submit(answers, service["origin"]) if service else None
         tasks, execution, workspaces = pool.submit(_tasks, catalog), pool.submit(_execution, catalog), pool.submit(_workspaces)
-        return {"running": bool(service), "answering": bool(answers and answers.result()), "service": service, "release": release(),
+        return {"running": bool(service), "answering": bool(page and page.result()), "service": service, "release": release(), "version": version(), "autostart": autostart.enabled(),
                 "catalog": str(catalog), "tasks": tasks.result(), "execution": execution.result(), "workspaces": workspaces.result()}
 
 
@@ -136,17 +143,22 @@ def _duration(seconds):
 
 
 def describe(s):
-    service, short = s["service"], lambda commit: commit[:8] if commit else "源码"
+    service = s["service"]
+    def short(of):
+        commit = of["release"][:8] if of["release"] else "源码"
+        return f"{of['version']} ({commit})" if of.get("version") else commit
     rows = [("服务", "没有在运行。用 hoopoe-core start 启动" if not service else "正在运行" if s["answering"] else "进程还在，但网页没有应答")]
     if service:
         rows.append(("网页", service["origin"]))
         rows.append(("进程", "由较早的版本启动，重启后才能看到详情") if service["pid"] is None else ("进程", f"pid {service['pid']}，已运行 {_duration(int(time.time()) - service['startedAt'])}"
                          + (f"，由 {service['manager']} 管理" if service["manager"] else "")))
     known = service and service["pid"]
-    version = short(service["release"] if known else s["release"])
+    version = short(service if known else s)
     if known and service["release"] != s["release"]:
-        version += f"（已安装 {short(s['release'])}，重启服务后生效）"
+        version += f"（已安装 {short(s)}，重启服务后生效）"
     tasks, execution = s["tasks"], s["execution"]
+    if not service or service["manager"] != "supervisord":
+        rows.append(("开机自启", "已开启" if s["autostart"] else "没有开启。用 hoopoe-core enable 开启"))
     rows += [("版本", version), ("数据", s["catalog"]),
              ("任务", f"{tasks['open']} 个未完成，共 {tasks['total']} 个" + (f"，{tasks['unreadable']} 个读不了" if tasks["unreadable"] else ""))]
     if "error" in execution:
@@ -180,17 +192,63 @@ def logs(lines=40):
     return "\n".join(text.splitlines()[-lines:])
 
 
+def _wait(catalog, seconds=20, alive=lambda: True, pid=None):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline and alive():
+        service = running(catalog)
+        if service and pid in (None, service["pid"]) and answers(service["origin"]):
+            return service
+        time.sleep(0.1)
+    return None
+
+
+def enable(catalog, port):
+    from . import autostart
+    from .release_update import home
+    from .web_session import private_directory
+    program = home() / "current/bin/hoopoe-core"  # the link, so an update needs no new definition
+    if not autostart.available():
+        return 1, ("这台机器没有 launchd 或 systemd 用户服务。请让已有的服务管理器在退出后自动重启这条命令：\n"
+                   f"{program} serve --port {port} --start-file {_start_file()}")
+    service = running(catalog) or _unrecorded(catalog)
+    if service and service["manager"] not in ("hoopoe-core", "launchd", "systemd"):
+        return 1, f"服务已经由 {service['manager'] or '别的方式'} 启动，先停掉它：{service['origin']}"
+    if service and service["manager"] == "hoopoe-core":
+        port = int(service["origin"].rsplit(":", 1)[1])
+        code, text = stop(catalog)
+        if code:
+            return code, text
+    private_directory(_start_file().parent)
+    autostart.write(program, port, _start_file(), _log_file())
+    autostart.load()
+    service = _wait(catalog)
+    return (0, f"已开启开机自启，正在运行：{service['origin']}\n用 hoopoe-core open 打开") if service else (1, "已登记，但服务没有启动成功：\n" + logs(8))
+
+
+def disable():
+    from . import autostart
+    if not autostart.enabled():
+        return 0, "没有开启开机自启"
+    autostart.remove()
+    return 0, "已关闭开机自启，服务已停止。需要时用 hoopoe-core start 启动"
+
+
 def start(catalog, port):
+    from . import autostart
     from .web_session import private_directory
     service = running(catalog) or _unrecorded(catalog)
     if service:
         return 0, "已经在运行：" + service["origin"]
+    if autostart.enabled():
+        autostart.load()
+        service = _wait(catalog)
+        return (0, "已启动：" + service["origin"]) if service else (1, "没有启动成功：\n" + logs(8))
     file = _start_file()
     private_directory(file.parent)
     try:
         # A service from another data directory or an older release may own this link; never replace a live one.
         link = urlsplit(file.read_text().strip())
-        if link.hostname and _answers(f"{link.scheme}://{link.netloc}"):
+        if link.hostname and answers(f"{link.scheme}://{link.netloc}"):
             return 1, f"另一个 Hoopoe 正在使用 {file}（{link.scheme}://{link.netloc}）。先停掉它，或用 HOOPOE_START_FILE 换一个位置"
     except OSError:
         pass
@@ -199,13 +257,10 @@ def start(catalog, port):
         begin = output.tell()
         child = subprocess.Popen(
             [sys.executable, *(["-I"] if sys.flags.isolated else []), "-m", "chief_time", "serve", "--port", str(port), "--start-file", str(file)],
-            stdin=subprocess.DEVNULL, stdout=output, stderr=output, start_new_session=True, env={**os.environ, "HOOPOE_DETACHED": "1"})
-    deadline = time.monotonic() + 15
-    while time.monotonic() < deadline and child.poll() is None:
-        service = running(catalog)
-        if service and service["pid"] == child.pid and _answers(service["origin"]):
-            return 0, f"已启动：{service['origin']}\n用 hoopoe-core open 打开"
-        time.sleep(0.1)
+            stdin=subprocess.DEVNULL, stdout=output, stderr=output, start_new_session=True, env={**os.environ, "HOOPOE_MANAGER": "hoopoe-core"})
+    service = _wait(catalog, 15, lambda: child.poll() is None, child.pid)
+    if service:
+        return 0, f"已启动：{service['origin']}\n用 hoopoe-core open 打开"
     if child.poll() is None:
         child.terminate()
     with log.open("rb") as f:
@@ -214,14 +269,18 @@ def start(catalog, port):
 
 
 def stop(catalog):
+    from . import autostart
     service = running(catalog) or _unrecorded(catalog)
     if not service:
         return 0, "没有在运行"
     if service["pid"] is None:
         return 1, "这个服务由较早的版本启动，请在启动它的地方停止：" + service["origin"]
-    if service["manager"] != "hoopoe-core":
+    if service["manager"] in ("launchd", "systemd") and autostart.enabled():
+        autostart.unload()
+    elif service["manager"] != "hoopoe-core":
         return 1, f"这个服务由 {service['manager'] or '启动它的终端'} 管理，请在那里停止（pid {service['pid']}）"
-    os.kill(service["pid"], signal.SIGTERM)
+    else:
+        os.kill(service["pid"], signal.SIGTERM)
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
         current = running(catalog)
@@ -272,6 +331,13 @@ def main(catalog, args):
     if action == "logs":
         print(logs())
         return 0
+    if action == "update":
+        from .release_update import change
+        return change(catalog, version=args.version, rollback=args.rollback, check=args.check)
+    if action in ("enable", "disable"):
+        code, text = enable(catalog, args.port) if action == "enable" else disable()
+        print(text, file=sys.stderr if code else sys.stdout)
+        return code
     code, text = stop(catalog) if action in ("stop", "restart") else (0, "")
     if action in ("start", "restart") and code == 0:
         code, text = start(catalog, args.port)

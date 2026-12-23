@@ -4,6 +4,31 @@ Hoopoe 是本地研发 Goal 管理 Agent。每个独立 Goal 有自己的原生 
 Session 和持久 Profile。CLI 和 Herdr 读取同一份状态。Rook Kanban 可按 Goal
 显式链接，已链接 Task 的 Spec 和状态继续由 Rook 管理。
 
+## 安装和升级 Hoopoe（网页、`hoopoe-core`、`hoopoe-cli`）
+
+macOS 和 Linux 用同一条命令。机器上需要 Node 22（22.20 以上）和 Python 3.10 以上：
+
+```sh
+curl -fsSL https://github.com/feng-y/agent-stack/releases/latest/download/install.sh | sh
+```
+
+安装脚本核对校验值，把 Hoopoe 装到 `~/.local/share/hoopoe-workbench`，在 `~/.local/bin` 建立命令链接，
+再通过 launchd 或 systemd 用户服务开机自启。只安装、不自启：在 `sh` 前加 `HOOPOE_NO_SERVICE=1`。
+
+| 命令 | 作用 |
+|---|---|
+| `hoopoe-core open` | 用浏览器打开并登录 |
+| `hoopoe-core status` | 查看服务、版本、任务、执行入口和工作区 |
+| `hoopoe-core update` | 升级到最新发布；`--check` 只查看，`--version v0.2.0` 指定版本 |
+| `hoopoe-core update --rollback` | 退回上一个版本 |
+| `hoopoe-core enable` / `disable` | 开启或关闭开机自启 |
+
+`update` 把新版本装到新目录。新版本读不了现有任务时，它不切换；切换后网页打不开时，它自动退回。
+使用 supervisord 等其他服务管理器时，启动命令要指向 `~/.local/share/hoopoe-workbench/current/bin/hoopoe-core`。
+
+发布：在 `main` 的提交上推送 `v0.2.0` 形式的标签。GitHub Actions 构建安装包，在 macOS 和 Linux 上完成安装、升级和退回，
+通过后才发布到 GitHub Releases。
+
 ## 安装：Python Package + 原生 Skill
 
 `hoopoe-cli` 是正式命令。`chief-time` 已废弃，只保留为旧部署的兼容入口；

@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# smoke-hoopoe-install.sh V1_DIR V2_DIR: install, serve, update and roll back from the published files.
+# It uses a new private home and leaves it in place for inspection.
+# HOOPOE_SMOKE_AUTOSTART=1 uses the real home and registers the service with this machine's own service manager; for CI only.
+set -euo pipefail
+v1="$(cd "$1" && pwd -P)"
+v2="$(cd "$2" && pwd -P)"
+if [[ -n "${HOOPOE_SMOKE_AUTOSTART:-}" ]]; then home="$HOME"; else home="$(mktemp -d "${TMPDIR:-/tmp}/hoopoe-smoke-XXXXXX")"; fi
+echo "home: $home"
+core="$home/.local/bin/hoopoe-core"
+field() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$1/release.json" "$2"; }
+hoopoe() { env -u HC_TERMINAL_ID HOME="$home" HOOPOE_RELEASE_URL="$url" "$core" "$@"; }
+finish() { hoopoe disable || true; hoopoe stop || true; }
+trap finish EXIT
+serves() { hoopoe status --json | python3 -c 'import json,sys; s=json.load(sys.stdin); print(s["service"]["version"], s["answering"], s["service"]["manager"], s["autostart"])'; }
+expect() {
+  if [[ "$1" != "$2" ]]; then echo "expected: $2" >&2; echo "got:      $1" >&2; hoopoe logs >&2 || true; exit 1; fi
+  echo "ok: $2"
+}
+
+url="file://$v1"
+if [[ -n "${HOOPOE_SMOKE_AUTOSTART:-}" ]]; then
+  if [[ "$(uname)" = Darwin ]]; then by=launchd; else by=systemd; fi
+  auto=True
+  env HOOPOE_RELEASE_URL="$url" sh "$v1/install.sh"
+else
+  by=hoopoe-core auto=False
+  env -u HC_TERMINAL_ID HOME="$home" HOOPOE_RELEASE_URL="$url" HOOPOE_NO_SERVICE=1 sh "$v1/install.sh"
+  hoopoe start --port 18797
+fi
+one="$(field "$v1" version)"
+two="$(field "$v2" version)"
+expect "$(serves)" "$one True $by $auto"
+hoopoe update | grep "已经是最新"
+
+url="file://$v2"
+hoopoe update --check | grep "有新版本：$two"
+hoopoe update
+expect "$(serves)" "$two True $by $auto"
+hoopoe update --rollback
+expect "$(serves)" "$one True $by $auto"
+
+# The release is on disk, but it no longer starts: the previous one must serve again.
+bin="$home/.local/share/hoopoe-workbench/releases/$(field "$v2" commit)/bin/hoopoe-core"
+cp "$bin" "$bin.good"
+{ echo '#!/bin/sh'; echo 'case "$1" in serve|start) echo broken; exit 1;; esac'; tail -n +2 "$bin.good"; } > "$bin"
+if out="$(hoopoe update 2>&1)"; then echo "a broken release was accepted: $out" >&2; exit 1; fi
+echo "$out" | grep "已退回"
+expect "$(serves)" "$one True $by $auto"
+
+hoopoe stop
+expect "$(hoopoe status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["running"])' || true)" "False"
+hoopoe start --port 18797
+expect "$(serves)" "$one True $by $auto"
+echo "PASS"

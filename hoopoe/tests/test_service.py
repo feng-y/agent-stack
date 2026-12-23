@@ -22,7 +22,7 @@ class ServiceTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.base = Path(temp.name).resolve()
         self.catalog = self.base / "goals"
-        self.env = {k: v for k, v in os.environ.items() if k not in ("HC_TERMINAL_ID", "SUPERVISOR_ENABLED", "INVOCATION_ID", "HOOPOE_DETACHED")}
+        self.env = {k: v for k, v in os.environ.items() if k not in ("HC_TERMINAL_ID", "SUPERVISOR_ENABLED", "HOOPOE_MANAGER")}
         self.env.update(PYTHONPATH=str(Path(__file__).resolve().parents[1] / "src"), CHIEF_TIME_CATALOG=str(self.catalog),
                         HOOPOE_START_FILE=str(self.base / "run/start.url"), HOOPOE_CORE_HELPER="/usr/bin/false", CHIEF_HC="/usr/bin/false",
                         HOOPOE_NATIVE_RUNTIME_SOCKET=str(self.base / "none.sock"))
