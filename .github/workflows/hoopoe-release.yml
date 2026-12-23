@@ -1,0 +1,112 @@
+name: Hoopoe release
+# A pull request builds the files and installs them on macOS and Linux. Pushing a tag such as v0.2.0 also publishes them.
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+*']
+  pull_request:
+    paths:
+      - 'hoopoe/**'
+      - 'superagent/**'
+      - 'herdr-tools/**'
+      - 'scripts/build-hoopoe-workbench.sh'
+      - 'scripts/publish-hoopoe-files.sh'
+      - 'scripts/install-hoopoe-workbench.py'
+      - 'scripts/install.sh'
+      - 'scripts/smoke-hoopoe-install.sh'
+      - '.github/workflows/hoopoe-release.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.2'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install setuptools wheel
+      - name: Install and build what the bundle is made from
+        run: |
+          (cd hoopoe/web && npm ci)
+          (cd superagent && npm ci && npm run build)
+          (cd hoopoe/superagent-host && npm ci)
+          (cd herdr-tools && npm ci && npm run build)
+          tarball="$(cd herdr-tools && npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP" | tail -1)"
+          (cd hoopoe/core && npm install --no-save --package-lock=false --ignore-scripts "$RUNNER_TEMP/$tarball")
+      - name: Build the release files, and a second version to update to
+        run: |
+          version="${GITHUB_REF_NAME}"
+          [[ "$GITHUB_REF" = refs/tags/v* ]] || version=v0.0.1-ci
+          bash scripts/publish-hoopoe-files.sh "$version" "$RUNNER_TEMP/release"
+          git -c user.name=ci -c user.email=ci@localhost commit -q --allow-empty -m next
+          bash scripts/publish-hoopoe-files.sh v99.0.0-ci "$RUNNER_TEMP/next"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hoopoe-release
+          path: ${{ runner.temp }}/release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hoopoe-next
+          path: ${{ runner.temp }}/next
+
+  install:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        # Linux and Apple silicon decide a release. Intel is reported, but does not hold one back.
+        os: [ubuntu-latest, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os == 'macos-15-intel' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.2'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+      - name: Install, update and roll back in a private home
+        run: bash scripts/smoke-hoopoe-install.sh files/hoopoe-release files/hoopoe-next
+      - name: The same through launchd or systemd
+        run: |
+          if [[ "$RUNNER_OS" = Linux ]]; then
+            sudo loginctl enable-linger "$USER"
+            export XDG_RUNTIME_DIR="/run/user/$(id -u)" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus"
+          fi
+          HOOPOE_SMOKE_AUTOSTART=1 bash scripts/smoke-hoopoe-install.sh files/hoopoe-release files/hoopoe-next
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: install
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      checks: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Only a tested commit on main may be published
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          passed="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=verify" --jq '[.check_runs[] | select(.conclusion == "success")] | length')"
+          [[ "$passed" -gt 0 ]]
+      - uses: actions/download-artifact@v4
+        with:
+          name: hoopoe-release
+          path: release
+      - run: |
+          flags=()
+          [[ "$GITHUB_REF_NAME" != *-* ]] || flags+=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" release/* --verify-tag --generate-notes "${flags[@]}"

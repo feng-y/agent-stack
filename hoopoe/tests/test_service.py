@@ -22,7 +22,7 @@ class ServiceTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.base = Path(temp.name).resolve()
         self.catalog = self.base / "goals"
-        self.env = {k: v for k, v in os.environ.items() if k not in ("HC_TERMINAL_ID", "SUPERVISOR_ENABLED", "INVOCATION_ID", "HOOPOE_DETACHED")}
+        self.env = {k: v for k, v in os.environ.items() if k not in ("HC_TERMINAL_ID", "SUPERVISOR_ENABLED", "HOOPOE_MANAGER")}
         self.env.update(PYTHONPATH=str(Path(__file__).resolve().parents[1] / "src"), CHIEF_TIME_CATALOG=str(self.catalog),
                         HOOPOE_START_FILE=str(self.base / "run/start.url"), HOOPOE_CORE_HELPER="/usr/bin/false", CHIEF_HC="/usr/bin/false",
                         HOOPOE_NATIVE_RUNTIME_SOCKET=str(self.base / "none.sock"))
@@ -73,6 +73,12 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(other.returncode, 1)
         self.assertIn("另一个 Hoopoe", other.stderr)
         self.assertIsNone(child.poll())
+
+    def test_starting_never_waits_for_a_host_name_lookup(self):
+        with patch.dict(os.environ), patch("socket.getfqdn", side_effect=AssertionError("looked up a host name")):
+            os.environ.pop("HC_TERMINAL_ID", None)
+            server = web_api.make_server(self.catalog, port=0)
+        server.server_close()
 
     def test_a_failed_start_says_why(self):
         failed = self.run_core("start", "--port", "0", HC_TERMINAL_ID="t1")

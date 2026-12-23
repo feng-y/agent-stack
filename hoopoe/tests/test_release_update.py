@@ -1,0 +1,129 @@
+"""Updating: verify before installing, never switch to a release that cannot read the tasks, and come back when it does not serve."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from chief_time import autostart, release_update as update, service
+
+OLD, NEW = "a" * 40, "b" * 40
+
+
+class UpdateTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.add(OLD)
+        update._switch(self.root, OLD)
+        self.site = self.root / "site"
+        self.site.mkdir()
+        self.publish()
+        self.said, self.restarts, self.service = [], [], None
+        for mock in (patch.object(update, "home", lambda: self.root), patch.dict(os.environ, {"HOOPOE_RELEASE_URL": self.site.as_uri()}),
+                     patch.object(service, "running", lambda catalog: self.service), patch.object(service, "_unrecorded", lambda catalog: None)):
+            mock.start()
+            self.addCleanup(mock.stop)
+        os.environ.pop("HC_TERMINAL_ID", None)
+
+    def add(self, commit, unreadable=0):
+        folder = self.root / "releases" / commit / "bin"
+        folder.mkdir(parents=True)
+        core = folder / "hoopoe-core"
+        core.write_text(f"#!/bin/sh\necho '{{\"tasks\":{{\"unreadable\":{unreadable}}}}}'\nexit 3\n")
+        core.chmod(0o700)
+        (folder.parent / "release-id").write_text(commit + "\n")
+
+    def publish(self, **over):
+        files = {name: hashlib.sha256(name.encode()).hexdigest() for name in (update.ARCHIVE, update.INSTALLER)}
+        for name in files:
+            (self.site / name).write_text(name)
+        (self.site / "release.json").write_text(json.dumps({"version": "v0.2.0", "commit": NEW, "files": files, **over}))
+
+    def change(self, **args):
+        return update.change(self.root / "goals", say=self.said.append, **args)
+
+    def restarting(self, *problems):
+        answers = iter(problems)
+        def restart(catalog, root, commit, seen):
+            self.restarts.append(commit)
+            return next(answers)
+        return patch.object(update, "_restart", restart)
+
+    def test_update_and_rollback_move_one_link_and_remember_the_other(self):
+        self.assertEqual(self.change(check=True), 0)
+        self.assertIn("有新版本：v0.2.0", self.said[-1])
+        self.assertEqual(update.current(self.root), OLD)
+        self.add(NEW)
+        self.service = {"manager": "launchd", "pid": 1, "origin": "http://127.0.0.1:1", "release": OLD}
+        with self.restarting(None, None):
+            self.change()
+            self.assertEqual((update.current(self.root), self.restarts), (NEW, [NEW]))
+            self.change()
+            self.assertIn("已经是最新", self.said[-1])
+            self.change(rollback=True)
+        self.assertEqual((update.current(self.root), self.restarts), (OLD, [NEW, OLD]))
+
+    def test_nothing_is_switched_unless_the_new_release_is_whole_and_reads_every_task(self):
+        with self.assertRaisesRegex(update.UpdateError, "安装失败"):
+            self.change()  # digests match, but this archive is not a release
+        (self.site / update.ARCHIVE).write_text("tampered")
+        with self.assertRaisesRegex(update.UpdateError, "校验值不符"):
+            self.change()
+        for bad in ({"commit": "../x"}, {"version": "latest"}, {"files": {}}):
+            self.publish(**bad)
+            with self.assertRaisesRegex(update.UpdateError, "发布信息格式不对"):
+                self.change()
+        self.publish()
+        self.add(NEW, unreadable=26)
+        with self.assertRaisesRegex(update.UpdateError, "读不了 26 个现有任务"):
+            self.change()
+        (self.root / "releases" / NEW / "bin/hoopoe-core").write_text("#!/bin/sh\nexit 1\n")
+        with self.assertRaisesRegex(update.UpdateError, "不能检查现有任务"):
+            self.change()
+        self.assertEqual(update.current(self.root), OLD)
+        self.assertFalse((self.root / "previous").exists())
+        self.assertEqual([p.name for p in self.root.glob(".update-*")], [])
+
+    def test_a_release_that_does_not_serve_is_taken_back(self):
+        self.add(NEW)
+        self.service = {"manager": "launchd", "pid": 1, "origin": "http://127.0.0.1:1", "release": OLD}
+        with self.restarting("没有启动", None), self.assertRaisesRegex(update.UpdateError, "没有启动\n已退回"):
+            self.change()
+        self.assertEqual((update.current(self.root), self.restarts), (OLD, [NEW, OLD]))
+        self.assertFalse((self.root / "previous").exists())
+
+    def test_a_service_it_cannot_start_again_is_left_alone(self):
+        self.add(NEW)
+        for manager, env in ((None, {}), ("hoopoe-core", {"HC_TERMINAL_ID": "t1"})):
+            self.service = {"manager": manager, "pid": 1, "origin": "http://127.0.0.1:1", "release": OLD}
+            with patch.dict(os.environ, env), self.restarting(), self.assertRaises(update.UpdateError):
+                self.change()
+        self.assertEqual((update.current(self.root), self.restarts), (OLD, []))
+
+
+class AutostartTests(unittest.TestCase):
+    def test_definitions_keep_the_data_directory_and_quote_paths(self):
+        env = {"PATH": "/usr/bin", "CHIEF_TIME_CATALOG": '/data/a "b" 100%/$x', "SECRET_TOKEN": "no"}
+        args = (Path("/home/me/my apps/hoopoe-core"), 8765, Path("/s/start.url"), Path("/s/core.log"))
+        with patch.dict(os.environ, env, clear=True):
+            with patch.object(sys, "platform", "darwin"):
+                mac = plistlib.loads(autostart._definition(*args))
+            with patch.object(sys, "platform", "linux"):
+                unit = autostart._definition(*args).decode()
+        self.assertEqual(mac["ProgramArguments"], ["/home/me/my apps/hoopoe-core", "serve", "--port", "8765", "--start-file", "/s/start.url"])
+        self.assertEqual(mac["EnvironmentVariables"], {"PATH": "/usr/bin", "CHIEF_TIME_CATALOG": env["CHIEF_TIME_CATALOG"], "HOOPOE_MANAGER": "launchd"})
+        self.assertEqual((mac["KeepAlive"], mac["RunAtLoad"], mac["Umask"]), (True, True, 0o077))
+        self.assertIn('ExecStart="/home/me/my apps/hoopoe-core" "serve"', unit)
+        self.assertIn('Environment="CHIEF_TIME_CATALOG=/data/a \\"b\\" 100%%/$x"', unit)
+        self.assertNotIn("SECRET", unit + str(mac))
+
+
+if __name__ == "__main__":
+    unittest.main()
