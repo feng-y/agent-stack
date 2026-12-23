@@ -8,24 +8,10 @@ import { summaryText, threadName, workStatusText } from '../components/coreText.
 import { ChiefModule, type ChiefTheme, type DraftStore, type ThreadRoute, type ThreadTab } from '../module/index.ts';
 import { draftKey, newMessageId, startKey } from '../module/send.ts';
 import { HerdrViewer } from '../features/agents/HerdrViewer.tsx';
-import { DEFAULT_WORKSPACE_KEY, MachineSettings, PeerView, settingsRoute, type SettingsRoute } from './PeerView.tsx';
+import { DEFAULT_WORKSPACE_KEY, localDraftStore } from './store/browser.ts';
+import { MachineSettings, PeerView, settingsRoute, type SettingsRoute } from './PeerView.tsx';
 import { forWorkspace } from './workbench.ts';
 import { PushControl } from './PushControl.tsx';
-
-// localStorage can throw (private mode, blocked storage); drafts then live only for this page.
-function safeStorage(): Storage | null {
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
-
-export const localDraftStore = (storage = safeStorage()): DraftStore => ({
-  get: key => { try { return storage?.getItem(`chief-time:${key}`) ?? null; } catch { return null; } },
-  set: (key, value) => { try { storage?.setItem(`chief-time:${key}`, value); } catch { /* draft stays in memory */ } },
-  remove: key => { try { storage?.removeItem(`chief-time:${key}`); } catch { /* nothing stored */ } },
-});
 
 const catalog = goalCatalog();
 type Live = Extract<ThreadSummary, { unavailable?: false }>;

@@ -50,11 +50,11 @@ try {
       { name: 'fixture', repo, worktreeRoot: trees });
     await button('设置').click();
     await button('Pipeline').click();
-    await page.getByRole('combobox', { name: '默认 Pipeline' }).selectOption('rook-delivery@1');
+    await page.getByRole('button', { name: /rook-delivery@1/ }).click();
     assert.equal((await readPost('/machines/local/pipeline-default', () => button('保存默认 Pipeline').click())).defaultPipeline, 'rook-delivery@1');
     await page.reload();
     await page.getByRole('list', { name: '模板阶段' }).getByText('Review', { exact: true }).waitFor();
-    assert.equal(await page.getByRole('combobox', { name: '默认 Pipeline' }).inputValue(), 'rook-delivery@1');
+    await page.getByRole('button', { name: /rook-delivery@1 · 当前默认/ }).waitFor();
     await button('返回工作台').click();
     await button('打开 fixture 项目').click();
     await button('交办任务').click();
@@ -84,7 +84,9 @@ try {
     const taskState = page.waitForResponse(response =>
       response.ok() && response.url() === origin + `/api/chief/v1/machines/local/goals/${goal}/state`);
     if (channel) {
-      await sidebar.getByRole('button', { name: '#' + channel, exact: true }).click();
+      const project = sidebar.getByRole('button', { name: channel, exact: true });
+      await project.waitFor();
+      if (await project.getAttribute('aria-expanded') !== 'true') await project.click();
       await sidebar.getByRole('button', { name: 'Delivery workspace fixture', exact: true }).click();
       assert.equal(new URL(page.url()).searchParams.get('thread'), goal);
     } else await page.goto(origin + `/?machine=local&thread=${goal}`);

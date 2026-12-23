@@ -170,6 +170,8 @@ class WebApiTest(unittest.TestCase):
             propose("second goal")
             todo = self.request("machines/local/goals/first/state")[1]["todos"][0]
             self.assertEqual(("running", 1), (todo["goalState"], waiting()))
+            inbox = self.request("goals")[1][0]["inbox"]
+            self.assertEqual([("align", "goal-work", "second goal")], [(x["kind"], x["id"], x["title"]) for x in inbox])
             self.assertEqual((2, "second goal", [{"id": "c2", "text": "suite", "check": ["make", "test"]}], "the user said so"),
                              tuple(todo["goalDraft"][k] for k in ("revision", "goal", "criteria", "basis")))
             self.assertEqual(403, self.request(route, {"profile": profile, "todoId": "work", "action": "confirm", "revision": 2, "seen": ""},
@@ -250,6 +252,15 @@ class WebApiTest(unittest.TestCase):
         self.assertEqual(self.request("goals", host="other.example.test")[0], 403)
         self.assertEqual(self.request("goals", {}, host="hoopoe.example.test", origin="http://hoopoe.example.test")[0], 403)
         self.assertEqual(self.request("goals", host="127.0.0.1:9999")[0], 200)
+
+    def test_inbox_names_the_action_each_wait_takes(self):
+        ask = lambda ident, kind: {"id": ident, "kind": kind, "question": ident, "created": 7}
+        kinds = lambda **m: [x["kind"] for x in web_api.inbox(None, m, "ok", [], [])]
+        self.assertEqual(["answer", "decide", "accept"],
+                         [x["kind"] for x in web_api.inbox(None, {}, "ok", [], [ask("a", "product"), ask("b", "merge"), ask("c", "accept")])])
+        self.assertEqual(["fix"], kinds(chiefStart={"prompt": "directory_trust"}))
+        self.assertEqual([["fix"], ["resume"], []], [[x["kind"] for x in web_api.inbox(None, {}, health, [], [])]
+                         for health in ("chief approval pending", "chief runtime rate limited", "running")])
 
     def test_push_snapshot_uses_open_decisions_and_accepted_todos(self):
         root = self.create()

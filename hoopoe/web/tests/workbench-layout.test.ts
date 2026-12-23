@@ -17,7 +17,7 @@ test('last adjusted pane gets priority without changing preferred widths when fo
   assert.deepEqual(fitWorkbenchWidths(preferred, 1560, open), { navigation: 360, details: 410 });
 });
 test('invalid stored widths use sane defaults and oversized widths are clamped', () => {
-  assert.deepEqual(readWidthPreferences('{bad'), { navigation: 248, details: 304, priority: 'details' });
-  assert.deepEqual(readWidthPreferences('{"navigation":"300","details":900}'), { navigation: 248, details: 500, priority: 'details' });
+  assert.deepEqual(readWidthPreferences('{bad'), { navigation: 264, details: 344, priority: 'details' });
+  assert.deepEqual(readWidthPreferences('{"navigation":"300","details":900}'), { navigation: 264, details: 500, priority: 'details' });
   assert.equal(panelWidthLimit('details', 1100, 250), 290);
 });

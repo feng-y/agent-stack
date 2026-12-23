@@ -276,17 +276,17 @@ try {
     await twoFrames();
     const header = await box('header.peer-bar');
     const thread = await box('.peer-thread');
-    assert.deepEqual(header, {x: 0, y: 0, width, height: 46});
-    assert.deepEqual(thread, {x: left, y: 46, width: width - left - right, height: height - 46});
+    assert.deepEqual(header, {x: 0, y: 0, width, height: 48});
+    assert.deepEqual(thread, {x: left, y: 48, width: width - left - right, height: height - 48});
     assert.equal((await box('.peer-tasks')).width, left);
     assert.equal((await box('.peer-agents')).width, right);
-    const heading = await box('.peer-chat-heading');
+    // One centred column: the composer, what sits on it, and the messages above.
     const composer = await box('.peer-compose');
-    assert.equal(heading.x + heading.width / 2, thread.x + thread.width / 2);
-    assert.equal(heading.width, Math.min(thread.width - 74, 1000));
-    assert.equal(composer.x, heading.x);
-    assert.equal(composer.width, heading.width);
-    assert.equal(composer.y + composer.height, height - (width === 2560 ? 24 : 18));
+    const chips = await box('.peer-chips');
+    const messages = await box('.peer-conversation');
+    for (const part of [composer, chips, messages]) assert.equal(part.x + part.width / 2, thread.x + thread.width / 2);
+    assert.deepEqual([composer.width, chips.width, messages.width], [752, 752, 720]);
+    assert.equal(composer.y + composer.height, height - 24);
     await shot(`workflow-task-${width}`);
   }
 
@@ -295,7 +295,7 @@ try {
   const draft = '未发送的任务反馈';
   const composer = page.getByRole('textbox', {name:'任务反馈'});
   await composer.fill(draft);
-  const sheet = { x: 0, y: 46, width: 390, height: 798 };
+  const sheet = { x: 0, y: 48, width: 390, height: 796 };
   await button('展开任务详情').click();
   assert.deepEqual(await box('.peer-agents'), sheet);
   assert.equal(await page.locator('.peer-thread').getAttribute('inert'), '');
@@ -326,7 +326,7 @@ try {
   await button('展开侧栏').click();
   await assertWorkspace('fixture-host');
   assert.equal(await folder('置顶 other').getAttribute('aria-pressed'), 'true');
-  await folder('fixture').click();
+  // Entering a Workspace opens the Thread that needs the user most, so its project is already unfolded.
   await control().click();
   await page.getByRole('heading', { name: 'Control task', exact: true }).waitFor();
   assert.equal(page.url(), sameTask);

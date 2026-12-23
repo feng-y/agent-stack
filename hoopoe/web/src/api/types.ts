@@ -557,6 +557,14 @@ export interface ChiefStart {
   herdr?: { state: string; space?: string; tab?: string; keep?: boolean; reason?: string };
 }
 
+/** The user's inbox belongs to the Workspace; `id` is the card to open in the Thread, empty when the Thread itself is the place. */
+export interface InboxItemDto {
+  kind: 'answer' | 'align' | 'decide' | 'fix' | 'resume' | 'accept';
+  id: string;
+  title: string;
+  since: Epoch | null;
+}
+
 export type ThreadSummary = { thread: string; unavailable: true } | {
   pipeline?: Pick<PipelineDto, "id" | "name"> | null;
   delivery?: PipelineDto["delivery"];
@@ -572,6 +580,7 @@ export type ThreadSummary = { thread: string; unavailable: true } | {
   chiefStart?: ChiefStart | null;
   counts: ThreadCounts;
   goalsForUser?: number; // Goals that wait for the user's confirmation or acceptance outside an Ask
+  inbox?: InboxItemDto[]; // absent from an older Core
   progress: ProgressDto;
   decision: DecisionPreviewDto;
   workStatus: WorkStatus;

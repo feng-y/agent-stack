@@ -1,17 +1,18 @@
 import { useState } from 'react';
 import { errorCode } from '../../api/error.ts';
 import type { ApiErrorCode, GoalActionInput, TodoDto } from '../../api/types.ts';
+import { Mark } from '../../components/Mark.tsx';
 import { Markdown } from '../../components/Markdown.tsx';
 import { ERROR_TEXT, formatTime } from '../../components/ui.tsx';
 import { commandText, criterionText, goalForUser } from './goal.ts';
 
+/** Each criterion with its result and what proves it. */
 export function Criteria({ todo }: { todo: TodoDto }) {
   if (!todo.criteria?.length) return null;
-  return <ul className="ct-checklist" aria-label="逐条验收">
-    {todo.criteria.map(c => <li key={c.id} data-result={c.result ?? 'none'}>
-      <span>{c.text}<small className="ct-meta"> · {criterionText(c)}</small></span>
-    </li>)}
-  </ul>;
+  return <table className="ct-criteria"><thead><tr><th>验收项</th><th>结果</th><th>依据</th></tr></thead>
+    <tbody>{todo.criteria.map(c => <tr key={c.id} data-result={c.result ?? 'none'}><td>{c.text}</td>
+      <td>{c.result === 'passed' ? <><Mark kind="ok"/>通过</> : c.result === 'failed' ? <><Mark kind="no"/>未通过</> : c.result === 'waived' ? <><Mark kind="check"/>已接受</> : <><Mark kind="todo"/>未验证</>}</td>
+      <td title={c.check ? commandText(c.check) : undefined}>{criterionText(c)}</td></tr>)}</tbody></table>;
 }
 
 /** The user's own act on a Goal: put the Chief's draft in force or drop it, or accept the proven Goal. */
@@ -49,7 +50,7 @@ export function GoalCard({ todo, disabled, act, refresh }: {
   const next = new Set((draft?.criteria ?? []).map(c => c.text));
   const dropped = (todo.criteria ?? []).filter(c => !next.has(c.text));
   return <section className="ct-card ct-goal-card" id={'goal-' + todo.id} data-goal-action={kind} tabIndex={-1} aria-label={kind === 'confirm' ? '确认目标' : '验收目标'}>
-    <div className="ct-row"><span className="ct-pending">● 待你处理</span><span className="ct-meta">类别 {todo.id}</span></div>
+    <div className="ct-row"><span className="ct-pending">{kind === 'confirm' ? '对齐' : '验收'}</span><span className="ct-meta">类别 {todo.id}</span></div>
     {kind === 'confirm' && draft ? <>
       <h3>{todo.goalState === 'review' ? '确认目标后才会开工' : 'Chief 建议修改目标'}</h3>
       <div className="ct-ask-basis"><span>Chief 说明</span>{draft.basis.trim() ? <Markdown text={draft.basis}/> : '未记录理由'}</div>

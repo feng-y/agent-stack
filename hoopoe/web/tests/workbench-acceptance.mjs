@@ -95,7 +95,7 @@ try {
     nodes.map(node => ({ id: node.value, label: node.textContent }))),
   taskOptions.pipelines.map(p => ({ id: p.id, label: p.name + ' · ' + p.id })));
   const bot = taskOptions.developmentBot;
-  await dialog.getByText(bot.id + '@' + bot.version).waitFor();
+  assert.equal(await dialog.getByText('开发 Bot', { exact: false }).count(), 0); // only a Pipeline that dispatches development names one
   assert.deepEqual(Object.keys(bot).sort(), ['id', 'name', 'version']);
   await dialog.getByLabel('任务名').fill('Workbench fixture task');
   await dialog.getByLabel('交付目标').fill('Document the sample behavior');
@@ -120,9 +120,10 @@ try {
   assert.equal(await page.getByRole('button', { name: '选择执行入口' }).count(), 0);
   await page.getByRole('button', { name: '关闭阶段与证据' }).click();
   const right = page.getByRole('complementary', { name: '任务详情' });
-  await right.getByRole('region', { name: '运行观察' }).waitFor();
-  assert.equal(await right.getByRole('region', { name: '待我决定' }).count(), 0);
+  await right.getByRole('region', { name: 'Pipeline 进度' }).waitFor();
+  assert.equal(await page.getByRole('list', { name: '待我处理' }).count(), 0);
   await right.getByText(/Worker 与运行详情/).click();
+  await right.getByRole('region', { name: '运行观察' }).waitFor();
   await right.getByText('当前没有执行中的 Agent').waitFor();
   await right.getByText(/Worker 与运行详情/).click();
   const route = new URL(page.url());
