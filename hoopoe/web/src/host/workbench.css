@@ -74,7 +74,7 @@
 /* Left: where to go */
 .peer-apple .peer-body > .peer-tasks { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; padding: 8px 8px 0; overflow: hidden; border-inline-end: 1px solid var(--peer-line); background: var(--peer-side); font-size: 14px; }
 .peer-apple .peer-tasks > * { flex: none; }
-.peer-entries { display: grid; gap: 2px; }
+.peer-entries { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .peer-apple .peer-entry { display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: 100%; height: 32px; margin: 0; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--peer-sub); font: inherit; text-align: start; cursor: pointer; }
 .peer-entry:hover { background: var(--peer-soft); }
 .peer-entry[aria-current=page] { background: var(--peer-pick); color: var(--peer-text); }
@@ -122,7 +122,7 @@
 .peer-apple :is(.peer-project-row, .peer-project-action):hover { background: var(--peer-soft); color: var(--peer-text); }
 .peer-project-action:disabled { opacity: .45; cursor: default; }
 .peer-apple .peer-project-threads { display: grid; gap: 2px; margin: 2px 0 0; padding: 0; border: 0; }
-.peer-project-threads > p { margin: 4px 0 4px 34px; }
+[data-chief-time].peer-apple .peer-project-threads > p { margin: 4px 0 4px 34px; }
 .peer-apple .peer-thread-tree-row { display: flex; align-items: center; gap: 12px; width: 100%; box-sizing: border-box; margin: 0; padding: 5px 8px 5px 13px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; line-height: 20px; text-align: start; cursor: pointer; scroll-margin: 8px 0 28px; }
 .peer-thread-tree-row:hover { background: var(--peer-soft); }
 .peer-apple .peer-thread-tree-row[aria-current=page] { background: var(--peer-pick); color: inherit; font-weight: 400; }
@@ -136,10 +136,15 @@
 .peer-sidebar-settings { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; padding: 4px 0 8px; border: 0; }
 .peer-sidebar-setting { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--peer-muted); cursor: pointer; }
 .peer-sidebar-setting:hover { background: var(--peer-pick); color: var(--peer-text); }
-.peer-apple .peer-workspace-switch { display: flex; align-items: center; gap: 4px; min-width: 0; margin: 0; padding: 0; border: 0; color: var(--peer-muted); font-size: 12px; }
-.peer-apple .peer-workspace-switch select { max-width: 120px; height: 28px; padding: 0 4px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-overflow: ellipsis; }
-.peer-apple .peer-workspace-switch select:hover { background: var(--peer-soft); }
-.peer-workspace-health { display: flex; gap: 4px; white-space: nowrap; } .peer-workspace-health small { font-size: 12px; }
+/* Which workspace, first in the column. The dot says connected; words appear only when something is wrong. */
+.peer-workspace-switch { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; height: 32px; box-sizing: border-box; padding-inline: 8px; border-radius: 8px; }
+.peer-workspace-switch:hover { background: var(--peer-soft); }
+.peer-workspace-switch::before { content: ''; flex: none; width: 8px; height: 8px; margin: 4px; border-radius: 50%; background: var(--idle-dot); }
+.peer-workspace-switch:has([data-state=done])::before { background: var(--ok-dot); }
+.peer-workspace-switch:has([data-state=stop])::before { background: var(--stop-dot); }
+.peer-workspace-switch select { flex: 1; min-width: 0; height: 32px; margin-inline-start: -4px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-overflow: ellipsis; cursor: pointer; }
+.peer-workspace-switch small { flex: none; color: var(--stop); font-size: 12px; }
+.peer-workspace-switch small:not([role], [data-state=stop]) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 .peer-apple .peer-body > .peer-tasks { container-type: inline-size; }
 @container (max-width: 236px) { .peer-workspace-counters .peer-nav-dot, .peer-search kbd { display: none; } }
@@ -336,7 +341,7 @@ td > .ct-mark { margin-inline-end: 6px; }
 .peer-apple .peer-body[data-narrow] > .peer-scrim { display: block; position: absolute; inset: var(--peer-bar-height) 0 0; z-index: 3; border: 0; background: #18181b52; }
 .peer-apple .peer-body[data-narrow] > :is(.peer-tasks, .peer-agents):not([data-mobile-open]) { display: none; }
 .peer-body[data-narrow] .peer-map { display: none; }
-@media (max-width: 979px) { .peer-tab:not([data-current]) { display: none; } }
+@media (max-width: 1015px) { .peer-tab:not([data-current]) { display: none; } }
 @media (hover: none) { .peer-search kbd { display: none; } .peer-project-header .peer-project-action[aria-pressed] { position: static; opacity: 1; } .peer-apple .peer-project-header .peer-project-row > svg { visibility: visible !important; } }
 @media (max-width: 620px) {
   [data-chief-time].ct-root.peer-root.peer-apple { --peer-bar-height: calc(48px + env(safe-area-inset-top)); }

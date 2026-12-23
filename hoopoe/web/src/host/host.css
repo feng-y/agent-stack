@@ -409,12 +409,6 @@ body { min-width: 320px; }
 }
 .peer-sidebar-toggle { width:34px; height:34px; border-color:var(--peer-line); }
 .peer-sidebar-toggle:hover,.peer-project-action:hover { background:var(--peer-soft); }
-.peer-workspace-switch { padding:4px 3px 12px; border-bottom:1px solid var(--peer-line); margin-bottom:12px; }
-.peer-workspace-switch label { display:grid; gap:4px; color:var(--peer-muted); font-size:11px; }
-.peer-workspace-switch select { width:100%; border:1px solid var(--peer-line); border-radius:6px; padding:6px; color:var(--peer-text); background:var(--peer-bg); font:inherit; font-size:13px; font-weight:600; }
-.peer-workspace-health { display:grid; gap:3px; margin-top:5px; color:var(--peer-muted); font-size:11px; }
-.peer-workspace-health span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.peer-workspace-health small { font-size:inherit; }
 .peer-project-header { display:flex; align-items:center; }
 .peer-project-row {
   display:flex; align-items:center; gap:6px; flex:1; min-width:0; width:100%; padding:6px;

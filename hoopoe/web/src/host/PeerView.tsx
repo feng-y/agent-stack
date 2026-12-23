@@ -37,7 +37,7 @@ import type { DraftStore } from '../module/index.ts';
 function PeerHealth({ id }: { id: string }) {
   const [read] = useState(() => (signal: AbortSignal) => peers.status(id, signal));
   const { data, down } = useRead(read, 0, 15000);
-  return <small title={data && `Core v${data.version}`}>{down ? '连接异常' : data ? '已连接' : '正在检查…'}</small>;
+  return <small title={data && `Core v${data.version}`} data-state={down ? 'stop' : data ? 'done' : undefined}>{down ? '连接异常' : data ? '已连接' : '正在检查…'}</small>;
 }
 
 const WORKSPACE_SETTINGS = [['workspace','工作区与项目'], ['execution','模型与默认执行'],
@@ -55,22 +55,20 @@ function useFolded() {
   return { ...folded, toggle };
 }
 
-function WorkspaceSwitch({ machine, onSelect }: { machine: string; onSelect: (id: string) => void }) {
+const ADD_WORKSPACE = '+'; // never a workspace key: keys start with a letter or digit
+function WorkspaceSwitch({ machine, onSelect, onAdd }: { machine: string; onSelect: (id: string) => void; onAdd: () => void }) {
   const [read] = useState(() => peers.list);
   const { data, down } = useRead(read, 0, 15000);
   const owner = data?.find(entry => entry.key === machine);
   const host = owner?.ssh ? `Host ${owner.ssh} · Core ${owner.node}` : machine === 'local' ? '本机 Core' : machine;
-  return <div className="peer-workspace-switch">
-    <label>
-      <select aria-label="工作区" title={host} value={machine} onChange={e => onSelect(e.target.value)}>
-        {!owner && <option value={machine}>{machine === 'local' ? '本机' : machine}</option>}
-        {data?.map(entry => <option value={entry.key} key={entry.key}>{entry.label}</option>)}
-      </select>
-    </label>
-    <div className="peer-workspace-health">
-      <span title={host}>工作区 · <PeerHealth key={machine} id={machine}/></span>
-      {down && <small role="status">已登记工作区暂不可读</small>}
-    </div>
+  return <div className="peer-workspace-switch" title={host}>
+    <select aria-label="工作区" value={machine} onChange={e => e.target.value === ADD_WORKSPACE ? onAdd() : onSelect(e.target.value)}>
+      {!owner && <option value={machine}>{machine === 'local' ? '本机' : machine}</option>}
+      {data?.map(entry => <option value={entry.key} key={entry.key}>{entry.label}</option>)}
+      <option value={ADD_WORKSPACE}>添加工作区…</option>
+    </select>
+    <PeerHealth key={machine} id={machine}/>
+    {down && <small role="status">列表暂不可读</small>}
   </div>;
 }
 
@@ -677,7 +675,7 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
       notice={countsFresh ? '' : down ? '任务状态待核对' : '正在读取任务状态'}
       projectNotice={channels.down ? `项目暂不可读${channels.data ? '，显示上次读取的结果' : ''}。` : ''}
       query={search} searchBox={searchBox} canLink={canLink} canCreate={canLink && Boolean(channels.data?.length)}
-      workspace={<WorkspaceSwitch machine={machine} onSelect={selectWorkspace}/>}
+      workspace={<WorkspaceSwitch machine={machine} onSelect={selectWorkspace} onAdd={() => openSettings('workspace')}/>}
       onQuery={setSearch} onFilter={focusWorkspace} onCreate={() => create({ project: info?.name ?? null })} onLink={openLink}
       onExpand={(name, expanded) => updateProject(name, { expanded })} onPin={(name, pinned) => updateProject(name, { pinned })}
       onProject={pick} onThread={openTask} onSettings={() => openSettings('workspace')}/>
@@ -765,6 +763,7 @@ function ChannelPage({ machine, channel, info, tasks, loading, down, unauthentic
         </tr>)}</tbody></table>}
       {!down && !loading && !emptyWorkspace && !visible.length && (tab === 'all' && info
         ? <div className="peer-conversation-empty"><strong>{title} 还没有任务</strong></div>
+        : tab === 'all' && channel === null ? <div className="peer-conversation-empty"><strong>还没有任务</strong><p>交办第一件事后，进展和待你处理的事会显示在这里。</p></div>
         : <p className="peer-muted">暂无这一类任务。</p>)}
       {loading && !down && <p className="peer-muted">正在读取…</p>}
     </div>

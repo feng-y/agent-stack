@@ -1,9 +1,9 @@
 // CSS pixels. Keep the conversation usable before spending space on either side.
 export const WORKBENCH_CENTER_MIN = 560;
-export const WORKBENCH_DRAWER_QUERY = '(max-width: 979px)';
+export const WORKBENCH_DRAWER_QUERY = '(max-width: 1015px)'; // the least the three columns need is 220 + 560 + 236
 
 export const WORKBENCH_PANELS = {
-  navigation: { min: 180, max: 400, initial: 264 },
+  navigation: { min: 220, max: 400, initial: 264 },
   details: { min: 236, max: 500, initial: 344 },
 } as const;
 export type WorkbenchPanel = keyof typeof WORKBENCH_PANELS;
