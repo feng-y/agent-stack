@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { globSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
-import { cliPath, hex, PEER_PROTOCOL, slug, SSH_OPTIONS } from './peers.js';
+import { cliPath, hex, PEER_PROTOCOL, slug, sshArgs } from './peers.js';
 
 export interface SshHost { ssh: string; host: string }
 export type Probe = { state: 'found'; node: string; cli: string } | { state: 'uninitialized' | 'missing' | 'hostkey' | 'auth' | 'unreachable' | 'unreadable' };
@@ -57,12 +57,15 @@ const script = (init: boolean) => `sh -c 'for c in "$(command -v hoopoe-core)" "
   + `echo "$c"; exec "$c" peer; fi; done; exit 44'`;
 
 type Run = (alias: string, command: string, request: string) => Promise<{ code: number; stdout: string; stderr: string }>;
-const overSsh: Run = (alias, command, request) => new Promise(done => {
-  const child = execFile('ssh', [...SSH_OPTIONS, '--', alias, command], { timeout: 12000, maxBuffer: 65536 },
-    (error, stdout, stderr) => done({ code: error ? typeof error.code === 'number' ? error.code : 255 : 0, stdout, stderr }));
-  child.stdin?.on('error', () => {});
-  child.stdin?.end(request);
-});
+const overSsh: Run = async (alias, command, request) => {
+  const target = await sshArgs(alias);
+  return new Promise(done => {
+    const child = execFile('ssh', [...target, command], { timeout: 12000, maxBuffer: 65536 },
+      (error, stdout, stderr) => done({ code: error ? typeof error.code === 'number' ? error.code : 255 : 0, stdout, stderr }));
+    child.stdin?.on('error', () => {});
+    child.stdin?.end(request);
+  });
+};
 
 /** Ask one host for its Core. A Core refuses an unpinned request with its own identity, so finding it runs nothing. */
 export async function probe(alias: string, init = false, run: Run = overSsh): Promise<Probe> {

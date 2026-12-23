@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
-import { callPeer, parsePeer, PeerCatalog } from '../dist/peers.js';
+import { callPeer, parsePeer, PeerCatalog, sshArgs } from '../dist/peers.js';
 const peer = { key: 'pod', label: 'Pod', ssh: 'pod', node: 'a'.repeat(32), cli: '/home/test/bin/hoopoe-core' };
 const respond = (request, change = {}) => JSON.stringify({ ...JSON.parse(request), status: 200, data: { ok: true }, ...change });
 
@@ -39,4 +39,23 @@ test('catalog changes do not change the stable routing key on rename', async () 
     await cat.update(() => []);
     assert.deepEqual(await cat.list(), []);
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('requests to one host share a connection, unless the user already set that up', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'hoopoe-ssh-'));
+  const path = process.env.PATH;
+  try {
+    const ssh = answer => writeFile(join(dir, 'ssh'), `#!/bin/sh\n${answer}\n`, { mode: 0o700 });
+    process.env.PATH = dir + ':' + path;
+    await ssh("echo 'controlpath none'");
+    const args = await sshArgs('pod', '/Users/me');
+    assert.ok(args.includes('-oControlPath=/Users/me/.ssh/hoopoe-%C') && args.includes('-oControlMaster=auto'));
+    assert.deepEqual(args.slice(-2), ['--', 'pod']);
+    const shares = async home => (await sshArgs('pod', home)).some(a => a.startsWith('-oControl'));
+    assert.equal(await shares('/home/' + 'x'.repeat(40)), false); // too long for a socket: ssh would refuse to connect at all
+    await ssh("echo 'controlpath /home/me/.ssh/own'");
+    assert.equal(await shares('/Users/me'), false);
+    await ssh('exit 1');
+    assert.equal(await shares('/Users/me'), false);
+  } finally { process.env.PATH = path; await rm(dir, { recursive: true, force: true }); }
 });

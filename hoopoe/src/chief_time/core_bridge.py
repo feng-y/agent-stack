@@ -42,30 +42,32 @@ def local_only(handler):
         raise ApiError(403, "forbidden", "只能从本机工作台添加已配对的 SSH 工作区")
 
 
-def ssh_workspace(handler, alias, add):
+def find_core(catalog, alias, add):
     """Report the Core one SSH host runs; on add, pin the identity that same connection returned."""
     from .core_peer import identity
     from .web_api import ApiError
+    if not re.fullmatch(ALIAS, alias) or alias == "local":
+        raise ApiError(400, "invalid", "SSH 别名格式不正确")
     found, peers = run("probe", alias, *(["init"] if add else [])), run("list")
     if not isinstance(found, dict) or not isinstance(peers, list):
         raise ApiError(503, "unavailable", "local hoopoe-core is not available")
-    reply = {"state": found.get("state")}
-    if reply["state"] == "found":
-        try:
-            here = identity(handler.server.catalog)
-        except (OSError, ValueError):
-            here = None
-        known = next((p for p in peers if p["node"] == found["node"]), None)
-        if found["node"] == here:
-            reply = {"state": "local"}
-        elif known:
-            reply = {"state": "registered", "key": known["key"], "label": known["label"]}
-        elif add:
-            saved = run("add", alias, alias, alias, found["node"], found["cli"])
-            if not isinstance(saved, dict) or saved.get("key") != alias:
-                raise ApiError(502, "unknown", "未确认新增。先刷新工作区列表；若未出现，再重新检测")
-            reply = {"state": "registered", "key": alias, "label": alias}
-    return handler.reply(200, reply)
+    if found.get("state") != "found":
+        return {"state": found.get("state")}
+    try:
+        here = identity(catalog)
+    except (OSError, ValueError):
+        here = None
+    if found["node"] == here:
+        return {"state": "local"}
+    known = next((p for p in peers if p["node"] == found["node"]), None)
+    if known:
+        return {"state": "registered", "key": known["key"], "label": known["label"]}
+    if not add:
+        return {"state": "found"}
+    saved = run("add", alias, alias, alias, found["node"], found["cli"])
+    if not isinstance(saved, dict) or saved.get("key") != alias:
+        raise ApiError(502, "unknown", "未确认新增。先刷新工作区列表；若未出现，再重新检测")
+    return {"state": "registered", "key": alias, "label": alias}
 
 
 def route(handler, method, parts, query):
@@ -84,10 +86,7 @@ def route(handler, method, parts, query):
         return handler.reply(200, hosts)
     if parts in (["machines", "ssh-probe"], ["machines", "ssh-add"]) and method == "POST":
         local_only(handler)
-        alias = handler.body({"ssh": str})["ssh"]
-        if not re.fullmatch(ALIAS, alias) or alias == "local":
-            raise ApiError(400, "invalid", "SSH 别名格式不正确")
-        return ssh_workspace(handler, alias, parts[1] == "ssh-add")
+        return handler.reply(200, find_core(handler.server.catalog, handler.body({"ssh": str})["ssh"], parts[1] == "ssh-add"))
     if parts == ["machines"] and method == "POST":
         local_only(handler)
         p = handler.body(dict.fromkeys(("key","label","ssh","node","cli"), str))

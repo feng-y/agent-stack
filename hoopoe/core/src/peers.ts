@@ -1,13 +1,28 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFile, rename, mkdir, open, unlink } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
 
 export const PEER_PROTOCOL = 'hoopoe-core.v1';
 export const slug = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/;
 export const hex = /^[0-9a-f]{32}$/;
 export const cliPath = /^\/[a-zA-Z0-9_.\/-]+\/hoopoe-core$/;
-export const SSH_OPTIONS = ['-T', '-oBatchMode=yes', '-oStrictHostKeyChecking=yes', '-oConnectTimeout=4'];
+// Keepalive drops a dead connection after about 30 s, so the next request opens a new one.
+const SSH_OPTIONS = ['-T', '-oBatchMode=yes', '-oStrictHostKeyChecking=yes', '-oConnectTimeout=4', '-oServerAliveInterval=15', '-oServerAliveCountMax=2'];
+
+/** Share one connection per host between requests and keep it for a minute after the last. A user's own sharing setup wins. */
+export function sshArgs(alias: string, home = homedir()): Promise<string[]> {
+  return new Promise(resolve => {
+    execFile('ssh', ['-G', '--', alias], { timeout: 4000 }, (error, stdout) => {
+      const own = /^controlpath (?!none$)/m.test(stdout);
+      const path = join(home, '.ssh', 'hoopoe-%C');
+      // ssh refuses a socket path over 104 bytes on macOS; it expands %C to 40 and adds 17 while connecting.
+      const fits = Buffer.byteLength(path) - 2 + 40 + 17 < 104;
+      resolve([...SSH_OPTIONS, ...(error || own || !fits ? [] : ['-oControlMaster=auto', '-oControlPath=' + path, '-oControlPersist=60']), '--', alias]);
+    }).stdin?.end();
+  });
+}
 export interface Peer { key: string; label: string; ssh: string; node: string; cli: string }
 export type PeerOperation = 'status' | 'goals' | 'channels' | 'channel-link' | 'state' | 'agent' | 'artifact' | 'message' | 'decision' | 'goal' | 'runtimes' | 'discover' | 'runtime-choices' | 'task-options' | 'pipeline-default' | 'pipeline-templates' | 'pipeline-template-write' | 'bot-templates' | 'bot-template-write' | 'bot-settings' | 'bot-save' | 'runtime-select' | 'runtime-default' | 'magpie-connect' | 'task-create' | 'task-start' | 'native-runtime-state' | 'native-runtime-select' | 'native-runtime-submit' | 'native-runtime-answer' | 'native-runtime-interrupt' | 'native-runtime-queue';
 type Args = Record<string, string>;
@@ -27,10 +42,11 @@ export function parsePeer(input: unknown): Peer {
   return { key: p.key, label: p.label.trim(), ssh: p.ssh, node: p.node, cli: p.cli };
 }
 
-export function invokePeer(peer: Peer, request: string): Promise<string> {
+export async function invokePeer(peer: Peer, request: string): Promise<string> {
+  const target = await sshArgs(peer.ssh);
   return new Promise((resolve, reject) => {
     // The remote program is a locally configured fixed absolute path. Arguments and user text travel only on stdin.
-    const child = execFile('ssh', [...SSH_OPTIONS, '--', peer.ssh, peer.cli, "peer"], { timeout: 12000, maxBuffer: 4 * 1024 * 1024 + 8192 },
+    const child = execFile('ssh', [...target, peer.cli, "peer"], { timeout: 12000, maxBuffer: 4 * 1024 * 1024 + 8192 },
     (err, stdout) => err ? reject(Error('peer response unavailable')) : resolve(stdout));
     child.stdin?.on('error', () => {}); // execFile owns the outcome; a closed pipe is not proof of non-execution.
     child.stdin?.end(request);
