@@ -141,6 +141,11 @@ def local_call(catalog, op, args):
                         else development_bot.save_setting(catalog,args["field"],args["channel"],args["text"],args["expect"]))
             except ValueError as e:
                 return fail(400,str(e))
+        elif op == "discover":
+            if args:
+                return fail(400, "invalid arguments")
+            from .discovery import discover as found
+            data = found(catalog)
         elif op == "channels":
             if args:
                 return fail(400, "invalid arguments")

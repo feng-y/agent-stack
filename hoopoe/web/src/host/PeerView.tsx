@@ -10,6 +10,7 @@ import { ArrowUp, PanelLeft, PanelRight, Plus, Settings, X } from 'lucide-react'
 import { agentGroups, candidateEvidence, deliveryReport, evidenceLink } from './report.ts';
 import { peers } from '../api/http.ts';
 import { useRead } from './useRead.ts';
+import { FoundMagpie, FoundProjects, SshHosts } from './Discovery.tsx';
 import { WorkbenchPanels } from './WorkbenchPanels.tsx';
 import { WORKBENCH_DRAWER_QUERY } from './workbenchLayout.ts';
 import { BotSettings, PipelineSettings, ProjectMemorySettings } from './WorkspaceTemplates.tsx';
@@ -93,29 +94,19 @@ function WorkspaceEnrollment({onSaved,onOpen}: {onSaved:()=>void; onOpen:(id:str
   const [saved,setSaved]=useState<string>();
   const [error,setError]=useState('');
   const lock=useRef(false);
-  const basics=[['label','工作区名称','开发机'],['ssh','已有 SSH 别名','dev-linux']] as const;
-  const connection=[['node','Core ID','运行 hoopoe-cli core-peer-id'],
+  const fields=[['label','工作区名称','开发机'],['ssh','已有 SSH 别名','dev-linux'],['node','Core ID','运行 hoopoe-cli core-peer-id'],
     ['cli','Core 安装路径','/home/you/.local/bin/hoopoe-core']] as const;
   const [open,setOpen]=useState(false);
-  const details=useRef<HTMLDetailsElement>(null);
-  const field=([key,label,hint]: (typeof basics | typeof connection)[number])=><label key={key}>{label}
-    <input required value={form[key]} placeholder={hint} maxLength={key==='cli'?600:key==='node'?32:80}
-      disabled={saving} autoComplete="off" spellCheck={false}
-      onChange={e=>{change({...form,[key]:e.target.value});setSaved(undefined);setError('');}}/>
-  </label>;
   return <>
     <button type="button" className="ct-button" aria-expanded={open} onClick={()=>setOpen(value=>!value)}>新增工作区</button>
     <section className="peer-settings-card peer-workspace-enrollment" aria-label="新增工作区" hidden={!open}>
-    <h3>连接已安装 Hoopoe Core 的主机</h3>
-    <p>连接一台已安装 Hoopoe Core 的主机。使用这台机器已有的 SSH 连接，不输入密码或私钥。</p>
+    <h3>从 SSH 发现</h3>
+    {open && <SshHosts onSaved={onSaved} onOpen={onOpen}/>}
+    <details className="peer-settings-disclosure"><summary>手动填写连接参数</summary>
     <form noValidate onSubmit={async e=>{
       e.preventDefault(); if (lock.current) return;
-      for (const [key,label] of [...basics,...connection]) {
-        if (!form[key].trim()) {
-          if (key==='node' || key==='cli') { if (details.current) details.current.open=true; }
-          setError('请填写'+label+'。'); return;
-        }
-      }
+      const missing=fields.find(([key])=>!form[key].trim());
+      if (missing) { setError('请填写'+missing[1]+'。'); return; }
       lock.current=true;setSaving(true);setError('');setSaved(undefined);
       try {
         const normalized={key:form.key.trim() || form.ssh.trim(),label:form.label.trim(),ssh:form.ssh.trim(),node:form.node.trim(),cli:form.cli.trim()};
@@ -125,17 +116,21 @@ function WorkspaceEnrollment({onSaved,onOpen}: {onSaved:()=>void; onOpen:(id:str
       } catch (reason) {setError(reason instanceof Error?reason.message:'未确认新增，先刷新列表。');}
       finally {lock.current=false;setSaving(false);}
     }}>
-      <div className="peer-settings-grid">{basics.map(field)}</div>
-      <details ref={details}><summary>连接核验参数</summary>
-        <p>Core ID 和安装路径用于核验远程 Core，浏览器不会猜测或自动替换。</p>
-        <div className="peer-settings-grid">{connection.map(field)}</div><label>工作区标识
+      <p>Hoopoe 装在非默认路径时使用。</p>
+      <div className="peer-settings-grid">{fields.map(([key,label,hint])=><label key={key}>{label}
+        <input required value={form[key]} placeholder={hint} maxLength={key==='cli'?600:key==='node'?32:80}
+          disabled={saving} autoComplete="off" spellCheck={false}
+          onChange={e=>{change({...form,[key]:e.target.value});setSaved(undefined);setError('');}}/>
+      </label>)}</div>
+      <label>工作区标识
         <input value={form.key} disabled={saving} placeholder="默认使用 SSH 别名" maxLength={64}
           onChange={e=>{change({...form,key:e.target.value});setSaved(undefined);setError('');}}/>
-      </label></details>
+      </label>
       <button type="submit" className="ct-button" disabled={saving || Boolean(saved)}>{saving?'正在核验连接…':'核验并添加工作区'}</button>
     </form>
     {error && <p role="alert">{error}</p>}
     {saved && <p role="status">已连接并保存。 <button type="button" className="ct-button" onClick={()=>onOpen(saved)}>打开新工作区</button></p>}
+    </details>
   </section></>;
 }
 
@@ -397,6 +392,9 @@ function RuntimeInventory({ machine, label, data, down, reload }: ExecutionChoic
         </details>}
     </div>
     <h3>Magpie 模型服务</h3>
+    {!down && data && !data.magpie && !editing && <FoundMagpie machine={machine} onConnected={count => {
+      setStatus(`已连接，读到 ${count} 个模型。`); reload();
+    }}/>}
     <details className="peer-listrow peer-magpie" aria-label="Magpie Provider">
       <summary><b>Magpie · {data?.magpie ? '已导入' : '未连接'}</b><span>{providerLabel}</span>
         <span className="peer-badge">模型与校验 ↗</span></summary>
@@ -966,31 +964,38 @@ function ChannelLinker({ machine, dialog, disabled, linked, initial, onClose }: 
   const [feedback, setFeedback] = useState('');
   const [sending, setSending] = useState(false);
   const title = useId();
+  const [opened, setOpened] = useState(false);
   const autoOpen = Boolean(onClose);
   useEffect(() => { if (autoOpen && !dialog.current?.open) dialog.current?.showModal(); }, [autoOpen, dialog]);
   const fields = [['name', 'Channel 名称', 'rook'], ['repo', '源 repo 路径（已有的 Git 顶层目录）', '/abs/path/to/repo'],
     ['worktreeRoot', 'worktree 根目录（已有目录）', '/abs/path/to/worktrees']] as const;
-  return <dialog ref={dialog} className="peer-progress-dialog peer-runtime-picker" aria-labelledby={title} onClose={onClose}>
+  const save = async (entry: ChannelDto) => {
+    if (sending || disabled) return;
+    setSending(true); setFeedback('');
+    try {
+      const result = await peers.linkChannel(machine, entry, initial);
+      if (result?.name !== entry.name) throw Error('未收到 Channel 回执，请刷新后核对。');
+      linked(result); dialog.current?.close(); setForm({ name: '', repo: '', worktreeRoot: '' });
+    } catch (e) { setFeedback(e instanceof Error ? e.message : '未确认关联结果，请刷新后核对。'); }
+    finally { setSending(false); }
+  };
+  const manual = <form onSubmit={e => { e.preventDefault(); void save(form); }}>
+    {fields.map(([name, label, hint]) => <label key={name}>{label}
+      <input required readOnly={Boolean(initial) && name === 'name'} disabled={sending}
+        value={form[name]} placeholder={hint} onChange={e => setForm({ ...form, [name]: e.target.value })}/></label>)}
+    <button type="submit" className="ct-button" disabled={sending || disabled}>{initial ? '保存目录绑定' : '关联'}</button>
+  </form>;
+  // showModal() moves focus into the dialog, so the machine is read only once someone opens it.
+  return <dialog ref={dialog} className="peer-progress-dialog peer-runtime-picker" aria-labelledby={title}
+      onFocus={() => setOpened(true)} onClose={() => { setOpened(false); onClose?.(); }}>
       <div className="peer-dialog-head"><h2 id={title}>{initial ? `编辑 ${initial.name} 目录` : '关联 repo 目录'}</h2>
         <button type="button" className="ct-icon-button" aria-label="关闭关联 repo" onClick={() => dialog.current?.close()}><X size={16}/></button></div>
-      <form onSubmit={async e => {
-        e.preventDefault();
-        if (sending || disabled) return;
-        setSending(true); setFeedback('');
-        try {
-          const result = await peers.linkChannel(machine, form, initial);
-          if (result?.name !== form.name) throw Error('未收到 Channel 回执，请刷新后核对。');
-          linked(result); dialog.current?.close(); setForm({ name: '', repo: '', worktreeRoot: '' });
-        } catch (e) { setFeedback(e instanceof Error ? e.message : '未确认关联结果，请刷新后核对。'); }
-        finally { setSending(false); }
-      }}>
-        <p className="peer-muted">所属 Core：{machine === 'local' ? '本机' : machine}。只登记这台机器上已有的目录，不创建 repo 或目录。</p>
-        {fields.map(([name, label, hint]) => <label key={name}>{label}
-          <input required readOnly={Boolean(initial) && name === 'name'} disabled={sending}
-            value={form[name]} placeholder={hint} onChange={e => setForm({ ...form, [name]: e.target.value })}/></label>)}
-        {feedback && <p role="status">{feedback}</p>}
-        <button type="submit" className="ct-button" disabled={sending || disabled}>{initial ? '保存目录绑定' : '关联'}</button>
-      </form>
+      <p className="peer-muted">所属 Core：{machine === 'local' ? '本机' : machine}。只关联这台机器上已有的 Git 仓库。</p>
+      {feedback && <p role="status">{feedback}</p>}
+      {initial ? manual : <>
+        {opened && <FoundProjects machine={machine} disabled={sending || disabled} onPick={entry => void save(entry)}/>}
+        <details className="peer-settings-disclosure"><summary>手动填写目录</summary>{manual}</details>
+      </>}
     </dialog>;
 }
 

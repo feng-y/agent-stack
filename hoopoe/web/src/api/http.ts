@@ -79,6 +79,14 @@ export function createHttpApi(base: string): ChiefApi {
 }
 
 export interface MachineDto { key: string; label: string; local?: boolean; ssh?: string; node?: string }
+export interface SshHostDto { ssh: string; host: string }
+export type SshProbeDto = { state: 'registered'; key: string; label: string }
+  | { state: 'found' | 'local' | 'uninitialized' | 'missing' | 'hostkey' | 'auth' | 'unreachable' | 'unreadable' };
+export interface DiscoveryDto {
+  projects: ChannelDto[];
+  magpie: { port: number; modelCount: number } | null;
+  bots: { name: string; soul: string; memory: string }[];
+}
 export interface TaskOptionsDto {
   pipelines: { id: string; name: string; chiefAccepts?: boolean; stages: { id: string; title: string; acceptance: string }[] }[];
   defaultPipeline: string;
@@ -120,6 +128,10 @@ export const peers = {
   list: (signal?: AbortSignal) => machineCall<MachineDto[]>('machines', undefined, signal),
   addWorkspace: (data: {key:string;label:string;ssh:string;node:string;cli:string}) =>
     machineCall<Pick<MachineDto, 'key'|'label'>>('machines', data),
+  sshHosts: (signal?: AbortSignal) => machineCall<SshHostDto[]>('machines/ssh-hosts', undefined, signal),
+  sshProbe: (ssh: string) => machineCall<SshProbeDto>('machines/ssh-probe', { ssh }),
+  sshAdd: (ssh: string) => machineCall<SshProbeDto>('machines/ssh-add', { ssh }),
+  discover: (key: string, signal?: AbortSignal) => machineCall<DiscoveryDto>(`${machinePath(key)}/discover`, undefined, signal),
 
   status: (key: string, signal?: AbortSignal) => machineCall<{ version: string }>(`${machinePath(key)}/status`, undefined, signal),
   runtimes: (key: string, signal?: AbortSignal) => machineCall<RuntimeDto[]>(`${machinePath(key)}/runtimes`, undefined, signal),

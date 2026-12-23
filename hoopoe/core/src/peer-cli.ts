@@ -2,6 +2,7 @@
 import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { probe, sshHosts } from './discover.js';
 import { callPeer, parsePeer, PeerCatalog } from './peers.js';
 import type { PeerOperation } from './peers.js';
 
@@ -58,6 +59,14 @@ async function main() {
     write((await catalog.list()).map(({ key, label, ssh, node }) => ({ key, label, ssh, node })));
     return;
   }
+  if (cmd === 'ssh-hosts' && !key) {
+    write(sshHosts());
+    return;
+  }
+  if (cmd === 'probe' && key && (!rest.length || rest.join() === 'init')) {
+    write(await probe(key, rest.length === 1));
+    return;
+  }
   if (cmd === 'add' && key && rest.length === 4) {
     const [label, ssh, node, cli] = rest;
     const peer = parsePeer({ key, label, ssh, node, cli });
@@ -85,12 +94,12 @@ async function main() {
     return;
   }
   const op = rest[0] as PeerOperation;
-  if (cmd === 'call' && key && rest.length === 1 && ['status', 'goals', 'channels', 'channel-link', 'state', 'agent', 'artifact', 'message', 'decision', 'goal', 'runtimes', 'runtime-choices', 'task-options', 'pipeline-default', 'pipeline-templates', 'pipeline-template-write', 'bot-templates', 'bot-template-write', 'bot-settings', 'bot-save', 'runtime-select', 'runtime-default', 'magpie-connect', 'task-create', 'task-start', 'native-runtime-state', 'native-runtime-select', 'native-runtime-submit','native-runtime-answer','native-runtime-interrupt','native-runtime-queue'].includes(op)) {
+  if (cmd === 'call' && key && rest.length === 1 && ['status', 'goals', 'channels', 'channel-link', 'state', 'agent', 'artifact', 'message', 'decision', 'goal', 'runtimes', 'discover', 'runtime-choices', 'task-options', 'pipeline-default', 'pipeline-templates', 'pipeline-template-write', 'bot-templates', 'bot-template-write', 'bot-settings', 'bot-save', 'runtime-select', 'runtime-default', 'magpie-connect', 'task-create', 'task-start', 'native-runtime-state', 'native-runtime-select', 'native-runtime-submit','native-runtime-answer','native-runtime-interrupt','native-runtime-queue'].includes(op)) {
     const p = (await catalog.list()).find(p => p.key === key);
     write(p ? await callPeer(p, op, await input()) : { status: 404, error: 'unknown peer' });
     return;
   }
-  throw Error('usage: hoopoe-core list | add KEY LABEL SSH NODE ABSOLUTE_CLI | rename KEY LABEL | remove KEY | call KEY OP < JSON');
+  throw Error('usage: hoopoe-core list | ssh-hosts | probe SSH [init] | add KEY LABEL SSH NODE ABSOLUTE_CLI | rename KEY LABEL | remove KEY | call KEY OP < JSON');
 }
 
 main().catch(e => { process.stderr.write((e instanceof Error ? e.message : 'operation failed') + '\n'); process.exitCode = 1; });

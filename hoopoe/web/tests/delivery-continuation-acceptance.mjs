@@ -43,6 +43,7 @@ try {
     await shot('workflow-01-first-visit');
     await workspace.selectOption('local');
     await page.getByRole('main').getByRole('button', { name: '关联已有项目', exact: true }).click();
+    await page.getByText('手动填写目录', { exact: true }).click();
     await page.getByLabel('Channel 名称').fill('fixture');
     await page.getByLabel('源 repo 路径').fill(repo);
     await page.getByLabel('worktree 根目录').fill(trees);

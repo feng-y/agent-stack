@@ -35,8 +35,12 @@ def _directory(value, field):
     return str(path.resolve())
 
 
+def default_worktree_root(catalog, name):
+    return Path(catalog).resolve().parent / "worktrees" / name
+
+
 def link(catalog, name, repo, worktree_root, expected=None):
-    """Record an existing Git top level; never creates a repository or directory."""
+    """Record an existing Git top level. The only directory it creates is Hoopoe's own default worktree root."""
     from .deployment import atomic_json
     from .handoff import catalog_lock
     from .lifecycle import _read
@@ -45,6 +49,8 @@ def link(catalog, name, repo, worktree_root, expected=None):
     repo = _directory(repo, "repo")
     if _read(repo, "rev-parse", "--show-toplevel") != repo:
         raise ValueError("repo must be the top level of a Git checkout")
+    if worktree_root == str(default_worktree_root(catalog, name)):
+        Path(worktree_root).mkdir(mode=0o700, parents=True, exist_ok=True)
     worktree_root = _directory(worktree_root, "worktreeRoot")
     if worktree_root == repo:
         raise ValueError("worktreeRoot must differ from the source repo")

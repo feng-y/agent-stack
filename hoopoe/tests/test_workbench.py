@@ -104,26 +104,48 @@ class WorkbenchTest(unittest.TestCase):
         core = os.environ["HOOPOE_TEST_CORE"]
         with TemporaryDirectory() as directory:
             p = Path(directory)
-            local, remote, helpers, repo, trees = [p/n for n in ("local","remote","bin","repo","trees")]
-            for folder in [local, remote, helpers, repo, trees]:
+            local, remote, helpers, repo = [p/n for n in ("local","remote","bin","repo")]
+            for folder in [local, remote, helpers, repo]:
                 folder.mkdir(mode=0o700)
             subprocess.run(["git","init","-q",str(repo)],check=True)
             peers = p/"peers.json"
-            env = {**os.environ, "CHIEF_TIME_CATALOG":str(local), "HOOPOE_PEERS":str(peers),
+            env = {**os.environ, "CHIEF_TIME_CATALOG":str(local), "HOOPOE_PEERS":str(peers), "HOME":str(p), "TMPDIR":str(helpers),
                    "PATH":str(helpers)+os.pathsep+os.environ["PATH"]}
             node = register_fixture_peer(core, env, helpers/"ssh", remote, register=False)
+            # Discovery sends one fixed shell command; run it for real against a Core that was never initialized.
+            fresh = p/"fresh"
+            fresh.mkdir(mode=0o700)
+            ssh = helpers/"ssh"
+            head, rest = ssh.read_text().split("\n", 1)
+            ssh.write_text(head + f"""
+import os, sys
+if sys.argv[-1].startswith("sh -c "):
+    if sys.argv[-2] != "fresh-ssh":
+        sys.stderr.write("Permission denied (publickey).")
+        sys.exit(255)
+    os.environ.update(CHIEF_TIME_CATALOG={str(fresh)!r}, PATH={str(Path(core).parent)!r} + ":" + os.environ["PATH"])
+    os.execv("/bin/sh", ["sh", "-c", sys.argv[-1]])
+if sys.argv[-3] == "fresh-ssh":
+    os.environ["CHIEF_TIME_CATALOG"] = {str(fresh)!r}
+    os.execv({core!r}, [{core!r}, "peer"])
+""" + rest)
+            (p/".ssh").mkdir(mode=0o700)
+            (p/".ssh/config").write_text("Host fresh-ssh\n  HostName 192.0.2.1\nHost closed-ssh\nHost *\n")
+            (p/".claude.json").write_text(json.dumps({"projects":{str(repo):{}}}))
             script = Path(__file__).resolve().parents[1]/"web/tests/workspace-enrollment-acceptance.mjs"
             with installed_core(env) as (launch, _):
-                run = subprocess.run(["node",str(script),node,core,str(repo),str(trees)],input=launch,text=True,
+                run = subprocess.run(["node",str(script),node,core],input=launch,text=True,
                                      timeout=55,capture_output=True)
                 self.assertEqual(run.returncode,0,run.stderr)
-            self.assertEqual(json.loads(peers.read_text()), [{"key":"fixture-host","label":"Fixture Core",
+            fresh_node = (fresh/".core-peer-id").read_text().strip()
+            self.assertEqual(json.loads(peers.read_text()), [{"key":"fresh-ssh","label":"fresh-ssh",
+                             "ssh":"fresh-ssh","node":fresh_node,"cli":core}, {"key":"fixture-host","label":"Fixture Core",
                              "ssh":"fixture-ssh","node":node,"cli":core}])
             self.assertFalse(list(local.glob("task-*")))
             tasks = list(remote.glob("task-*"))
             self.assertEqual(len(tasks),1)
             self.assertEqual(handoff.meta(tasks[0])["channel"],
-                             {"name":"fixture-project","repo":str(repo),"worktreeRoot":str(trees)})
+                             {"name":"repo","repo":str(repo),"worktreeRoot":str(p/"worktrees/repo")})
             with closing(sqlite3.connect(f"file:{tasks[0]/'chief.db'}?mode=ro", uri=True)) as db:
                 self.assertEqual(db.execute("SELECT count(*) FROM actions").fetchone(), (0,))
             print(run.stdout.strip())
