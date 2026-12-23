@@ -1,3 +1,4 @@
+import { goalForUser } from '../features/progress/goal.ts';
 import { nextActionText } from "../components/coreText.ts";
 import type { AgentDto, PipelineDto, StateDto, ThreadSummary } from '../api/types.ts';
 import { decisionText, rows } from '../features/chat/provenance.ts';
@@ -18,7 +19,7 @@ type ListedTask = Exclude<ThreadSummary, {unavailable: true}>;
 export function taskBuckets(tasks: ListedTask[]) {
   const history = tasks.filter(t => t.ended || t.workStatus === 'completed');
   const open = tasks.filter(t => !history.includes(t));
-  const attention = open.filter(t => t.counts.asks > 0);
+  const attention = open.filter(t => t.counts.asks > 0 || Boolean(t.goalsForUser));
   const follow = open.filter(t => !attention.includes(t) && (t.workStatus === 'blocked' ||
     t.workStatus === 'paused' || t.stage?.status === 'blocked' || t.stage?.status === 'unverified'));
   const active = open.filter(t => t.workStatus === 'active' && !attention.includes(t) && !follow.includes(t));
@@ -124,7 +125,8 @@ export function taskBrief(state: StateDto) {
     .find(p => ['active','reviewing','blocked'].includes(p.status));
   const open = state.todos.filter(t=>t.status !== 'completed' && t.status !== 'cancelled' && t.mode !== 'paused');
   const liveContour = open.find(t=>t.goal === thread.progress?.currentGoal && t.status === thread.progress.currentStatus);
-  const current = (decision && state.todos.find(t=>t.id === decision.todoId)) ||
+  const waiting = decision ? undefined : open.find(goalForUser);
+  const current = (decision && state.todos.find(t=>t.id === decision.todoId)) || waiting ||
     open.find(t=>t.id === (delivery ?? next)?.todoId) || liveContour || open.find(t=>t.status==='blocked') || open.find(t=>t.status==='active') ||
     open.find(t=>t.status==='reviewing') || open.find(t=>t.status==='pending');
   const review = current?.latestReview?.current ? current.latestReview : null;
@@ -132,12 +134,13 @@ export function taskBrief(state: StateDto) {
   const reviewer = review && assigned.find(a=>review.reviewer === a.id || review.reviewerHandle === a.handle);
   const onPoint = assigned.filter(a=>a.currentWorkItem?.status === 'active' &&
     a.currentWorkItem.nextStep.trim() && a.currentWorkItem.nextStep === current?.nextAction);
-  const owner = decision ? '你' : reviewer?.address || (onPoint.length === 1 ? onPoint[0]!.address : '');
+  const owner = decision || waiting ? '你' : reviewer?.address || (onPoint.length === 1 ? onPoint[0]!.address : '');
   const workers = state.thread.agents.filter(a => a.todoId === current?.id && a.routeState === 'bound');
   const awaitingDevelopmentReview = delivery?.id === 'development' && delivery.status === 'active'
     && delivery.todoId === current?.id && !delivery.receipt && workers.length > 0
     && workers.every(a => a.nativeStatus === 'done');
   const action = decision ? decisionSummary(decision.question)
+    : waiting ? (goalForUser(waiting) === 'confirm' ? '确认 Chief 提出的目标' : '验收目标')
     : state.profile?.health === 'chief approval pending' ? 'Hoopoe 主控被 Runtime 审批阻塞，任务和消息仍保留。'
     : awaitingDevelopmentReview ? '开发 Agent 已完成本轮，待主控核对候选和测试证据。'
     : (current?.nextAction && nextActionText(current.nextAction)) || (thread.workStatus === 'completed' ? '没有待推进事项' : '未记录下一步');
@@ -148,7 +151,7 @@ export function taskBrief(state: StateDto) {
       a.id === decision.reportRef && a.versionId === decision.reportVersionId && a.state !== 'invalid')
     : thread.artifacts.find(a=>current && a.taskId === current.id && a.state !== 'invalid');
   const progress = (thread.managementFacts || []).filter(f=>f.kind==='milestone').sort((a,b)=>b.at-a.at)[0];
-  return { decision, focus, action, owner, progress, evidence, currentTodoId: current?.id,
+  return { decision, goalTodoId: waiting?.id, focus, action, owner, progress, evidence, currentTodoId: current?.id,
     review: review ? { state: review.state, sha: review.headSha, result: review.result } : null };
 }
 

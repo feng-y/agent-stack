@@ -1,5 +1,5 @@
 """Local loopback HTTP surface for the Chief Web: allowlisted DTOs over the existing core."""
-from . import pipeline, runtime_catalog, web_session
+from . import acceptance, pipeline, runtime_catalog, web_session
 from contextlib import closing
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -454,6 +454,9 @@ def thread_summary(root):
         statuses = [r["status"] for r in s.rows("SELECT id,status FROM todos") if not s.transferred_out(r["id"])]
         todos = [s.todo(r["id"]) for r in s.rows("SELECT id FROM todos")]
         work = work_state(s, todos, v["asks"])
+        mine = sum(t["mode"] != "paused" and t["status"] not in TERMINAL and not s.transferred_out(t["id"])
+                   and (bool(t["goal_draft"]) or t["goal_state"] == "acceptance" and acceptance.ready(s, t, acceptance.current(s, t)))
+                   for t in todos)
         projected = pipeline.project(s, m.get("pipeline")) or {}
         delivery = projected.get("delivery")
         stage = next(({k: p[k] for k in ("id", "title", "status")} for p in projected.get("stages", [])
@@ -467,7 +470,7 @@ def thread_summary(root):
             "title": m.get("title") or root.name,
             "source": m.get("source"), "goal": thread_goal(m),
             "chief": {"mode": p["mode"], "health": p["health"], "bound": bool(p["binding"])},
-            "chiefStart": m.get("chiefStart"), "counts": v["counts"], "progress": prog,
+            "chiefStart": m.get("chiefStart"), "counts": v["counts"], "goalsForUser": mine, "progress": prog,
             "decision": {"firstId": asks[0]["id"] if asks else "",
                          "firstQuestion": asks[0]["question"] if asks else "",
                          "threadAsks": v["counts"]["threadAsks"]},
@@ -631,10 +634,32 @@ def served(s):
     return {"profileId": p["id"], "generation": p["generation"], "servedAt": now(), "serviceVersion": __version__}
 
 
+def goal_dto(s, t):
+    """The Goal as the user judges it. Evidence is checked against what each workspace holds now."""
+    gone = s.transferred_out(t["id"])
+    live = t["goal_revision"] is not None and t["status"] not in TERMINAL
+    rows = acceptance.current(s, t) if live else t["criterion_evidence"] if t["goal_revision"] is not None else []
+    acceptable = live and acceptance.ready(s, t, rows)
+    state = t["goal_state"]
+    if state == "acceptance" and not acceptable and not t["decision"]:
+        state = "running"  # proven, with Pipeline stages, a dependency or Rook still open
+    return {"goalState": state, "evidenceSeen": acceptance.digest(rows) if acceptable else None,
+            "goalDraft": goal_draft_dto(s, t["id"], t["goal_draft"]) if not gone else None,
+            "criteria": [{k: c.get(k) for k in ("id", "text", "check", "result", "method", "candidate", "why")} for c in rows]}
+
+
+def goal_draft_dto(s, todo_id, d):
+    """The whole of what the user would put in force: also the commands Core would run, the authority and who accepts."""
+    return {"revision": d["revision"], "goal": d["goal"], "specRef": d["spec_ref"], "authority": d["authority"],
+            "basis": d["basis"], "created": d["created"], "chiefAccepts": acceptance.grant(s, todo_id) is not None,
+            "criteria": [{"id": c["id"], "text": c["text"], "check": c.get("check")} for c in d["criteria"]]} if d else None
+
+
 def todo_dto(s, t, workers, rook_configured):
     r, d, a, review = t["rook"], t["decision"], t["decision_answer"], t.get("latest_review")
     return {"id": t["id"], "project": t["project"], "goal": t["goal"], "acceptance": t["acceptance"],
             "priority": t["priority"], "status": t["status"], "mode": t["mode"], "revision": t["revision"],
+            **goal_dto(s, t),
             "specRef": t["spec_ref"], "nextAction": t["next_action"], "topicId": t["topic_id"],
             "dependsOn": t["depends_on"],
             "unmetDependencies": t["unmet_dependencies"],
@@ -859,6 +884,22 @@ def post_decision(s, b):
     return todos(s, [b["todoId"]])[0]
 
 
+def post_goal(s, b):
+    """The user's own act on a Goal: `revision` is the draft they read, or for `accept` the Todo revision,
+    with `seen`, the digest of the evidence they read."""
+    exists(s, "todos", b["todoId"])
+    group.human_only_in(s.root.parent)
+    if s.transferred_out(b["todoId"]):
+        raise ApiError(409, "conflict", "this Todo was transferred; act on it where it lives now")
+    if b["action"] == "accept" and b["seen"]:
+        s.accept_goal(b["todoId"], b["revision"], seen=b["seen"])
+    elif b["action"] in ("confirm", "discard") and not b["seen"]:
+        (s.confirm_goal if b["action"] == "confirm" else s.discard_goal)(b["todoId"], b["revision"])
+    else:
+        raise ApiError(400, "invalid", "confirm or discard a draft, or accept with the evidence you read")
+    return todos(s, [b["todoId"]])[0]
+
+
 def get_agent(s, member_id):
     """One Agent's management events: the same durable rows the Chat shows, scoped to its Todo."""
     v = projection(s)
@@ -1034,7 +1075,8 @@ def post_artifact(s, b):
 
 POST = {"messages": ({"recipient": str, "body": str, "messageId": str}, post_message),
         "artifacts": ({"path": str, "url": str, "title": str}, post_artifact),
-        "decisions": ({"todoId": str, "decisionId": str, "expectedRevision": int, "answer": str}, post_decision)}
+        "decisions": ({"todoId": str, "decisionId": str, "expectedRevision": int, "answer": str}, post_decision),
+        "goal": ({"todoId": str, "action": str, "revision": int, "seen": str}, post_goal)}
 
 
 def herdr_read(*args):

@@ -179,6 +179,27 @@ def current(s, t):
     return rows
 
 
+def digest(rows):
+    """What the user saw when they accepted: each criterion, its result and the commit it holds for."""
+    return hashlib.sha256(encode([rows[0]["basis"], checklist(rows)]).encode()).hexdigest()
+
+
+def ready(s, t, rows):
+    """Whether accepting now would complete the Goal; a proven Goal may still have Pipeline stages or a dependency open."""
+    from .pipeline import guard_completion
+    from .rook import completion_ready
+    if (t["goal_revision"] is None or t["status"] in ("completed", "cancelled") or t["mode"] == "paused" or t["decision"]
+            or t["unmet_dependencies"] or s.transferred_out(t["id"]) or not all(map(met, rows))
+            or s.row("SELECT 1 FROM actions WHERE todo_id=? AND state='unknown'", (t["id"],))):
+        return False
+    try:
+        guard_completion(s, t, t)
+        completion_ready(s, t, fresh_only=False)
+    except Conflict:
+        return False
+    return True
+
+
 def record_checks(s, t, results, candidate, workspace, source):
     """Inside a tx: Core ran these commands on `candidate`; a `why` says what keeps a run from proving it. Each criterion takes the run of its own check."""
     from .lifecycle import _common

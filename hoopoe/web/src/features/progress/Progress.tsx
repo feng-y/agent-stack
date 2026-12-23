@@ -2,6 +2,8 @@ import type { ArtifactDto, PhaseDto, TodoDto } from '../../api/types.ts';
 import { formatTime, stalledText } from '../../components/ui.tsx';
 import { useChief } from '../../module/context.ts';
 import { nextActionText, workStatusText } from '../../components/coreText.ts';
+import { Criteria, GoalCard } from './GoalCard.tsx';
+import { goalStateText } from './goal.ts';
 
 const CONTRIBUTION_STATE: Record<string, string> = { passed: '通过', failed: '未通过', invalidated: '已失效', open: '待处理' };
 
@@ -46,7 +48,7 @@ export function planSummary(phases: PhaseDto[]): { done: number; total: number; 
 }
 
 export function Progress() {
-  const { state, go } = useChief();
+  const { api, state, go, refresh } = useChief();
   const steps = order(state.todos);
   const phases = orderedPhases(state.thread.phases);
   const pipeline = state.thread.pipeline;
@@ -74,7 +76,8 @@ export function Progress() {
         <span className="ct-step-dot" aria-hidden>{STATUS[t.status][0]}</span>
         <div>
           <b>{t.goal || '目标未记录'}</b>
-          <p className="ct-meta">验收：{t.acceptance || '未记录验收'}</p>
+          {t.criteria?.length ? <Criteria todo={t}/> : <p className="ct-meta">验收：{t.acceptance || '未记录验收'}</p>}
+          <GoalCard todo={t} disabled={state.profile.frozen} act={input => api.actOnGoal(input)} refresh={refresh}/>
           <p className="ct-meta">
             方案：{t.specRef ? <code>{t.specRef}</code> : '方案未记录'}
             {plan ? <> · <button type="button" className="ct-link" onClick={() => openArtifact(plan.artifact, plan.index)}>打开方案 Artifact：{plan.artifact.title}</button></> : null}
@@ -98,7 +101,7 @@ export function Progress() {
           ) : null}
           <p className="ct-meta">{t.id} · 更新于 {formatTime(t.updated)}</p>
         </div>
-        <span className="ct-meta">{STATUS[t.status][1]}</span>
+        <span className="ct-meta">{goalStateText(t) || STATUS[t.status][1]}</span>
       </div>
     );
   };

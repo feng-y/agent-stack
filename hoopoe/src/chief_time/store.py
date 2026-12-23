@@ -1131,9 +1131,12 @@ class Store:
                               confirm_revision=confirm_revision)
         return self.todo(todo_id)
 
-    def accept_goal(self,todo_id,expected,confirm=(),waive=(),reason=""):
-        """The user accepts the Goal in force, naming each criterion that rests on their own word."""
+    def accept_goal(self,todo_id,expected,confirm=(),waive=(),reason="",seen=None):
+        """The user accepts the Goal in force, naming each criterion that rests on their own word.
+
+        `seen` is the digest of the evidence they were shown; it refuses evidence that changed since."""
         from . import acceptance
+        from .rook import completion_ready
         with self.tx():
             t=self.todo(todo_id)
             if t["revision"]!=expected:raise Conflict("todo revision changed")
@@ -1144,6 +1147,9 @@ class Store:
             if unknown or set(confirm)&set(waive):
                 raise Conflict("name each criterion of this Goal once: "+", ".join(sorted(unknown or set(confirm)&set(waive))))
             if waive and not reason.strip():raise Conflict("accepting an unmet criterion needs the user's reason")
+            if seen is not None and acceptance.digest(acceptance.current(self,t))!=seen:
+                raise Conflict("the commit or its evidence changed after you read it; read it again")
+            completion_ready(self,t,fresh_only=False)
             rows={r["id"]:r for r in t["criterion_evidence"]}
             acceptance.by_person(self,t,[rows[c] for c in confirm],{"by":"user"})
             acceptance.by_person(self,t,[rows[c] for c in waive],{"by":"user","reason":reason},waive=True)

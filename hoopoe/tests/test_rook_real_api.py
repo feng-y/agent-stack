@@ -236,7 +236,10 @@ class RookRealApi(unittest.TestCase):
                          (done["state"], done["reason"]))
         self.assertIn("用户先改验收", rook.show(self.s, first["todo"])["spec"]["criteria"], "the user's edit stands")
         with self.as_user(self.chief):
+            before = len(self.events("rook.spec_changed"))
+            self.edit_criteria(task, ["读回同一 RK-ID", "用户又改验收"])
             rook.update(self.s, self.g, first["todo"], {"plan": "Chief 的进度"}, self.tr)
+            self.assertEqual(before + 1, len(self.events("rook.spec_changed")), "a progress write does not hide the user's edit")
             self.assertEqual("blocked", rook.advance(self.s, self.g, first["intent"], self.tr)["state"], "writing progress is not reading the Spec")
             before = len(self.events("rook.spec_changed"))
             self.edit_criteria(task, ["读回同一 RK-ID", "用户再改验收"])

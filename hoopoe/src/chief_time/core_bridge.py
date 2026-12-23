@@ -13,7 +13,7 @@ NATIVE_MUTATIONS = {
     "native-runtime-answer": ("native-runtime-answer", ("profile","request","kind","answers")),
     "native-runtime-interrupt": ("native-runtime-interrupt", ("profile","epoch","turn")),
 }
-MUTATIONS = {"message","decision","task-start","task-create","channel-link","magpie-connect","runtime-default","pipeline-default","pipeline-template-write","bot-template-write","bot-save",
+MUTATIONS = {"message","decision","goal","task-start","task-create","channel-link","magpie-connect","runtime-default","pipeline-default","pipeline-template-write","bot-template-write","bot-save",
              *(op for op, _ in NATIVE_MUTATIONS.values())}
 
 
@@ -109,6 +109,9 @@ def route(handler, method, parts, query):
         elif method == "POST" and tail[2:] == ["decisions"]:
             body = handler.body({"profile": str, "todoId": str, "decisionId": str, "expectedRevision": int, "answer": str})
             op, args = "decision", {**args, **body, "expectedRevision": str(body["expectedRevision"])}
+        elif method == "POST" and tail[2:] == ["goal"]:
+            body = handler.body({"profile": str, "todoId": str, "action": str, "revision": int, "seen": str})
+            op, args = "goal", {**args, **body, "revision": str(body["revision"])}
         elif method == "POST" and tail[2:] == ["messages"]:
             from .web_api import MESSAGE_OPTIONS
             op, args = "message", {**args, **handler.body({"profile": str, "messageId": str, "body": str},

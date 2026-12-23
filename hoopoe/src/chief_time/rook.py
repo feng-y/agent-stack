@@ -389,7 +389,7 @@ def _observe(s, todo_id, d, *, cursor=None, confirm=False, own=False):
 
     Revisions only move forward. A changed Spec gets a new version (sha@revision), voids live
     reviews, and wakes the Chief. `confirm` puts only the first Spec of a Todo in force, by whoever linked or
-    created it; any later Spec needs rook-confirm-spec. `own`: this reads back the caller's own Spec write.
+    created it; any later Spec needs rook-confirm-spec. `own`: this reads back the caller's own first Spec.
     """
     r = s.row("SELECT * FROM rook_tasks WHERE todo_id=?", (todo_id,))
     if d["revision"] < r["revision"]:
@@ -412,8 +412,7 @@ def _observe(s, todo_id, d, *, cursor=None, confirm=False, own=False):
     if changed:
         from .delivery import _invalidate
         _invalidate(s, todo_id, None, "Rook Spec changed")
-        # Later on, such a write also carries what the user changed meanwhile.
-        if r["confirmed"] or not own:
+        if not own:
             s._event("rook-spec:%s:%s" % (r["task_id"], d["revision"]), todo_id, "rook.spec_changed",
                      {"task": "RK-%s" % r["task_id"], "revision": d["revision"], "spec_version": "%s@%s" % (sha, rev),
                       "effect": "dispatch and review acceptance are blocked until rook-confirm-spec"})
@@ -428,9 +427,11 @@ def _confirm(s, todo_id):
     r, t = s.row("SELECT * FROM rook_tasks WHERE todo_id=?", (todo_id,)), s.todo(todo_id)
     if r["confirmed"] == version(r):
         return True
-    if r["confirmed"] and t["goal_revision"] is not None:
-        if t["status"] in ("completed", "cancelled"):
-            return False
+    running = s.row("SELECT 1 FROM inbox WHERE id=?", ("native-pipeline:" + todo_id,))  # pinned before the link
+    over = t["status"] in ("completed", "cancelled")
+    if over and r["confirmed"]:
+        return False
+    if (r["confirmed"] or running) and not over and t["goal_revision"] is not None:
         base = t["spec_ref"].split("#spec=")[0]
         s._change_todo(todo_id, t["revision"], spec_ref="%s#spec=%s@%s" % (base, r["spec_sha"][:12], r["spec_rev"]), relayed=True)
     s.db.execute("UPDATE rook_tasks SET confirmed=? WHERE todo_id=?", (version(r), todo_id))
@@ -438,7 +439,7 @@ def _confirm(s, todo_id):
 
 
 def refresh(s, todo_id, tr, wrote=None):
-    """Live read of the linked Task. wrote: the details this caller just wrote."""
+    """Live read of the linked Task. wrote: the first Spec this caller just wrote."""
     r = link(s, todo_id)
     if not r:
         raise Conflict("this Todo has no Rook Task")
@@ -553,8 +554,8 @@ def _classify(result):
     return "unknown" if result.get("resultUncertain") else "absent"
 
 
-def _write(s, generation, todo_id, wake_id, op, request, tr):
-    """Persist the full request and account in the ledger, then make the one Rook call."""
+def _write(s, generation, todo_id, wake_id, op, request, tr, first=False):
+    """Persist the full request and account in the ledger, then make the one Rook call. first: it states a new Task's Spec."""
     t = s.todo(todo_id)
     if op in REVIEW_OPS and "accept" not in t["authority"]:
         raise Conflict("Rook accept/return needs the user's explicit accept scope on this Todo")
@@ -577,7 +578,7 @@ def _write(s, generation, todo_id, wake_id, op, request, tr):
         receipt["reconcile"] = "rook-reconcile " + key
     _settle(s, key, state, receipt)
     if state == "confirmed":
-        refresh(s, todo_id, tr, wrote=request if op == "updateTaskDetails" else None)
+        refresh(s, todo_id, tr, wrote=request if first else None)
     return key, {"action": key, "state": state, "receipt": receipt}
 
 
@@ -611,7 +612,7 @@ def _readback(s, key, todo_id, op, request, tr, first=None):
     _settle(s, key, state, receipt)
     with s.tx():
         if s.row("SELECT 1 FROM rook_tasks WHERE todo_id=?", (todo_id,)):
-            _observe(s, todo_id, d, own=reached and op == "updateTaskDetails")
+            _observe(s, todo_id, d)
     return {"action": key, "state": state, "receipt": receipt}
 
 
@@ -885,7 +886,7 @@ def advance(s, generation, intent_id, tr, wake_id=None):
                     _mark(s, intent_id, "blocked", {"reason": reason, "revision": d["revision"]})
                 return {"intent": intent_id, "state": "blocked", "todo": todo_id, "reason": reason}
             request = {"taskId": i["task_id"], "revision": d["revision"], **target}
-            step = _write(s, generation, todo_id, wake_id, "updateTaskDetails", request, tr)[1]
+            step = _write(s, generation, todo_id, wake_id, "updateTaskDetails", request, tr, first=True)[1]
         elif d["task"]["status"] == "planning":
             step = _write(s, generation, todo_id, wake_id, "confirmTaskPlan", {"taskId": i["task_id"], "revision": d["revision"]}, tr)[1]
         else:
