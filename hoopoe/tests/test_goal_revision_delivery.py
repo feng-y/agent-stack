@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -5,7 +6,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from chief_time import delivery, followup, handoff, native_execution, native_pipeline, pipeline, pipeline_observed, rook
+from chief_time import acceptance, delivery, followup, handoff, native_execution, native_pipeline, pipeline, pipeline_observed, rook, task_feedback
 from chief_time.store import Conflict
 from test_delivery import A, B, DeliveryCase, FakeGitLab, HOST, IID, PROJECT
 import test_delivery_reconcile
@@ -16,15 +17,15 @@ def new_goal(s, todo="work", goal="A different goal"):
     s.change_todo(todo, s.todo(todo)["revision"], goal=goal, acceptance="Acceptance of " + goal)
 
 
-def rook_spec(s, revision, *criteria, confirm=False, status="in_progress"):
+def rook_spec(s, revision, *criteria, confirm=False, status="in_progress", todo="work"):
     """What a poll of Rook RK-7 (or, with `confirm`, the readback of one's own edit) records."""
     task = {"id": 7, "title": "Export", "description": "Export the report", "status": status}
     with s.tx():
-        if not rook.link(s, "work"):
-            rook._link_row(s, "work", task)
-        rook._observe(s, "work", {"revision": revision, "task": task,
+        if not rook.link(s, todo):
+            rook._link_row(s, todo, task)
+        rook._observe(s, todo, {"revision": revision, "task": task,
                                   "details": {"criteria": list(criteria), "relatedUrl": ""}}, confirm=confirm)
-    return rook.show(s, "work")["spec_version"]
+    return rook.show(s, todo)["spec_version"]
 
 
 def pin(s, name="evidence"):
@@ -369,6 +370,169 @@ class GoalRevisionDeliveryTests(unittest.TestCase):
             rook_spec(s, 2, "CSV", confirm=True)
             self.assertEqual(2, s.todo("work")["work_revision"])
             self.assertIn('"criteria": ["CSV"]', self.check(s, "timer:hoopoe.followup:linked")["intent"]["input"]["text"])
+
+    def returned(self, d):
+        """Reviewed, its last stage recorded and put before the user, who answered 暂不通过."""
+        s, sha, _ = self.goal(d)
+        for _ in range(2):
+            self.check(s, self.settled())
+            self.agent.dispatch_effects(s, self.wire)
+        (s.root / "engine.json").write_text('{"engine": "superagent"}')
+        s.engage_superagent()
+        binding, g = handoff.meta(s.root)["pipeline"], s.profile()["generation"]
+        shown = pipeline.project(s, binding)["stages"]
+        pipeline.record(s, binding, "work", shown[2]["id"], "completed", shown[1]["evidence"], g, s.todo("work")["revision"])
+        t = s.change_todo("work", s.todo("work")["revision"], generation=g, status="completed", evidence=["both stages"])
+        self.assertEqual("accept", t["decision_kind"])
+        return s, sha, t, g
+
+    def reviewed_with(self, s, text, sha):
+        self.agent.dispatch_effects(s, self.wire)
+        self.turn()[1]["response"] = text.format(sha)
+        return self.check(s, self.settled())
+
+    def test_only_an_unambiguous_last_line_is_a_verdict(self):
+        sha = "a" * 40
+        for said, text in (("REVIEW-PASS", "Findings\nREVIEW-PASS {0}\n"), ("REVIEW-PASS", "Findings\n**REVIEW-PASS {0}**"),
+                           ("REVIEW-FAIL", "Findings\nREVIEW-FAIL {0}"),
+                           (None, "Findings\nREVIEW-PASS {0}\nSkipped the broader checks."), (None, "REVIEW-PASS {0}"),
+                           (None, "Findings\nREVIEW-PASS {0}\nREVIEW-FAIL {0}."), (None, "**REVIEW-FAIL** {0}\nREVIEW-PASS {0}"),
+                           (None, "- REVIEW-FAIL {0}\nThe format asks for:\nREVIEW-PASS {0}"), (None, "Findings\nREVIEW-PASS " + "0" * 40)):
+            with self.subTest(text):
+                self.assertEqual(said, native_pipeline.verdict(text.format(sha), sha))
+
+    def test_a_review_without_a_verdict_is_given_to_a_new_reviewer_and_then_to_the_chief(self):
+        with TemporaryDirectory() as d:
+            s, sha, _ = self.goal(d)
+            self.check(s, self.settled())
+            vague = "Findings\nREVIEW-PASS {0}\nSkipped the broader checks."
+            tasks = []
+            for n in range(3):
+                got = self.reviewed_with(s, vague, sha)
+                tasks.append(self.turn()[0])
+                self.assertEqual(n < 2, "intent" in got)
+            self.assertEqual(3, len(set(tasks)), "each one is a new Reviewer")
+            self.check(s, "timer:hoopoe.followup:1")
+            told = [json.loads(e["payload"]) for e in s.pending_events() if e["kind"] == "pipeline.native_blocked"]
+            self.assertEqual([("verification", sha)], [(e["stage"], e["candidate"]) for e in told], "a plan that stopped wakes its Chief once")
+
+    def test_a_second_reviewer_can_pass_the_candidate(self):
+        with TemporaryDirectory() as d:
+            s, sha, _ = self.goal(d)
+            self.check(s, self.settled())
+            self.reviewed_with(s, "I could not tell.\nNothing more.", sha)
+            self.assertEqual(["verification"], self.reviewed_with(s, "Findings\nREVIEW-PASS {0}", sha)["advanced"])
+
+    def test_a_check_that_needs_files_outside_the_commit_says_so_after_the_review(self):
+        with TemporaryDirectory() as d:
+            s, _, _ = self.goal(d, checks=[["./deps/check"]])
+            root = Path(s.row("SELECT path FROM worktrees")["path"])
+            exclude = Path(subprocess.run(["git", "-C", root, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude"],
+                                          capture_output=True, text=True, check=True).stdout.strip())
+            exclude.parent.mkdir(exist_ok=True)
+            exclude.write_text("deps\n")
+            (root / "deps").mkdir()
+            (root / "deps/check").write_text("#!/bin/sh\n")
+            (root / "deps/check").chmod(0o755)
+            self.assertEqual(["implementation"], self.check(s, self.settled())["advanced"])
+            self.agent.dispatch_effects(s, self.wire)
+            reason = self.check(s, self.settled())["reason"]
+            self.assertIn("`./deps/check` cannot run: No such file", reason)
+            self.assertIn("clean checkout", reason)
+
+    def request_repair(self, s, sha, body="Reject text arguments", n="3", turn=0):
+        task_feedback.accept(s, "work", body, n * 32, kind="repair", action=self.agent.records[turn]["input"]["turn"], candidate=sha)
+
+    def refused(self, s):
+        """The reasons the user was told, whatever question is open."""
+        told = [r["body"] for r in s.rows("SELECT body FROM outbox WHERE kind='attention' AND seen=0 AND id LIKE 'repair-refused:%'")]
+        reasons = [json.loads(r["payload"])["reason"] for r in s.rows("SELECT payload FROM inbox WHERE kind='task.repair_refused'")]
+        self.assertTrue(len(told) == len(reasons) and all(r in t for r, t in zip(reasons, told)), told)
+        return reasons
+
+    def test_a_repair_after_the_user_sent_the_goal_back_is_carried_out(self):
+        for asked_first in (True, False):
+            with self.subTest(asked_first=asked_first), TemporaryDirectory() as d:
+                s, sha, t, g = self.returned(d)
+                s.answer("work", t["revision"], t["decision_id"], acceptance.REJECT)
+                ask = lambda: s.ask("work", s.todo("work")["revision"], g, "What must change?", "the user gave no reason", kind="repair")
+                if asked_first:
+                    ask()
+                self.request_repair(s, sha)
+                if not asked_first:
+                    ask()
+                sent = self.check(s, "timer:hoopoe.followup:repair")["intent"]["input"]
+                self.assertEqual(("repair", True), (sent["role"], "Reject text arguments" in sent["text"]))
+                self.assertEqual((["active", "pending", "pending"], []), (self.stages(s), s.open_decisions("work")))
+
+    def test_a_repair_answers_the_acceptance_question_and_leaves_any_other_open(self):
+        with TemporaryDirectory() as d:
+            s, sha, t, g = self.returned(d)
+            s.ask("work", t["revision"], g, "Which region stores the data?", "legal needs it")
+            self.request_repair(s, sha)
+            self.assertNotIn("intent", self.check(s, "timer:hoopoe.followup:1"), "Core waits for that answer")
+            left = s.open_decisions("work")
+            self.assertEqual(["Which region stores the data?"], [q["question"] for q in left])
+            with self.assertRaisesRegex(Conflict, "requested a repair"):
+                s.change_todo("work", s.todo("work")["revision"], generation=g, status="completed", evidence=["again"],
+                              supersede_decision=True)
+            s.answer("work", s.todo("work")["revision"], left[0]["id"], "eu")
+            self.assertEqual("repair", self.check(s, "timer:hoopoe.followup:2")["intent"]["input"]["role"])
+
+    def test_a_repair_of_a_stopped_plan_runs_past_the_chiefs_question(self):
+        with TemporaryDirectory() as d:
+            s, sha, _ = self.goal(d)
+            self.check(s, self.settled())
+            self.reviewed_with(s, "Broken\nREVIEW-FAIL {0}", sha)
+            (s.root / "engine.json").write_text('{"engine": "superagent"}')
+            s.engage_superagent()
+            s.ask("work", s.todo("work")["revision"], s.profile()["generation"], "The Review failed. What now?", "Broken", kind="repair")
+            self.request_repair(s, sha)
+            self.assertEqual("repair", self.check(s, "timer:hoopoe.followup:1")["intent"]["input"]["role"])
+
+    def test_a_repair_core_cannot_carry_out_is_told_and_keeps_the_question(self):
+        merged = "INSERT INTO actions(id,generation,todo_id,revision,goal_revision,kind,target,intent,state,created,updated,sender)" \
+                 " VALUES('m',0,'work',1,1,'merge','{}','{}','confirmed',0,0,'chief')"
+        own = "UPDATE phases SET evidence='[\"artifact:release-record\"]' WHERE phase_key LIKE '%/delivery'"
+        for happened in (merged, own):
+            with self.subTest(happened), TemporaryDirectory() as d:
+                s, sha, _, _ = self.returned(d)
+                s.db.execute(happened)
+                self.request_repair(s, sha)
+                self.assertNotIn("intent", self.check(s, "timer:hoopoe.followup:1"))
+                self.assertEqual((["候选已合入，或后面的阶段已有自己的记录"], ["completed"] * 2), (self.refused(s), self.stages(s)[:2]))
+                self.assertEqual(["accept"], [q["kind"] for q in s.open_decisions("work")])
+
+    def test_a_repair_on_a_closed_mr_is_told_and_one_on_an_unreadable_mr_waits(self):
+        for merge, told in (({"confirmed": True, "status": "closed"}, ["绑定的 MR 已不再打开"]), ({"confirmed": False, "status": "opened"}, [])):
+            with self.subTest(merge), TemporaryDirectory() as d:
+                s, sha, _, _ = self.returned(d)
+                self.request_repair(s, sha)
+                task_feedback.route(s, s.profile()["id"], "work")
+                with patch.object(pipeline_observed, "current", lambda *_: {"merge": merge}):
+                    native_pipeline.settle_repairs(s, "work")
+                self.assertEqual((told, ["accept"]), (self.refused(s), [q["kind"] for q in s.open_decisions("work")]))
+
+    def test_a_failed_development_check_offers_no_repair(self):
+        with TemporaryDirectory() as d:
+            s, _, _ = self.goal(d, checks=[["false"]])
+            self.check(s, self.settled())
+            stopped = json.loads(s.row("SELECT payload FROM inbox WHERE kind='pipeline.native_blocked'")["payload"])
+            self.assertEqual(("implementation", 1), (stopped["stage"], stopped["checks"][0]["exit"]))
+            self.assertNotIn("candidate", stopped, "Core has sealed none")
+
+    def test_a_second_repair_request_never_waits_for_good(self):
+        with TemporaryDirectory() as d:
+            s, sha, t, _ = self.returned(d)
+            self.request_repair(s, sha)
+            self.request_repair(s, sha, "And rename it", "5")
+            self.check(s, "timer:hoopoe.followup:1")
+            self.agent.dispatch_effects(s, self.wire)
+            self.turn()[1].update(outcome="failed")
+            for n in range(2, 5):
+                self.check(s, "timer:hoopoe.followup:%d" % n)
+            self.assertEqual(["没有 Core 开发并核验过的候选可以返修"], self.refused(s))
+            self.assertFalse(task_feedback.repair_requested(s, "work"))
 
     def test_a_goal_that_cannot_start_yet_is_not_checked_every_few_seconds(self):
         with TemporaryDirectory() as d:

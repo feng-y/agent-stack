@@ -143,16 +143,45 @@ class SuperAgentBridgeTests(unittest.TestCase):
                       "input":{"operation":op}})[1]["decision"] for op in operations]
 
     def test_pipeline_authority_is_read_from_the_effect_operation(self):
-        operations=("merge","review","phase","reconcile","deploy",None)
-        self.assertEqual(self.authorize_pipeline(*operations),["deny"]*6)
+        operations=("merge","review","phase","reconcile","deploy",None,"spec")
+        self.assertEqual(self.authorize_pipeline(*operations),["deny"]*6+["allow"])
         self.store.change_todo("todo-a",self.revision(),authority=["send","accept"])
-        self.assertEqual(self.authorize_pipeline(*operations),["deny","allow","allow","allow","deny","deny"])
+        self.assertEqual(self.authorize_pipeline(*operations),["deny","allow","allow","allow","deny","deny","allow"])
         self.store.change_todo("todo-a",self.revision(),authority=["merge"])
-        self.assertEqual(self.authorize_pipeline(*operations),["allow","allow","allow","allow","deny","deny"])
+        self.assertEqual(self.authorize_pipeline(*operations),["allow","allow","allow","allow","deny","deny","deny"])
 
     def pipeline(self,op,operation,**extra):
         return call({"op":op,"root":self.root,"todo":"todo-a","target":"todo-a","operationId":"op-"+operation,
                      "operation":operation,"revision":self.revision(),**extra})
+
+    def test_the_chief_reads_a_changed_rook_spec_and_puts_exactly_that_one_in_force(self):
+        from test_goal_revision_delivery import rook_spec
+        brief=lambda:call({"op":"brief","root":self.root,"todo":"todo-a"})[1]
+        self.assertNotIn("rook",brief())
+        rook_spec(self.store,2,"CSV",confirm=True,todo="todo-a")
+        old=self.store.todo("todo-a")["rook"]["spec_version"]
+        rook_spec(self.store,3,"Excel",todo="todo-a")
+        shown=brief()["rook"]
+        self.assertEqual((["Excel"],False),(shown["spec"]["criteria"],shown["spec_confirmed"]))
+        self.assertEqual(2,self.pipeline("pipeline","spec",target=old)[0],"a version it did not read last is refused")
+        self.assertEqual({"status":"absent"},self.pipeline("pipeline_status","spec",target=shown["spec_version"])[1])
+        before=self.revision()
+        code,reply=self.pipeline("pipeline","spec",target=shown["spec_version"])
+        self.assertEqual((0,{"from":before,"to":before+1}),(code,reply["receipt"]["fence"]))
+        self.assertEqual((2,True),(self.store.todo("todo-a")["work_revision"],brief()["rook"]["spec_confirmed"]))
+        for op in ("pipeline","pipeline_status"):
+            self.assertEqual("confirmed",self.pipeline(op,"spec",target=shown["spec_version"])[1]["status"])
+        self.assertEqual(2,self.store.todo("todo-a")["work_revision"],"a replayed effect starts nothing")
+
+    def test_a_changed_spec_reaches_the_chief_past_an_open_question(self):
+        from test_goal_revision_delivery import rook_spec
+        rook_spec(self.store,2,"CSV",confirm=True,todo="todo-a")
+        self.store.ask("todo-a",self.revision(),self.store.profile()["generation"],"What must change?","the Review failed",kind="repair")
+        version=rook_spec(self.store,3,"Excel",todo="todo-a")
+        self.assertIn("rook.spec_changed",[e["kind"] for e in self.store.pending_events()])
+        self.assertEqual(["allow","deny"],self.authorize_pipeline("spec","phase"))
+        self.assertEqual("confirmed",self.pipeline("pipeline","spec",target=version)[1]["status"])
+        self.assertIsNone(self.store.todo("todo-a")["decision"],"the question was about the old Goal")
 
     def merge_action(self,state):
         self.store.db.execute("INSERT INTO actions(id,generation,todo_id,revision,kind,target,intent,state,created,updated,sender)"

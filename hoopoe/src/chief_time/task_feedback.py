@@ -56,6 +56,8 @@ def accept(s, todo, body, message_id, *, profile=None, action="", candidate="", 
             raise Conflict("Task has ended")
         if kind == "repair" and not {"launch","send","worktree"}.issubset(t["authority"]):
             raise Forbidden("Task has no Development authority")
+        if kind == "repair" and not s.row("SELECT 1 FROM inbox WHERE id=?", ("native-pipeline:"+todo,)):
+            raise Conflict("Core runs no Pipeline for this Task that could repair it")
         s._event(ident, todo, KIND, {**payload, "goal_revision":t["work_revision"],
                                      "contract":delivery.contract(t)})
         # The canonical note and its wake carrier commit together. A bound
@@ -78,6 +80,13 @@ def _hc_route(s):
         # Broken runtime metadata is not a reason to lose an operator note.
         # Keep it durable and do not guess a recipient.
         return False
+
+
+def repair_requested(s, todo):
+    """The user said what to change on the current Goal and no repair took it up yet."""
+    revision = s.todo(todo)["work_revision"]
+    return any((payload := decode(r["payload"]))["kind"] == "repair" and payload.get("goal_revision") == revision
+               for r in s.rows("SELECT payload FROM inbox WHERE kind=? AND todo_id=? AND (settled=0 OR disposition=?)", (KIND, todo, ROUTED)))
 
 
 def route(s, profile, todo):

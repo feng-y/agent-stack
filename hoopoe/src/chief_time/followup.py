@@ -189,9 +189,11 @@ def _reconcile(s, profile, todo, event, next_due, effects):
         except Conflict as exc:
             reason = str(exc)
     plan = work["plan"]
-    current = s.todo(todo)
     if not target(s,todo):
         raise Conflict("follow-up paused during readback")
+    if repairing:
+        native_pipeline.settle_repairs(s,todo)
+    current = s.todo(todo)
     if current["decision"] or current["unmet_dependencies"]:
         reason = reason or "waiting for the existing decision or dependency"
     elif plan and not reason:

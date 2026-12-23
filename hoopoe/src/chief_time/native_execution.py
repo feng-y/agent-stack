@@ -132,9 +132,8 @@ def active_pipeline_lane(s,todo):
     binding=handoff.meta(s.root).get("pipeline")
     if not binding or binding.get("ownerTodoId")!=todo:
         raise Conflict("native Pipeline owner changed")
-    from . import superagent_effects
-    from .native_pipeline import OPERATION, _latest_repair, current_attempt
-    sent={e["operationId"]:e for e in superagent_effects.dispatches(s,todo)}
+    from .native_pipeline import OPERATION, _latest_repair, current_attempt, dispatched as dispatched_turns
+    sent=dispatched_turns(s,todo)
     p=pipeline.project(s,binding)
     dev, review, *_=p["stages"]
     plan=decode(marker["payload"])
@@ -163,12 +162,13 @@ def active_pipeline_lane(s,todo):
     else:
         role="repair"
         cwd=plan["config"]["worktree"]
-    turn=current_attempt(sent,"pipeline-"+active_ident+"-"+(role if role=="local-review" else stage["id"]))
+    first="pipeline-"+active_ident+"-"+(role if role=="local-review" else stage["id"])
+    turn=current_attempt(sent,first)
     dispatch=sent.get(OPERATION+turn)
     if not dispatch:
         return {"stage":stage["id"]}
     receipt=dispatch["input"]
-    expected=s.profile()["id"]+":"+todo+(":"+str(revision) if revision>1 else "")+":"+role+":"+suffix
+    expected=s.profile()["id"]+":"+todo+(":"+str(revision) if revision>1 else "")+":"+role+":"+suffix+(turn[len(first):] if is_review else "")
     if receipt["task"]!=expected or receipt["cwd"]!=cwd:
         raise Conflict("native Pipeline "+role+" binding changed")
     return {"stage":stage["id"],"task":expected,"receipt":receipt,"cwd":cwd}

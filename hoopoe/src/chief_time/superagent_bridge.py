@@ -23,7 +23,7 @@ TAIL = 6000
 ENVIRONMENT_CLI, ENVIRONMENT_GUARD = "agent_environment.py", "rm-root-guard.py"
 # Each Pipeline operation and the Todo authorities that admit it.
 PIPELINE_AUTHORITY = {"merge": {"merge"}, "review": {"merge", "accept"}, "phase": {"merge", "accept"},
-                      "reconcile": {"merge", "accept"}}
+                      "reconcile": {"merge", "accept"}, "spec": {"launch", "send", "rook"}}
 
 
 class Rejected(Exception):
@@ -306,7 +306,10 @@ def brief(req):
         workspaces.append({"address": w["address"], "cwd": cwd, **evidence})
     authority = store.todo(req["todo"])["authority"]
     environment_facts = grants(store, req["todo"]) if "environment" in authority else []
-    return {"generation": store.profile()["generation"], "inspect": inspect_todo(store, req["todo"], include_learning=True), "environment": environment_facts,
+    from . import rook
+    spec = rook.show(store, req["todo"]) if rook.link(store, req["todo"]) else None
+    return {**({"rook": {k: spec[k] for k in ("task", "status", "spec_version", "spec_confirmed", "error", "spec")}} if spec else {}),
+            "generation": store.profile()["generation"], "inspect": inspect_todo(store, req["todo"], include_learning=True), "environment": environment_facts,
             "replies": [{**r, "body": r["body"][-4000:]} for r in replies], "workspaces": workspaces}
 
 
@@ -323,7 +326,11 @@ def authorize(req):
     if p["mode"] != "auto":
         return {"decision": "defer", "reason": "Profile is " + p["mode"]}
     t = store.todo(req["todo"])
-    if not store.ready(t):
+    # The user's change of the Rook Spec changes the Goal, whatever question about the old one is open.
+    asked = (t["decision"] and t["mode"] == "auto" and t["status"] == "blocked" and not t["unmet_dependencies"]
+             and not store.transferred_out(t["id"]))
+    spec = req["kind"] == "hoopoe.pipeline" and (req.get("input") or {}).get("operation") == "spec"
+    if not store.ready(t) and not (spec and asked):
         # A person's native decision waits for its live Todo to be ready, as before control intake.
         if req["kind"] == "hoopoe.native" and t["status"] not in ("completed", "cancelled") and not store.transferred_out(t["id"]):
             try:
@@ -654,7 +661,7 @@ def ask(req):
     store = managed_store(req["root"])
     try:
         t = store.ask(req["todo"], req["revision"], store.profile()["generation"], req["question"], req["basis"],
-                      req.get("options") or (), ask_key=req["operationId"])
+                      req.get("options") or (), "repair" if req.get("operation") == "repair" else None, ask_key=req["operationId"])
     except Conflict as e:
         if paused(store):
             return DEFERRED
@@ -730,6 +737,11 @@ def pipeline(req):
         if op == "phase":
             row = record_stage(store, req)
             return {"status": "confirmed", "receipt": {"operation": "phase", "phase": row, **own_fence(store, req)}}
+        if op == "spec":
+            from . import rook
+            rook.confirm_spec(store, generation, todo, req.get("target"))
+            return {"status": "confirmed", "receipt": {"operation": "spec", "version": req["target"],
+                                                       **fence(req["revision"], store.todo(todo)["revision"])}}
         transport = delivery.Transport()
         if op == "review":
             reviewer = req.get("target") or req.get("reviewer")
@@ -762,6 +774,10 @@ def pipeline_status(req):
         if op == "phase":
             row = phase_row(store, todo, req)
             return {"status": "confirmed", "receipt": {"operation": "phase", "phase": row, **own_fence(store, req)}} if row else {"status": "unknown"}
+        if op == "spec":
+            link = store.todo(todo)["rook"] or {}
+            done = link.get("spec_confirmed") and link["spec_version"] == req.get("target")
+            return {"status": "confirmed", "receipt": {"operation": "spec", "version": req["target"]}} if done else {"status": "absent"}
         if op == "review":
             # A live review may bind an older candidate; open_review is idempotent and rechecks it on requeue.
             return {"status": "unknown"}
