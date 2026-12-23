@@ -56,6 +56,8 @@ def accept(s, todo, body, message_id, *, profile=None, action="", candidate="", 
             raise Conflict("Task has ended")
         if kind == "repair" and not {"launch","send","worktree"}.issubset(t["authority"]):
             raise Forbidden("Task has no Development authority")
+        if kind == "repair" and not s.row("SELECT 1 FROM inbox WHERE id=?", ("native-pipeline:"+todo,)):
+            raise Conflict("Core runs no Pipeline for this Task that could repair it")
         s._event(ident, todo, KIND, {**payload, "goal_revision":t["work_revision"],
                                      "contract":delivery.contract(t)})
         # The canonical note and its wake carrier commit together. A bound

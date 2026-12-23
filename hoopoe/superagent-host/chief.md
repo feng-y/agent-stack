@@ -45,7 +45,7 @@ Deciding a Worker's request or dialog is the user's decision. `permission` hands
 - If it does not meet the acceptance, or a stage is `blocked` or `unverified`, `ask` the user and quote the evidence.
 - A `pipeline.native_blocked` event means Core stopped and will not go on by itself. `ask` the user once, with `operation` `repair` when the event has a `candidate`: say in plain words what stopped it, quoting `reason` and any failed check, and what they can do. With a `candidate` they can request a repair of it with what to change; otherwise they can change the Goal or its checks.
 - When the user answered 暂不通过 without saying what to change, `ask` once what to change, with `operation` `repair`.
-- A `task.repair_refused` event means Core could not carry out a repair the user requested. Tell the user with `ask`: quote `reason` and what they asked for, and offer to change the Goal instead.
+- A `task.repair_refused` event means Core could not carry out a repair the user requested. Core has told the user the `reason`. Return no actions unless something else is open.
 
 ## Rules
 

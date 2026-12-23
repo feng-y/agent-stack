@@ -440,12 +440,13 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
                                     text=True, errors="replace", timeout=90, check=False)
         except (OSError, subprocess.TimeoutExpired) as exc:
             why = ("did not finish in 90 seconds" if isinstance(exc, subprocess.TimeoutExpired) else "cannot run: " + str(exc.strerror or exc))
-            return {"state": "blocked", "stage": stage["id"], "turn": turn_id, "candidate": candidate, "reason": "verification could not execute: `%s` %s%s" % (
+            return {"state": "blocked", "stage": stage["id"], "turn": turn_id, **({"candidate": candidate} if stage is review else {}), "reason": "verification could not execute: `%s` %s%s" % (
                 " ".join(argv)[:80], why, ". After a Review Core reruns the checks in a clean checkout, so a check has to prepare what it needs"
                 if stage is review else "")}
         results.append({"argv": argv, "exit": result.returncode, "output": result.stdout[-5000:]})
         if result.returncode:
-            return {"state": "blocked", "stage": stage["id"], "reason": "verification failed", "candidate": candidate, "checks": results}
+            return {"state": "blocked", "stage": stage["id"], "reason": "verification failed", "checks": results,
+                    **({"candidate": candidate} if stage is review else {})}
     if lifecycle._read(cwd, "rev-parse", "HEAD") != candidate or lifecycle._read(cwd, "status", "--porcelain") != "":
         raise Conflict("verification changed the candidate")
     evidence = {"goal_revision": goal_revision, "contract": contract, "workspace": root, "repository": lifecycle._common(root),
@@ -659,7 +660,7 @@ def _reopenable(s,todo,binding,after):
 
 def settle_repairs(s, todo):
     """Decide on each repair the user requested before anything waits for it. One Core can carry out answers the open
-    questions whether to accept and what to change. One it cannot is handed to the Chief, and the questions stay open."""
+    questions whether to accept and what to change. One it cannot is told to the user and the Chief; the questions stay."""
     row = s.row("SELECT payload FROM inbox WHERE id=?", ("native-pipeline:"+todo,))
     binding = handoff.meta(s.root).get("pipeline")
     if not row or not binding:
@@ -677,20 +678,27 @@ def settle_repairs(s, todo):
         if said["kind"] != "repair":
             continue
         if said.get("goal_revision") != t["work_revision"] or said["contract"] != delivery.contract(t):
-            why = "the Goal changed after it was requested"
+            why = "请求之后目标已经改变"
         elif not proof:
-            if plan.get("checkpoint",{}).get("state") != "blocked":
+            if plan.get("checkpoint",{}).get("state") != "blocked" and stages[0]["status"] != "completed":
                 continue
-            why = "Development stopped without a candidate"
+            why = "没有 Core 开发并核验过的候选可以返修"
         elif (said["action"],said["candidate"]) != (proof["turn"],proof["candidate"]):
-            why = "a newer candidate has replaced the one it names"
+            why = "它针对的候选已被新的候选取代"
         elif not _reopenable(s,todo,binding,stages[pipeline.NATIVE_STAGES:]) or merge.get("status") == "merged":
-            why = "the candidate was already merged or delivered"
+            why = "候选已合入，或后面的阶段已有自己的记录"
+        elif merge and not merge.get("confirmed"):
+            continue  # nobody knows the MR now; the questions stay open meanwhile
+        elif merge and merge["status"] != "opened" and all(v["status"] == "completed" for v in stages[:pipeline.NATIVE_STAGES]):
+            why = "绑定的 MR 已不再打开"
         with s.tx():
             if why:
                 s.db.execute("UPDATE inbox SET disposition='stale' WHERE id=?", (request["id"],))
                 s._event("repair-refused:"+said["messageId"], todo, "task.repair_refused",
                          {"messageId":said["messageId"], "body":said["body"], "candidate":said["candidate"], "reason":why})
+                # An open question keeps that event from the Chief; the user hears of it either way.
+                s._publish("repair-refused:"+said["messageId"], todo, "attention",
+                           "你请求的返修没有执行："+why+"。\n要求的内容："+said["body"]+"\n需要的话，可以改目标，按新目标重新开发。")
                 continue
             for d in s.open_decisions(todo):
                 if d["kind"] == "accept" or REPAIR_MARKER in d["basis"]:

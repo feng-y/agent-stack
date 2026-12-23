@@ -444,7 +444,11 @@ class GoalRevisionDeliveryTests(unittest.TestCase):
         task_feedback.accept(s, "work", body, n * 32, kind="repair", action=self.agent.records[turn]["input"]["turn"], candidate=sha)
 
     def refused(self, s):
-        return [json.loads(r["payload"])["reason"] for r in s.rows("SELECT payload FROM inbox WHERE kind='task.repair_refused'")]
+        """The reasons the user was told, whatever question is open."""
+        told = [r["body"] for r in s.rows("SELECT body FROM outbox WHERE kind='attention' AND seen=0 AND id LIKE 'repair-refused:%'")]
+        reasons = [json.loads(r["payload"])["reason"] for r in s.rows("SELECT payload FROM inbox WHERE kind='task.repair_refused'")]
+        self.assertTrue(len(told) == len(reasons) and all(r in t for r, t in zip(reasons, told)), told)
+        return reasons
 
     def test_a_repair_after_the_user_sent_the_goal_back_is_carried_out(self):
         for asked_first in (True, False):
@@ -496,8 +500,26 @@ class GoalRevisionDeliveryTests(unittest.TestCase):
                 s.db.execute(happened)
                 self.request_repair(s, sha)
                 self.assertNotIn("intent", self.check(s, "timer:hoopoe.followup:1"))
-                self.assertEqual((["the candidate was already merged or delivered"], ["completed"] * 2), (self.refused(s), self.stages(s)[:2]))
+                self.assertEqual((["候选已合入，或后面的阶段已有自己的记录"], ["completed"] * 2), (self.refused(s), self.stages(s)[:2]))
                 self.assertEqual(["accept"], [q["kind"] for q in s.open_decisions("work")])
+
+    def test_a_repair_on_a_closed_mr_is_told_and_one_on_an_unreadable_mr_waits(self):
+        for merge, told in (({"confirmed": True, "status": "closed"}, ["绑定的 MR 已不再打开"]), ({"confirmed": False, "status": "opened"}, [])):
+            with self.subTest(merge), TemporaryDirectory() as d:
+                s, sha, _, _ = self.returned(d)
+                self.request_repair(s, sha)
+                task_feedback.route(s, s.profile()["id"], "work")
+                with patch.object(pipeline_observed, "current", lambda *_: {"merge": merge}):
+                    native_pipeline.settle_repairs(s, "work")
+                self.assertEqual((told, ["accept"]), (self.refused(s), [q["kind"] for q in s.open_decisions("work")]))
+
+    def test_a_failed_development_check_offers_no_repair(self):
+        with TemporaryDirectory() as d:
+            s, _, _ = self.goal(d, checks=[["false"]])
+            self.check(s, self.settled())
+            stopped = json.loads(s.row("SELECT payload FROM inbox WHERE kind='pipeline.native_blocked'")["payload"])
+            self.assertEqual(("implementation", 1), (stopped["stage"], stopped["checks"][0]["exit"]))
+            self.assertNotIn("candidate", stopped, "Core has sealed none")
 
     def test_a_second_repair_request_never_waits_for_good(self):
         with TemporaryDirectory() as d:
@@ -509,7 +531,7 @@ class GoalRevisionDeliveryTests(unittest.TestCase):
             self.turn()[1].update(outcome="failed")
             for n in range(2, 5):
                 self.check(s, "timer:hoopoe.followup:%d" % n)
-            self.assertEqual(["Development stopped without a candidate"], self.refused(s))
+            self.assertEqual(["没有 Core 开发并核验过的候选可以返修"], self.refused(s))
             self.assertFalse(task_feedback.repair_requested(s, "work"))
 
     def test_a_goal_that_cannot_start_yet_is_not_checked_every_few_seconds(self):

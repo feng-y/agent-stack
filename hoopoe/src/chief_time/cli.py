@@ -844,7 +844,7 @@ def main():
                     result={"state":"running"}
                 # The Runner's follow-up records and sends the intent; the operator sees only its turn.
                 result.pop("intent",None)
-                if result["state"] not in ("running","dispatch_pending","dispatched","stage_completed","repair_queued") or time.monotonic()>=deadline:
+                if result["state"] not in ("running","dispatch_pending","dispatched","stage_completed","repair_queued","review_again") or time.monotonic()>=deadline:
                     out(result);return 0
                 time.sleep(1)
         if c=="native-execution":
