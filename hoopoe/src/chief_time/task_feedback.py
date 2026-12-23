@@ -58,8 +58,6 @@ def accept(s, todo, body, message_id, *, profile=None, action="", candidate="", 
             raise Forbidden("Task has no Development authority")
         s._event(ident, todo, KIND, {**payload, "goal_revision":t["work_revision"],
                                      "contract":delivery.contract(t)})
-        if kind == "repair":
-            _answered_by_repair(s, todo)
         # The canonical note and its wake carrier commit together. A bound
         # terminal Chief consumes the carrier in its usual scoped Inbox wake;
         # SuperAgent/direct Pipeline does not also claim this same note.
@@ -87,16 +85,6 @@ def repair_requested(s, todo):
     revision = s.todo(todo)["work_revision"]
     return any((payload := decode(r["payload"]))["kind"] == "repair" and payload.get("goal_revision") == revision
                for r in s.rows("SELECT payload FROM inbox WHERE kind=? AND todo_id=? AND (settled=0 OR disposition=?)", (KIND, todo, ROUTED)))
-
-
-def _answered_by_repair(s, todo):
-    """Inside a tx: a repair request answers the question whether to accept, and the one what to change after 暂不通过."""
-    from . import acceptance
-    back = s.row("SELECT MAX(updated) AS at FROM decisions WHERE todo_id=? AND kind='accept' AND state='answered' AND answer<>?",
-                 (todo, acceptance.ACCEPT))["at"]
-    for d in s.open_decisions(todo):
-        if d["kind"] == "accept" or d["kind"] == "product" and back and d["created"] >= back:
-            s.supersede_decisions(todo, "the user requested a repair", decision_id=d["id"], bump=True)
 
 
 def route(s, profile, todo):

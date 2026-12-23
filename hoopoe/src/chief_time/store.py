@@ -26,6 +26,8 @@ GRANT_TARGET=("host","runtime","home","claude_dir","operation")
 # marker; a marked product Ask survives even when its question says "merge".
 MERGE_MARKER="<!-- chief:decision=merge -->"
 PRODUCT_MARKER="<!-- chief:decision=product -->"
+# On a product question about what to change in the current candidate; the user's repair request answers it.
+REPAIR_MARKER="<!-- chief:decision=repair -->"
 MERGE_ASK=re.compile(r"(?i)\bmerge\b|合入|合并")
 # v13 keeps Goal revision bindings in the delivery records. Older Profiles are not migrated.
 SCHEMA_VERSION=15
@@ -478,8 +480,10 @@ class Store:
     def ask(self,todo_id,expected,generation,question,basis,options=(),kind=None,*,
             agent_id=None,candidate=None,checklist=(),report_ref=None,ask_key=None):
         if not question.strip() or not basis.strip():raise Conflict("decision requires question and impact/recommendation")
-        if kind not in (None,"product","merge","scope","retire"):
+        if kind not in (None,"product","merge","scope","retire","repair"):
             raise Conflict("unknown decision kind")
+        if kind=="repair":
+            kind,basis="product",basis.rstrip()+"\n\n"+REPAIR_MARKER
         if kind=="merge" and MERGE_MARKER not in basis:
             basis=basis.rstrip()+"\n\n"+MERGE_MARKER
         elif kind in (None,"product") and PRODUCT_MARKER not in basis:
@@ -519,9 +523,6 @@ class Store:
             blocked_by_decision=t["decision"] and t["mode"]=="auto" and t["status"]=="blocked" and not t["unmet_dependencies"]
             if t["revision"]!=expected or not (self.ready(t) or blocked_by_decision):
                 raise Conflict("Todo changed or not eligible for a new decision")
-            from .task_feedback import repair_requested
-            if effective_kind=="product" and repair_requested(self,todo_id):
-                raise Conflict("the user already requested a repair of this candidate; Core runs it")
             if report_ref and not self.row("SELECT 1 FROM artifacts WHERE id=? AND todo_id=?",(report_ref,todo_id)):
                 raise Conflict("report_ref is not an artifact of this Todo")
             if report_ref and not self.row("SELECT 1 FROM artifact_versions WHERE artifact_id=?",(report_ref,)):
@@ -1250,6 +1251,9 @@ class Store:
         if status == "completed" and t["goal_revision"] is None:
             raise Conflict("the user has not confirmed this Goal")
         if status == "completed":
+            from .task_feedback import repair_requested
+            if generation is not None and repair_requested(self,todo_id):
+                raise Conflict("the user requested a repair of this candidate; Core runs it")
             if generation is not None and "merge" in t["authority"]:
                 from .delivery import completion_ready
                 completion_ready(self,t,delivery_evidence=delivery_evidence,confirmed_by=confirmed_by,
@@ -1691,7 +1695,7 @@ class Store:
         return [e for e in self.rows("SELECT i.* FROM inbox i LEFT JOIN todos t ON t.id=i.todo_id"
                          " WHERE i.settled=0 AND i.wake_id IS NULL AND i.kind<>'task.feedback' ORDER BY COALESCE(t.priority,0) DESC,i.created,i.id")
                 if e["todo_id"] is None or e["kind"] in control_kinds or self.ready(self.todo(e["todo_id"])) or
-                   (e["kind"]=="worker.post" and self.todo(e["todo_id"])["mode"]=="auto"
+                   (e["kind"] in ("worker.post","rook.spec_changed") and self.todo(e["todo_id"])["mode"]=="auto"
                     and self.todo(e["todo_id"])["status"] not in ("completed","cancelled")
                     and not self.transferred_out(e["todo_id"]))]
 

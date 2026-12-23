@@ -8,7 +8,7 @@ from contextlib import closing
 import threading
 
 from . import acceptance, delivery, handoff, lifecycle, native_execution, pipeline, pipeline_proofs, rook, superagent_effects, task_feedback
-from .store import Conflict, decode, encode, now
+from .store import Conflict, REPAIR_MARKER, decode, encode, now
 
 
 def auto_profile(profile):
@@ -31,12 +31,31 @@ def attempts(turn):
 
 
 def current_attempt(sent, turn):
-    """The newest dispatch of `turn`. One that provably never ran gives way to the next attempt."""
+    """The newest dispatch of `turn`. One that provably never ran, or a Review without a verdict, gives way to the next."""
     for ident in attempts(turn):
         effect = sent.get(OPERATION + ident)
-        if not effect or effect["state"] != "failed" or effect.get("settledBy") != "status":
+        if not effect or not effect.get("noVerdict") and (effect["state"] != "failed" or effect.get("settledBy") != "status"):
             break
     return ident
+
+
+def dispatched(s, todo, effects=None):
+    """This Todo's native dispatches by operation id."""
+    void = {r["turn"] for r in s.rows("SELECT json_extract(payload,'$.turn') AS turn FROM inbox WHERE todo_id=?"
+                                      " AND kind='pipeline.native_no_verdict'", (todo,))}
+    return {e["operationId"]: {**e, "noVerdict": True} if e["input"].get("turn") in void else e
+            for e in (superagent_effects.dispatches(s, todo) if effects is None else effects)}
+
+
+def verdict(response, candidate):
+    """What the Reviewer decided on `candidate`: its last line says so, and nothing in the answer says otherwise."""
+    lines = [line.strip().strip("`*") for line in (response or "").strip().splitlines() if line.strip()]
+    if len(lines) < 2:
+        return None
+    for word, other in (("REVIEW-PASS", "REVIEW-FAIL"), ("REVIEW-FAIL", "REVIEW-PASS")):
+        if lines[-1] == word + " " + candidate and not any(other in line for line in lines):
+            return word
+    return None
 
 
 class Unconfirmed(Exception):
@@ -48,7 +67,7 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
 
     A turn that is not yet dispatched is returned as the `intent` of one `hoopoe.dispatch` Effect."""
     t = s.todo(todo)
-    sent = {e["operationId"]: e for e in (superagent_effects.dispatches(s, todo) if effects is None else effects)}
+    sent = dispatched(s, todo, effects)
     task_metadata = handoff.meta(s.root)
     binding = task_metadata.get("pipeline")
     if not binding or binding.get("ownerTodoId") != todo:
@@ -233,7 +252,8 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
         runtime_task, cwd, pick = key + ":" + role + ":" + lane_suffix, str(review_dir), picks[1]
         prompt = (f"Independently review exact candidate {candidate} against the goal. "
                   f"This is a disposable reviewer checkout. Start with the exact base-to-candidate diff and only the surrounding code necessary to judge it. Do not redo Development, install packages, edit code, create additional agents, push, merge or deploy. Core checks are rerun by Core after your review. "
-                  f"Write concrete findings and end with exactly REVIEW-PASS {candidate} or REVIEW-FAIL {candidate}.\n"
+                  f"Write concrete findings and scope notes first. The very last line must be exactly REVIEW-PASS {candidate} or REVIEW-FAIL {candidate}; "
+                  "write nothing after it and do not name the other verdict anywhere.\n"
                   f"{_brief(s, t)}"
                   f"Git base: {proof['base']}. Core checks: {json.dumps(checks)}")
     if stage["status"] not in ("pending", "active", "reviewing"):
@@ -249,6 +269,8 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
             pipeline.write_stage(s, binding, todo, stage["id"], "active")
     turn_id = "pipeline-" + active_ident + "-" + ("local-review" if local_review else stage["id"])
     turn_id, base_turn = current_attempt(sent, turn_id), turn_id
+    if stage is review:
+        runtime_task += turn_id[len(base_turn):]  # each attempt is a new Reviewer
     effect = sent.get(OPERATION + turn_id)
     pinned = effect["input"] if effect else {}
     observation = {"stage":stage["id"],"runtime":pick["runtime"],"state":"dispatched"}
@@ -374,13 +396,11 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
             lifecycle.git(root,"merge-base","--is-ancestor",repair["candidate"],candidate).returncode):
         return {"state":"blocked","stage":stage["id"],"reason":"repair did not produce a descendant of the rejected candidate","turn":turn_id}
     if stage is review:
-        response = [line.strip().strip("`*") for line in (turn.get("response") or "").strip().splitlines()]
         if snap["task"]["session"] == proof.get("session") or lifecycle._read(cwd, "rev-parse", "HEAD") != candidate:
             raise Conflict("Review is not an independent exact-candidate session")
-        # The verdict is a line of its own, wherever the Reviewer put it. Both verdicts are none.
-        said = {word for word in ("REVIEW-PASS", "REVIEW-FAIL") if word + " " + candidate in response} if len(response) > 1 else set()
-        if said != {"REVIEW-PASS"}:
-            negative = said == {"REVIEW-FAIL"}
+        said = verdict(turn.get("response"), candidate)
+        if said != "REVIEW-PASS":
+            negative = said == "REVIEW-FAIL"
             if negative:
                 if typed and not local_review and _rook_candidate(s,todo,proof,transport)!=forge_binding:
                     raise Conflict("Rook MR changed before the negative Review verdict was recorded")
@@ -406,7 +426,13 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
                     pipeline.write_stage(s,binding,todo,stage["id"],"blocked")
                 return {"state":"blocked","stage":stage["id"],"reason":"independent Review found a blocker",
                         "turn":turn_id,"verdict":"rejected","candidate":candidate}
-            return {"state": "blocked", "stage": stage["id"], "reason": "independent Review did not return a valid verdict for this candidate", "turn": turn_id}
+            if turn_id != attempts(base_turn)[-1]:
+                with s.tx():
+                    s._event("native-no-verdict:"+turn_id, todo, "pipeline.native_no_verdict", {"turn":turn_id, "candidate":candidate})
+                    s.db.execute("UPDATE inbox SET settled=1 WHERE id=?", ("native-no-verdict:"+turn_id,))
+                return {"state": "review_again", "stage": stage["id"], "turn": turn_id, "candidate": candidate}
+            return {"state": "blocked", "stage": stage["id"], "reason": "independent Review did not return a valid verdict for this candidate",
+                    "turn": turn_id, "candidate": candidate}
     results = []
     for argv in checks:
         try:
@@ -414,12 +440,12 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
                                     text=True, errors="replace", timeout=90, check=False)
         except (OSError, subprocess.TimeoutExpired) as exc:
             why = ("did not finish in 90 seconds" if isinstance(exc, subprocess.TimeoutExpired) else "cannot run: " + str(exc.strerror or exc))
-            return {"state": "blocked", "stage": stage["id"], "turn": turn_id, "reason": "verification could not execute: `%s` %s%s" % (
+            return {"state": "blocked", "stage": stage["id"], "turn": turn_id, "candidate": candidate, "reason": "verification could not execute: `%s` %s%s" % (
                 " ".join(argv)[:80], why, ". After a Review Core reruns the checks in a clean checkout, so a check has to prepare what it needs"
                 if stage is review else "")}
         results.append({"argv": argv, "exit": result.returncode, "output": result.stdout[-5000:]})
         if result.returncode:
-            return {"state": "blocked", "stage": stage["id"], "reason": "verification failed", "checks": results}
+            return {"state": "blocked", "stage": stage["id"], "reason": "verification failed", "candidate": candidate, "checks": results}
     if lifecycle._read(cwd, "rev-parse", "HEAD") != candidate or lifecycle._read(cwd, "status", "--porcelain") != "":
         raise Conflict("verification changed the candidate")
     evidence = {"goal_revision": goal_revision, "contract": contract, "workspace": root, "repository": lifecycle._common(root),
@@ -620,10 +646,55 @@ def _rook_candidate(s, todo, proof, transport, *, previous=None):
 
 
 def _reopenable(s,todo,binding,after):
-    """Later stages may be redone for a repaired candidate. Rook's typed ones stand for a deployment or merge that happened."""
-    return all(stage["status"] == "pending" for stage in after) or binding["id"] != pipeline.ROOK and not s.row(
-        "SELECT 1 FROM actions WHERE todo_id=? AND kind='merge' AND state IN ('unknown','confirmed') AND goal_revision=?",
-        (todo,s.todo(todo)["work_revision"]))
+    """A later stage that only repeats the receipts of the stages Core ran is a record, and is made again for the
+    repaired candidate. One with evidence of its own, or of Rook's types, stands for something that happened outside."""
+    done = [stage for stage in after if stage["status"] != "pending"]
+    if not done:
+        return True
+    ran = {ref for stage in pipeline.project(s,binding)["stages"][:pipeline.NATIVE_STAGES] for ref in stage["evidence"]}
+    return (binding["id"] != pipeline.ROOK and len(done) == 1 and set() < set(done[0]["evidence"]) <= ran and not s.row(
+        "SELECT 1 FROM actions WHERE todo_id=? AND kind IN ('merge','push') AND state IN ('unknown','confirmed') AND goal_revision=?",
+        (todo,s.todo(todo)["work_revision"])))
+
+
+def settle_repairs(s, todo):
+    """Decide on each repair the user requested before anything waits for it. One Core can carry out answers the open
+    questions whether to accept and what to change. One it cannot is handed to the Chief, and the questions stay open."""
+    row = s.row("SELECT payload FROM inbox WHERE id=?", ("native-pipeline:"+todo,))
+    binding = handoff.meta(s.root).get("pipeline")
+    if not row or not binding:
+        return
+    plan, t = decode(row["payload"]), s.todo(todo)
+    stages = pipeline.project(s,binding)["stages"]
+    repair = _latest_repair(s,todo,plan["identity"])
+    active = plan["identity"] + ("-r"+str(repair["round"]) if repair else "")
+    verified = s.row("SELECT payload FROM inbox WHERE id=? AND kind='pipeline.native_verified'", (active+":"+stages[0]["id"],))
+    proof = decode(verified["payload"]) if verified else None
+    from . import pipeline_observed
+    merge = pipeline_observed.current(s,todo).get("merge",{})
+    for request in task_feedback.pending(s,todo):
+        said, why = decode(request["payload"]), None
+        if said["kind"] != "repair":
+            continue
+        if said.get("goal_revision") != t["work_revision"] or said["contract"] != delivery.contract(t):
+            why = "the Goal changed after it was requested"
+        elif not proof:
+            if plan.get("checkpoint",{}).get("state") != "blocked":
+                continue
+            why = "Development stopped without a candidate"
+        elif (said["action"],said["candidate"]) != (proof["turn"],proof["candidate"]):
+            why = "a newer candidate has replaced the one it names"
+        elif not _reopenable(s,todo,binding,stages[pipeline.NATIVE_STAGES:]) or merge.get("status") == "merged":
+            why = "the candidate was already merged or delivered"
+        with s.tx():
+            if why:
+                s.db.execute("UPDATE inbox SET disposition='stale' WHERE id=?", (request["id"],))
+                s._event("repair-refused:"+said["messageId"], todo, "task.repair_refused",
+                         {"messageId":said["messageId"], "body":said["body"], "candidate":said["candidate"], "reason":why})
+                continue
+            for d in s.open_decisions(todo):
+                if d["kind"] == "accept" or REPAIR_MARKER in d["basis"]:
+                    s.supersede_decisions(todo, "the user requested a repair", decision_id=d["id"], bump=True)
 
 
 def _queue_repair(s,todo,binding,stages,ident,round_no,candidate,action,findings,feedback=None):
@@ -644,6 +715,7 @@ def _queue_repair(s,todo,binding,stages,ident,round_no,candidate,action,findings
 
 
 def _feedback_repair(s,todo,binding,p,ident,active_ident,round_no,root,contract,request,transport,sent):
+    settle_repairs(s,todo)
     first, review, *_ = p["stages"]
     verified = s.row("SELECT payload FROM inbox WHERE id=? AND todo_id=? AND kind='pipeline.native_verified'",
                      (active_ident+":"+first["id"],todo))
@@ -651,17 +723,6 @@ def _feedback_repair(s,todo,binding,p,ident,active_ident,round_no,root,contract,
     for row in task_feedback.pending(s,todo):
         feedback = decode(row["payload"])
         if feedback["kind"] != "repair":
-            continue
-        if not proof:
-            with s.tx():
-                s.db.execute("UPDATE inbox SET disposition='no route' WHERE id=?", (row["id"],))
-            continue
-        expected = (proof["turn"],proof["candidate"],contract)
-        if (feedback.get("goal_revision") != s.todo(todo)["work_revision"] or
-                (feedback["action"],feedback["candidate"],feedback["contract"]) != expected
-                or not _reopenable(s,todo,binding,p["stages"][2:])):
-            with s.tx():
-                s.db.execute("UPDATE inbox SET disposition='stale' WHERE id=?", (row["id"],))
             continue
         for role in ("local-review",review["id"]):
             turn = current_attempt(sent, "pipeline-"+active_ident+"-"+role)
@@ -927,7 +988,7 @@ def resume_plan(s,todo,plan,socket_path,request,*,transport=None,effects=None):
     config = {k:v for k,v in plan["config"].items() if not (stale_revision and k == "adopt_development")}
     options = {"socket_path":socket_path,"transport":transport,"effects":effects}
     result = step(s,todo,config,request,**options)
-    if result["state"] in ("stage_completed","repair_queued","plan_reset"):
+    if result["state"] in ("stage_completed","repair_queued","plan_reset","review_again"):
         try:
             result["next"] = step(s,todo,config,request,**options)
         except Conflict as exc:

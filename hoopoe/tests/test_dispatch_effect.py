@@ -414,8 +414,7 @@ class DispatchEffectTest(unittest.TestCase):
             self.step(s, plan, transport=forge)
             self.assertEqual(self.turn()[1]["response"].splitlines()[-1], "REVIEW-PASS " + a)
             got = self.step(s, plan, transport=forge)
-            self.assertEqual((got["state"], got["reason"]),
-                             ("blocked", "independent Review did not return a valid verdict for this candidate"))
+            self.assertEqual("review_again", got["state"])
             self.assertNotEqual(self.stages(s)[1], "completed")
             self.assertFalse(s.rows("SELECT id FROM delivery_reviews WHERE todo_id='work' AND state='passed'"))
             self.assertEqual(len(self.wire.sends), 4)

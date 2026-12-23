@@ -173,6 +173,16 @@ class SuperAgentBridgeTests(unittest.TestCase):
             self.assertEqual("confirmed",self.pipeline(op,"spec",target=shown["spec_version"])[1]["status"])
         self.assertEqual(2,self.store.todo("todo-a")["work_revision"],"a replayed effect starts nothing")
 
+    def test_a_changed_spec_reaches_the_chief_past_an_open_question(self):
+        from test_goal_revision_delivery import rook_spec
+        rook_spec(self.store,2,"CSV",confirm=True,todo="todo-a")
+        self.store.ask("todo-a",self.revision(),self.store.profile()["generation"],"What must change?","the Review failed",kind="repair")
+        version=rook_spec(self.store,3,"Excel",todo="todo-a")
+        self.assertIn("rook.spec_changed",[e["kind"] for e in self.store.pending_events()])
+        self.assertEqual(["allow","deny"],self.authorize_pipeline("spec","phase"))
+        self.assertEqual("confirmed",self.pipeline("pipeline","spec",target=version)[1]["status"])
+        self.assertIsNone(self.store.todo("todo-a")["decision"],"the question was about the old Goal")
+
     def merge_action(self,state):
         self.store.db.execute("INSERT INTO actions(id,generation,todo_id,revision,kind,target,intent,state,created,updated,sender)"
                               " VALUES('m1',0,'todo-a',?,'merge','{}','{}',?,0,0,'chief')"

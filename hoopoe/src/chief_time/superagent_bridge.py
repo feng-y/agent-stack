@@ -326,7 +326,11 @@ def authorize(req):
     if p["mode"] != "auto":
         return {"decision": "defer", "reason": "Profile is " + p["mode"]}
     t = store.todo(req["todo"])
-    if not store.ready(t):
+    # The user's change of the Rook Spec changes the Goal, whatever question about the old one is open.
+    asked = (t["decision"] and t["mode"] == "auto" and t["status"] == "blocked" and not t["unmet_dependencies"]
+             and not store.transferred_out(t["id"]))
+    spec = req["kind"] == "hoopoe.pipeline" and (req.get("input") or {}).get("operation") == "spec"
+    if not store.ready(t) and not (spec and asked):
         # A person's native decision waits for its live Todo to be ready, as before control intake.
         if req["kind"] == "hoopoe.native" and t["status"] not in ("completed", "cancelled") and not store.transferred_out(t["id"]):
             try:
@@ -657,7 +661,7 @@ def ask(req):
     store = managed_store(req["root"])
     try:
         t = store.ask(req["todo"], req["revision"], store.profile()["generation"], req["question"], req["basis"],
-                      req.get("options") or (), ask_key=req["operationId"])
+                      req.get("options") or (), "repair" if req.get("operation") == "repair" else None, ask_key=req["operationId"])
     except Conflict as e:
         if paused(store):
             return DEFERRED

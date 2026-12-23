@@ -20,7 +20,7 @@ const PIPELINE_OPERATIONS = ['phase', 'review', 'merge', 'reconcile', 'spec'] as
 export type Action = {
   kind: ActionKind; target: string | null; text: string | null; argv: string[] | null; status: string | null;
   nextAction: string | null; evidence: string[] | null; delivery: string | null; question: string | null; basis: string | null;
-  options: string[] | null; seconds: number | null; operation?: typeof PIPELINE_OPERATIONS[number] | null; phaseKey?: string | null;
+  options: string[] | null; seconds: number | null; operation?: typeof PIPELINE_OPERATIONS[number] | 'repair' | null; phaseKey?: string | null;
 };
 export type Decision = { summary: string; actions: Action[] };
 
@@ -39,7 +39,7 @@ export const DECISION_SCHEMA = {
         status: nullable({ type: 'string', enum: ['active', 'reviewing', 'blocked', 'completed'] }),
         nextAction: nullable({ type: 'string' }), evidence: nullable(strings), delivery: nullable({ type: 'string' }), question: nullable({ type: 'string' }),
         basis: nullable({ type: 'string' }), options: nullable(strings), seconds: nullable({ type: 'number' }),
-        operation: nullable({ type: 'string', enum: PIPELINE_OPERATIONS }), phaseKey: nullable({ type: 'string' }),
+        operation: nullable({ type: 'string', enum: [...PIPELINE_OPERATIONS, 'repair'] }), phaseKey: nullable({ type: 'string' }),
       },
     } },
   },
@@ -192,7 +192,8 @@ export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () =
           status: action.status, next_action: action.nextAction, evidence: action.evidence, delivery: action.delivery } });
       } else if (action.kind === 'ask' && action.question && action.basis) {
         intents.push({ operationId, kind: 'hoopoe.ask', target: todo, authorization,
-          input: { todo, revision, question: action.question, basis: action.basis, options: action.options ?? [] } });
+          input: { todo, revision, question: action.question, basis: action.basis, options: action.options ?? [],
+            ...(action.operation === 'repair' ? { operation: 'repair' } : {}) } });
       } else if (action.kind === 'pipeline' && action.operation) {
         intents.push({ operationId, kind: 'hoopoe.pipeline', target: todo, authorization,
           input: { todo, revision, operation: action.operation, target: action.target, text: action.text, argv: action.argv,
