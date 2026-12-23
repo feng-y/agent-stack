@@ -74,6 +74,12 @@ class ServiceTests(unittest.TestCase):
         self.assertIn("另一个 Hoopoe", other.stderr)
         self.assertIsNone(child.poll())
 
+    def test_starting_never_waits_for_a_host_name_lookup(self):
+        with patch.dict(os.environ), patch("socket.getfqdn", side_effect=AssertionError("looked up a host name")):
+            os.environ.pop("HC_TERMINAL_ID", None)
+            server = web_api.make_server(self.catalog, port=0)
+        server.server_close()
+
     def test_a_failed_start_says_why(self):
         failed = self.run_core("start", "--port", "0", HC_TERMINAL_ID="t1")
         self.assertEqual(failed.returncode, 1)

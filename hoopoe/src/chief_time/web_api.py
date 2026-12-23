@@ -3,6 +3,7 @@ from . import acceptance, pipeline, runtime_catalog, web_session
 from contextlib import closing
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import socketserver
 import json
 import mimetypes
 import os
@@ -1376,6 +1377,13 @@ def check_assets():
                 raise StartupError("Web asset %s listed in the manifest is missing; rebuild the Web assets" % name)
 
 
+class Server(ThreadingHTTPServer):
+    def server_bind(self):
+        # HTTPServer looks up the host name of 127.0.0.1 here, which can hang for half a minute on macOS.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def make_server(catalog, host="127.0.0.1", port=8765):
     """Serve the Goal catalog independently of every Chief and Driver."""
     if host != "127.0.0.1":
@@ -1387,7 +1395,7 @@ def make_server(catalog, host="127.0.0.1", port=8765):
     catalog = Path(catalog).expanduser().resolve()
     check_assets()
     try:
-        server = ThreadingHTTPServer((host, port), Handler)
+        server = Server((host, port), Handler)
     except OSError as e:
         raise StartupError("cannot listen on %s:%d: %s" % (host, port, e.strerror or e))
     server.catalog, server.capability, server.sessions = catalog, secrets.token_urlsafe(32), set()

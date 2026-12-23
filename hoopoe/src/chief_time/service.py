@@ -258,14 +258,14 @@ def start(catalog, port):
         child = subprocess.Popen(
             [sys.executable, *(["-I"] if sys.flags.isolated else []), "-m", "chief_time", "serve", "--port", str(port), "--start-file", str(file)],
             stdin=subprocess.DEVNULL, stdout=output, stderr=output, start_new_session=True, env={**os.environ, "HOOPOE_MANAGER": "hoopoe-core"})
-    service = _wait(catalog, 15, lambda: child.poll() is None, child.pid)
+    service = _wait(catalog, 30, lambda: child.poll() is None, child.pid)
     if service:
         return 0, f"已启动：{service['origin']}\n用 hoopoe-core open 打开"
     if child.poll() is None:
         child.terminate()
     with log.open("rb") as f:
         f.seek(begin)
-        return 1, "没有启动成功：\n" + f.read().decode(errors="replace").strip()
+        return 1, "没有启动成功：\n" + (f.read().decode(errors="replace").strip() or "30 秒内没有就绪，也没有输出")
 
 
 def stop(catalog):
