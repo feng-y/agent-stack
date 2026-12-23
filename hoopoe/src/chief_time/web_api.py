@@ -1423,6 +1423,7 @@ def publish_start_link(path, link):
 
 def serve(catalog, host, port, *, start_file=None):
     from .native_pipeline import Runner
+    from .service import recorded
     native_runner = None
     try:
         server = make_server(catalog, host, port)
@@ -1450,7 +1451,8 @@ def serve(catalog, host, port, *, start_file=None):
         server.push.start()
         native_runner = Runner(server.catalog)
         native_runner.start()
-        server.serve_forever()
+        with recorded(server.catalog, "http://127.0.0.1:%d" % server.server_address[1]):
+            server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:

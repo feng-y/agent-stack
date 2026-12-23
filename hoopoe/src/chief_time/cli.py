@@ -513,6 +513,10 @@ def parser():
     cmd("status");cmd("page");cmd("brief");cmd("inspect","id")
     cmd("goals");cmd("pi-extension-path");cmd("core-peer");cmd("core-peer-id")
     p=cmd("open-web");p.add_argument("--start-file",type=Path)
+    p=cmd("service",help="see and control the local Hoopoe service")
+    p.add_argument("action",choices=("status","start","stop","restart","logs","discover"))
+    p.add_argument("--port",type=int,default=8765);p.add_argument("--json",action="store_true")
+    p.add_argument("--add",metavar="SSH_HOST",help="with discover: add this host as a workspace")
     p=cmd("serve");p.add_argument("--port",type=int,default=8765)
     p.add_argument("--host",default="127.0.0.1")
     p.add_argument("--start-file",type=Path,help="write the private bootstrap link here instead of logging it")
@@ -749,6 +753,13 @@ def main():
             return open_local(a.start_file)
         except (ValueError, OSError) as e:
             print("hoopoe-core open: %s" % e,file=sys.stderr)
+            return 2
+    if c=="service":
+        from . import service
+        try:
+            return service.main(CATALOG,a)
+        except (Conflict,ValueError,OSError) as e:
+            print("hoopoe-core %s: %s" % (a.action,e),file=sys.stderr)
             return 2
     if c=="serve":
         from .web_api import serve
