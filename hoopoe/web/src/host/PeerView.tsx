@@ -10,12 +10,13 @@ import { ArrowUp, PanelLeft, PanelRight, Plus, Settings, X } from 'lucide-react'
 import { agentGroups, candidateEvidence, deliveryReport, evidenceLink } from './report.ts';
 import { peers } from '../api/http.ts';
 import { useRead } from './useRead.ts';
-import { FoundMagpie, FoundProjects, SshHosts } from './Discovery.tsx';
+import { FoundProjects, SshHosts } from './Discovery.tsx';
+import { ExecutionSettings, RUNTIME_GROUPS } from './ExecutionSettings.tsx';
 import { WorkbenchPanels } from './WorkbenchPanels.tsx';
 import { WORKBENCH_DRAWER_QUERY } from './workbenchLayout.ts';
 import { BotSettings, PipelineSettings, ProjectMemorySettings } from './WorkspaceTemplates.tsx';
 import './settings-workbench.css';
-import type { AgentDetailDto, ChannelDto, RuntimeChoicesDto, StateDto, ThreadSummary } from '../api/types.ts';
+import type { AgentDetailDto, ChannelDto, StateDto, ThreadSummary } from '../api/types.ts';
 import { Markdown } from '../components/Markdown.tsx';
 import { ChatMessage } from '../features/chat/ChatMessage.tsx';
 import { channelTasks, chatEvents, excerpt, firstThread, goalName, headline, INBOX_LABEL, agentRuntimeName, pipelineFocus, reportSentence, shortHashes, stageTimes, taskBrief, threadReport, tidy, UNOWNED, workbenchChat, workspaceInbox } from './workbench.ts';
@@ -98,8 +99,11 @@ function WorkspaceEnrollment({onSaved,onOpen}: {onSaved:()=>void; onOpen:(id:str
     ['cli','Core 安装路径','/home/you/.local/bin/hoopoe-core']] as const;
   const [open,setOpen]=useState(false);
   return <>
-    <button type="button" className="ct-button" aria-expanded={open} onClick={()=>setOpen(value=>!value)}>新增工作区</button>
-    <section className="peer-settings-card peer-workspace-enrollment" aria-label="新增工作区" hidden={!open}>
+    <div className="peer-settings-section-head">
+      <div><h2>工作区</h2><p>每台装了 Hoopoe 的机器是一个工作区。</p></div>
+      <button type="button" className="ct-button" aria-expanded={open} onClick={()=>setOpen(value=>!value)}>新增工作区</button>
+    </div>
+    <section className="peer-settings-inset" aria-label="新增工作区" hidden={!open}>
     <h3>从 SSH 发现</h3>
     {open && <SshHosts onSaved={onSaved} onOpen={onOpen}/>}
     <details className="peer-settings-disclosure"><summary>手动填写连接参数</summary>
@@ -168,22 +172,21 @@ function SettingsPage({ machine, route, channel, info, projects, loading, down, 
       <div className="ct-scroll peer-settings-content peer-settings-v4">
         <h1>{project ? '项目设置' : WORKSPACE_SETTINGS.find(([id]) => id === route)?.[1]}</h1>
         {route === 'workspace' && <>
-          <p className="peer-settings-sub">先选工作区，再管理连接、本机默认工作区和已关联项目。</p>
+          <p className="peer-settings-sub">管理 Hoopoe 能用的机器，以及当前机器上的项目。</p>
           <section className="peer-settings-card" aria-label="已登记工作区">
-            <div className="peer-settings-section-head"><div><h2>工作区</h2><p>已登记不等于连接可用。</p></div></div>
+            <WorkspaceEnrollment onSaved={() => recheck(v => v + 1)} onOpen={onOpenWorkspace}/>
             {machinesDown && <p role="status">工作区列表暂不可读。</p>}
             {!machines && !machinesDown && <p role="status">正在读取工作区…</p>}
             <ul className="peer-settings-list">{(machines??[]).map(m=><li key={m.key}>
-              <div><b>{m.label}</b><small>{m.key===machine ? <>当前工作区 · <PeerHealth key={check} id={machine}/></> : '已登记 · 打开后核验连接'}{preferred===m.key && ' · 浏览器默认'}</small></div>
+              <div><b>{m.label}</b><small>{m.key===machine ? <>当前工作区 · <PeerHealth key={check} id={machine}/></> : '已添加 · 打开后检查连接'}{preferred===m.key && ' · 浏览器默认'}</small></div>
               {m.key!==machine && <button type="button" className="ct-button" disabled={machinesDown} onClick={()=>onOpenWorkspace(m.key)}>打开 {m.label}</button>}
             </li>)}</ul>
-            <WorkspaceEnrollment onSaved={() => recheck(v => v + 1)} onOpen={onOpenWorkspace}/>
             <details className="peer-settings-disclosure"><summary>连接详情</summary>
               <p>{label} · <PeerHealth key={check} id={machine}/></p>
               {owner?.ssh && <p>Host <code>{owner.ssh}</code> · Core <code>{owner.node}</code></p>}
               <button type="button" className="ct-button" onClick={() => recheck(value => value + 1)}>重新检查连接</button>
             </details>
-            <div className="peer-settings-form-row">
+            <div className="peer-provider-actions peer-settings-default">
               <label>浏览器默认工作区<select value={chosen} disabled={machinesDown || !machines}
                 onChange={e => { select(e.target.value); setFeedback(''); }}>
                 {!binding && <option value={chosen}>{chosen}</option>}
@@ -195,7 +198,7 @@ function SettingsPage({ machine, route, channel, info, projects, loading, down, 
             {feedback && <p role="status">{feedback}</p>}
           </section>
           <section className="peer-settings-card" aria-label="工作区设置入口">
-            <div className="peer-settings-section-head"><div><h2>{label} 的项目</h2><p>目录由当前 Core 读取；同名项目不会切换到别的机器。</p></div>
+            <div className="peer-settings-section-head"><div><h2>{label}的项目</h2><p>这台机器上已关联的 Git 仓库。</p></div>
               <button type="button" className="ct-button" aria-haspopup="dialog" disabled={down || loading}
                 onClick={() => addProject.current?.showModal()}>关联已有项目</button></div>
             {down ? <p role="status">项目暂不可读。 <button type="button" className="ct-button" onClick={onRetry}>重试</button></p>
@@ -244,195 +247,7 @@ function SettingsPage({ machine, route, channel, info, projects, loading, down, 
   </>;
 }
 
-const RUNTIME_GROUPS = [['native','原生'],['magpie','Magpie'],['custom','自定义']] as const;
 const RUNTIME_ROLES = [['chief','主控'],['development','开发'],['review','Review'],['multica','回测']] as const;
-
-function MagpieEditor({machine,port,expect,credentialed,disabled,onSave,onCancel}: {
-  machine:string;port:number;expect:number;credentialed:boolean;disabled:boolean;onSave:(count:number)=>void;onCancel:()=>void;
-}) {
-  const [draft,setDraft]=useState(String(port));
-  const [checked,setChecked]=useState<{port:number;count:number}|null>(null);
-  const [feedback,setFeedback]=useState('');
-  const [busy,setBusy]=useState(false);
-  const locked=useRef(false);
-  const value=Number(draft);
-  const valid=/^[0-9]{1,5}$/.test(draft) && value>=1 && value<=65535;
-  async function submit(action:'probe'|'save') {
-    if(locked.current || disabled || !valid || (action==='save' && checked?.port!==value)) return;
-    locked.current=true;setBusy(true);setFeedback('');
-    if(action==='probe') setChecked(null);
-    try {
-      const r=await peers.editMagpie(machine,{action,port:value,expect});
-      if(r.port!==value || typeof r.modelCount!=='number' || r.saved!==(action==='save')) throw Error('没有收到可核对的配置回执。');
-      if(r.saved) onSave(r.modelCount);
-      else setChecked({port:value,count:r.modelCount});
-    } catch(e) {
-      setChecked(null);
-      setFeedback(e instanceof Error?e.message:'结果未确认，请刷新当前 Core 后核对。');
-    } finally {locked.current=false;setBusy(false);}
-  }
-  return <form className="peer-magpie-editor" onSubmit={e=>{e.preventDefault(); void submit('save');}}>
-    <label>Magpie 端口 <div><code>127.0.0.1:</code><input type="number" min={1} max={65535} step={1}
-      aria-label="Magpie 端口" value={draft} readOnly={credentialed} disabled={busy} onChange={e=>{setDraft(e.target.value);setChecked(null);setFeedback('');}}/></div></label>
-    {credentialed && <p>沿用这台 Core 已配置的凭据。要更改端口或凭据，请在这台机器上使用 CLI。</p>}
-    <div className="peer-provider-actions">
-      <button type="button" className="ct-button" disabled={busy || disabled || !valid} onClick={()=>void submit('probe')}>检查模型目录</button>
-      <button type="submit" className="ct-button" disabled={busy || disabled || !valid || checked?.port!==value}>保存</button>
-      <button type="button" className="ct-button" disabled={busy} onClick={onCancel}>取消</button>
-    </div>
-    {busy && <p role="status">正在联系当前 Core…</p>}
-    {checked && <p role="status">检查通过，读到 {checked.count} 个模型。尚未保存。</p>}
-    {feedback && <p role="status">{feedback}</p>}
-  </form>;
-}
-
-type ExecutionChoices = { machine: string; label: string; data?: RuntimeChoicesDto; down: boolean; reload: () => void };
-
-function ExecutionSettings({ machine, label }: { machine: string; label: string }) {
-  const [load] = useState(() => (signal: AbortSignal) => peers.choices(machine, signal));
-  const [revision, refresh] = useState(0);
-  const { data, down } = useRead(load, revision, 15000);
-  const choices = { machine, label, data, down, reload: () => refresh(v => v + 1) };
-  return <>
-    <p className="peer-settings-sub">识别原生 Runtime、导入 Magpie，或使用此 Core 已登记的自定义入口。</p>
-    <RuntimeDefaults {...choices}/>
-    <h2 className="peer-settings-inventory-title">可选执行入口</h2>
-    <RuntimeInventory {...choices}/>
-    <p className="peer-settings-note">端点由所选 Core 访问，127.0.0.1 指该机器。凭据不会回显。模型目录可读与实际调用是两条验证。</p>
-  </>;
-}
-
-function RuntimeDefaults({ machine, label, data, down, reload }: ExecutionChoices) {
-  const [role,setRole]=useState<'chief'|'development'>('chief');
-  const [choice,pick]=useState('');
-  const [model,pickModel]=useState('');
-  const [feedback,notice]=useState('');
-  const [busy,setBusy]=useState(false);
-  const lock=useRef(false);
-  const saved=data?.defaults?.[role];
-  const configured=data?.defaults!==undefined;
-  const entry=data?.choices.find(x=>x.id===choice);
-  const valid=Boolean(entry?.ready && (entry.modelPolicy!=='required'||model)
-    && (!model || entry.models.some(x=>x.id===model)));
-  const persist=async (clear=false)=>{
-    if(lock.current||down||!configured||(clear?!saved:!valid)) return;
-    lock.current=true;setBusy(true);notice('');
-    try {
-      const r=await peers.setRuntimeDefault(machine,{role,choice:clear?'':choice,model:clear?'':model,expect:saved?.ref||''});
-      if(!r || (clear ? Boolean(r[role]) : !r[role])) throw Error('没有收到可核对的默认入口回执。');
-      notice(clear?'已清除默认执行入口。':'已保存默认执行入口。');
-      pick('');pickModel('');
-    } catch(e) {notice(e instanceof Error?e.message:'未确认保存，请刷新后再试。');}
-    finally {lock.current=false;setBusy(false);reload();}
-  };
-  const describe=(value:typeof saved)=>value ? (value.source==='custom' ? value.ref.split('@')[0] :
-    (value.kind==='codex'?'Codex':'Claude Code')+' · '+(value.source==='magpie'?'Magpie':'原生'))+(value.model?' · '+value.model:'') : '未设置';
-  return <section className="peer-settings-card" aria-label="新任务默认执行摘要">
-    <h2>新任务默认执行</h2>
-    {down ? <p role="status">当前 Core 不可读，不能确认生效配置。</p>
-      : !data ? <p role="status">正在读取有效默认值…</p>
-      : !configured ? <p>当前 Core 未报告默认入口。</p> : <dl className="peer-settings-grid peer-defaults">
-        <div><dt>主控</dt><dd>{describe(data.defaults?.chief)}</dd></div>
-        <div><dt>开发</dt><dd>{describe(data.defaults?.development)}</dd></div>
-      </dl>}
-    <details className="peer-settings-disclosure peer-runtime-picker" aria-label="工作区默认执行">
-    <summary>更改默认值</summary>
-    <p>新建任务采用已保存的默认值。尚未绑定主控的任务也可在首次启动时采用当前默认主控。</p>
-    {down ? <p role="status">当前 Core 暂不可用。</p> :
-      !data ? <p role="status">正在读取…</p> :
-      !configured ? <p>该 Core 还不支持工作区默认入口。</p> :
-      <form onSubmit={e=>{e.preventDefault();void persist();}}>
-        <label>角色<select aria-label="默认角色" disabled={busy} value={role} onChange={e=>{setRole(e.target.value as typeof role);pick('');pickModel('');notice('');}}>
-          <option value="chief">主控</option><option value="development">开发</option>
-        </select></label>
-        <p>当前默认：{describe(saved)}</p>
-        <label>执行入口<select aria-label="默认执行入口" disabled={busy} value={choice} onChange={e=>{pick(e.target.value);pickModel('');notice('');}}>
-          <option value="">选择入口…</option>
-          {RUNTIME_GROUPS.map(([group,name])=><optgroup key={group} label={name}>
-            {data.choices.filter(c=>c.source===group).map(c=><option key={c.id} value={c.id} disabled={!c.ready}>{c.name}</option>)}
-          </optgroup>)}
-        </select></label>
-        {entry && entry.modelPolicy!=='hidden' && <label>模型<select aria-label="默认模型" disabled={busy} value={model} onChange={e=>pickModel(e.target.value)}>
-          <option value="">{entry.modelPolicy==='optional'?'沿用原生默认':'选择模型…'}</option>
-          {entry.models.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}
-        </select></label>}
-        {entry?.modelPolicy==='hidden' && <p>使用自定义入口自己的模型和 Provider。</p>}
-        <div className="peer-provider-actions">
-          <button type="submit" className="ct-button" disabled={busy || !valid}>保存默认</button>
-          {saved && <button type="button" className="ct-button" disabled={busy} onClick={()=>void persist(true)}>清除默认</button>}
-        </div>
-      </form>}
-    {feedback && <p role="status">{feedback}</p>}
-  </details></section>;
-}
-
-function RuntimeInventory({ machine, label, data, down, reload }: ExecutionChoices) {
-  const [connecting,setConnecting]=useState(false);
-  const [status,setStatus]=useState('');
-  const [editing,setEditing]=useState<{port:number;expect:number;credentialed:boolean}|null>(null);
-  const provider=data?.magpieProvider;
-  const available = data?.choices.filter(c=>c.source==='magpie' && c.ready) ?? [];
-  const models = provider?.models ?? [...new Map(available.flatMap(c=>c.models).map(m=>[m.id,m])).values()];
-  const providerState = provider?.state ?? (data?.magpie ? available.length ? 'ready' : 'unavailable' : 'unconfigured');
-  const providerLabel = down ? '状态未确认' : !data ? '检查中' : providerState==='ready' ? '模型目录可读' :
-    providerState==='unavailable' ? '连接异常' : '未连接';
-  return <section className="peer-runtime-inventory" aria-label="模型与 Provider">
-    <div aria-label="原生账户" role="group"><h3>原生 Runtime</h3>
-      {data?.choices.filter(c => c.source === 'native' && c.ready).map(choice =>
-        <details key={choice.id} className="peer-listrow">
-          <summary><b>{choice.name} · 原生</b><span>{down ? '状态未确认' : 'CLI 可用 · 模型由当前 Core 报告'}</span>
-            <span className="peer-badge">查看详情 ↗</span></summary>
-          <p>Core 找到 CLI。登录与实际调用状态尚未核验。</p>
-          {choice.models.length > 0 && <ul>{choice.models.map(model => <li key={model.id}>{model.label}</li>)}</ul>}
-        </details>)}
-      {data?.choices.some(c => c.source === 'native' && !c.ready) &&
-        <details className="peer-missing-runtimes"><summary>未就绪的原生 Runtime</summary>
-          <ul>{data.choices.filter(c => c.source === 'native' && !c.ready).map(choice =>
-            <li key={choice.id}>{choice.name} · {down ? '状态未确认' : '未找到 CLI'}</li>)}</ul>
-        </details>}
-    </div>
-    <h3>Magpie 模型服务</h3>
-    {!down && data && !data.magpie && !editing && <FoundMagpie machine={machine} onConnected={count => {
-      setStatus(`已连接，读到 ${count} 个模型。`); reload();
-    }}/>}
-    <details className="peer-listrow peer-magpie" aria-label="Magpie Provider">
-      <summary><b>Magpie · {data?.magpie ? '已导入' : '未连接'}</b><span>{providerLabel}</span>
-        <span className="peer-badge">模型与校验 ↗</span></summary>
-      {provider?.endpoint && <code>{provider.endpoint}</code>}
-      <p>{down ? '当前无法读取这个 Core。不会用另一台机器的配置替代。'
-        : providerState==='ready' ? `已读到 ${models.length} 个模型，实际模型调用仍需单独验证。`
-        : providerState==='unavailable' ? '配置已保留；请检查这个 Core 上的网关或凭据，再刷新。'
-        : '连接此 Core 的本机 Magpie 后，就可以在任务里选模型。'}</p>
-      {provider?.error && !down && <small role="status">{provider.error}</small>}
-      <div className="peer-provider-actions">
-        {!editing && provider?.configuredPort!==undefined && <button type="button" className="ct-button" disabled={down || !provider.port} onClick={()=>{
-          setStatus('');setEditing({port:provider.port!,expect:provider.configuredPort!,credentialed:!!provider.credentialed});
-        }}>{data?.magpie?'编辑连接':'配置 Magpie'}</button>}
-        {!editing && data && !data.magpie && provider?.configuredPort===undefined && <button type="button" className="ct-button" disabled={connecting || down} onClick={async()=>{
-          setConnecting(true);
-          try {
-            const result=await peers.connectMagpie(machine);
-            setStatus(result?.configured ? '已保存连接，正在重新读取模型目录。' : '尚未确认连接。');
-          } catch (e) {
-            setStatus(e instanceof Error ? e.message : '无法连接此 Core 的 Magpie。');
-          } finally { setConnecting(false);reload(); }
-        }}>{connecting?'连接中…':'连接此 Core 的 Magpie'}</button>}
-        <button type="button" className="ct-button" disabled={connecting} onClick={()=>{setEditing(null);setStatus('');reload();}}>刷新模型目录</button>
-      </div>
-      {editing && <MagpieEditor machine={machine} {...editing} disabled={down}
-        onCancel={()=>setEditing(null)} onSave={count=>{setEditing(null);setStatus(`已保存到 ${label}，读到 ${count} 个模型。`);reload();}}/>}
-      {status && <p role="status">{status}</p>}
-      {!down && models.length > 0 && <details className="peer-provider-models"><summary>查看模型 · {models.length}</summary>
-        <ul>{models.map(m=><li key={m.id}>{m.label}</li>)}</ul></details>}
-    </details>
-    {data?.choices.some(c => c.source === 'custom') && <div role="group" aria-label="自定义执行入口"><h3>自定义命令</h3>
-      {data.choices.filter(choice => choice.source === 'custom').map(choice => <div key={choice.id} className="peer-listrow">
-        <div className="peer-listrow-summary"><b>{choice.name} · 自定义入口</b>
-          <span>{down ? '状态未确认' : choice.ready ? '按命令自身配置运行' : choice.reason}</span></div>
-      </div>)}
-    </div>}
-  </section>;
-}
 
 function RuntimePicker({ machine, goal, state, changed, initialRole }: {machine:string;goal:string;state:StateDto;changed:()=>void;initialRole:string}) {
   const dialog=useRef<HTMLDialogElement>(null);

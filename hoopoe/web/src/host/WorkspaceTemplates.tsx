@@ -57,9 +57,10 @@ export function PipelineSettings({ machine }: { machine: string }) {
 export function BotSettings({ machine, onRuntimeSettings }: { machine: string; onRuntimeSettings: () => void }) {
   const [scope, pick] = useState<'soul' | 'memory'>('soul');
   return <section className="peer-runtime-picker" aria-label="开发 Bot 和 Memory">
-    <h3>开发 Bot</h3>
-    <p>Bot 定义职责、指令和记忆。执行入口由此工作区管理，可直接使用原生 Claude Code 或 Codex，不必先连接 Magpie。</p>
-    <button type="button" className="ct-button" onClick={onRuntimeSettings}>配置 Runtime 与模型</button>
+    <div className="peer-settings-section-head">
+      <div><h3>开发 Bot</h3><p>开发任务都按这里的职责和记忆工作。用什么程序和模型在另一页设置，不必先连接 Magpie。</p></div>
+      <button type="button" className="ct-button" onClick={onRuntimeSettings}>配置 Runtime 与模型</button>
+    </div>
     <div className="peer-settings-toggle" role="group" aria-label="Bot 设置范围">
       <button type="button" className="ct-button" aria-pressed={scope === 'soul'} onClick={() => pick('soul')}>职责</button>
       <button type="button" className="ct-button" aria-pressed={scope === 'memory'} onClick={() => pick('memory')}>共用记忆</button>
@@ -117,7 +118,7 @@ function BotEditor({ machine, field, channel }: { machine: string; field: BotFie
       </> : <p><strong>{current.text ? '已配置' : '未配置'}</strong> · {field === 'project' ? `只用于 ${channel} 的新 Task。` : '用于此工作区所有新 Task。'}</p>}
       {!editing && <>
         {current.text && <details><summary>查看保存内容</summary><pre className="peer-bot-text">{current.text}</pre></details>}
-        <button type="button" className="ct-button" disabled={down} onClick={() => setEditing(true)}>编辑{label}</button>
+        <div><button type="button" className="ct-button" disabled={down} onClick={() => setEditing(true)}>编辑{label}</button></div>
       </>}
       {editing && <>
       {field === 'soul' && <p>可使用 Orca 的 SOUL.md 文本。留空沿用 Core 默认职责。</p>}

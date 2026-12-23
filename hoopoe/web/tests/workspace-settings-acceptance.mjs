@@ -68,25 +68,31 @@ try {
   await shot('task-start-01-missing-default');
   await progress().getByRole('button', { name: '打开默认执行设置' }).click();
   assert.equal(new URL(page.url()).searchParams.get('thread'), authorized.thread);
-  await page.getByLabel('Magpie Provider').locator('summary').first().click();
-  await button('配置 Magpie').click();
+  await button('手动填写端口').click();
   await page.getByRole('spinbutton', { name: 'Magpie 端口' }).fill(port);
-  const probe = await read('magpie-config', () => button('检查模型目录').click());
+  const probe = await read('magpie-config', () => button('检查连接').click());
   assert.deepEqual(probe, { saved: false, port: Number(port), modelCount: 2 });
   assert.equal((await read('magpie-config', () => button('保存').click())).saved, true);
-  const saveRuntime = async role => {
-    await page.getByLabel('默认角色').selectOption(role);
-    await page.getByLabel('默认执行入口').selectOption('magpie:claude-code');
-    await page.getByLabel('默认模型').selectOption('dummy/model');
-    const saved = (await read('runtime-default', () => button('保存默认').click()))[role];
-    await page.getByText('当前默认：Claude Code · Magpie · dummy/model', { exact: true }).waitFor();
+  const defaults = name => page.getByRole('form', { name: name + '的默认执行' });
+  const assertDefault = async name => {
+    await defaults(name).getByLabel(name + '的执行入口').locator('option[value="magpie:claude-code"]:checked').waitFor({ state: 'attached' });
+    assert.equal(await defaults(name).getByLabel(name + '的模型').inputValue(), 'dummy/model');
+    assert.equal(await defaults(name).getByRole('button', { name: '保存' }).count(), 0);
+  };
+  const saveRuntime = async (role, name) => {
+    const row = defaults(name);
+    await row.getByLabel(name + '的执行入口').selectOption('magpie:claude-code');
+    assert.equal(await row.getByRole('button', { name: '保存' }).isDisabled(), true); // Magpie needs an explicit model
+    await row.getByLabel(name + '的模型').selectOption('dummy/model');
+    const saved = (await read('runtime-default', () => row.getByRole('button', { name: '保存' }).click()))[role];
+    await row.getByText('已保存，下一个新任务生效。').waitFor();
+    await assertDefault(name);
     assert.equal(saved.source, 'magpie');
     assert.equal(saved.model, 'dummy/model');
     return saved;
   };
-  await page.getByLabel('工作区默认执行').locator('summary').click();
-  const chief = await saveRuntime('chief');
-  const runtime = await saveRuntime('development');
+  const chief = await saveRuntime('chief', '主控');
+  const runtime = await saveRuntime('development', '开发');
   await button('返回工作台').click();
   assert.equal(page.url(), authorizedUrl);
   const start = progress().getByRole('button', { name: '启动 Hoopoe', exact: true });
@@ -166,13 +172,10 @@ try {
   await page.setViewportSize({ width: 1440, height: 900 });
 
   await page.goto(executionUrl);
-  await page.getByLabel('Magpie Provider').getByText('模型目录可读').waitFor();
-  await page.getByLabel('Magpie Provider').locator('summary').first().click();
-  await page.getByLabel('工作区默认执行').locator('summary').click();
+  await page.getByRole('region', { name: 'Magpie' }).getByText('已连接', { exact: true }).waitFor();
   await page.getByText('http://127.0.0.1:' + port, { exact: true }).waitFor();
-  await page.getByText('当前默认：Claude Code · Magpie · dummy/model', { exact: true }).waitFor();
-  await page.getByLabel('默认角色').selectOption('development');
-  await page.getByText('当前默认：Claude Code · Magpie · dummy/model', { exact: true }).waitFor();
+  await assertDefault('主控');
+  await assertDefault('开发');
   await button('Pipeline').click();
   await page.getByRole('list', { name: '模板阶段' }).getByText('Review', { exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: /rook-delivery@1 · 当前默认/ }).getAttribute('aria-pressed'), 'true');

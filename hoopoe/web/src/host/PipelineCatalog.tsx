@@ -55,13 +55,14 @@ export function PipelineCatalog({machine, defaultPipeline, onPublished}: {
     if(form) setForm({...form,stages:form.stages.map((s,i)=>i===index?{...s,[key]:value}:s)});
   };
   return <section className="peer-settings-card peer-pipeline-catalog" aria-label="工作区 Pipeline 生命周期">
-    <h3>工作区模板</h3>
-    <p>创建草稿、发布版本、再选择是否设为默认。每个阶段按验收条件提交实际产物，不会自动引入 CI、合入或发布动作。</p>
+    <div className="peer-settings-section-head">
+      <div><h3>自己的模板</h3><p>先存草稿，再发布版本；发布后可以设为默认。</p></div>
+      <button type="button" className="ct-button" disabled={down||!data||saving||Boolean(form||pending)}
+        onClick={()=>{setForm(newDraft());setMessage('');}}>新建 Pipeline</button>
+    </div>
     {down ? <p role="status">此 Core 暂不可读取模板目录。<button type="button" className="ct-button" onClick={()=>refresh(n=>n+1)}>重试目录</button></p>
       : !data ? <p role="status">正在读取模板目录…</p> : <>
-        <button type="button" className="ct-button" disabled={saving||Boolean(form||pending)}
-          onClick={()=>{setForm(newDraft());setMessage('');}}>新建 Pipeline</button>
-        {!data.templates.length && !form && <p>尚未创建工作区模板。</p>}
+        {!data.templates.length && !form && <p>还没有自己的模板。</p>}
         {data.templates.map(row=><details key={row.slug}><summary>{row.draft?.name??row.versions.at(-1)?.name??row.slug} · {row.slug}</summary>
           {row.draft && <p><strong>未发布草稿</strong></p>}
           <button type="button" className="ct-button" disabled={saving||Boolean(form||pending)}
@@ -97,7 +98,7 @@ export function PipelineCatalog({machine, defaultPipeline, onPublished}: {
             placeholder="例如 team-delivery" onChange={e=>setForm({...form,slug:e.target.value})}/></label>
           <label>模板名称<input value={form.name} required maxLength={100} disabled={saving}
             onChange={e=>setForm({...form,name:e.target.value})}/></label>
-          <label style={{display:'flex',alignItems:'center',gap:6}}><input type="checkbox" style={{width:'auto'}} checked={Boolean(form.chiefAccepts)} disabled={saving}
+          <label className="peer-settings-check"><input type="checkbox" checked={Boolean(form.chiefAccepts)} disabled={saving}
             onChange={e=>setForm({...form,chiefAccepts:e.target.checked})}/> 允许 Chief 代为验收</label>
           <p>勾选后，每条验收条件仍须有合格证据。不勾选则由你验收。</p>
           {form.stages.map((s,i)=><fieldset key={i} disabled={saving}>
@@ -108,10 +109,10 @@ export function PipelineCatalog({machine, defaultPipeline, onPublished}: {
             <button type="button" className="ct-button" disabled={form.stages.length===1}
               onClick={()=>setForm({...form,stages:form.stages.filter((_,j)=>i!==j)})}>移除阶段 {i+1}</button>
           </fieldset>)}
-          <button type="button" className="ct-button" disabled={saving||form.stages.length>=8}
+          <div className="peer-provider-actions"><button type="button" className="ct-button" disabled={saving||form.stages.length>=8}
             onClick={()=>setForm({...form,stages:[...form.stages,{id:'',title:'',acceptance:''}]})}>添加阶段</button>
           <button type="submit" className="ct-button" disabled={saving}>保存草稿</button>
-          <button type="button" className="ct-button" disabled={saving} onClick={()=>{setForm(undefined);setMessage('');}}>取消草稿编辑</button>
+          <button type="button" className="ct-button" disabled={saving} onClick={()=>{setForm(undefined);setMessage('');}}>取消草稿编辑</button></div>
         </form>}
       </>}
     {message && <p role="status">{message}</p>}

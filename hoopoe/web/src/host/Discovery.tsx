@@ -92,7 +92,7 @@ export function FoundMagpie({ machine, onConnected }: { machine: string; onConne
   const [error, setError] = useState('');
   const found = data?.magpie;
   if (!found) return null;
-  return <div className="peer-listrow" role="group" aria-label="发现的 Magpie">
+  return <div className="peer-settings-inset" role="group" aria-label="发现的 Magpie">
     <p>在这台机器上发现 Magpie，端口 {found.port}，{found.modelCount} 个模型。</p>
     <button type="button" className="ct-button" disabled={busy} onClick={async () => {
       setBusy(true); setError('');
