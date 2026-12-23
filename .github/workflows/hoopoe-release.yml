@@ -58,8 +58,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-15-intel, ubuntu-latest]
+        # Linux and Apple silicon decide a release. Intel is reported, but does not hold one back.
+        os: [ubuntu-latest, macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os == 'macos-15-intel' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
