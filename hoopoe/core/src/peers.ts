@@ -76,6 +76,7 @@ export async function callPeer(peer: Peer, op: PeerOperation, args: Args, invoke
     // Never reroute a write or mint a new message ID on a dropped connection.
     return ['runtime-select','runtime-default','pipeline-default','pipeline-template-write','bot-template-write','bot-save','magpie-connect','channel-link','task-create','task-start','native-runtime-select','native-runtime-submit','native-runtime-answer','native-runtime-interrupt','native-runtime-queue'].includes(op) ? { status: 502, error: 'Configuration outcome unknown; reload before retrying' }
       : op === 'app' && args.method === 'POST' ? { status: 502, error: '那台机器没有回应，结果未知，请重新读取' }
+      : op === 'app' ? { status: 503, error: '连接不上那台机器' }
       : op === 'goal' ? { status: 502, error: 'Goal outcome unknown; read back before acting again' }
       : op === 'decision' ? { status: 502, error: 'decision outcome unknown; read back before replying again' }
       : op === 'message' ? { status: 502, error: 'message outcome unknown; read back or retry with the same message ID' }
