@@ -64,18 +64,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Linux and Apple silicon decide a release. Intel is reported, but does not hold one back.
-        os: [ubuntu-latest, macos-latest, macos-15-intel]
+        os: [ubuntu-latest, macos-latest]
         node: ['22.23.2']
         include:
           - os: ubuntu-latest
             node: '22.18.0'
-          - os: macos-latest
+          - os: ubuntu-latest
             node: '24'
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.os == 'macos-15-intel' }}
     timeout-minutes: 15
-    steps:
+    steps: &install
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -95,6 +93,21 @@ jobs:
             export XDG_RUNTIME_DIR="/run/user/$(id -u)" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus"
           fi
           HOOPOE_SMOKE_AUTOSTART=1 bash scripts/smoke-hoopoe-install.sh files/hoopoe-release files/hoopoe-next
+
+  # Reported, but nothing waits for them: GitHub often has no such machine free, and a job without one counts as cancelled.
+  install-also:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15-intel
+            node: '22.23.2'
+          - os: macos-latest
+            node: '24'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps: *install
 
   # The pages of the installed release, in a browser. Without these variables the tests skip themselves.
   browser:
