@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Chief Time: explicit mode activation, durable control state and local view."""
 import argparse
+import difflib
 from contextlib import closing
 import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import shlex
 import sqlite3
@@ -496,13 +498,49 @@ def driver(s,h,interval,handoff_fd=None):
             thread.join(timeout=2)
 
 
+HELP = """hoopoe-cli 主要给 Agent 用，输出是 JSON。你自己看状态、打开网页或升级，用 hoopoe-core。
+
+常用命令：
+  hoopoe-cli goals                   列出任务
+  hoopoe-cli --goal 名字 status      看一个任务的状态
+  hoopoe-cli --goal 名字 history     看一个任务的经过
+  hoopoe-cli runtimes                列出执行入口
+  hoopoe-cli doctor                  检查这台机器的安装
+
+  hoopoe-cli help                    列出全部命令
+  hoopoe-cli 命令 --help             看一个命令的参数
+"""
+
+
+class _Parser(argparse.ArgumentParser):
+    """The hundred commands of Agents are listed when asked for, not at every slip."""
+    def format_help(self):
+        return HELP
+
+    def error(self, message):
+        names = list(self._subparsers._group_actions[0].choices)
+        wrong = re.search(r"argument cmd: invalid choice: '([^']*)'", message)
+        if wrong:
+            near = difflib.get_close_matches(wrong[1], names, 3)
+            message = "没有这个命令：" + wrong[1] + ("。是不是要用：" + "、".join(near) if near else "")
+        elif message.endswith("arguments are required: cmd"):
+            message = "还缺一个命令"
+        self.exit(2, message + "\n\n" + HELP)
+
+
+def all_commands():
+    names = sorted(parser()._subparsers._group_actions[0].choices)
+    width = max(map(len, names)) + 2
+    return "\n".join("  " + "".join(n.ljust(width) for n in names[i:i + 4]).rstrip() for i in range(0, len(names), 4))
+
+
 def parser():
-    ap=argparse.ArgumentParser(prog="hoopoe-cli",description=__doc__)
+    ap=_Parser(prog="hoopoe-cli",description=__doc__)
     ap.add_argument("--version",action="version",version=__version__)
     scope=ap.add_mutually_exclusive_group()
     scope.add_argument("--root")
     scope.add_argument("--goal",dest="goal_profile",help="use a named local Goal's independent Profile")
-    sub=ap.add_subparsers(dest="cmd",required=True)
+    sub=ap.add_subparsers(dest="cmd",required=True,parser_class=argparse.ArgumentParser)
     def cmd(n,*args,**options):
         p=sub.add_parser(n,**options)
         for a in args:p.add_argument(a)
@@ -692,6 +730,9 @@ def parser():
 
 
 def main():
+    if sys.argv[1:] in ([], ["help"]):
+        print(HELP if len(sys.argv) == 1 else "全部命令（参数用 hoopoe-cli 命令 --help 查看）：\n" + all_commands())
+        return 0
     a=parser().parse_args()
     from . import deployment
     c=a.cmd
