@@ -17,8 +17,20 @@ if [ -z "$JAR" ]; then
 fi
 if [ ! -f "$JAR" ]; then echo "TLA2TOOLS jar not found; set TLA2TOOLS" >&2; exit 2; fi
 
-POSITIVE="${FORMAL_POSITIVE-component/DocumentStore component/EventLog component/TimerStore component/RunHost component/Deferred component/Memory component/Outbox component/Effect component/Lifecycle component/NativeDecision composition/CompositionAtomic composition/CompositionDeferred}"
+POSITIVE="${FORMAL_POSITIVE-component/DocumentStore component/EventLog component/TimerStore component/RunHost component/Deferred component/Memory component/Outbox split/EffectStatus split/EffectIdempotent split/EffectPerson split/EffectPair component/Lifecycle component/NativeDecision composition/CompositionAtomic composition/CompositionDeferred}"
+# Every Effect action and invariant concerns one scope, so its scopes are checked one by one, and one pair guards that
+# premise. All three together are 28 million states: FORMAL_FULL=1, as the weekly run does.
+[ -z "${FORMAL_FULL:-}" ] || POSITIVE="$POSITIVE component/Effect"
 NEGATIVE="${FORMAL_NEGATIVE-negative/EventLogScopeBug negative/OutboxResend negative/OutboxExpiredReclaim negative/DeferredForeign negative/RunDouble negative/RunReleaseExpired negative/TimerDouble negative/EffectExpiredReclaim negative/EffectAbsentInflight negative/EffectBlindRequeue negative/EffectNoRecheck negative/EffectInRun negative/EffectPauseSpends negative/NativeNoClaim negative/NativeResendUnknown negative/NativeConfirmUnproven negative/NativeReanswer negative/NativeAbsentOnUnproven negative/NativeDeferredSpent negative/NativeRecoveryNoClaim}"
+
+# FORMAL_PART=largest and FORMAL_PART=others together are the whole gate, for two machines.
+largest="composition/CompositionAtomic split/EffectPair composition/CompositionDeferred"
+case "${FORMAL_PART:-all}" in
+  all) ;;
+  largest) POSITIVE="$largest"; NEGATIVE="" ;;
+  others) rest=""; for rel in $POSITIVE; do case " $largest " in *" $rel "*) ;; *) rest="$rest $rel";; esac; done; POSITIVE="$rest" ;;
+  *) echo "unknown FORMAL_PART: $FORMAL_PART" >&2; exit 2 ;;
+esac
 
 "$JAVA" -version > "$EVIDENCE/toolchain.txt" 2>&1
 echo "tla2tools=$JAR" >> "$EVIDENCE/toolchain.txt"
@@ -31,26 +43,33 @@ summary="$EVIDENCE/${FORMAL_SUMMARY:-summary.tsv}"
 : > "$summary"
 printf "kind\tspec\tsany\ttlc\tdistinct\tgenerated\tdepth\texpected\tactual\n" >> "$summary"
 failed=0
+mkdir "$work/rows"
+JOBS="${FORMAL_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}"
+[ "$JOBS" -le 8 ] || JOBS=8
+STEADY="-XX:+UseParallelGC"
+QUICK="-XX:+UseSerialGC -XX:TieredStopAtLevel=1"  # for the many that end within a second
 
 run_case() {
   local kind="$1" rel="$2" expect="$3"
   local file="$ROOT/formal/$rel.tla" cfg="$ROOT/formal/$rel.cfg"
   local name; name="$(basename "$rel")"
+  local row="$work/rows/$name" ok=1
   local sany_log="$EVIDENCE/$name.sany.log" tlc_log="$EVIDENCE/$name.tlc.log"
   local sany_status tlc_status distinct generated depth expected actual
 
   if [ ! -f "$file" ] || [ ! -f "$cfg" ]; then
-    echo "missing $rel" >&2; failed=1; return
+    echo "missing $rel" >&2; return
   fi
   # Stage the case beside the component modules so a negative control can EXTENDS the real spec.
   local stage="$work/$name/src"
   mkdir -p "$stage"
   cp "$ROOT"/formal/component/*.tla "$stage/"
   cp "$file" "$cfg" "$stage/"
-  (cd "$stage" && "$JAVA" -cp "$JAR" tla2sany.SANY "$name.tla") > "$sany_log" 2>&1
-  sany_status=$?
-  timeout 900 "$JAVA" -cp "$JAR" tlc2.TLC -config "$stage/$name.cfg" -workers "${TLC_WORKERS:-4}" -metadir "$work/$name" "$stage/$name.tla" > "$tlc_log" 2>&1
+  timeout 900 "$JAVA" $([ "$expect" = pass ] && echo "$STEADY" || echo "$QUICK") -cp "$JAR" tlc2.TLC -config "$stage/$name.cfg" -workers "${TLC_WORKERS:-2}" -metadir "$work/$name" "$stage/$name.tla" > "$tlc_log" 2>&1
   tlc_status=$?
+  # TLC parses with SANY before it starts, so a second JVM for SANY alone would prove nothing more.
+  grep -E '^(Parsing file|Semantic processing|\*\*\*|Semantic errors)' "$tlc_log" | sed "s#$work/$name/src/##" > "$sany_log"
+  grep -q '^Starting\.\.\.' "$tlc_log"; sany_status=$?
   distinct="$(grep -oE '[0-9,]+ distinct states found' "$tlc_log" | tail -1 | tr -dc '0-9')"
   generated="$(grep -oE '[0-9,]+ states generated' "$tlc_log" | tail -1 | tr -dc '0-9')"
   depth="$(grep -oE 'The depth of the complete state graph search is [0-9]+' "$tlc_log" | grep -oE '[0-9]+' | tail -1)"
@@ -59,23 +78,37 @@ run_case() {
     if [ "$sany_status" -eq 0 ] && [ "$tlc_status" -eq 0 ] && grep -q 'Model checking completed. No error has been found.' "$tlc_log"; then
       actual="no error"
     else
-      actual="FAILED"; failed=1
+      actual="FAILED"; ok=0
     fi
   else
     expected="invariant violation"
     if [ "$sany_status" -eq 0 ] && [ "$tlc_status" -ne 0 ] && grep -q 'Error: Invariant' "$tlc_log"; then
       actual="invariant violation"
     else
-      actual="MISSING COUNTEREXAMPLE"; failed=1
+      actual="MISSING COUNTEREXAMPLE"; ok=0
     fi
   fi
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s/%s\n' "$kind" "$rel" "$sany_status" "$tlc_status" \
-    "${distinct:-?}" "${generated:-?}" "${depth:-?}" "$expected" "$actual" >> "$summary"
+    "${distinct:-?}" "${generated:-?}" "${depth:-?}" "$expected" "$actual" > "$row"
   printf '%-42s %-6s %-8s distinct=%-8s depth=%s\n' "$rel" "$kind" "$actual" "${distinct:-?}" "${depth:-?}"
+  [ "$ok" = 0 ] || touch "$row.ok"
 }
 
-for rel in $POSITIVE; do run_case positive "$rel" pass; done
-for rel in $NEGATIVE; do run_case negative "$rel" fail; done
+# The largest first, so that none is left running alone at the end.
+start() { while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do sleep 0.05; done; run_case "$@" & }
+for rel in $largest $POSITIVE; do
+  case " $POSITIVE " in *" $rel "*) ;; *) continue;; esac
+  case " ${started:-} " in *" $rel "*) continue;; esac
+  started="${started:-} $rel"
+  start positive "$rel" pass
+done
+for rel in $NEGATIVE; do start negative "$rel" fail; done
+wait
+for rel in $POSITIVE $NEGATIVE; do
+  row="$work/rows/$(basename "$rel")"
+  [ ! -f "$row" ] || cat "$row" >> "$summary"
+  [ -f "$row.ok" ] || { echo "failed: $rel" >&2; failed=1; }
+done
 
 echo "evidence: $EVIDENCE"
 if [ "$failed" -ne 0 ]; then echo "FORMAL GATE FAILED" >&2; exit 1; fi
