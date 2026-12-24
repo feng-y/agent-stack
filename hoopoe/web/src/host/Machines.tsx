@@ -51,7 +51,7 @@ function Machine({ machine: m, current, preferred, ours, newest, onPrefer, onCon
         <button type="submit" className="ct-button" disabled={busy || !name.trim()}>保存</button><button type="button" className="ct-button" onClick={() => setMode('')}>取消</button></form>
       : <div className="machine-name"><b>{m.label}</b><small>{[m.ssh, down ? '连接不上' : data ? '已连接' : '正在连接…', data && 'Hoopoe ' + data.version.replace(/^v/, ''), current && '正在使用', preferred && '默认打开'].filter(Boolean).join(' · ')}</small>
         {!m.local && data && ours && older(data.version, ours) && <small className="machine-old">版本比本机旧，新功能在那边用不了。</small>}
-        {data && newest && before(data.version, newest) && <Update machine={m} version={data.version} to={newest}/>}</div>}
+        {data && newest && (!m.local || PUBLISHED.test(data.version)) && before(data.version, newest) && <Update machine={m} version={data.version} to={newest}/>}</div>}
     {mode === '' && <div className="machine-actions">
       {!current && <button type="button" className="ct-button" aria-label={'打开 ' + m.label} onClick={onOpen}>打开</button>}
       <button type="button" className="ct-button" aria-label={'设置 ' + m.label} onClick={onConfigure}>设置</button>

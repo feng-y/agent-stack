@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { BotNote } from '../../bot/src/view.ts';
+import { History, Library, MessageSquare, Plug, Plus, type LucideIcon } from 'lucide-react';
+import { SideHandle } from '../../ui/side-handle.tsx';
 import { newKey, reason, type Keep, type RuntimeOption } from '../../ui/host.ts';
 import { check, contractOf, OPS, type Definition } from '../src/definition.ts';
 import type { Run, Saved } from '../src/types.ts';
@@ -14,8 +16,8 @@ import './workflow.css';
 
 export type WorkflowHost = { api: WorkflowApi; keep: Keep; runtimes: (signal: AbortSignal) => Promise<RuntimeOption[]>; apiPrefix: string; /** What the host shows above the menu, such as whose workflows these are. */ top?: ReactNode };
 type Page = 'studio' | 'library' | 'runs' | 'integration' | 'design';
-const PAGES: Record<Page, [crumb: string, title: string, sub: string]> = { studio: ['Chat', '新建工作流', '描述你希望怎样工作。'], library: ['Workflows', 'Workflows', '创建、复用和发布工作流'], runs: ['Runs', 'Runs', '可追溯的执行与证据'],
-  integration: ['Integration', 'Integrations', '一个独立系统，多个消费者'], design: ['Design', 'Product Design', '研究、产品设计、系统边界和路线图'] };
+const PAGES: Record<Page, [title: string, sub: string]> = { studio: ['新建流程', '说清楚你想怎样工作，生成后再改'], library: ['流程库', '你保存的流程，和可以直接用的模板'], runs: ['运行记录', '每次运行固定当时的定义，之后的修改不影响它'],
+  integration: ['集成与 API', '哪些步骤能真实执行，怎样从外部调用'], design: ['产品方案', '最初的研究和设计'] };
 const STARTER: Record<TemplateKey, string> = { release: '构建指定分支镜像，创建版本和上线单，审批后先发布 X 集群单机，观察指标通过后推全 X，再推其他集群。', build: '选择仓库和分支，构建 Docker 镜像，推送镜像并创建版本，输出不可变镜像 digest 和 tag。',
   delivery: '研发任务：先开发与独立 Review，再 Canary 和回测，确认后合入并发布。', support: '调查客户问题，输出处理建议，人工确认后给出答复。' };
 
@@ -41,7 +43,7 @@ export function WorkflowPage({ host, page: asked, run, onOpen }: { host: Workflo
   const errors = useMemo(() => draft ? check(draft, known.ops) : [], [draft, known.ops]);
 
   const load = useCallback(async () => {
-    try { const [k, d] = await Promise.all([api.catalog(), api.definitions()]); setKnown(k); setSaved(d); setService('Workflow 服务已连接'); return d; } catch (e) { setService(reason(e)); throw e; }
+    try { const [k, d] = await Promise.all([api.catalog(), api.definitions()]); setKnown(k); setSaved(d); setService(''); return d; } catch (e) { setService(reason(e)); throw e; }
   }, [api]);
   useEffect(() => { void load().catch(e => toast(reason(e))); }, [load, page, toast]);
 
@@ -54,9 +56,11 @@ export function WorkflowPage({ host, page: asked, run, onOpen }: { host: Workflo
   const ownId = (d: Definition, all = saved): Definition => { const taken = (id: string) => id === templates.build.id || all.some(s => s.id === id); let id = d.id; for (let n = 2; taken(id); n++) id = `${d.id}-${n}`; return { ...d, id }; };
   const stopAsking = () => { asking.current = null; setBusy(false); };
   const begin = (next: Work) => { setWork(next); select(next.template === 'release' ? 'build' : next.draft?.entry ?? ''); setSimulation(null); setTab('graph'); if (page !== 'studio') onOpen(null); };
-  const newChat = () => { stopAsking(); setHome(''); setHomeNote(''); setPrompt(''); begin(EMPTY); };
-  const useTemplate = (key: TemplateKey, said: string, reply: (d: Definition) => string) => { stopAsking(); const d = ownId(structuredClone(templates[key])); begin({ draft: d, revision: 0, template: key, messages: [{ role: 'user', text: said }, { role: 'assistant', text: reply(d), updated: true }] }); };
-  const openSaved = (s: Saved) => { stopAsking(); begin({ draft: s.draft, revision: s.revision, template: null, messages: [{ role: 'assistant', text: `已打开「${s.draft.title}」的草稿。直接说要改什么。` }] }); };
+  const saves = draft ? saved.find(s => s.id === draft.id) : undefined, unsaved = !!draft && JSON.stringify(saves?.draft) !== JSON.stringify(draft);
+  const leave = () => !unsaved || confirm(`「${draft!.title}」有没保存的修改，要放弃吗？`);
+  const newChat = () => { if (!leave()) return; stopAsking(); setHome(''); setHomeNote(''); setPrompt(''); begin(EMPTY); };
+  const useTemplate = (key: TemplateKey, said: string, reply: (d: Definition) => string) => { if (!leave()) return; stopAsking(); const d = ownId(structuredClone(templates[key])); begin({ draft: d, revision: 0, template: key, messages: [{ role: 'user', text: said }, { role: 'assistant', text: reply(d), updated: true }] }); };
+  const openSaved = (s: Saved) => { if (!leave()) return; stopAsking(); begin({ draft: s.draft, revision: s.revision, template: null, messages: [{ role: 'assistant', text: `已打开「${s.draft.title}」的草稿。直接说要改什么。` }] }); };
 
   const send = async () => {
     const fresh = !draft, text = (fresh ? home : prompt).trim();
@@ -105,17 +109,19 @@ export function WorkflowPage({ host, page: asked, run, onOpen }: { host: Workflo
   const mine = draft ? saved.find(s => s.id === draft.id) : undefined, versionOf = (s: Saved, n: number) => s.versions.find(v => v.n === n)!.definition;
   const runReal = (s: Saved, n: number) => setStarting({ version: `${s.id}@v${n}`, definition: versionOf(s, n) });
 
-  const [crumb, title, sub] = PAGES[page], working = page === 'studio' && draft, valid = !errors.length;
-  const entry = (id: Page, icon: string, label: string) => <button type="button" className={page === id ? 'active' : ''} aria-current={page === id ? 'page' : undefined} onClick={() => onOpen(id === 'studio' ? null : id)}><span className="navicon">{icon}</span>{label}</button>;
-  return <div className="workflow-app"><div className="app"><nav className="nav" aria-label="Workflow">{host.top}<div className="brand"><span className="logo">W</span><div>Workflow<small>STUDIO</small></div></div><div className="nav-label">工作台</div>{entry('studio', '◈', 'Chat')}<button type="button" onClick={newChat}><span className="navicon">＋</span>新建 Chat</button>{entry('library', '▤', 'Workflows')}{entry('runs', '▷', 'Runs')}<div className="nav-label">平台</div>{entry('integration', '⌁', '集成与 API')}{entry('design', '▧', '产品方案')}<div className="nav-bottom"><span className="statusdot"/> <span>{service}</span></div></nav>
-    <main><header className="header"><div><div className="crumb">Workflow / <span>{crumb}</span></div><h1>{working ? draft.title : title}</h1><div className="subhead">{working ? draft.description : sub}</div></div>
-      {working && <div className="header-actions"><span className={'pill ' + (valid ? 'green' : 'red')}>{valid ? '编译通过' : '编译失败'}</span><button type="button" className="btn" disabled={writing} onClick={() => void write(async () => { await saveDraft(); toast('已保存草稿'); })}>保存</button><button type="button" className="btn" onClick={() => void load().then(() => toast(valid ? '编译通过' : '发现编译错误'), e => toast(reason(e)))}>编译</button>
-        <button type="button" className="btn" disabled={!valid} onClick={() => setTab('debug')}>Dry Run</button><button type="button" className="btn primary" disabled={!valid || writing} onClick={() => void publish()}>发布版本</button></div>}</header>
+  const [title, sub] = PAGES[page], working = page === 'studio' && draft, valid = !errors.length;
+  const entry = (id: Page, Icon: LucideIcon, label: string) => <button type="button" aria-current={page === id ? 'page' : undefined} onClick={() => onOpen(id === 'studio' ? null : id)}><Icon size={16} aria-hidden="true"/>{label}</button>;
+  return <div className="workflow-app"><div className="app"><nav className="nav" aria-label="Workflow"><SideHandle keep={keep}/>{host.top}<header><h2>Workflow</h2><button type="button" className="iconbtn" aria-label="新建流程" title="新建流程" onClick={newChat}><Plus size={18} aria-hidden="true"/></button></header>
+      {entry('studio', MessageSquare, draft ? draft.title : '新建流程')}{entry('library', Library, '流程库')}{entry('runs', History, '运行记录')}{entry('integration', Plug, '集成与 API')}{service && <p className="nav-bottom" role="status">{service}</p>}</nav>
+    <main><header className="header"><div><h1>{working ? draft.title : title}</h1><div className="subhead">{working ? draft.description : sub}</div></div>
+      {page === 'library' && <div className="header-actions"><button type="button" className="primary" onClick={newChat}>新建流程</button></div>}
+      {working && <div className="header-actions"><span className={'pill ' + (valid ? 'green' : 'red')}>{valid ? '检查通过' : '有错误'}</span><button type="button" className="btn" disabled={writing} onClick={() => void write(async () => { await saveDraft(); toast('已保存草稿'); })}>保存</button><button type="button" className="btn" onClick={() => void load().then(() => toast(valid ? '检查通过' : '有错误，见下方'), e => toast(reason(e)))}>检查</button>
+        <button type="button" className="btn" disabled={!valid} onClick={() => setTab('debug')}>模拟</button><button type="button" className="btn primary" disabled={!valid || writing} onClick={() => void publish()}>发布版本</button></div>}</header>
       {page === 'studio' && (draft ? <Studio api={api} draft={draft} errors={errors} known={known} saved={mine} template={work.template} messages={messages} busy={busy} models={models} tab={tab} onTab={setTab} selected={selected} onSelected={select} prompt={prompt} setPrompt={setPrompt} promptBox={promptBox}
           simulation={simulation} onSimulate={scenarios => write(async () => setSimulation(await api.simulate(draft, scenarios, newKey())))} onSend={() => void send()} onSettle={settle} onMemory={() => showMemory(true)} onPublish={() => void publish()} publishing={writing} toast={toast}
           onRun={n => runReal(mine!, n)} onEdit={n => { setWork(old => ({ ...old, draft: versionOf(mine!, n), revision: mine!.revision })); select(versionOf(mine!, n).entry); setTab('graph'); toast(`已把 v${n} 放进草稿，保存后生效`); }} onDefault={n => write(async () => { await api.setDefault(mine!.id, n); await load(); })}/>
         : <Welcome text={home} setText={setHome} note={homeNote} busy={busy} models={models} onSend={() => void send()} onMemory={() => showMemory(true)} onStarter={key => useTemplate(key, STARTER[key], d => `已打开示例「${d.title}」，共 ${d.nodes.length} 个节点。右侧为执行图，点击节点查看关键输入输出；继续在这里发消息修改。`)}/>)}
-      {page === 'library' && <LibraryPage saved={saved} onNew={newChat} onOpen={openSaved} onRun={runReal} onTemplate={key => useTemplate(key, '打开工作流：' + templates[key].title, () => '已加载该 Workflow 草稿。可以通过当前 Chat 修改参数、调用关系或执行路径。')}/>}
+      {page === 'library' && <LibraryPage saved={saved} onOpen={openSaved} onRun={runReal} onTemplate={key => useTemplate(key, '打开工作流：' + templates[key].title, () => '已加载该 Workflow 草稿。可以通过当前 Chat 修改参数、调用关系或执行路径。')}/>}
       {page === 'runs' && <RunsPage api={api} shown={run} onShow={id => onOpen('runs', id)}/>}
       {page === 'integration' && <IntegrationPage known={known} apiPrefix={host.apiPrefix}/>}
       {page === 'design' && <DesignPage/>}</main></div>

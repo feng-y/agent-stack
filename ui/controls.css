@@ -1,0 +1,25 @@
+/* Every page's choices and side column. A select keeps its own behaviour; where the browser lets its list be drawn, it looks like the rest. */
+@supports (appearance: base-select) {
+  select, ::picker(select) { appearance: base-select; }
+  select { display: inline-flex; align-items: center; justify-content: space-between; gap: 6px; cursor: pointer; }
+  select:disabled { cursor: default; opacity: .55; }
+  select::picker-icon { content: ""; flex: none; width: 6px; height: 6px; margin: -3px 2px 0 0; border: solid #6b7382; border-width: 0 1.5px 1.5px 0; rotate: 45deg; transition: rotate .15s; }
+  select:open::picker-icon { rotate: 225deg; margin-top: 3px; }
+  ::picker(select) { box-sizing: border-box; min-width: max(anchor-size(self-inline), 160px); max-width: min(420px, calc(100vw - 24px)); max-height: min(340px, 60vh); margin-block: 4px; padding: 4px; overflow: auto; border: 1px solid #e4e8ef; border-radius: 10px; background: #fff; box-shadow: 0 8px 28px #1c22301f; color: #202532; font: 400 13px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; }
+  option { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 3px 10px; border-radius: 6px; font-weight: 400; }
+  option:is(:hover, :focus-visible) { outline: 0; background: #edf0f5; }
+  option:checked { background: #e8eefb; color: #2f57a9; font-weight: 500; }
+  option:disabled { background: none; color: #9aa2b1; }
+  option::checkmark { order: 1; margin-inline-start: auto; content: "✓"; }
+  optgroup { padding-block: 2px; color: #6b7382; font-size: 12px; font-weight: 500; }
+  optgroup option { color: #202532; font-size: 13px; }
+  optgroup option:disabled { color: #9aa2b1; }
+}
+/* How wide a conversation and a page get. A large screen has room for more. */
+:root { --col: 720px; --page: 1000px; }
+@media (min-width: 2000px) { :root { --col: 960px; --page: 1360px; } }
+.side-handle { position: absolute; z-index: 2; inset: 0 -5px 0 auto; width: 9px; padding: 0; border: 0; background: none; cursor: col-resize; touch-action: none; }
+.side-handle::after { content: ""; position: absolute; inset: 0 4px; background: transparent; transition: background .12s; }
+.side-handle:is(:hover, :focus-visible, [data-on])::after { background: #2f57a9; }
+.side-handle:focus-visible { outline: 0; }
+@media (max-width: 760px) { .side-handle { display: none; } }

@@ -3,20 +3,18 @@ import type { Known } from './api.ts';
 import { inputsOf, outputsOf } from './graph.tsx';
 import { templates, type TemplateKey } from './templates.ts';
 
-const ICON: Record<TemplateKey, string> = { release: '⇢', build: '▣', delivery: '⌘', support: '✳' };
-
-export function LibraryPage({ saved, onNew, onTemplate, onOpen, onRun }: { saved: Saved[]; onNew: () => void; onTemplate: (key: TemplateKey) => void; onOpen: (saved: Saved) => void; onRun: (saved: Saved, version: number) => void }) {
-  return <div className="pad"><div className="hero"><div><h2>你的工作方式，可以重复执行。</h2><p>从模板开始，或在 Chat 用自然语言描述流程。</p></div><button type="button" className="primary" onClick={onNew}>＋ 新建 Workflow</button></div><h2 className="sectiontitle">我的 Workflow</h2>
+export function LibraryPage({ saved, onTemplate, onOpen, onRun }: { saved: Saved[]; onTemplate: (key: TemplateKey) => void; onOpen: (saved: Saved) => void; onRun: (saved: Saved, version: number) => void }) {
+  return <div className="pad"><h2 className="sectiontitle">我的流程</h2>
     {saved.length ? <div className="grid">{saved.map(s => <div key={s.id} className="card"><h2>{s.draft.title}</h2><p className="hint">{s.draft.description}</p><p className="hint mono">{s.id}</p><div className="cardfooter"><span className={'pill ' + (s.versions.length ? 'green' : 'muted')}>{s.versions.length ? `默认 v${s.default} · 共 ${s.versions.length} 个版本` : '只有草稿'}</span><span className="push"/>{s.default !== null && <button type="button" onClick={() => onRun(s, s.default!)}>真实运行</button>}<button type="button" onClick={() => onOpen(s)}>打开</button></div></div>)}</div>
-      : <div className="card"><p className="hint">还没有保存的 Workflow。在 Chat 里生成后点「保存」。</p></div>}
-    <h2 className="sectiontitle">模板</h2><div className="grid">{(Object.keys(templates) as TemplateKey[]).map(k => <div key={k} className="card"><div className="bigicon">{ICON[k]}</div><h2>{templates[k].title}</h2><p className="hint">{templates[k].description}</p><div className="cardfooter"><span className="pill muted">{templates[k].nodes.length} 节点</span><span className="push"/><button type="button" onClick={() => onTemplate(k)}>用这个模板</button></div></div>)}</div></div>;
+      : <p className="hint">还没有保存的流程。新建一个，生成后点「保存」。</p>}
+    <h2 className="sectiontitle">模板</h2><div className="grid">{(Object.keys(templates) as TemplateKey[]).map(k => <div key={k} className="card"><h2>{templates[k].title}</h2><p className="hint">{templates[k].description}</p><div className="cardfooter"><span className="pill muted">{templates[k].nodes.length} 步</span><span className="push"/><button type="button" onClick={() => onTemplate(k)}>用这个模板</button></div></div>)}</div></div>;
 }
 
 /** `apiPrefix` is where the host serves the routes listed here. */
 export function IntegrationPage({ known, apiPrefix }: { known: Known; apiPrefix: string }) {
   const own = Object.keys(known.ops).filter(k => !known.ops[k]!.workflow && !/^(control\.|tool\.report@)/.test(k));
-  return <div className="pad"><div className="hero"><div><h2>集成与 API</h2><p>Workflow 是独立组件。宿主只负责登录校验和展示，不保存运行状态。</p></div></div><div className="card"><h3>这台机器能真实执行的 op</h3><p className="hint">没有适配器的 op 只能模拟。控制节点不需要适配器。</p>{known.problem && <p className="note">{known.problem}</p>}
-    <div className="tablewrap"><table className="table"><thead><tr><th>op</th><th>输入</th><th>输出</th><th>状态</th></tr></thead><tbody>{own.map(k => <tr key={k}><td>{known.ops[k]!.title}<br/><small className="mono">{k}</small></td><td>{inputsOf(k, known.ops)}</td><td>{outputsOf(k, known.ops)}</td><td><span className={'pill ' + (known.ready.includes(k) ? 'green' : 'muted')}>{known.ready.includes(k) ? '可真实执行' : '只能模拟'}</span></td></tr>)}</tbody></table></div></div>
+  return <div className="pad"><div className="card"><h3>能真实执行的步骤</h3><p className="hint">没有接上平台的步骤只能模拟。确认、等待这类步骤不需要接平台。</p>{known.problem && <p className="note">{known.problem}</p>}
+    <div className="tablewrap"><table className="table"><thead><tr><th>步骤</th><th>输入</th><th>输出</th><th>状态</th></tr></thead><tbody>{own.map(k => <tr key={k}><td>{known.ops[k]!.title}<br/><small className="mono">{k}</small></td><td>{inputsOf(k, known.ops)}</td><td>{outputsOf(k, known.ops)}</td><td><span className={'pill ' + (known.ready.includes(k) ? 'green' : 'muted')}>{known.ready.includes(k) ? '可真实执行' : '只能模拟'}</span></td></tr>)}</tbody></table></div></div>
     <div className="grid two gap-15"><div className="card"><h3>配置适配器</h3><p>在 Core 的 Thread 目录下写 <code>.workflow/ops.json</code>，保存后立即生效：</p><pre>{`{"ops": {
   "release.order@1": {"command": ["/abs/path/order-adapter"]},
   "my.notify@1": {"command": ["/abs/path/notify"],

@@ -19,8 +19,9 @@ export const RAIL: RailEntry[] = [
   { id: 'settings', label: '设置', icon: Settings, href: './?machine=local&settings=workspace', last: true },
 ];
 const AGENT: Record<string, string> = { 'native:claude-code': 'claude', 'native:codex': 'codex' };
-/** What a page keeps belongs to one workspace. */
-const keepOf = (keep: DraftStore, machine: string): Keep => machine === 'local' ? keep : { get: key => keep.get(machine + '/' + key), set: (key, value) => keep.set(machine + '/' + key, value) };
+const own = (machine: string, key: string) => key === 'side-width' ? key : machine + '/' + key;
+/** What a page keeps belongs to one workspace; how wide the person likes the side column does not. */
+const keepOf = (keep: DraftStore, machine: string): Keep => machine === 'local' ? keep : { get: key => keep.get(own(machine, key)), set: (key, value) => keep.set(own(machine, key), value) };
 const runtimes = (machine: string) => async (signal: AbortSignal): Promise<RuntimeOption[]> => (await peers.choices(machine, signal)).choices.flatMap(c => AGENT[c.id] ? [{ id: c.id, agent: AGENT[c.id]!, name: c.name, ready: c.ready, models: c.models }] : []);
 
 export const botsHost = (machine: string, top: ReactNode, keep: DraftStore, openWorkflow: () => void, openRuntimes: () => void): BotsHost => ({ top, api: botsApi(appsCall(machine)), keep: keepOf(keep, machine), runtimes: runtimes(machine), message: text => <Markdown text={text}/>,
