@@ -90,7 +90,8 @@ jobs:
           HOOPOE_SMOKE_AUTOSTART=1 bash scripts/smoke-hoopoe-install.sh files/hoopoe-release files/hoopoe-next
 
   # Apple silicon. GitHub rarely gives two of these at once and cancels a job that waits too long, so one machine tries
-  # both Node versions, and only for a release. A pull request is tried on the Intel one below.
+  # both Node versions, and only for a release. It is reported; nothing waits for it. `update` goes back by itself when a new
+  # version does not serve. A pull request is tried on the Intel one below.
   install-mac:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
@@ -159,7 +160,7 @@ jobs:
 
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [install, install-mac, browser]
+    needs: [install, browser]
     runs-on: ubuntu-latest
     permissions:
       contents: write
