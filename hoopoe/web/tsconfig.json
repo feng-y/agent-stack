@@ -12,7 +12,8 @@
     "noUncheckedIndexedAccess": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "types": ["node", "vite/client"]
+    "types": ["node", "vite/client"],
+    "paths": { "*": ["./node_modules/@types/*", "./node_modules/*"] }
   },
   "include": ["src", "hosts", "tests", "vite.config.ts"]
 }

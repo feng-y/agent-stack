@@ -1,18 +1,19 @@
-import { BUILD } from '../../../../workflow/src/templates.ts';
-import { OPS } from '../../../../workflow/src/definition.ts';
+import { OPS, type Definition, type Edge, type Node } from '../src/definition.ts';
+import { BUILD } from '../src/templates.ts';
 
-const node = (id, call, title, bindings, config = {}) => ({ id, call, title, config: { ...OPS[call]?.config, ...config }, ...(bindings ? { bindings } : {}) });
-const chain = ids => ids.slice(1).map((to, i) => ({ from: ids[i], to, when: 'next' }));
-const text = value => ({ type: 'string', default: value });
+const node = (id: string, call: string, title: string, bindings?: Record<string, string>, config: Record<string, unknown> = {}): Node => ({ id, call, title, config: { ...OPS[call]?.config, ...config }, ...(bindings ? { bindings } : {}) });
+const chain = (ids: string[]): Edge[] => ids.slice(1).map((to, i) => ({ from: ids[i]!, to, when: 'next' }));
+const text = (value: string) => ({ type: 'string', default: value });
 const source = { repo: text('demo/service'), branch: text('main'), version: text('v1.2.0') };
-const build = title => node('build', 'workflow.build@1', title, { repo: '$inputs.repo', branch: '$inputs.branch', version: '$inputs.version' });
+const build = (title: string) => node('build', 'workflow.build@1', title, { repo: '$inputs.repo', branch: '$inputs.branch', version: '$inputs.version' });
 const digest = '$step.build.imageDigest';
 const order = node('order', 'release.order@1', '创建上线单', { imageDigest: digest, environment: '$inputs.environment' });
 const approve = node('approve', 'control.approval@1', '等待审批', { orderId: '$step.order.orderId', orderRevision: '$step.order.orderRevision', imageDigest: digest });
-const deploy = (id, title, target, batch) => node(id, 'release.deploy@1', title, { orderId: '$step.order.orderId', imageDigest: digest, approvalReceipt: '$step.approve.approvalReceipt' }, { target, batch });
+const deploy = (id: string, title: string, target: string, batch: string) => node(id, 'release.deploy@1', title, { orderId: '$step.order.orderId', imageDigest: digest, approvalReceipt: '$step.approve.approvalReceipt' }, { target, batch });
 const report = (title = '输出结果') => node('report', 'tool.report@1', title);
 
-export const templates = {
+export type TemplateKey = 'release' | 'build' | 'delivery' | 'support';
+export const templates: Record<TemplateKey, Definition> = {
   release: { id: 'release.progressive', title: '渐进式发布', description: '构建 → 工单 → 审批 → 单机 → 观察 → 扩量 → 其他集群', entry: 'build',
     inputs: { ...source, environment: text('production') },
     nodes: [build('构建镜像'), order, approve, deploy('single', 'X 集群 · 单机', 'X', '1 instance'),

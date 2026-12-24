@@ -3,11 +3,10 @@ import { join } from 'node:path';
 import { SuperAgent, type DocumentStore, type EffectRecord, type Scope, type TransactionContext } from '@superagent/core';
 import { adapterDigest, execute, readAdapters, simulated, status, type Adapters, type Call } from './adapters.js';
 import { check, contractOf, fits, OPS, type Catalog, type Definition } from './definition.js';
-import { advance, childId, hash, mayExecute, unsettled, valueOf, type Input, type Mode, type Run, type Scenario } from './engine.js';
+import { advance, childId, hash, mayExecute, unsettled, valueOf, type Input } from './engine.js';
+import type { Mode, Run, RunRow, Saved, Scenario, Version } from './types.js';
 import { BUILT_IN_WORKFLOWS } from './templates.js';
 
-export type Version = { n: number; hash: string; definition: Definition; publishedAt: number; by: string };
-export type Saved = { id: string; revision: number; draft: Definition; updatedAt: number; versions: Version[]; default: number | null };
 type Index = { active: string[]; runs: string[] };
 
 /** A refusal the caller can act on. Nothing was changed. */
@@ -171,7 +170,7 @@ export class WorkflowService {
     if (!run) throw new Refused(404, '没有这个运行');
     return run;
   }
-  async runs() {
+  async runs(): Promise<RunRow[]> {
     const found = await Promise.all((await this.index()).value.runs.slice(-100).reverse().map(id => this.find(id)));
     const waits = async (r: Run): Promise<string | null> => {
       const s = r.status === 'running' ? r.nodes[r.at] : undefined, child = s?.waits === 'child' ? await this.find(s.childRun!) : null;

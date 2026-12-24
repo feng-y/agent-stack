@@ -4,6 +4,7 @@
 - [Bot](bot/README.md) defines a shared Orca-compatible Bot subset and standalone entry point.
 - [SuperAgent](superagent/README.md) provides reusable durable Agent execution.
 - [Workflow](workflow/README.md) owns workflow definitions, versions and durable runs. Hoopoe shows it.
+- [UI](ui/README.md) is what the pages of Bots and Workflow share, in Rook's stack.
 - [RDR](https://github.com/feng-y/rdr) provides remote execution and transport.
 - [Herdr Tools](herdr-tools/README.md) is the shared Herdr library and CLI.
 

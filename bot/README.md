@@ -72,7 +72,8 @@ work receives the current notes as data. Up to 100 notes of 1000 bytes each:
     node "$cli" "$STATE" memory "$BOT_ID"
     node "$cli" "$STATE" forget "$BOT_ID" "$NOTE_ID"
 
-`BotDesk` is the same Bots for an application's page: list, define, talk and remember. The host passes the Runtimes it
+`BotDesk` is the same Bots for an application's page: list, define, talk and remember. The page is in `web/`; its host
+passes in the API, storage and Runtimes, and draws the messages. See [`ui/`](../ui/README.md). The host passes the Runtimes it
 found; the desk never searches for one. Each message is its own work, without tools.
 
 The portable projection keeps the Orca identity and launch fields, SOUL.md, MEMORY.md and

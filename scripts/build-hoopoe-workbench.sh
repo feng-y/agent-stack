@@ -44,7 +44,7 @@ import hashlib, json, sys, zipfile
 from pathlib import Path
 bundle=Path(sys.argv[1]); wheel,=list((bundle/"wheel").glob("*.whl"))
 with zipfile.ZipFile(wheel) as z:
-    required={"chief_time/web_dist/index.html","chief_time/web_dist/workflow.html","chief_time/web_dist/.vite/manifest.json",
+    required={"chief_time/web_dist/index.html","chief_time/web_dist/.vite/manifest.json",
               "chief_time/core_peer.py","chief_time/pipeline.py"}
     if not required.issubset(z.namelist()):
         raise SystemExit("wheel missing Web/Pipeline/Core sources")

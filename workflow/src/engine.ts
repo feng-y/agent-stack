@@ -1,23 +1,7 @@
 import { createHash } from 'node:crypto';
-import { APPROVALS, fits, GATE, OBSERVE, parseDuration, parseThreshold, REPORT, STOP, type Catalog, type Definition, type Node } from './definition.js';
+import { APPROVALS, fits, GATE, OBSERVE, parseDuration, parseThreshold, REPORT, STOP, type Node } from './definition.js';
+import type { NodeRun, Run } from './types.js';
 
-export type Mode = 'real' | 'simulate';
-export type Scenario = 'pass' | 'fail' | 'unknown';
-export type NodeStatus = 'pending' | 'running' | 'waiting' | 'unknown' | 'succeeded' | 'skipped' | 'failed' | 'cancelled';
-export type NodeRun = { status: NodeStatus; attempt: number; startedAt?: number; endedAt?: number; note?: string; outputs?: Record<string, unknown>;
-  operationId?: string; childRun?: string; waits?: 'approval' | 'time' | 'child'; until?: number; subject?: Record<string, unknown> };
-export type Run = {
-  id: string; workflow: string; title: string; mode: Mode; by: string; correlation?: unknown;
-  status: 'running' | 'succeeded' | 'failed' | 'cancelled'; note: string; at: string; createdAt: number; updatedAt: number; endedAt?: number;
-  /** Everything the run may use, fixed at its start. A later version, tag or adapter does not reach it. */
-  definition: Definition; workflows: Record<string, Definition>; catalog: Catalog; adapters: Record<string, string>;
-  inputs: Record<string, string>; outputs?: Record<string, unknown>;
-  /** What each gate says in a simulation; a gate that is not named passes. */
-  scenarios: Record<string, Scenario>;
-  nodes: Record<string, NodeRun>; trail: { at: number; node?: string; text: string }[];
-  /** Where a failed run can go on. Absent when only a new run is honest. */
-  retry?: string; parent?: { run: string; node: string; attempt: number };
-};
 export type Input =
   | { type: 'start' } | { type: 'cancel'; by: string } | { type: 'retry'; by: string }
   | { type: 'timer'; node: string; attempt: number }

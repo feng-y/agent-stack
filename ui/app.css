@@ -1,0 +1,40 @@
+/* Controls and layout shared by application pages. A host sets the colours through Rook's token names. */
+.ui-app { --ui-text: var(--text, #1a1a1e); --ui-text-2: var(--text-2, #45454d); --ui-text-3: var(--text-3, #5f5f68); --ui-surface: var(--surface, #fff); --ui-side: var(--surface-muted, #f5f5f6);
+  --ui-border: var(--border, #e6e6e9); --ui-border-2: var(--border-strong, #d4d4d8); --ui-soft: #ededf0; --ui-pick: #e1e1e4; --ui-focus: #2563eb; --ui-danger: var(--danger, #a8231b);
+  display: grid; grid-template: 48px minmax(0, 1fr) / 264px minmax(0, 1fr); height: 100dvh; background: var(--ui-surface); color: var(--ui-text);
+  font: 14px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; -webkit-font-smoothing: antialiased; }
+.ui-app * { box-sizing: border-box; }
+.ui-app :is(button, input, textarea, select, a):focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 1px; }
+.ui-bar { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; border-bottom: 1px solid var(--ui-border); font-size: 13px; }
+.ui-side { display: flex; flex-direction: column; gap: 2px; padding: 8px; overflow: auto; border-inline-end: 1px solid var(--ui-border); background: var(--ui-side); }
+.ui-side button { flex: none; min-height: 32px; padding: 5px 8px; border: 0; border-radius: 8px; background: none; color: var(--ui-text-2); font: inherit; text-align: start; cursor: pointer; }
+.ui-side button:hover { background: var(--ui-soft); }
+.ui-side [aria-current=page] { background: var(--ui-pick); color: var(--ui-text); }
+.ui-main { min-width: 0; padding: 32px 40px; overflow: auto; }
+.ui-main > * { max-width: 1000px; margin-inline: auto; }
+.ui-app h1 { margin-block: 0; font-size: 20px; line-height: 28px; font-weight: 600; }
+.ui-app h2 { margin: 32px 0 8px; font-size: 14px; font-weight: 600; }
+.ui-app p { margin-block: 4px; color: var(--ui-text-3); font-size: 13px; overflow-wrap: anywhere; }
+.ui-app small { color: var(--ui-text-3); font-size: 12px; }
+.ui-button { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; border: 1px solid var(--ui-border-2); border-radius: 8px; background: var(--ui-surface); color: var(--ui-text); font: inherit; font-size: 13px; text-decoration: none; white-space: nowrap; cursor: pointer; }
+.ui-button:hover:not(:disabled) { background: var(--ui-side); }
+.ui-button[type=submit] { border-color: var(--ui-text); background: var(--ui-text); color: var(--ui-surface); font-weight: 500; }
+.ui-button:disabled { opacity: .45; cursor: default; }
+.ui-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ui-tabs { display: flex; gap: 8px; margin-block: 24px 16px; }
+.ui-tabs [aria-selected=true] { border-color: var(--ui-soft); background: var(--ui-soft); }
+.ui-list { margin-block: 0; padding: 0; list-style: none; }
+.ui-list li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 0; border-top: 1px solid var(--ui-border); overflow-wrap: anywhere; }
+.ui-list li:last-child { border-bottom: 1px solid var(--ui-border); }
+.ui-list :is(b, small) { display: block; }
+.ui-list b { font-weight: 500; }
+.ui-form { display: grid; justify-items: start; gap: 12px; margin-block: 12px; }
+.ui-form label { display: grid; gap: 4px; width: 100%; color: var(--ui-text-3); font-size: 13px; }
+.ui-app :is(input, textarea, select) { width: 100%; min-height: 36px; padding: 7px 12px; border: 1px solid var(--ui-border-2); border-radius: 8px; background: var(--ui-surface); color: var(--ui-text); font: inherit; font-size: 14px; resize: vertical; }
+.ui-form select { max-width: 360px; }
+.ui-pre { padding: 12px 16px; border-radius: 8px; background: var(--ui-side); font: 13px/1.6 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 1075px) {
+  .ui-app { grid-template: 48px auto minmax(0, 1fr) / minmax(0, 1fr); }
+  .ui-side { flex-direction: row; border-inline-end: 0; border-bottom: 1px solid var(--ui-border); }
+  .ui-main { padding: 20px 16px; }
+}

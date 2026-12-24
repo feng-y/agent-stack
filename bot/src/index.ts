@@ -8,3 +8,4 @@ export * from './pi.js';
 
 export * from './orca-share.js';
 export * from './desk.js';
+export * from './view.js';

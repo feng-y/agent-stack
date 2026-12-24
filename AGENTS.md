@@ -8,7 +8,7 @@ SuperAgent 是 [Always-on Agent Custom Build](superagent/README.md) 的通用实
 
 ## Workflow 边界
 
-[Workflow](workflow/README.md) 是和 SuperAgent 平级的组件，用来替代 Hoopoe 的 Pipeline。Hoopoe 只启动它、校验登录、展示页面，不另存运行状态。新的流程能力写进 `workflow/`，不再加到 Hoopoe 的 `pipeline.py`。编译规则只有 `workflow/src/definition.ts` 一份，服务端和页面共用。Bots、Workflow 和 Hoopoe 以后迁到 Rook，新的业务逻辑一律写 TypeScript；`hoopoe/src/chief_time/apps.py` 只做进程启动、登录校验和转发。
+[Workflow](workflow/README.md) 是和 SuperAgent 平级的组件，用来替代 Hoopoe 的 Pipeline。Hoopoe 只启动它、校验登录、展示页面，不另存运行状态。新的流程能力写进 `workflow/`，不再加到 Hoopoe 的 `pipeline.py`。编译规则只有 `workflow/src/definition.ts` 一份，服务端和页面共用。Bots、Workflow 和 Hoopoe 以后迁到 Rook，新的业务逻辑一律写 TypeScript，页面用 React。`bot/web/`、`workflow/web/` 和 `ui/` 不引用 Hoopoe 的代码；接口、存储、地址和消息渲染由宿主传入（`hoopoe/web/src/host/apps.tsx`）。`hoopoe/src/chief_time/apps.py` 只做进程启动、登录校验和转发。
 
 ## 核心机制：先选实现，再写代码
 

@@ -10,6 +10,8 @@ No Hoopoe or Rook dependency. A host creates a `WorkflowService` on its own `Doc
 | `src/engine.ts` | `advance(run, fact)`: the next state and what it asks for. Pure. |
 | `src/service.ts` | Drafts, versions and runs in one store. A state and its effects, timers and child runs commit together. |
 | `src/adapters.ts` | Runs the configured command of an op, or simulates it. |
+| `src/types.ts` | What is stored and shown, as types a browser can use. |
+| `web/` | The page, in React and TypeScript. The host passes in the API, storage, Runtimes and address; see [`ui/`](../ui/README.md). |
 | `src/chat.ts` | One Chat message: the Workflow Bot proposes, the compiler checks. The host brings the Bots. |
 
 ## What it follows

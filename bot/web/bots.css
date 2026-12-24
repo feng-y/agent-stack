@@ -1,0 +1,9 @@
+.bot-chat { display: grid; justify-items: start; gap: 12px; }
+.bot-said { display: grid; gap: 12px; align-content: start; width: 100%; min-height: 240px; max-height: calc(100dvh - 360px); overflow: auto; }
+.bot-said > div[data-from] { max-width: 85%; overflow-wrap: anywhere; }
+.ui-app .bot-said p { color: var(--ui-text); font-size: 14px; }
+.bot-said > [data-from=user] { justify-self: end; padding: 8px 12px; border-radius: 12px; background: var(--ui-soft); }
+.bot-said > [data-from=user] p { margin: 0; white-space: pre-wrap; }
+.ui-app .bot-said > [data-from=error] p { color: var(--ui-danger); }
+.bot-chat form { display: flex; align-items: end; gap: 8px; width: 100%; }
+.bot-chat textarea { flex: 1; }

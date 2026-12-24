@@ -1,6 +1,5 @@
 import { createRoot } from 'react-dom/client';
 import { API_BASE } from '../api/http.ts';
-import '../primary-nav.css';
 import './host.css';
 import './workbench.css';
 import { StandaloneHost } from './StandaloneHost.tsx';

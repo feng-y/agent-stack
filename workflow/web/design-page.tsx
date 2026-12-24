@@ -1,0 +1,25 @@
+const RESEARCH: [title: string, fact: string, choice: string, url: string][] = [
+['Windmill','最接近的产品。自然语言创建流程、搜索并复用脚本、输入映射、审批暂停、运行设置。','借鉴 AI 创作 + Action 复用 + Debug；强化编译与发布授权边界。','https://www.windmill.dev/docs/flows/ai_flows'],
+['Kestra','声明式 YAML 与可视化编辑、Schema 校验、版本、运行拓扑、子工作流。','采用一份定义、多视图、版本固定与可调用 Workflow。','https://kestra.io/docs/ui/flows'],
+['n8n','自然语言辅助节点选择与配置；可将已有步骤抽出为子工作流。','借鉴创作体验、Action 发现与抽取；首期不追求海量连接器。','https://docs.n8n.io/advanced-ai/ai-workflow-builder/'],
+['Temporal','持久事件历史、故障后 Replay，定义与执行实例区分。','借鉴可靠执行与版本绑定，不复制已有 Runtime；副作用仍需幂等或查询。','https://docs.temporal.io/durable-execution'],
+['Argo Rollouts','发布、暂停、指标分析：成功继续，失败中止，结论不足暂停。','把发布与观测作为可组合 Action，不把 Canary 逻辑内置到通用引擎。','https://argo-rollouts.readthedocs.io/en/latest/features/analysis/'],
+['Orca / Anthropic','Orca 关注多 Agent 工作空间和运行协调；Anthropic 区分预设流程与自主 Agent。','Agent 是 Workflow 的一种 Action；确定性工作不必调用模型。','https://orca.dev/docs/cli/orchestration'],
+['OpenAI Agent Builder','官方文档显示 Agent Builder 于 2026-11-30 停止，迁移路径为 SDK 或 Workspace Agents。','不推断停止原因；通用 Workflow 不等于 Agent graph builder，应能编排非 AI 操作。','https://developers.openai.com/api/docs/guides/agent-builder'],
+];
+
+/** The original product proposal, kept as it was written. */
+export function DesignPage() {
+  return <div className="pad"><div className="hero"><div><h2>产品研究与最终设计</h2><p>2026-12-24 · 官方文档对标 · 方案，不是已上线能力</p></div><span className="pill blue">Workflow-first</span></div><div className="card"><h2>定位：工作流编译与执行平台</h2><p>将团队的工作经验编译为可检查、可复用、可可靠执行的 Workflow。Chat 是唯一创作与修改入口，画布与源码是同一份定义的只读预览。从研发发布切入，但面向研发、运维、分析、客服等反复执行、有证据约束的工作，不以某个 Agent 或某个发布工具为中心。</p><p className="note">首个场景是工程交付与渐进式发布，因为重复且验收可度量。核心节点与 Action 契约保持通用。不先做几百个连接器，也不做仅能拖拽 LLM 节点的工具。</p></div>
+    <h2 className="sectiontitle">对标产品与取舍</h2><div className="grid two">{RESEARCH.map(([title, fact, choice, url]) => <div key={title} className="card"><h3>{title}</h3><p>{fact}</p><div className="note">{choice}</div><a className="research-source" href={url} target="_blank" rel="noreferrer">官方文档 ↗</a></div>)}</div><p className="hint">补充：<a href="https://www.anthropic.com/research/building-effective-agents" target="_blank" rel="noreferrer">Anthropic · Building effective agents</a>；<a href="https://docs.n8n.io/flow-logic/subworkflows/" target="_blank" rel="noreferrer">n8n · 子工作流</a>；<a href="https://kestra.io/docs/workflow-components/flow" target="_blank" rel="noreferrer">Kestra · Flow 定义与版本</a>。</p>
+    <h2 className="sectiontitle">三个产品层次</h2><div className="grid"><div className="card"><h3>OP / Connector</h3><p>API / CLI / MCP / Agent / 外部事件。定义底层执行能力的输入输出、版本、副作用、授权与 receipt。不是另一个用户侧 Action 产品。</p></div><div className="card"><h3>Workflow / Definition</h3><p>节点、连接、数据流、有限循环、等待、审批、Gate。Workflow 自身即可被其它 Workflow 调用，无须另行注册 Action；编译时固定被调用的版本，检查输入输出和参数映射，拒绝无界递归。</p></div><div className="card"><h3>Run / Evidence</h3><p>不可变版本、确定输入、恢复执行、每节点 attempt/effect ID。外部效果不明时查询/核实后再重试，不能把 timeout 当成未执行。</p></div></div>
+    <h2 className="sectiontitle">Workflow 复用与参数传递</h2><div className="card"><h3>构建镜像 Workflow → 发布 Workflow</h3><p>不是独立 Action 对象。Workflow 可运行、可版本化、可作为另一个 Workflow 的调用节点；底层 OP 是 API/CLI/MCP/Agent 能力。父 Workflow 仅使用已固定版本、输入、输出和执行结果。</p><pre>{`发布 Workflow inputs.repo / branch / version
+  → 调用 artifact.build@v1
+      outputs.imageDigest / tag / receipt
+  → 创建上线单：imageDigest ← build.imageDigest
+      orderId / orderRevision
+  → 审批：绑定 orderId + orderRevision + artifact digest
+  → 部署：orderId + 已审批制品 digest + target`}</pre><p>Compiler 验证引用的 Workflow/OP 版本、必填输入、类型、上游输出映射与授权。运行固定实际参数和被调用版本；未来 tag 变化或发布 v2 不会改变等待中的 v1。恢复 Workflow 默认版本只影响未来启动；业务 workload 回滚是独立流程。</p></div>
+    <h2 className="sectiontitle">完整用户旅程</h2><div className="card"><ol><li><b>Describe</b>：从模板、Prompt 或既有成功流程提取工作方式。AI 生成受 Schema 约束的草稿/patch，未绑定 Workflow / OP 明确列出。</li><li><b>Compile</b>：确定性结构与类型检查，引用与版本解析、输入输出、授权及控制流约束；错误定位，不能由 AI 宣称有效。</li><li><b>Edit / Preview</b>：同一 Chat 生成或修改定义；画布和源码预览结果，点击节点检查输入输出映射，不提供第二套编辑器。</li><li><b>Test / Debug</b>：模拟外部 adapter、固定场景、失败注入、单步与断点。真实 Runtime 与调试共用编译结果和事件语义；历史 replay 不重新触发副作用。</li><li><b>Publish / Execute</b>：冻结不可变版本及发布者，运行时验证调用授权；通过 UI、API 或其他系统调用，Run UI 提供异常处置、审批与证据。</li></ol></div>
+    <h2 className="sectiontitle">MVP 与验收顺序</h2><div className="stack"><div className="card"><h3>P0 · Workflow 契约 + Compiler</h3><p>先实现构建镜像、创建工单、审批、发布、查询指标以及 Agent 一类通用执行。无效引用、类型不匹配、越权、非法控制流不能发布。</p></div><div className="card"><h3>P1 · Chat / Workflow Library</h3><p>通过 Chat 生成、修改版本化定义，画布及 DSL 只读同步；任何发布 Workflow 可独立运行或被其它 Workflow 调用。目标环境、批次、观察开关、窗口与阈值能编辑并正确反映在执行图。</p></div><div className="card"><h3>P2 · Durable Run / Debug</h3><p>验证正常、审批等待、指标失败、指标未知、外部操作完成但 ACK 丢失、重启恢复。可信审批才恢复；失败后不扩大范围。重复 wake / request 不重复副作用。</p></div><div className="card"><h3>P3 · 独立 API + 消费集成</h3><p>同一发布版本由独立 UI 和 API 启动运行。Hoopoe 绑定 run_id 与 Goal revision，消费证据，自身保留目标验收权威。</p><b>衡量指标：</b> 首个可运行版本耗时、可复用 Workflow 比例、正确交付率、人工干预次数、故障恢复正确率、证据完整率。</div></div><p className="hint">版本治理：保存草稿不会对别人开放。发布版本需要有权限的发布者，产生不可变的可共享版本；目录默认版本可显式切换或回滚。已启动 Run 固定原始快照，不能被后续编辑或回滚改写。测试运行另存证据并关联实际定义，不将旧测试当成新定义的结果。</p><p className="hint">这一页是最初的产品方案，保留作参考。当前能做什么，以「集成与 API」为准。</p></div>;
+}

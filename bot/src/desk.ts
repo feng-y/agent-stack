@@ -6,11 +6,10 @@ import { ClaudeBotRuntime } from './claude.js';
 import { CodexBotRuntime } from './codex.js';
 import { versionOf, type BotBundle } from './orca.js';
 import { BotRuntimeRegistry } from './runtime.js';
+import type { BotDraft, BotNote, BotSummary, BotView } from './view.js';
 
 /** A Runtime the host found on its machine. The desk never looks for one itself. */
 export type BotRuntimeChoice = { id: string; agent: 'claude' | 'codex'; program: string; models: string[] };
-export type BotNote = { id: string; text: string; createdAt: number };
-export type BotView = { id: string; name: string; role: string; agent: string; model: string; paused: boolean; builtin: boolean; editable: boolean; version: string; notes: BotNote[] };
 export type BotAnswer = { message: string; remembered: BotNote[]; value: Record<string, unknown> };
 /** A refusal the caller can act on. Nothing was changed. */
 export class BotRefused extends Error {
@@ -79,7 +78,7 @@ export class BotDesk {
 
   private async installed(id: string) { return this.host.installed(id).catch(() => null); }
 
-  async list() {
+  async list(): Promise<BotSummary[]> {
     const others = (await this.host.listInstalled()).filter(b => !Object.hasOwn(this.builtins, b.id));
     return [...Object.entries(this.builtins).map(([id, b]) => ({ id, name: b.name, agent: '', paused: false, builtin: true })),
       ...others.map(({ id, name, agent, paused }) => ({ id, name, agent, paused, builtin: false }))];
@@ -103,7 +102,7 @@ export class BotDesk {
   }
 
   /** `id` empty creates. `expect` is the version the person was editing. */
-  async save(ask: { id: string; name: string; role: string; choice: string; model: string; paused: boolean; expect: string }, runtimes: BotRuntimeChoice[]): Promise<BotView> {
+  async save(ask: BotDraft & { id: string }, runtimes: BotRuntimeChoice[]): Promise<BotView> {
     const name = String(ask.name ?? '').trim(), role = String(ask.role ?? '').trim();
     if (!name || name.length > 100 || /[\x00-\x1f\x7f]/.test(name) || !role || Buffer.byteLength(role) > maxRole) throw new BotRefused(400, `需要名称和职责，职责最多 ${maxRole} 字节`);
     if (!ask.choice) throw new BotRefused(400, '请选择执行入口');

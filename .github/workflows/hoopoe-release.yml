@@ -9,6 +9,7 @@ on:
       - 'superagent/**'
       - 'bot/**'
       - 'workflow/**'
+      - 'ui/**'
       - 'herdr-tools/**'
       - 'scripts/build-hoopoe-workbench.sh'
       - 'scripts/publish-hoopoe-files.sh'
