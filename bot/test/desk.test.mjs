@@ -144,3 +144,16 @@ test('bad input is refused, a missing Runtime is not replaced, and old history g
   assert.deepEqual(JSON.parse(fitInput({ a: 'y'.repeat(20000) }, ['旧'.repeat(3000), '新'.repeat(3000)])).history.map(h => h[0]), ['新']);
   assert.throws(() => fitInput({ a: 'y'.repeat(33000) }, []), /太长/); assert.equal(readAnswer('```json\n{"message":"a"}\n```').message, 'a');
 });
+
+test('a deleted Bot leaves nothing that wakes, a template can be made again, and what everyone knows stays', async t => {
+  const w = await desk(t), { desk: d } = w, { id } = await d.make({ ...mine, routines: [daily] });
+  await d.remember(id, 'request-a1', '只有它知道'); await d.remember(id, 'request-a2', '大家都知道', true);
+  w.say = () => new Promise(go => { w.release = () => go({ message: '好' }); }); await d.say(id, 'request-a3', '你好');
+  await assert.rejects(d.remove(id), { status: 409 }); while (!w.release) await new Promise(r => setTimeout(r, 5)); w.release(); await w.quiet(id);
+  await new Promise(r => setTimeout(r, 20)); await d.remove(id); await d.remove(id);
+  assert.equal((await d.list()).some(b => b.id === id), false); await assert.rejects(d.read(id), { status: 404 }); await assert.rejects(d.remove('chief'), { status: 400 });
+  const seen = w.seen.length; w.now += 7 * 864e5; await d.tick(); assert.equal(w.seen.length, seen, 'its schedule is gone');
+  const other = await d.make(mine); assert.deepEqual(other.notes.map(n => n.text), ['大家都知道']);
+  w.say = { message: '好' }; await d.activate('bot-poteto', { choice: 'native:codex' }); await d.remove('bot-poteto'); assert.equal((await d.read('bot-poteto')).dormant, true);
+  assert.equal((await d.activate('bot-poteto', { choice: 'native:codex' })).dormant, undefined);
+});

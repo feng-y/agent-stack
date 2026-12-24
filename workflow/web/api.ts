@@ -12,6 +12,7 @@ export const workflowApi = (call: Call) => ({
   definitions: () => call<Saved[]>('workflow/definitions'),
   save: (draft: Definition, expect: number) => call<Saved>('workflow/definitions', { definition: draft, expect }),
   publish: (id: string, expect: number) => call<Saved>(definition(id) + '/publish', { expect }),
+  remove: (id: string, expect: number) => call<{ removed: true }>(definition(id) + '/remove', { expect }),
   setDefault: (id: string, version: number) => call<Saved>(definition(id) + '/default', { version }),
   runs: () => call<RunRow[]>('workflow/runs'),
   run: (id: string) => call<Run>(run(id)),

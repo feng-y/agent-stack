@@ -120,10 +120,12 @@ export interface GoalDraftDto {
   criteria: Pick<CriterionDto, 'id' | 'text' | 'check'>[];
 }
 
+/** What the user can do with a Task itself. Nothing is erased. */
+export type TaskAct = 'authorize' | 'pause' | 'resume' | 'cancel' | 'reopen';
 export interface GoalActionInput {
   todoId: string;
-  action: 'confirm' | 'discard' | 'accept';
-  revision: number; // the draft the user read; for accept the Todo revision
+  action: 'confirm' | 'discard' | 'accept' | TaskAct;
+  revision: number; // the draft the user read; otherwise the Todo revision
   seen: string; // for accept the evidence the user read, else empty
 }
 

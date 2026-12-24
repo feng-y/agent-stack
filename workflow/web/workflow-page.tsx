@@ -55,7 +55,7 @@ export function WorkflowPage({ host, page: asked, run, onOpen }: { host: Workflo
 
   const ownId = (d: Definition, all = saved): Definition => { const taken = (id: string) => id === templates.build.id || all.some(s => s.id === id); let id = d.id; for (let n = 2; taken(id); n++) id = `${d.id}-${n}`; return { ...d, id }; };
   const stopAsking = () => { asking.current = null; setBusy(false); };
-  const begin = (next: Work) => { setWork(next); select(next.template === 'release' ? 'build' : next.draft?.entry ?? ''); setSimulation(null); setTab('graph'); if (page !== 'studio') onOpen(null); };
+  const begin = (next: Work, open = true) => { setWork(next); select(next.template === 'release' ? 'build' : next.draft?.entry ?? ''); setSimulation(null); setTab('graph'); if (open && page !== 'studio') onOpen(null); };
   const saves = draft ? saved.find(s => s.id === draft.id) : undefined, unsaved = !!draft && JSON.stringify(saves?.draft) !== JSON.stringify(draft);
   const leave = () => !unsaved || confirm(`「${draft!.title}」有没保存的修改，要放弃吗？`);
   const newChat = () => { if (!leave()) return; stopAsking(); setHome(''); setHomeNote(''); setPrompt(''); begin(EMPTY); };
@@ -102,6 +102,10 @@ export function WorkflowPage({ host, page: asked, run, onOpen }: { host: Workflo
   /** One write at a time; what went wrong is said and nothing is retried. */
   const write = async (act: () => Promise<void>) => { setWriting(true); try { await act(); } catch (e) { toast(reason(e)); } finally { setWriting(false); } };
   const saveDraft = async () => { const d = work.revision ? draft! : ownId(draft!), s = await api.save(d, work.revision); setWork(old => ({ ...old, draft: d, revision: s.revision })); await load(); return s; };
+  const remove = async (s: Saved) => {
+    if (!confirm(`删除「${s.draft.title}」和它的 ${s.versions.length} 个版本？运行记录会保留。`)) return;
+    await write(async () => { await api.remove(s.id, s.revision); if (draft?.id === s.id) begin(EMPTY, false); await load(); toast('已删除'); });
+  };
   const publish = () => write(async () => {
     const before = await saveDraft(), s = await api.publish(before.id, before.revision), n = s.versions.at(-1)!.n;
     await load(); setTab('versions'); toast(s.versions.length > before.versions.length ? `已发布 v${n}` : `内容和 v${n} 相同，没有新版本`);
@@ -121,7 +125,7 @@ export function WorkflowPage({ host, page: asked, run, onOpen }: { host: Workflo
           simulation={simulation} onSimulate={scenarios => write(async () => setSimulation(await api.simulate(draft, scenarios, newKey())))} onSend={() => void send()} onSettle={settle} onMemory={() => showMemory(true)} onPublish={() => void publish()} publishing={writing} toast={toast}
           onRun={n => runReal(mine!, n)} onEdit={n => { setWork(old => ({ ...old, draft: versionOf(mine!, n), revision: mine!.revision })); select(versionOf(mine!, n).entry); setTab('graph'); toast(`已把 v${n} 放进草稿，保存后生效`); }} onDefault={n => write(async () => { await api.setDefault(mine!.id, n); await load(); })}/>
         : <Welcome text={home} setText={setHome} note={homeNote} busy={busy} models={models} onSend={() => void send()} onMemory={() => showMemory(true)} onStarter={key => useTemplate(key, STARTER[key], d => `已打开示例「${d.title}」，共 ${d.nodes.length} 个节点。右侧为执行图，点击节点查看关键输入输出；继续在这里发消息修改。`)}/>)}
-      {page === 'library' && <LibraryPage saved={saved} onOpen={openSaved} onRun={runReal} onTemplate={key => useTemplate(key, '打开工作流：' + templates[key].title, () => '已加载该 Workflow 草稿。可以通过当前 Chat 修改参数、调用关系或执行路径。')}/>}
+      {page === 'library' && <LibraryPage saved={saved} onRemove={s => void remove(s)} onOpen={openSaved} onRun={runReal} onTemplate={key => useTemplate(key, '打开工作流：' + templates[key].title, () => '已加载该 Workflow 草稿。可以通过当前 Chat 修改参数、调用关系或执行路径。')}/>}
       {page === 'runs' && <RunsPage api={api} shown={run} onShow={id => onOpen('runs', id)}/>}
       {page === 'integration' && <IntegrationPage known={known} apiPrefix={host.apiPrefix}/>}
       {page === 'design' && <DesignPage/>}</main></div>

@@ -269,6 +269,25 @@ export class BotDesk {
     return this.read(id);
   }
 
+  /** Its schedules, conversation and own notes go with it; what it told every Bot stays. One made from a template can be made again. */
+  async remove(id: string): Promise<{ removed: true }> {
+    await this.alone(async () => {
+      if (this.builtin(id)) throw new BotRefused(400, '内置的 Bot 不能删除');
+      if (!await this.installed(id)) return;
+      if ((await this.talkOf(id)).pending.length || this.active.has(id)) throw new BotRefused(409, '它正在工作，等它做完再删除');
+      for (const note of await this.host.notes(id)) if (!note.everyone) await this.host.forget(id, note.id);
+      await this.host.uninstall(id);
+      await this.store.transaction(async db => {
+        const profile = await this.store.readForUpdate<Profile | null>('bot-profile', digest(id), OWNER, () => null, db);
+        await this.store.write('bot-profile', digest(id), OWNER, profile.revision, null, db);
+        const talk = await this.store.readForUpdate<Talk>('bot-talk', digest(id), OWNER, () => ({ entries: [], pending: [] }), db);
+        await this.store.write('bot-talk', digest(id), OWNER, talk.revision, { entries: [], pending: [] }, db);
+      });
+    });
+    await this.sync(id);
+    return { removed: true };
+  }
+
   // --- memory
 
   async remember(id: string, request: string, text: string, everyone = false): Promise<BotView> {

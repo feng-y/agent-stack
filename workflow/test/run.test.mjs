@@ -235,3 +235,15 @@ test('a repeated workflow runs a round at a time, each with its own approval, un
   await w.platform(db => { db.words = Array(99).fill('yes'); }); let r = await start(w.service, { workflow: 'outer@v1' }), n = 0; const first = r.id;
   while ((r = await w.go(first)).status === 'running') { n++; await w.service.decide(r.nodes.each.childRun, 'ok', 1, 'approve', 'yan'); } assert.deepEqual([r.status, n], ['failed', 20]); assert.match(r.note, /20 轮/);
 });
+
+test('a workflow is deleted only when no other calls it, and its runs stay', async t => {
+  const w = await world(t), s = w.service, node = (id, call) => ({ id, call, title: id }), end = node('end', 'tool.report@1');
+  const plain = id => ({ id, title: id, description: id, entry: 'end', inputs: {}, outputs: {}, nodes: [end], edges: [] });
+  await publish(s, plain('inner')); await publish(s, { ...plain('outer'), entry: 'in', nodes: [node('in', 'inner@v1'), end], edges: [{ from: 'in', to: 'end', when: 'next' }] });
+  const { id } = await start(s, { workflow: 'inner@v1' }); await w.go(id);
+  const revision = async x => (await s.definition(x)).revision;
+  await assert.rejects(s.remove('inner', await revision('inner')), { status: 409, message: /outer/ }); await assert.rejects(s.remove('outer', 99), { status: 409 });
+  await s.remove('outer', await revision('outer')); await s.remove('inner', await revision('inner'));
+  assert.deepEqual([await s.definitions(), (await s.run(id)).status], [[], 'succeeded']); await assert.rejects(s.definition('inner'), { status: 404 });
+  assert.equal((await s.save(plain('inner'), 0)).versions.length, 0);
+});

@@ -52,7 +52,7 @@ class DriverRolloutTests(unittest.TestCase):
         self.profile=self.s.profile()
 
     def spin(self,predicate):
-        until=time.monotonic()+6
+        until=time.monotonic()+30  # a new Python process on a busy machine; a passing check does not wait
         while time.monotonic()<until:
             if predicate():return
             time.sleep(.03)

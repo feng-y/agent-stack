@@ -357,3 +357,8 @@ td > .ct-mark { margin-inline-end: 6px; }
   .peer-apple .peer-task-strip-line > :is(.peer-strip-status, .peer-task-strip-next) { grid-column: 1 / -1; min-width: 0; justify-self: start; }
   .peer-apple .peer-body > .peer-channel { padding: 16px 12px; }
 }
+.peer-task-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-block: 8px 0; font-size: 13px; color: var(--peer-muted); }
+.peer-task-acts > span { flex: 1 1 320px; }
+[data-chief-time] .peer-task-acts .ct-button { min-height: 28px; padding: 0 12px; border: 1px solid var(--peer-line-2); border-radius: 8px; background: var(--peer-bg); color: var(--peer-text); font: inherit; }
+[data-chief-time] .peer-task-acts .ct-button[data-main] { border-color: var(--peer-accent); background: var(--peer-accent); color: #fff; }
+.peer-task-acts > p { flex-basis: 100%; margin: 0; color: var(--stop); }

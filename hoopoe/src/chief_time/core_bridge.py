@@ -13,7 +13,7 @@ NATIVE_MUTATIONS = {
     "native-runtime-answer": ("native-runtime-answer", ("profile","request","kind","answers")),
     "native-runtime-interrupt": ("native-runtime-interrupt", ("profile","epoch","turn")),
 }
-MUTATIONS = {"message","decision","goal","task-start","task-create","channel-link","magpie-connect","runtime-default","pipeline-default","pipeline-template-write","bot-template-write","bot-save",
+MUTATIONS = {"channel-unlink","runtime-add","runtime-remove","message","decision","goal","task-start","task-create","channel-link","magpie-connect","runtime-default","pipeline-default","pipeline-template-write","bot-template-write","bot-save",
              *(op for op, _ in NATIVE_MUTATIONS.values())}
 
 
@@ -149,6 +149,12 @@ def route(handler, method, parts, query):
     elif method == "POST" and tail == ["channels"]:
         op,args="channel-link",handler.body({"name":str,"repo":str,"worktreeRoot":str},
                                           optional={"expectRepo":str,"expectWorktreeRoot":str})
+    elif method == "POST" and tail == ["channels","remove"]:
+        op,args="channel-unlink",handler.body({"name":str,"repo":str})
+    elif method == "POST" and tail == ["runtimes"]:
+        op,args="runtime-add",handler.body({"name":str,"kind":str,"executable":str,"args":str})
+    elif method == "POST" and tail == ["runtimes","remove"]:
+        op,args="runtime-remove",handler.body({"ref":str})
     elif method == "POST" and tail in (["pipeline-templates"],["bot-templates"]):
         body=handler.body({"action":str,"slug":str,"expect":int},optional={"definition":dict,"version":int})
         op,args=tail[0].removesuffix("s")+"-write",{"payload":json.dumps(body,ensure_ascii=False)}

@@ -74,6 +74,6 @@ function One({ id, host, bots, runtimes, starting, started, go, changed, toast }
         : <div className="bot-log"><article className="bot-msg"><p>它在{home ? ` ${home.label} ` : '所属的应用'}里和你对话。它记住的事在右边的资料里。</p>{home && <p className="bot-opts"><a className="bot-btn" href={home.href} onClick={plainClick(home.open)}>打开 {home.label}</a></p>}</article></div>}
     </main>
     <aside className="bot-panel" data-panel={panel} data-sheet={sheet} aria-label={`关于 ${bot.name}`}><button type="button" className="bot-icon bot-close" aria-label="关闭资料" onClick={() => setSheet(false)}><ChevronLeft size={20} aria-hidden="true"/></button>
-      <Panel key={bot.id} bot={bot} state={state} host={host} update={(b: BotView) => { setBot(b); changed(); }} act={act} toast={toast}/></aside>
+      <Panel key={bot.id} bot={bot} state={state} host={host} update={(b: BotView) => { setBot(b); changed(); }} act={act} gone={() => { changed(); go(null); }} toast={toast}/></aside>
   </>;
 }

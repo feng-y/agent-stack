@@ -77,10 +77,26 @@ def register(catalog, name, kind, executable, args):
         ref = name + "@" + version
         path = catalog/CATALOG_FILE
         records = _load(path)
-        if ref not in records:
+        if ref not in records or records[ref].get("retired"):
             records[ref] = {**stable, "version":version, "ref":ref, "registeredAt":int(time.time())}
             atomic_json(path,records)
         return public(records[ref])
+
+
+def retire(catalog, ref):
+    """No longer offered. The record stays, because Tasks that already use this exact version need it."""
+    from .deployment import atomic_json
+    from .handoff import catalog_lock
+    catalog = Path(catalog)
+    with catalog_lock(catalog):
+        records = _load(catalog/CATALOG_FILE)
+        if ref not in records or records[ref].get("source","custom") != "custom" or records[ref].get("retired"):
+            raise Conflict("没有这个程序，请刷新")
+        if any(bound["ref"] == ref for bound in defaults(catalog).values()):
+            raise Conflict("主控或开发正在用它。先换成别的，再移除")
+        records[ref] = {**records[ref], "retired":True}
+        atomic_json(catalog/CATALOG_FILE,records)
+    return {"removed":ref}
 
 
 def public(record):
@@ -92,7 +108,7 @@ def public(record):
 
 
 def list_runtimes(catalog):
-    values = _load(Path(catalog)/CATALOG_FILE).values()
+    values = [r for r in _load(Path(catalog)/CATALOG_FILE).values() if not r.get("retired")]
     return [public(r) for r in sorted(values,key=lambda r:(r["name"],-r["registeredAt"],r["ref"]))]
 
 
@@ -136,7 +152,7 @@ def set_default(catalog,role,ref,expected):
             current.pop(role,None)
         else:
             record=_load(catalog/CATALOG_FILE).get(ref)
-            if not record or record["machine"]!=identity(catalog) or public(record)["entryStatus"]!="entry-verified":
+            if not record or record.get("retired") or record["machine"]!=identity(catalog) or public(record)["entryStatus"]!="entry-verified":
                 raise Conflict("默认入口不是此 Core 上已登记的 Runtime 版本")
             current[role]={"ref":ref,"machine":record["machine"],"kind":record["kind"],
                            "source":record.get("source","custom"),"model":record.get("model") or None}

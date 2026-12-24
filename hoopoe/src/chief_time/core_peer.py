@@ -61,14 +61,14 @@ def local_call(catalog, op, args):
 
     try:
         if op == "magpie-connect":
-            from .execution_choices import connect_default_magpie, edit_magpie
+            from .execution_choices import connect_default_magpie, disconnect_magpie, edit_magpie
             if not args:
                 data=connect_default_magpie(catalog)  # compatibility with older Web clients
-            elif set(args)=={"action","port","expect"} and args["action"] in ("probe","save"):
+            elif set(args)=={"action","port","expect"} and args["action"] in ("probe","save","remove"):
                 try:
                     def port_value(value):
                         return int(value) if isinstance(value,str) and re.fullmatch(r"[0-9]{1,5}",value) else value
-                    data=edit_magpie(catalog,port=port_value(args["port"]),expected_port=port_value(args["expect"]),save=args["action"]=="save")
+                    data=disconnect_magpie(catalog,expected_port=port_value(args["expect"])) if args["action"]=="remove" else edit_magpie(catalog,port=port_value(args["port"]),expected_port=port_value(args["expect"]),save=args["action"]=="save")
                 except ValueError as e:
                     return fail(400,str(e))
             else:
@@ -172,6 +172,28 @@ def local_call(catalog, op, args):
                 return fail(400, "invalid arguments")
             from .channels import list_channels
             data=list_channels(catalog)
+        elif op == "channel-unlink":
+            from .channels import unlink
+            if set(args) != {"name","repo"} or not all(isinstance(v,str) for v in args.values()):
+                return fail(400,"invalid Channel request")
+            data = unlink(catalog,args["name"],args["repo"])
+        elif op == "runtime-add":
+            from .runtime_catalog import register
+            if set(args) != {"name","kind","executable","args"} or not all(isinstance(v,str) for v in args.values()):
+                return fail(400,"invalid Runtime request")
+            words = args["args"].split()
+            if args["kind"] == "codex" and "--no-daemon" not in words:
+                words.append("--no-daemon")
+            if not re.fullmatch(r"[a-z][a-z0-9_-]{0,39}",args["name"]):
+                return fail(400,"名字用小写字母开头，可以有数字、- 和 _，最多 40 个字")
+            if not os.path.isabs(args["executable"]) or not os.access(args["executable"],os.X_OK) or not os.path.isfile(args["executable"]):
+                return fail(400,"请填写这台机器上一个可以执行的程序的完整路径")
+            data = register(catalog,args["name"],args["kind"],args["executable"],words)
+        elif op == "runtime-remove":
+            from .runtime_catalog import retire
+            if set(args) != {"ref"} or not isinstance(args["ref"],str):
+                return fail(400,"invalid Runtime request")
+            data = retire(catalog,args["ref"])
         elif op == "channel-link":
             from .channels import link
             fields = {"name","repo","worktreeRoot"}

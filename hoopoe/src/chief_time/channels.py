@@ -71,3 +71,16 @@ def link(catalog, name, repo, worktree_root, expected=None):
         atomic_json(Path(catalog) / FILE, [entry if c["name"] == name else c for c in current]
                     if existing else [*current, entry])
     return entry
+
+
+def unlink(catalog, name, repo):
+    """Forget the link. The directories stay, and so do the Tasks: each keeps the Channel it was created with."""
+    from .deployment import atomic_json
+    from .handoff import catalog_lock
+    with catalog_lock(Path(catalog)):
+        current = list_channels(catalog)
+        found = next((c for c in current if c["name"] == name), None)
+        if not found or found["repo"] != repo:
+            raise Conflict("这个项目已经改过或移除，请刷新")
+        atomic_json(Path(catalog) / FILE, [c for c in current if c is not found])
+    return {"removed": name}

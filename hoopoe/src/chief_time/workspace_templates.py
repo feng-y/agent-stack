@@ -74,7 +74,7 @@ class Catalogue:
             raise ValueError("invalid template request")
         base = {"action", "slug", "expect"}
         action, slug, expected = (body.get(k) for k in ("action", "slug", "expect"))
-        extra = {"draft": {"definition"}, "publish": set(), "retire": {"version"}}
+        extra = {"draft": {"definition"}, "publish": set(), "discard": set(), "retire": {"version"}}
         if (not isinstance(action, str) or action not in extra or set(body) != base | extra[action]
                 or not isinstance(slug, str) or re.fullmatch(SLUG, slug) is None
                 or type(expected) is not int or expected < 0):
@@ -97,6 +97,12 @@ class Catalogue:
                     raise Conflict("no template draft")
                 row["versions"].append({"definition": row["draft"], "retired": False})
                 row["draft"] = None
+            elif action == "discard":
+                if row["draft"] is None:
+                    raise Conflict("no template draft")
+                row["draft"] = None
+                if not row["versions"]:
+                    del data[slug]
             else:
                 number = body["version"]
                 if number > len(row["versions"]) or row["versions"][number - 1]["retired"]:
