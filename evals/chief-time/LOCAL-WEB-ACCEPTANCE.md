@@ -50,7 +50,7 @@ fixture 通过不能代替真实链路。真实 Chief 或登录受阻时，如�
 ## Mac 验收
 
 按 [Web 启停方式](../../hoopoe/README.md#本机-web) 在
-lemon_32t 使用独立 venv 启动候选。Mac 主会话已用授权 SSH 入口
+Linux 测试机使用独立 venv 启动候选。Mac 主会话已用授权 SSH 入口
 打开单 Goal 预览并写入一条可由同一 Profile 读回的消息。候选使用
 同一 SSH 入口，转发目标改为候选的 loopback 端口。Mac 浏览器在同一个受控 Goal 核对页面、会话、刷新、Goal
 切换、发消息和决策读回。真实部署时的候选服务与原有 Chief 安装、

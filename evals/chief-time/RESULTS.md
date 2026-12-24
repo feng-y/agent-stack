@@ -163,7 +163,7 @@ Skill resource files byte for byte. All 56 focused tests passed. Actual
 wheel-installed Claude Code Chief completed a fixture Todo by reading persisted
 Memory, dispatching one Worker, ingesting its real native reply, and settling
 two wakes. No unresolved action remained. Native skills CLI installation
-was verified in a clean HOME and installed on lemon_32t. Mac installed the
+was verified in a clean HOME and installed on a Linux host. Mac installed the
 same wheel, updated the Herdr Mod, passed native Mod check and remote console
 entry/state access. Existing production Profile identity and schema remained
 unchanged and stopped. PyPI publication, Codex-Chief parity, host reboot and
@@ -183,7 +183,7 @@ existing 56). The wheel was installed in a clean Python 3.10 venv, and
 `install-skill` executed twice in a clean HOME with PATH limited to
 /usr/bin:/bin. Both native paths resolved to the packaged role resources,
 without creating a profile or copying the Runtime into the Skill. The actual
-lemon_32t rc2 installation was upgraded via pip to rc3; the prior skills CLI
+rc2 installation on that Linux host was upgraded via pip to rc3; the prior skills CLI
 copy was adopted, version/hash manifest verified, and the original default
 Profile remained stopped with the same identity. RC3 wheel and sdist were
 built successfully. This packaging-only increment reuses the prior RC2

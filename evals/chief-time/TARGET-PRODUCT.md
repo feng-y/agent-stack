@@ -35,7 +35,7 @@ Rook Kanban, GitLab Issue/MR, Git, RDR, Pages and project evidence are existing 
 | Exact hc-session lookup and conflict fencing | actual installed directory inspected; focused tests exercise exact/ambiguous/unavailable cases; real replacement uses stable member label when wrapper has no exact mapping | Verified component and native ownership route; not full native exact-ID migration |
 | Durable message retry and native record capture | one action for repeated client message ID; 7 actual records reparsed, zero inserted on repeat; no unresolved actions | Passed |
 | Native graphical interface | Herdr check and actual Mac app render of Linux fixture group; native input and decision controls use the same tested CLI | Native render passed; full GUI interaction replay remains |
-| Remote transcript access | Mac hc exec reads actual replacement Worker reply from lemon_32t using shared native_reader | Component passed; complete multi-host supervision remains |
+| Remote transcript access | Mac hc exec reads actual replacement Worker reply from a Linux host using shared native_reader | Component passed; complete multi-host supervision remains |
 | Recovery invariants | 50 focused tests; ChiefRoute finite model 41 states, 115 steps, 9 rules | Passed within checked scope |
 | Native Codex Chief | Earlier Linux bwrap and Mac missing vendor executable | Environment-blocked; Codex Worker passed |
 | Unattended host reboot/service start | Replacement sessions and Driver restart supplied by test operator | Not verified |
