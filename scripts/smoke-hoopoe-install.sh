@@ -17,6 +17,19 @@ expect() {
   if [[ "$1" != "$2" ]]; then echo "expected: $2" >&2; echo "got:      $1" >&2; hoopoe logs >&2 || true; exit 1; fi
   echo "ok: $2"
 }
+# One install brings everything: the parts beside Tasks answer through the signed-in page.
+parts() { python3 - "$home/.local/state/hoopoe/run/start.url" <<'PY'
+import json, pathlib, sys, urllib.request
+base, capability = pathlib.Path(sys.argv[1]).read_text().strip().split("/#cap=")
+def call(path, body=None, cookie=""):
+    request = urllib.request.Request(base + "/api/chief/v1/" + path, None if body is None else json.dumps(body).encode(),
+                                     {"Content-Type": "application/json", "Origin": base, "Cookie": cookie})
+    with urllib.request.urlopen(request, timeout=40) as reply:
+        return json.load(reply), (reply.headers.get("Set-Cookie") or "").split(";")[0]
+cookie = call("session", {"capability": capability})[1]
+print(",".join(b["id"] for b in call("apps/bots", cookie=cookie)[0]), len(call("apps/workflow/catalog", cookie=cookie)[0]["ops"]) > 0)
+PY
+}
 
 url="file://$v1"
 if [[ -n "${HOOPOE_SMOKE_AUTOSTART:-}" ]]; then
@@ -25,19 +38,29 @@ if [[ -n "${HOOPOE_SMOKE_AUTOSTART:-}" ]]; then
   env HOOPOE_RELEASE_URL="$url" sh "$v1/install.sh"
 else
   by=hoopoe-core auto=False
+  # A version from before `update` existed must not be a dead end.
+  old="$home/.local/share/hoopoe-workbench"
+  mkdir -p "$old/releases/old/bin" "$home/.local/bin"
+  echo old > "$old/releases/old/release-id"
+  ln -s releases/old "$old/current"
+  echo "#!/bin/sh" > "$core"
   env -u HC_TERMINAL_ID HOME="$home" HOOPOE_RELEASE_URL="$url" HOOPOE_NO_SERVICE=1 sh "$v1/install.sh"
+  expect "$(cat "$old/previous") $(ls "$home/.local/bin" | grep -c 'hoopoe-core.old-')" "old 1"
   hoopoe start --port 18797
 fi
 one="$(field "$v1" version)"
 two="$(field "$v2" version)"
 expect "$(serves)" "$one True $by $auto"
 hoopoe status
+bare="$(hoopoe)"
+expect "$(grep -cE '^服务 +正在运行|hoopoe-core open' <<<"$bare")" "2"
 hoopoe update | grep "已经是最新"
 
 url="file://$v2"
 hoopoe update --check | grep "有新版本：$two"
 hoopoe update
 expect "$(serves)" "$two True $by $auto"
+expect "$(parts)" "chief,workflow-bot True"
 hoopoe update --rollback
 expect "$(serves)" "$one True $by $auto"
 

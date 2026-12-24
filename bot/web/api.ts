@@ -1,0 +1,23 @@
+import type { Call } from '../../ui/host.ts';
+import { newKey } from '../../ui/host.ts';
+import type { BotDraft, BotSummary, BotTalk, BotView } from '../src/view.ts';
+
+const at = (id: string, verb = '') => 'bots/' + encodeURIComponent(id) + verb;
+/** Schedules follow the clock of the person, so every change says which one that is. */
+export const botsApi = (call: Call) => {
+  const post = <T>(path: string, body: object) => call<T>(path, { ...body, zone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+  return {
+    list: (signal?: AbortSignal) => call<BotSummary[]>('bots', undefined, signal),
+    read: (id: string, signal?: AbortSignal) => call<BotView>(at(id), undefined, signal),
+    talk: (id: string, signal?: AbortSignal) => call<BotTalk>(at(id, '/talk'), undefined, signal),
+    save: (id: string, change: Partial<BotDraft> & { paused?: boolean }) => post<BotView>(at(id), change),
+    say: (id: string, text: string) => post<BotTalk>(at(id, '/say'), { request: newKey(), text }),
+    run: (id: string, routine: string) => post<BotTalk>(at(id, '/run'), { request: newKey(), routine }),
+    card: (id: string, entry: string, act: 'make' | 'look' | 'drop', repo = '') => post<BotTalk>(at(id, '/card'), { entry, act, repo }),
+    settle: (id: string, entry: string, keep: 'new' | 'old') => post<BotTalk>(at(id, '/settle'), { entry, keep }),
+    template: (template: string) => post<BotTalk>('bots/templates/use', { template }),
+    remember: (id: string, text: string, everyone: boolean) => post<BotView>(at(id, '/remember'), { request: newKey(), text, everyone }),
+    forget: (id: string, note: string) => post<BotView>(at(id, '/forget'), { note }),
+  };
+};
+export type BotsApi = ReturnType<typeof botsApi>;

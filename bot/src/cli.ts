@@ -7,7 +7,7 @@ import { tuiGuide, tuiProtocol } from './tui-guide.js';
 import { SlackGitHubEvidence } from './triage-evidence.js';
 import { BotHost, BotRuntimeRegistry, ClaudeBotRuntime, CodexBotRuntime, PiBotRuntime, codexCallerNeedsHost, loadOrcaBundle, loadOrcaShare, versionOf } from './index.js';
 
-const usage = 'usage: agent-stack-bot STATE_DIR guide | doctor | list | ask BOT WORK REQUEST TEXT | reply BOT WORK WAIT TEXT | inspect RECORD HOME | inspect-share ORCA_LINK | install-share ORCA_LINK ARCHIVE_SHA256 [PREVIOUS_VERSION] | install RECORD HOME [PREVIOUS_VERSION] | send BOT WORK EVENT TEXT | answer BOT WORK WAIT TEXT | drain BOT WORK | status BOT WORK EVENT | bind-skills BOT CHECKOUT COMMIT [REFERENCE_PATH ...] | bind-toolkit BOT NAME CHECKOUT COMMIT SKILL [SKILL ...] [--references PATH ...] | bind-mcp BOT ALIAS TOOL [TOOL ...] | derive-readonly SOURCE NEW_BOT SKILL [SKILL ...] | dispatch BOT WORK EVENT WORKER TASK_KEY TASK_TEXT | worker-status BOT DISPATCH_ID | bind-route BOT SOURCE ACCOUNT CHANNEL KIND SKILL [GITHUB_OWNER/REPO] | ingest BOT EVENT_FILE|- | readiness BOT | pause BOT | enable BOT | export BOT';
+const usage = 'usage: agent-stack-bot STATE_DIR guide | doctor | list | ask BOT WORK REQUEST TEXT | reply BOT WORK WAIT TEXT | inspect RECORD HOME | inspect-share ORCA_LINK | install-share ORCA_LINK ARCHIVE_SHA256 [PREVIOUS_VERSION] | install RECORD HOME [PREVIOUS_VERSION] | send BOT WORK EVENT TEXT | answer BOT WORK WAIT TEXT | drain BOT WORK | status BOT WORK EVENT | bind-skills BOT CHECKOUT COMMIT [REFERENCE_PATH ...] | bind-toolkit BOT NAME CHECKOUT COMMIT SKILL [SKILL ...] [--references PATH ...] | bind-mcp BOT ALIAS TOOL [TOOL ...] | derive-readonly SOURCE NEW_BOT SKILL [SKILL ...] | dispatch BOT WORK EVENT WORKER TASK_KEY TASK_TEXT | worker-status BOT DISPATCH_ID | bind-route BOT SOURCE ACCOUNT CHANNEL KIND SKILL [GITHUB_OWNER/REPO] | ingest BOT EVENT_FILE|- | memory BOT | remember BOT WORK EVENT TEXT | forget BOT NOTE | readiness BOT | pause BOT | enable BOT | export BOT';
 
 async function readSourceFile(path: string) {
   const fh = await open(path === '-' ? '/dev/stdin' : path,
@@ -58,7 +58,7 @@ async function main([directory, command, ...args]: string[]) {
     new SlackGitHubEvidence(process.env.BOT_SLACK_READ_TOKEN,process.env.BOT_GITHUB_READ_TOKEN));
   let text = d;
   try {
-    if (['send','answer','ask','reply'].includes(command) && d === '-') {
+    if (['send','answer','ask','reply','remember'].includes(command) && d === '-') {
       const chunks: Buffer[] = [];
       let length = 0;
       for await (const chunk of process.stdin) {
@@ -113,6 +113,9 @@ async function main([directory, command, ...args]: string[]) {
       case 'ingest': if (args.length === 2) {
         return await bot.ingest(a, await readSourceFile(b));
       } break;
+      case 'memory': if (args.length === 1) return { notes: await bot.notes(a) }; break;
+      case 'remember': if (args.length === 4 && text !== undefined) return await bot.remember(a, b, c, text); break;
+      case 'forget': if (args.length === 2) return await bot.forget(a, b); break;
       case 'readiness': if (args.length === 1) return await bot.readiness(a); break;
       case 'bind-toolkit': if (args.length >= 5) {
         const choices = args.slice(4);

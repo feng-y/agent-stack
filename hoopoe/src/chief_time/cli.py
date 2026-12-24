@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """Chief Time: explicit mode activation, durable control state and local view."""
 import argparse
+import difflib
 from contextlib import closing
 import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import shlex
 import sqlite3
 import sys
+import textwrap
 import threading
 import time
 import uuid
@@ -496,13 +499,68 @@ def driver(s,h,interval,handoff_fd=None):
             thread.join(timeout=2)
 
 
+HELP = """hoopoe-cli 主要给 Agent 用，输出是 JSON。你自己看状态、打开网页或升级，用 hoopoe-core。
+
+常用命令：
+  hoopoe-cli goals                   列出任务
+  hoopoe-cli --goal 名字 status      看一个任务的状态
+  hoopoe-cli --goal 名字 history     看一个任务的经过
+  hoopoe-cli runtimes                列出执行入口
+  hoopoe-cli doctor                  检查这台机器的安装
+
+  hoopoe-cli help --full             按用途列出全部命令
+  hoopoe-cli 命令 --help             看一个命令的参数
+"""
+
+
+class _Parser(argparse.ArgumentParser):
+    """The hundred commands of Agents are listed when asked for, not at every slip."""
+    def format_help(self):
+        return HELP
+
+    def error(self, message):
+        names = list(self._subparsers._group_actions[0].choices)
+        wrong = re.search(r"argument cmd: invalid choice: '([^']*)'", message)
+        if wrong:
+            near = difflib.get_close_matches(wrong[1], names, 3)
+            message = "没有这个命令：" + wrong[1] + ("。是不是要用：" + "、".join(near) if near else "")
+        elif message.endswith("arguments are required: cmd"):
+            message = "还缺一个命令"
+        self.exit(2, message + "\n\n" + HELP)
+
+
+# Every command belongs to one group; a test fails when a new one is missing here.
+GROUPS = {
+    "看状态": "goals status page brief inspect history ui-state schema-status discover survey survey-watch survey-watch-status survey-read survey-status survey-assess",
+    "任务": "add update goal-propose goal-confirm goal-discard goal-accept criterion-check ask answer topic-add topic-update topic-show topics phase-set work-item-set fact-record handoff thread-status transfer-todo",
+    "主控": "activate mode start stop attach takeover driver start-driver rollout-driver tick timer claim settle recover-wake reconcile-wake",
+    "派活给 Agent": "launch send bind unbind adopt recover-plan recover-worker worker-inbox reconcile-action resolve-effect",
+    "对话": "chat group group-sync group-members group-message say post mail respond coordinate mention ack",
+    "执行入口": "runtimes runtime-choices runtime-select runtime-register runtime-pin runtime-bindings magpie-connect profiles profile-add native-execution",
+    "授权": "grant-environment revoke-environment permission-show grant-permission revoke-permission dispatch-permission-show",
+    "代码和合入": "worktrees worktree-create worktree-cleanup delivery-target review-open review-status delivery-merge delivery-reconcile",
+    "流程": "pipeline-bind pipeline-set pipeline-receipt pipeline-enter-review pipeline-return-development pipeline-observe-release pipeline-caster-preflight pipeline-caster-readback native-pipeline",
+    "产物和记忆": "artifact-pin artifacts artifact-show artifact-rebuild note notes note-show forget-note",
+    "Rook": "rook-account rook-projects rook-create rook-advance rook-update rook-act rook-link rook-show rook-activity rook-confirm-spec rook-sync rook-intents rook-reconcile",
+    "Bot": "bot",
+    "安装和服务": "service serve open-web doctor service-spec skill-path pi-extension-path install-skill install-herdr profile-export profile-import core-peer core-peer-id",
+}
+
+
+def full_help():
+    lines = ["hoopoe-cli 全部命令。看一个命令的参数：hoopoe-cli 命令 --help"]
+    for title, names in GROUPS.items():
+        lines += ["", title, textwrap.fill(names, 96, initial_indent="  ", subsequent_indent="  ", break_on_hyphens=False)]
+    return "\n".join(lines)
+
+
 def parser():
-    ap=argparse.ArgumentParser(prog="hoopoe-cli",description=__doc__)
+    ap=_Parser(prog="hoopoe-cli",description=__doc__)
     ap.add_argument("--version",action="version",version=__version__)
     scope=ap.add_mutually_exclusive_group()
     scope.add_argument("--root")
     scope.add_argument("--goal",dest="goal_profile",help="use a named local Goal's independent Profile")
-    sub=ap.add_subparsers(dest="cmd",required=True)
+    sub=ap.add_subparsers(dest="cmd",required=True,parser_class=argparse.ArgumentParser)
     def cmd(n,*args,**options):
         p=sub.add_parser(n,**options)
         for a in args:p.add_argument(a)
@@ -692,6 +750,12 @@ def parser():
 
 
 def main():
+    if sys.argv[1:] in ([], ["help"]):
+        print(HELP, end="")
+        return 0
+    if sys.argv[1:] in (["help", "--full"], ["--help", "--full"], ["--full"]):
+        print(full_help())
+        return 0
     a=parser().parse_args()
     from . import deployment
     c=a.cmd
@@ -699,7 +763,7 @@ def main():
         if a.root is not None or a.goal_profile is not None:
             print('Bot conversations use the shared local registry, not a Goal profile',file=sys.stderr);return 2
         from .bot_cli import run_bot
-        return run_bot(a.bot_args,STATE/"bots")
+        return run_bot(a.bot_args,CATALOG.parent/"bots")
     if c in ("runtime-register", "runtimes", "runtime-pin", "runtime-bindings", "runtime-choices", "magpie-connect", "runtime-select"):
         from . import runtime_catalog, execution_choices
         try:

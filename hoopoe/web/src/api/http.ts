@@ -1,4 +1,5 @@
 import type { ChannelDto, RuntimeDto, RuntimeBindingDto, RuntimeChoicesDto } from './types.ts';
+import type { Call } from '../../../../ui/host.ts';
 import { ChiefApiError } from './error.ts';
 import type { AgentDetailDto, AnswerDecisionInput, ApiErrorCode, ArtifactReadDto, ChiefApi, GoalActionInput, PostMessageInput, PostMessageResult, StateDto, CreatedThread, StateQuery, ThreadSummary } from './types.ts';
 
@@ -112,6 +113,9 @@ export interface BotSettingsDto {
   fields: Partial<Record<BotField, BotTextDto>>;
 }
 const machineCall = client(API_BASE);
+/** The routes of the Bots and Workflow components, for the pages that come with them. */
+export const APPS = `${API_BASE}/apps/`;
+export const appsCall: Call = (path, body, signal) => machineCall('apps/' + path, body, signal);
 const machinePath = (key: string) => `machines/${encodeURIComponent(key)}`;
 const peerGoal = (key: string, goal: string) => `${machinePath(key)}/goals/${encodeURIComponent(goal)}`;
 const botPath = (key: string, channel: string) =>

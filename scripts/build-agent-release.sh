@@ -16,7 +16,7 @@ bundle="$work/bundle"
 mkdir -p "$src" "$bundle"/{herdr-tools,hoopoe-core,rdr,hoopoe-legacy,superagent,bot}
 
 # Archive only committed files so an unrelated worktree edit cannot enter a release.
-git -C "$root" archive "$commit" bot herdr-tools hoopoe scripts superagent | tar -xf - -C "$src"
+git -C "$root" archive "$commit" bot herdr-tools hoopoe scripts superagent ui workflow | tar -xf - -C "$src"
 python="${AGENT_RELEASE_PYTHON:-python3}"
 
 echo "== RDR wheel from the pinned standalone repository =="

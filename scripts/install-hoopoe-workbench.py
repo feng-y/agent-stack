@@ -143,10 +143,20 @@ def install(home, archive, digest, node):
                 for key, path in (("CHIEF_SUPERAGENT_FOLLOWUP",host/"supervision.ts"),
                                   ("CHIEF_SUPERAGENT_HOST",host/"host.ts"),("CHIEF_SUPERAGENT_NODE",node)):
                     native += 'if [ -z "${'+key+':-}" ]; then export '+key+'='+shlex.quote(str(path))+'; fi\n'
+                program = host/"node_modules/@feng-y/bot/dist/cli.js"
+                if program.is_file():
+                    bot = bin_dir/"agent-stack-bot"
+                    bot.write_text("#!/bin/sh\nexec "+shlex.join([str(node),"--disable-warning=ExperimentalWarning",str(program)])+' "$@"\n')
+                    bot.chmod(0o700)
+                    with tempfile.TemporaryDirectory() as state:
+                        subprocess.run([bot,state,"doctor"],check=True,stdout=subprocess.DEVNULL)
+                    for key, path in (("HOOPOE_APPS_HOST",host/"apps.ts"),("HOOPOE_BOT_CLI",bot)):
+                        native += 'if [ -z "${'+key+':-}" ]; then export '+key+'='+shlex.quote(str(path))+'; fi\n'
             cli.write_text("#!/bin/sh\n" + version + native + "exec "+shlex.join([str(py),"-I","-m","chief_time"])+' "$@"\n')
             core.write_text("#!/bin/sh\n" + version + "export HOOPOE_LOCAL_CLI="+shlex.quote(str(cli))+"\n"
                             'if [ "${1:-}" = serve ]; then shift; export HOOPOE_CORE_HELPER=' + shlex.quote(str(core)) +
                             '; exec "$HOOPOE_LOCAL_CLI" serve "$@"; fi\n'
+                            'if [ "$#" -eq 0 ]; then "$0" status || true; echo; fi\n'
                             'case "${1:-}" in status|start|stop|restart|enable|disable|logs|discover|update) export HOOPOE_CORE_HELPER=' + shlex.quote(str(core)) +
                             '; exec "$HOOPOE_LOCAL_CLI" service "$@";; esac\n'
                             'if [ "${1:-}" = open ]; then shift; exec "$HOOPOE_LOCAL_CLI" open-web "$@"; fi\nexec ' +

@@ -341,7 +341,7 @@ td > .ct-mark { margin-inline-end: 6px; }
 .peer-apple .peer-body[data-narrow] > .peer-scrim { display: block; position: absolute; inset: var(--peer-bar-height) 0 0; z-index: 3; border: 0; background: #18181b52; }
 .peer-apple .peer-body[data-narrow] > :is(.peer-tasks, .peer-agents):not([data-mobile-open]) { display: none; }
 .peer-body[data-narrow] .peer-map { display: none; }
-@media (max-width: 1015px) { .peer-tab:not([data-current]) { display: none; } }
+@media (max-width: 1075px) { .peer-tab:not([data-current]) { display: none; } }
 @media (hover: none) { .peer-search kbd { display: none; } .peer-project-header .peer-project-action[aria-pressed] { position: static; opacity: 1; } .peer-apple .peer-project-header .peer-project-row > svg { visibility: visible !important; } }
 @media (max-width: 620px) {
   [data-chief-time].ct-root.peer-root.peer-apple { --peer-bar-height: calc(48px + env(safe-area-inset-top)); }

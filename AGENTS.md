@@ -1,10 +1,14 @@
 # Agent Stack repository guidance
 
-Hoopoe owns goal supervision; RDR owns remote transport; Herdr Tools owns the shared library and CLI. Independent Agent Skills live in [feng-y/skill](https://github.com/feng-y/skill).
+Hoopoe owns goal supervision; Workflow owns workflow definitions, versions and runs; RDR owns remote transport; Herdr Tools owns the shared library and CLI. Independent Agent Skills live in [feng-y/skill](https://github.com/feng-y/skill).
 
 ## SuperAgent shared capability boundary
 
 SuperAgent 是 [Always-on Agent Custom Build](superagent/README.md) 的通用实现。判断归属只看能力是否可以由其他 SuperAgent 使用场景复用，而不是是否首先由 Hoopoe 提出或验证。通用机制归 SuperAgent（Core 或其共享组件/适配器），Hoopoe、Rook 等应用通过公开契约消费，不互相依赖来复用通用能力。应用只拥有自己的业务事实、具体授权来源、策略、交互与宿主适配。共享能力缺失时优先补 SuperAgent 已有组件；应用中的临时兼容实现须明确迁移与退出路径，不固化第二套状态机或事实源。Review 时用不依赖具体应用的调用场景检查边界，具体划分以 SuperAgent README 的现有组件及验收契约为准。
+
+## Workflow 边界
+
+[Workflow](workflow/README.md) 是和 SuperAgent 平级的组件，用来替代 Hoopoe 的 Pipeline。Hoopoe 只启动它、校验登录、展示页面，不另存运行状态。新的流程能力写进 `workflow/`，不再加到 Hoopoe 的 `pipeline.py`。编译规则只有 `workflow/src/definition.ts` 一份，服务端和页面共用。Bots、Workflow 和 Hoopoe 以后迁到 Rook，新的业务逻辑一律写 TypeScript，页面用 React。`bot/web/`、`workflow/web/` 和 `ui/` 不引用 Hoopoe 的代码；接口、存储、地址和消息渲染由宿主传入（`hoopoe/web/src/host/apps.tsx`）。`hoopoe/src/chief_time/apps.py` 只做进程启动、登录校验和转发。
 
 ## 核心机制：先选实现，再写代码
 

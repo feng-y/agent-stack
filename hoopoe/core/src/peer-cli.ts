@@ -6,6 +6,7 @@ import { probe, sshHosts } from './discover.js';
 import { callPeer, parsePeer, PeerCatalog } from './peers.js';
 import type { PeerOperation } from './peers.js';
 
+// For programs and SSH: list | ssh-hosts | probe SSH [init] | add KEY LABEL SSH NODE CLI | rename KEY LABEL | remove KEY | call KEY OP < JSON
 const catalog = new PeerCatalog(process.env.HOOPOE_PEERS ?? join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'hoopoe', 'peers.json'));
 const [cmd, key, ...rest] = process.argv.slice(2);
 
@@ -22,9 +23,47 @@ async function input(): Promise<Record<string, string>> {
   return value;
 }
 
+const HELP = `常用命令：
+  hoopoe-core open       打开网页
+  hoopoe-core status     看现在怎么样
+  hoopoe-core update     升级到最新版（退回：update --rollback）
+  hoopoe-core start      启动
+  hoopoe-core stop       停止
+  hoopoe-core restart    重新启动
+  hoopoe-core logs       出问题时看日志
+  hoopoe-core enable     开机自动启动（取消：disable）
+
+任务、Bots 和 Workflow 都在网页里，先用 open。
+全部命令：hoopoe-core help --full
+`;
+const FULL = `
+更多用法：
+  hoopoe-core update --check              只看有没有新版
+  hoopoe-core update --version v0.2.0     换到指定版本
+  hoopoe-core status --json               给程序读的状态
+  hoopoe-core start --port 8765           指定端口
+  hoopoe-core discover                    找出可以添加的机器
+  hoopoe-core discover --add SSH主机      添加一台机器
+
+连接其他机器（一般由网页代劳）：
+  hoopoe-core list                        已添加的机器
+  hoopoe-core ssh-hosts                   SSH 配置里的主机
+  hoopoe-core probe SSH主机               检查那台机器能不能连
+  hoopoe-core rename 编号 新名字
+  hoopoe-core remove 编号
+  hoopoe-core add 编号 名字 SSH主机 NODE路径 CLI路径
+
+给程序用：
+  hoopoe-core call 编号 操作              从标准输入读 JSON
+  hoopoe-core native-host 数据库 配置 [socket]
+
+任务的命令在 hoopoe-cli help --full。
+`;
+
 function write(value: unknown) { process.stdout.write(JSON.stringify(value) + '\n'); }
 
 async function main() {
+  if (!cmd || ['help', '--help', '-h', '--full'].includes(cmd)) { process.stdout.write(process.argv.includes('--full') ? HELP.replace(/全部命令：.*\n/, '') + FULL : HELP); return; }
   if (cmd === 'native-host') {
     if (!key || rest.length<1 || rest.length>2 || !rest[0]) throw new Error('usage: hoopoe-core native-host <database> <local-program-config> [private-socket]');
     const [{readFile,stat},{NativeRuntimeHost},{serveNativeRuntime,serveNativeSocket},{openClaude},{openCodex}] = await Promise.all([
@@ -99,7 +138,7 @@ async function main() {
     write(p ? await callPeer(p, op, await input()) : { status: 404, error: 'unknown peer' });
     return;
   }
-  throw Error('usage: hoopoe-core list | ssh-hosts | probe SSH [init] | add KEY LABEL SSH NODE ABSOLUTE_CLI | rename KEY LABEL | remove KEY | call KEY OP < JSON');
+  throw Error(`没有这个命令，或者参数不对：${cmd}\n\n${HELP}`);
 }
 
 main().catch(e => { process.stderr.write((e instanceof Error ? e.message : 'operation failed') + '\n'); process.exitCode = 1; });

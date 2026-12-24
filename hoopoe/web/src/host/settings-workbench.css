@@ -89,3 +89,7 @@
   .peer-settings-v4 .peer-exec-row > :is(p, .peer-provider-actions) { grid-column: 1; }
 }
 .peer-settings-v4 .peer-settings-default { align-items: flex-end; margin-block-start: 8px; }
+
+/* Hoopoe's settings inside another application's page. */
+[data-chief-time].ct-root.peer-root.peer-apple.hosted-settings { display: block; height: auto; overflow: visible; }
+.hosted-settings > .peer-settings-v4 { padding: 0; }
