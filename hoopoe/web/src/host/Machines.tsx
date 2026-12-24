@@ -13,8 +13,10 @@ const REFUSED: Partial<Record<SshProbeDto['state'], ReactNode>> = {
 const why = (error: unknown) => error instanceof Error ? error.message : '没有收到结果，请重试。';
 
 const parts = (version: string) => version.replace(/^v/, '').split('.').map(n => parseInt(n, 10) || 0);
+const before = (its: string, ours: string, upto = 3) => { const a = parts(its), b = parts(ours); for (let i = 0; i < upto; i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) < (b[i] ?? 0); return false; };
 /** Whether a workspace runs an older release than this machine; patch releases stay compatible. */
-const older = (its: string, ours: string) => { const [a, b] = [parts(its), parts(ours)]; return a[0]! < b[0]! || (a[0] === b[0] && a[1]! < b[1]!); };
+const older = (its: string, ours: string) => before(its, ours, 2);
+const PUBLISHED = /^v\d+\.\d+\.\d+$/;
 
 /** The workspaces Hoopoe reaches, this machine first. */
 export function Machines({ machines, current, preferred, manual, onPrefer, onChanged, onOpen, onConfigure, onRemoved }: {
@@ -22,9 +24,12 @@ export function Machines({ machines, current, preferred, manual, onPrefer, onCha
 }) {
   const dialog = useRef<HTMLDialogElement>(null), [adding, setAdding] = useState(false);
   const [local] = useState(() => (signal: AbortSignal) => peers.status('local', signal)), { data: here } = useRead(local, 0, 600_000);
+  const [news] = useState(() => peers.updates), { data: updates } = useRead(news, 0, 600_000);
+  // The newest version known: the published one, or this machine's own when that cannot be read.
+  const newest = [updates?.latest, here?.version].filter((v): v is string => !!v && PUBLISHED.test(v)).sort((a, b) => before(a, b) ? 1 : -1)[0];
   return <>
     <ul className="machine-list" aria-label="工作区">
-      {machines.map(m => <Machine key={m.key} machine={m} current={m.key === current} preferred={m.key === preferred} ours={here?.version} onPrefer={() => onPrefer(m.key)} onConfigure={() => onConfigure(m.key)} onChanged={onChanged} onOpen={() => onOpen(m.key)} onRemoved={() => onRemoved(m.key)}/>)}
+      {machines.map(m => <Machine key={m.key} machine={m} current={m.key === current} preferred={m.key === preferred} ours={here?.version} newest={newest} onPrefer={() => onPrefer(m.key)} onConfigure={() => onConfigure(m.key)} onChanged={onChanged} onOpen={() => onOpen(m.key)} onRemoved={() => onRemoved(m.key)}/>)}
       <li><button type="button" className="ct-button" aria-haspopup="dialog" onClick={() => { setAdding(true); dialog.current?.showModal(); }}>添加工作区</button></li>
     </ul>
     <dialog ref={dialog} className="peer-progress-dialog peer-runtime-picker machine-dialog" aria-labelledby="add-machine" onClose={() => setAdding(false)}>
@@ -35,7 +40,7 @@ export function Machines({ machines, current, preferred, manual, onPrefer, onCha
   </>;
 }
 
-function Machine({ machine: m, current, preferred, ours, onPrefer, onConfigure, onChanged, onOpen, onRemoved }: { machine: MachineDto; current: boolean; preferred: boolean; ours?: string; onPrefer: () => boolean; onConfigure: () => void; onChanged: () => void; onOpen: () => void; onRemoved: () => void }) {
+function Machine({ machine: m, current, preferred, ours, newest, onPrefer, onConfigure, onChanged, onOpen, onRemoved }: { machine: MachineDto; current: boolean; preferred: boolean; ours?: string; newest?: string; onPrefer: () => boolean; onConfigure: () => void; onChanged: () => void; onOpen: () => void; onRemoved: () => void }) {
   const [read] = useState(() => (signal: AbortSignal) => peers.status(m.key, signal)), { data, down } = useRead(read, 0, 15000);
   const [mode, setMode] = useState<'' | 'rename' | 'remove'>(''), [name, setName] = useState(m.label), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const act = async (work: () => Promise<unknown>, done: () => void) => { setBusy(true); setError(''); try { await work(); setMode(''); done(); onChanged(); } catch (e) { setError(why(e)); } finally { setBusy(false); } };
@@ -45,7 +50,8 @@ function Machine({ machine: m, current, preferred, ours, onPrefer, onConfigure, 
     {mode === 'rename' ? <form className="machine-name" onSubmit={rename}><input autoFocus aria-label={'新名字：' + m.label} value={name} maxLength={80} disabled={busy} onChange={e => setName(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') setMode(''); }}/>
         <button type="submit" className="ct-button" disabled={busy || !name.trim()}>保存</button><button type="button" className="ct-button" onClick={() => setMode('')}>取消</button></form>
       : <div className="machine-name"><b>{m.label}</b><small>{[m.ssh, down ? '连接不上' : data ? '已连接' : '正在连接…', data && 'Hoopoe ' + data.version.replace(/^v/, ''), current && '正在使用', preferred && '默认打开'].filter(Boolean).join(' · ')}</small>
-        {!m.local && data && ours && older(data.version, ours) && <small className="machine-old">版本比本机旧，新功能在那边用不了。先把那台机器上的 Hoopoe 更新到 {ours}。</small>}</div>}
+        {!m.local && data && ours && older(data.version, ours) && <small className="machine-old">版本比本机旧，新功能在那边用不了。</small>}
+        {data && newest && before(data.version, newest) && <Update machine={m} version={data.version} to={newest}/>}</div>}
     {mode === '' && <div className="machine-actions">
       {!current && <button type="button" className="ct-button" aria-label={'打开 ' + m.label} onClick={onOpen}>打开</button>}
       <button type="button" className="ct-button" aria-label={'设置 ' + m.label} onClick={onConfigure}>设置</button>
@@ -56,6 +62,34 @@ function Machine({ machine: m, current, preferred, ours, onPrefer, onConfigure, 
       <button type="button" className="ct-button" disabled={busy} onClick={() => void act(() => peers.removeMachine(m.key), onRemoved)}>确认移除</button><button type="button" className="ct-button" onClick={() => setMode('')}>取消</button></div>}
     {error && <p role="alert">{error}</p>}
   </li>;
+}
+
+/** Update one machine from here. Tasks an update cannot read stop it on that machine, and a release that does not serve is taken back there. */
+function Update({ machine: m, version, to }: { machine: MachineDto; version: string; to: string }) {
+  const [step, setStep] = useState<'' | 'ask' | 'busy' | 'done'>(''), [error, setError] = useState('');
+  if (before(version, 'v0.2.0')) return <small>这个版本还不能从网页更新。在那台机器上运行：<code>{INSTALL}</code></small>;
+  const go = async () => {
+    setStep('busy'); setError('');
+    try {
+      const reply = await peers.updateMachine(m.key, to);
+      if ('ok' in reply) { if (!reply.ok) throw Error(reply.text); setStep('done'); return; }
+      for (const end = Date.now() + 360_000; Date.now() < end;) {
+        await new Promise(next => setTimeout(next, 2000));
+        const now = await peers.updates().catch(() => null); // it does not answer while it restarts
+        if (!now || now.running) continue;
+        if (now.failed) throw Error(now.text);
+        location.reload(); return; // the pages of the new version
+      }
+      throw Error('等了 6 分钟还没有结果。刷新后看版本');
+    } catch (e) { setError(why(e)); setStep(''); }
+  };
+  return <div className="machine-update">
+    {step === 'busy' ? <span role="status">正在更新到 {to}，要一两分钟。{m.local && '完成后这一页会自己刷新。'}</span>
+      : step === 'done' ? <span role="status">已更新到 {to}</span>
+      : step === 'ask' ? <><span>从 {version} 更新到 {to}，会重启{m.local ? '本机' : '那台机器'}的 Hoopoe。</span>
+          <button type="button" className="ct-button" onClick={() => void go()}>确认更新</button><button type="button" className="ct-button" onClick={() => setStep('')}>取消</button></>
+      : <button type="button" className="ct-button" aria-label={`更新 ${m.label} 到 ${to}`} onClick={() => setStep('ask')}>更新到 {to}</button>}
+    {error && <p role="alert">{error}</p>}</div>;
 }
 
 function AddMachine({ machines, onAdded }: { machines: MachineDto[]; onAdded: () => void }) {

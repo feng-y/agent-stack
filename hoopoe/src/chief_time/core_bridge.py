@@ -93,6 +93,21 @@ def route(handler, method, parts, query):
     if parts in (["machines", "ssh-probe"], ["machines", "ssh-add"]) and method == "POST":
         local_only(handler)
         return handler.reply(200, find_core(handler.server.catalog, handler.body({"ssh": str})["ssh"], parts[1] == "ssh-add"))
+    if parts == ["machines", "update"]:
+        from . import web_update
+        if method == "GET":
+            return handler.reply(200, web_update.state(handler.server.catalog))
+        local_only(handler)
+        body = handler.body({"key": str, "version": str})
+        if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", body["version"]) or not re.fullmatch(ALIAS, body["key"]):
+            raise ApiError(400, "invalid", "版本号格式是 v0.2.0")
+        if body["key"] == "local":
+            web_update.start(handler.server.catalog, body["version"])
+            return handler.reply(200, {"started": True})
+        done = run("update-peer", body["key"], body["version"], timeout=350)
+        if not isinstance(done, dict):
+            raise ApiError(502, "unknown", "没有收到结果。稍后看这里显示的版本")
+        return handler.reply(200, done)
     if parts in (["machines", "rename"], ["machines", "remove"]) and method == "POST":
         local_only(handler)
         body = handler.body({"key": str, "label": str} if parts[1] == "rename" else {"key": str})

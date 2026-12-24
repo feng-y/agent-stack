@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { probe, sshHosts } from './discover.js';
-import { callPeer, parsePeer, PeerCatalog, REQUEST_LIMIT } from './peers.js';
+import { callPeer, parsePeer, PeerCatalog, REQUEST_LIMIT, sshArgs } from './peers.js';
 import type { PeerOperation } from './peers.js';
 
-// For programs and SSH: list | ssh-hosts | probe SSH [init] | add KEY LABEL SSH NODE CLI | rename KEY LABEL | remove KEY | call KEY OP < JSON
+// For programs and SSH: list | ssh-hosts | probe SSH [init] | add KEY LABEL SSH NODE CLI | rename KEY LABEL | remove KEY | update-peer KEY VERSION | call KEY OP < JSON
 const catalog = new PeerCatalog(process.env.HOOPOE_PEERS ?? join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'hoopoe', 'peers.json'));
 const [cmd, key, ...rest] = process.argv.slice(2);
 
@@ -101,6 +101,20 @@ async function main() {
   }
   if (cmd === 'ssh-hosts' && !key) {
     write(sshHosts());
+    return;
+  }
+  if (cmd === 'update-peer' && key && rest.length === 1 && /^v\d+\.\d+\.\d+$/.test(rest[0]!)) {
+    const version = rest[0]!, peer = (await catalog.list()).find(p => p.key === key);
+    if (!peer) { write({ ok: false, text: '没有这个工作区' }); return; }
+    // A login shell, so a service that has to be started again finds the programs its owner does. Both words are checked patterns.
+    const command = `exec "\${SHELL:-sh}" -lc 'exec ${peer.cli} update --yes --version ${version}'`, target = await sshArgs(peer.ssh);
+    const { code, text } = await new Promise<{ code: number; text: string }>(done => {
+      execFile('ssh', [...target, command], { timeout: 330000, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) =>
+        done({ code: error ? typeof error.code === 'number' ? error.code : 255 : 0, text: (stdout + stderr).trim().slice(-1500) })).stdin?.end();
+    });
+    const now = (await callPeer(peer, 'status', {})).data as { version?: string } | undefined;
+    // What the machine runs now decides, not what the command said.
+    write(now?.version === version ? { ok: true, text } : { ok: false, text: code === 255 ? '连接断了，不知道更新完没有。稍后看这里显示的版本' : text || '没有更新，那台机器没有说明原因' });
     return;
   }
   if (cmd === 'probe' && key && (!rest.length || rest.join() === 'init')) {

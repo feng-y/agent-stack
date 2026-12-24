@@ -123,6 +123,8 @@ export interface BotSettingsDto {
 }
 const machineCall = client(API_BASE);
 /** The routes of the Bots and Workflow components, for the pages that come with them. */
+/** `latest` is null when it could not be read. The rest is the last update of this machine that a page started. */
+export interface UpdatesDto { latest: string | null; running: boolean; text: string; failed: boolean }
 const appsPath = (key: string) => key === 'local' ? 'apps/' : `machines/${encodeURIComponent(key)}/apps/`;
 export const appsPrefix = (key: string) => `${API_BASE}/${appsPath(key)}`;
 export const appsCall = (key: string): Call => (path, body, signal) => machineCall(appsPath(key) + path, body, signal);
@@ -146,6 +148,9 @@ export const peers = {
   sshProbe: (ssh: string) => machineCall<SshProbeDto>('machines/ssh-probe', { ssh }),
   renameMachine: (key: string, label: string) => machineCall<{ key: string }>('machines/rename', { key, label }),
   removeMachine: (key: string) => machineCall<{ key: string }>('machines/remove', { key }),
+  updates: (signal?: AbortSignal) => machineCall<UpdatesDto>('machines/update', undefined, signal),
+  /** Another machine answers when it is done; this one only says that it started. */
+  updateMachine: (key: string, version: string) => machineCall<{ started: true } | { ok: boolean; text: string }>('machines/update', { key, version }),
   sshAdd: (ssh: string) => machineCall<SshProbeDto>('machines/ssh-add', { ssh }),
   discover: (key: string, signal?: AbortSignal) => machineCall<DiscoveryDto>(`${machinePath(key)}/discover`, undefined, signal),
 
