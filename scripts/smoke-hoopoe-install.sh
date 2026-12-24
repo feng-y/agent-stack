@@ -80,6 +80,7 @@ cp "$bin" "$bin.good"
 if out="$(hoopoe update --yes 2>&1)"; then echo "a broken release was accepted: $out" >&2; exit 1; fi
 echo "$out" | grep "已退回"
 expect "$(serves)" "$one True $by $auto"
+mv "$bin.good" "$bin"  # with the real home, the next run of this test finds the same release
 
 hoopoe stop
 expect "$(hoopoe status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["running"])' || true)" "False"
