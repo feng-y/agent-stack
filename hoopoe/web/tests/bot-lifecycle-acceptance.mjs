@@ -51,6 +51,7 @@ try {
   await page.getByRole('navigation',{name:'项目与任务'}).getByText('已连接').waitFor();
   const openBot=async ()=>{
     await page.getByRole('link', { name: '设置', exact: true }).click();
+    await page.getByRole('navigation', { name: '设置', exact: true }).getByRole('button', { name: '本机', exact: true }).click();
     await button('Bot 与记忆').click();
     await page.getByRole('region',{name:'Bot 模板与版本'}).waitFor();
   };

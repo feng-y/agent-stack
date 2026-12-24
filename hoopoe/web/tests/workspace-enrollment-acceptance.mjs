@@ -40,6 +40,7 @@ try {
   await page.waitForURL(u=>u.searchParams.get('machine')==='fixture-host');
   await page.getByRole('button',{name:'关联已有项目',exact:true}).waitFor();
   await page.getByRole('link',{name:'设置',exact:true}).click();
+  await page.getByRole('navigation', { name: '设置', exact: true }).getByRole('button', { name: 'Fixture Core', exact: true }).click();
   await page.getByRole('button',{name:'Bot 与记忆',exact:true}).click();
   await page.getByRole('button',{name:'选择程序与模型',exact:true}).waitFor();
   await page.getByRole('button',{name:'项目',exact:true}).click();

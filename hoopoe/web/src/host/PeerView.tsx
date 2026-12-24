@@ -5,7 +5,7 @@ import { decisionText } from '../features/chat/provenance.ts';
 import { NativeInteraction } from './NativeInteraction.tsx';
 import type { DirectRuntimeState } from '../api/http.js';
 
-import { Fragment, useEffect, useId, useRef, useState, type RefObject } from 'react';
+import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { ArrowUp, PanelLeft, PanelRight, Plus, Settings, X } from 'lucide-react';
 import { agentGroups, candidateEvidence, deliveryReport, evidenceLink } from './report.ts';
 import { peers } from '../api/http.ts';
@@ -41,12 +41,12 @@ function PeerHealth({ id }: { id: string }) {
   return <small title={data && `Core v${data.version}`} data-state={down ? 'stop' : data ? 'done' : undefined}>{down ? '连接异常' : data ? '已连接' : '正在检查…'}</small>;
 }
 
-/** Workspaces come first; every other setting belongs to one of them. */
-const WORKSPACE_SETTINGS = [['workspace','工作区'], ['projects','项目'], ['execution','模型与默认执行'],
+/** What one workspace has. The page of all workspaces, `workspace`, is beside these and not among them. */
+const WORKSPACE_SETTINGS = [['projects','项目'], ['execution','模型与默认执行'],
   ['pipeline','Pipeline'], ['bot','Bot 与记忆']] as const;
-export type SettingsRoute = typeof WORKSPACE_SETTINGS[number][0] | 'project';
+export type SettingsRoute = typeof WORKSPACE_SETTINGS[number][0] | 'project' | 'workspace';
 export function settingsRoute(value: string | null): SettingsRoute | null {
-  if (value === 'project') return value;
+  if (value === 'project' || value === 'workspace') return value;
   return WORKSPACE_SETTINGS.find(([id]) => id === value)?.[0] ?? null;
 }
 
@@ -149,21 +149,18 @@ function SettingsPage({ machine, route, channel, info, projects, loading, down, 
   return <>
     <header className="peer-bar">
       <button type="button" className="peer-ctl" onClick={() => onSelect(null)}>返回工作台</button>
-      <b>设置</b>
-      <span className="peer-grow"/>
-      {route !== 'workspace' && <small>作用范围：{project && channel ? channel + ' · ' : ''}{label}{route === 'pipeline' && ' · 仅影响新任务'}</small>}
+      <nav className="peer-settings-tabs" aria-label="设置"><button type="button" aria-current={route === 'workspace' ? 'page' : undefined} onClick={() => onSelect('workspace')}>工作区</button>
+        {(owner ? machines! : [{ key: machine, label }, ...machines ?? []]).map(m => <button type="button" key={m.key} aria-current={route !== 'workspace' && m.key === machine ? 'page' : undefined}
+          onClick={() => onConfigure(m.key, route === 'workspace' || project ? 'projects' : route)}>{m.label}</button>)}</nav>
     </header>
-    <main className="peer-settings-page">
-      <nav className="peer-settings-nav" aria-label="设置范围">
-        {WORKSPACE_SETTINGS.map(([id, title]) => <Fragment key={id}><button type="button" aria-current={route === id ? 'page' : undefined}
-          onClick={() => onSelect(id)}>{title}</button>
-          {id === 'workspace' && <label className="peer-settings-owner">以下设置属于
-            <select aria-label="设置哪个工作区" value={machine} onChange={e => onConfigure(e.target.value, route === 'workspace' || project ? 'projects' : route)}>
-              {!owner && <option value={machine}>{label}</option>}{machines?.map(m => <option key={m.key} value={m.key}>{m.label}</option>)}</select></label>}</Fragment>)}
-        {project && <span aria-current="page">项目设置</span>}
-      </nav>
+    <main className="peer-settings-page" data-all={route === 'workspace' || undefined}>
+      {route !== 'workspace' && <nav className="peer-settings-nav" aria-label={label + ' 的设置'}>
+        {WORKSPACE_SETTINGS.map(([id, title]) => <button type="button" key={id} aria-current={route === id ? 'page' : undefined}
+          onClick={() => onSelect(id)}>{title}</button>)}
+        {project && <span aria-current="page">项目设置{channel && '：' + channel}</span>}
+      </nav>}
       <div className="ct-scroll peer-settings-content peer-settings-v4">
-        <h1>{project ? '项目设置' : WORKSPACE_SETTINGS.find(([id]) => id === route)?.[1]}</h1>
+        <h1>{route === 'workspace' ? '工作区' : project ? '项目设置' : WORKSPACE_SETTINGS.find(([id]) => id === route)?.[1]}</h1>
         {route === 'workspace' && <>
           <p className="peer-settings-sub">一个工作区就是一台装了 Hoopoe 的机器，有自己的任务、项目和设置。其他机器通过 SSH 连接。</p>
           <section className="peer-settings-card" aria-label="已登记工作区">

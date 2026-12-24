@@ -33,6 +33,7 @@ try {
   await shot('01-empty-workspace');
 
   await page.getByRole('link', { name: '设置', exact: true }).click();
+  await page.getByRole('navigation', { name: '设置', exact: true }).getByRole('button', { name: '本机', exact: true }).click();
   await page.getByRole('button', { name: 'Bot 与记忆', exact: true }).click();
   await page.getByRole('region', { name: '开发 Bot 和 Memory' }).getByText('只影响之后新建的任务', {exact:false}).waitFor();
   const readingChoices = response('runtime-choices');

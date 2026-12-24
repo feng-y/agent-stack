@@ -106,6 +106,7 @@ try {
   await progress().getByRole('status').filter({ hasText: started.reason }).waitFor();
 
   await page.getByRole('link', { name: '设置', exact: true }).click();
+  await page.getByRole('navigation', { name: '设置', exact: true }).getByRole('button', { name: 'Fixture Core', exact: true }).click();
   await button('模型与默认执行').click();
   const executionUrl = page.url();
   await shot('settings-02-execution');
@@ -180,6 +181,7 @@ try {
   for (const width of [1512, 2560, 390]) {
     await page.setViewportSize({width, height: 900});
     for (const section of ['工作区', '项目', '模型与默认执行', 'Pipeline', 'Bot 与记忆']) {
+      if (section === '项目') await page.getByRole('navigation', { name: '设置', exact: true }).getByRole('button', { name: 'Fixture Core', exact: true }).click();
       await button(section).click();
       const panel = page.locator('.peer-settings-v4');
       await panel.getByRole('heading', {level: 1}).waitFor();
@@ -336,6 +338,7 @@ try {
   // Complete one real workspace template lifecycle without touching the existing task.
   await page.setViewportSize({width:1512,height:900});
   await page.getByRole('link', { name: '设置', exact: true }).click();
+  await page.getByRole('navigation', { name: '设置', exact: true }).getByRole('button', { name: 'Fixture Core', exact: true }).click();
   await button('Pipeline').click();
   const defaultChoice = page.getByRole('button',{name:/rook-delivery@1/});
   assert.match(await defaultChoice.textContent(), /当前默认/);

@@ -50,6 +50,7 @@ try {
     assert.deepEqual(await readPost('/machines/local/channels', () => button('关联').click()),
       { name: 'fixture', repo, worktreeRoot: trees });
     await page.getByRole('link', { name: '设置', exact: true }).click();
+    await page.getByRole('navigation', { name: '设置', exact: true }).getByRole('button', { name: '本机', exact: true }).click();
     await button('Pipeline').click();
     await page.getByRole('button', { name: /rook-delivery@1/ }).click();
     assert.equal((await readPost('/machines/local/pipeline-default', () => button('保存默认 Pipeline').click())).defaultPipeline, 'rook-delivery@1');
