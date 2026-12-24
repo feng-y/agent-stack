@@ -141,3 +141,8 @@
 [data-chief-time] .peer-settings-v4 .peer-exec-models .ct-button[aria-pressed=true] { border-color: #e8eefb; background: #e8eefb; color: var(--peer-accent); opacity: 1; }
 [data-chief-time] .peer-settings-v4 .peer-exec-models .ct-button[aria-pressed=true]::before { content: "✓ "; }
 .peer-settings-v4 .peer-exec-inner { margin: 0; border: 0; }
+[data-chief-time] .peer-settings-v4 .peer-quiet { border-color: transparent; background: none; color: var(--peer-muted); }
+.peer-confirm { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+.peer-confirm > [role=alert] { flex-basis: 100%; color: var(--stop); }
+.peer-exec-own { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+[data-chief-time] .peer-settings-v4 .peer-exec-own .ct-button[aria-pressed=true] { border-color: #e8eefb; background: #e8eefb; color: var(--peer-accent); opacity: 1; }

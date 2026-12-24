@@ -79,6 +79,18 @@ export class BotHost {
     });
   }
 
+  /** Forget that a Bot was installed. The caller first makes sure that nothing of it is running. */
+  async uninstall(botId: string) {
+    const { version } = await this.installed(botId);
+    await this.store.transaction(async db => {
+      const row = await this.store.readForUpdate<Installed | null>(registry, digest(botId), localOwner, () => null, db);
+      if (row.value?.version !== version) throw new Error('bot_version_conflict');
+      const catalog = await this.store.readForUpdate<string[]>(directory, 'installed', localOwner, () => [], db);
+      await this.store.write(directory, 'installed', localOwner, catalog.revision, catalog.value.filter(id => id !== botId), db);
+      await this.store.write(registry, digest(botId), localOwner, row.revision, null, db);
+    });
+  }
+
   async listInstalled() {
     const ids = (await this.store.read<string[]>(directory,'installed',localOwner,() => [])).value;
     return await Promise.all(ids.map(async id => {

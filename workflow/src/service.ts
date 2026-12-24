@@ -148,6 +148,21 @@ export class WorkflowService {
     });
   }
 
+  /** Runs keep the definition they started with, so only other workflows can need this one. */
+  async remove(id: string, expect: number): Promise<{ removed: true }> {
+    const users = (await this.definitions()).filter(s => s.id !== id && [s.draft, ...s.versions.map(v => v.definition)].some(d => d.nodes.some(n => n.call.startsWith(id + '@v')))).map(s => s.draft.title);
+    if (users.length) throw new Refused(409, `「${users.join('」「')}」在调用它，先改掉那里再删除`);
+    return this.store.transaction(async db => {
+      const row = await this.saved(id, db);
+      if (!row.value) throw new Refused(404, '没有这个流程');
+      if (row.value.revision !== expect) throw new Refused(409, '它已在别处改过，请刷新后再删除');
+      const names = await this.store.readForUpdate<string[]>(NAMES, 'all', OWNER, () => [], db);
+      await this.store.write(NAMES, 'all', OWNER, names.revision, names.value.filter(n => n !== id), db);
+      await this.store.write(DEFINITIONS, id, OWNER, row.revision, null, db);
+      return { removed: true as const };
+    });
+  }
+
   async setDefault(id: string, n: number): Promise<Saved> {
     return this.store.transaction(async db => {
       const row = await this.saved(id, db);

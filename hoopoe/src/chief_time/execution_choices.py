@@ -211,6 +211,22 @@ def edit_magpie(catalog, *, port, expected_port, save):
         return {"saved":save,"port":port,"modelCount":len(models)}
 
 
+def disconnect_magpie(catalog, *, expected_port):
+    """Only the connection goes; the gateway and its key are not Hoopoe's."""
+    from .handoff import catalog_lock
+    catalog=Path(catalog)
+    with catalog_lock(catalog):
+        current=gateway(catalog)
+        if not current or current["port"]!=expected_port:
+            raise Conflict("Magpie 配置已变化，请刷新后再试")
+        if current["keyFile"]:
+            raise Conflict("这个连接使用了密钥，请在这台机器上用命令行处理")
+        if any(bound.get("source")=="magpie" for bound in rt.defaults(catalog).values()):
+            raise Conflict("主控或开发正在用 Magpie 的模型。先换成别的，再断开")
+        (catalog/GATEWAY_FILE).unlink()
+    return {"saved":True,"port":expected_port,"modelCount":0}
+
+
 def discover(catalog):
     g=gateway(catalog)
     models=[]; problem=None

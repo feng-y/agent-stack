@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { peers } from '../api/http.ts';
 import type { RuntimeBindingDto, RuntimeChoicesDto } from '../api/types.ts';
+import { Confirm } from './Confirm.tsx';
 import { FoundMagpie } from './Discovery.tsx';
 import { useRead } from './useRead.ts';
 
@@ -30,7 +31,8 @@ export function ExecutionSettings({ machine, label }: { machine: string; label: 
     finally { setUsing(false); reload(); }
   };
   const first = data?.choices.find(c => c.ready && c.modelPolicy !== 'required'), unset = data ? ROLES.filter(([role]) => !data.defaults?.[role]) : [];
-  const row = (c: Choice) => <EntryRow key={c.id} choice={c} defaults={data?.defaults} off={using || down} onUse={(role, model) => void use([role], c.id, model)}/>;
+  const row = (c: Choice) => <EntryRow key={c.id} choice={c} defaults={data?.defaults} off={using || down} onUse={(role, model) => void use([role], c.id, model)}
+    remove={c.source === 'custom' ? <Confirm label="移除" ask={`移除后不能再选 ${c.name}。已经在用它的任务不受影响，程序文件也不会删。`} disabled={using || down} act={() => peers.removeRuntime(machine, c.id)} done={reload}/> : null}/>;
   return <>
     <p className="peer-settings-sub">一个任务由两个角色完成：主控安排，开发动手。在这里选它们各用什么程序和模型。正在运行的任务不受影响。</p>
     {down && <p role="status">{label} 暂时连不上{data ? '，下面是上次读到的内容，暂不能修改。' : '。'} <button type="button" className="ct-button" onClick={reload}>重试</button></p>}
@@ -51,6 +53,7 @@ export function ExecutionSettings({ machine, label }: { machine: string; label: 
         </ul>
         <p className="peer-settings-note">「可用」表示在这台机器上找到了程序，没有检查登录和实际调用。</p>
         {note && <p role="status">{note}</p>}
+        <AddProgram machine={machine} disabled={down} onAdded={reload}/>
       </section>
       <MagpieSettings {...{ machine, data, down, reload, row }}/>
     </>}
@@ -106,14 +109,35 @@ function DefaultRow({ machine, role, name, job, data, down, reload }: {
   </form>;
 }
 
+/** A command of the person's own that starts Claude Code or Codex, for example through a company wrapper. */
+function AddProgram({ machine, disabled, onAdded }: { machine: string; disabled: boolean; onAdded: () => void }) {
+  const [form, setForm] = useState<{ name: string; kind: string; executable: string; args: string }>(), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  if (!form) return <div><button type="button" className="ct-button" disabled={disabled} onClick={() => { setError(''); setForm({ name: '', kind: 'claude-code', executable: '', args: '' }); }}>添加程序</button></div>;
+  const put = (key: keyof typeof form) => (e: { target: { value: string } }) => { setForm({ ...form, [key]: e.target.value }); setError(''); };
+  return <form className="peer-settings-inset" aria-label="添加程序" onSubmit={async e => {
+    e.preventDefault(); if (busy) return; setBusy(true); setError('');
+    try { await peers.addRuntime(machine, { ...form, name: form.name.trim(), executable: form.executable.trim(), args: form.args.trim() }); setForm(undefined); onAdded(); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : '没有收到结果，请刷新后核对。'); } finally { setBusy(false); }
+  }}>
+    <p>加一个你自己的命令，它最终要启动 Claude Code 或 Codex。密钥不要写在参数里。</p>
+    <div className="peer-settings-grid"><label>名字<input required value={form.name} maxLength={40} placeholder="my-claude" autoComplete="off" spellCheck={false} onChange={put('name')}/></label>
+      <label>它启动的是<select value={form.kind} onChange={put('kind')}><option value="claude-code">Claude Code</option><option value="codex">Codex</option></select></label>
+      <label>程序的完整路径<input required value={form.executable} maxLength={512} placeholder="/usr/local/bin/my-claude" autoComplete="off" spellCheck={false} onChange={put('executable')}/></label>
+      <label>参数（可不填，用空格分开）<input value={form.args} maxLength={512} autoComplete="off" spellCheck={false} onChange={put('args')}/></label></div>
+    <div className="peer-provider-actions"><button type="submit" className="ct-button" disabled={busy || disabled}>{busy ? '正在添加…' : '添加'}</button><button type="button" className="ct-button" disabled={busy} onClick={() => setForm(undefined)}>取消</button></div>
+    {error && <p role="alert">{error}</p>}
+  </form>;
+}
+
 type Use = (role: Role, model: string) => void;
-function EntryRow({ choice, defaults, off, onUse }: { choice: Choice; defaults: RuntimeChoicesDto['defaults']; off: boolean; onUse: Use }) {
+function EntryRow({ choice, defaults, off, onUse, remove }: { choice: Choice; defaults: RuntimeChoicesDto['defaults']; off: boolean; onUse: Use; remove: ReactNode }) {
   const roles = ROLES.filter(([role]) => choiceId(defaults?.[role]) === choice.id), usedBy = roles.map(([, name]) => name);
   return <li className="peer-exec-row" data-off={!choice.ready || undefined}>
     <div><b>{choice.name}</b>{usedBy.map(name => <span key={name} className="peer-exec-tag">{name}默认</span>)}</div>
     <span>{choice.source === 'native' ? '原生程序' : choice.source === 'magpie' ? '经过 Magpie' : `自定义命令，运行 ${KIND[choice.kind] ?? choice.kind}`}</span>
     {choice.models.length ? <Models choice={choice} defaults={defaults} off={off || !choice.ready} onUse={onUse}/> : <span className="peer-muted">{!choice.ready ? '' : choice.source === 'native' ? '程序自己的默认模型' : '模型由这个命令决定'}</span>}
     <span className="peer-exec-state" data-state={choice.ready ? 'ok' : undefined}>{choice.ready ? '可用' : choice.source === 'native' ? '未安装' : choice.reason ?? '不可用'}</span>
+    {choice.source === 'custom' && <div className="peer-exec-own">{choice.ready && ROLES.map(([role, name]) => <button type="button" key={role} className="ct-button" aria-pressed={usedBy.includes(name)} disabled={off || usedBy.includes(name)} aria-label={`${name}用 ${choice.name}`} onClick={() => onUse(role, '')}>{name}</button>)}{remove}</div>}
   </li>;
 }
 
@@ -137,6 +161,7 @@ function MagpieSettings({ machine, data, down, reload, row }: { machine: string;
       {provider && !editing && <div className="peer-provider-actions">
         {Boolean(provider.configuredPort) && <button type="button" className="ct-button" onClick={() => { setStatus(''); reload(); }}>刷新模型</button>}
         <button type="button" className="ct-button" disabled={down} onClick={() => { setStatus(''); setEditing(true); }}>{provider.configuredPort ? '更改端口' : '手动填写端口'}</button>
+        {Boolean(provider.configuredPort) && <Confirm label="断开" ask="断开后，正在用 Magpie 模型的任务会停下来，直到重新连接。Magpie 本身不受影响。" disabled={down} act={() => peers.editMagpie(machine, { action: 'remove', port: provider.configuredPort!, expect: provider.configuredPort! })} done={() => { setStatus('已断开。'); reload(); }}/>}
       </div>}
     </div>
     {!provider ? <p role="status">这台机器上的 Hoopoe 版本较旧，更新后才能在这里设置。</p> : <>

@@ -907,6 +907,17 @@ def post_decision(s, b):
     return todos(s, [b["todoId"]])[0]
 
 
+# What the user can do with a Task at any time: when it applies, and what it changes. Nothing is erased.
+OPEN = lambda t: t["status"] not in TERMINAL
+TODO_ACTS = {
+    "authorize": (lambda t: OPEN(t) and "launch" not in t["authority"], {"authority": ["worktree", "launch", "send"], "mode": "auto"}),
+    "pause": (lambda t: OPEN(t) and t["mode"] != "paused", {"mode": "paused"}),
+    "resume": (lambda t: OPEN(t) and t["mode"] == "paused", {"mode": "auto"}),
+    "cancel": (OPEN, {"status": "cancelled"}),
+    "reopen": (lambda t: t["status"] == "cancelled", {"status": "pending"}),
+}
+
+
 def post_goal(s, b):
     """The user's own act on a Goal: `revision` is the draft they read, or for `accept` the Todo revision,
     with `seen`, the digest of the evidence they read."""
@@ -918,6 +929,11 @@ def post_goal(s, b):
         s.accept_goal(b["todoId"], b["revision"], seen=b["seen"])
     elif b["action"] in ("confirm", "discard") and not b["seen"]:
         (s.confirm_goal if b["action"] == "confirm" else s.discard_goal)(b["todoId"], b["revision"])
+    elif b["action"] in TODO_ACTS and not b["seen"]:
+        t, (allowed, change) = s.todo(b["todoId"]), TODO_ACTS[b["action"]]
+        if not allowed(t):
+            raise ApiError(409, "conflict", "任务的状态变了，请刷新")
+        s.change_todo(b["todoId"], b["revision"], **change)
     else:
         raise ApiError(400, "invalid", "confirm or discard a draft, or accept with the evidence you read")
     return todos(s, [b["todoId"]])[0]

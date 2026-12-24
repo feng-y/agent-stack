@@ -112,7 +112,7 @@ try {
   await progress.locator('.peer-task-strip-line').getByText(/待开始/).waitFor();
   assert.doesNotMatch(await progress.locator('.peer-task-strip-line').textContent(), /任务耗时|分钟/);
   await progress.locator('.peer-task-strip-line').getByText('已登记，未启动', { exact: true }).waitFor({ timeout: 4000 });
-  await progress.locator('.peer-task-strip-next').getByText('仅登记，未授权推进。', { exact: false }).waitFor();
+  await progress.locator('.peer-task-strip-next').getByText('还没有授权', { exact: false }).waitFor();
   assert.equal(await progress.getByRole('button', { name: '启动 Hoopoe', exact: true }).count(), 0);
   await progress.getByRole('button', { name: /查看 Pipeline/ }).click();
   await page.getByRole('dialog', { name: '阶段与证据' })

@@ -44,6 +44,7 @@ async function route(method: string, [app, ...path]: string[], b: any): Promise<
       case 'POST :id/settle': return bots.settle(id, String(b.entry), b.keep);
       case 'POST :id/remember': return bots.remember(id, String(b.request), String(b.text ?? ''), b.everyone === true);
       case 'POST :id/forget': return bots.forget(id, String(b.note));
+      case 'POST :id/remove': return bots.remove(id);
     }
   }
   if (app === 'workflow') {
@@ -55,6 +56,7 @@ async function route(method: string, [app, ...path]: string[], b: any): Promise<
       case 'POST definitions': return workflow.save(b.definition, b.expect);
       case 'POST definitions/:id/publish': return workflow.publish(id, b.expect, by);
       case 'POST definitions/:id/default': return workflow.setDefault(id, b.version);
+      case 'POST definitions/:id/remove': return workflow.remove(id, b.expect);
       case 'GET runs': return workflow.runs();
       case 'POST runs': return workflow.startRun(b, by);
       case 'GET runs/:id': return workflow.run(id);

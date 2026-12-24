@@ -33,12 +33,14 @@ export function PipelineCatalog({machine, defaultPipeline, onPublished}: {
         receipt.draft.stages.length!==request.definition.stages.length || receipt.draft.stages.some((s,i)=>{
           const expected=request.definition.stages[i]; return !expected || s.id!==expected.id || s.title!==expected.title || s.acceptance!==expected.acceptance;
         }))) throw Error('未核对到草稿内容。');
+      if (request.action==='discard' && receipt.draft) throw Error('未核对到丢弃回执。');
       if (request.action==='publish' && (!last || last.state!=='published' || receipt.draft)) throw Error('未核对到发布回执。');
       if (request.action==='retire' && receipt.versions[request.version-1]?.state!=='retired') throw Error('未核对到停用回执。');
-      update(receipt); setForm(undefined); setPending(undefined);
+      if (request.action==='discard' && !receipt.versions.length) setData({templates:data.templates.filter(e=>e.slug!==receipt.slug)}); else update(receipt);
+      setForm(undefined); setPending(undefined);
       if(request.action!=='draft') onPublished();
       setMessage(request.action==='draft'?'草稿已保存，尚未发布。':request.action==='publish'
-        ? `已发布 ${last?.id}。默认模板未更改。`:'版本已停用，历史任务保留原版本。');
+        ? `已发布 ${last?.id}。默认模板未更改。`:request.action==='discard'?'草稿已丢弃。':'版本已停用，历史任务保留原版本。');
     } catch(error) {
       setPending(undefined); refresh(n=>n+1);
       setMessage(error instanceof Error?error.message:'未确认保存结果，已请求重新读取。');
@@ -69,6 +71,8 @@ export function PipelineCatalog({machine, defaultPipeline, onPublished}: {
             onClick={()=>startEdit(row)}>{row.draft?'编辑草稿':'从最新版本起草'}</button>
           {row.draft && <button type="button" className="ct-button" disabled={saving||Boolean(form||pending)}
             onClick={()=>setPending({action:'publish',slug:row.slug,expect:row.revision})}>发布草稿</button>}
+          {row.draft && <button type="button" className="ct-button" disabled={saving||Boolean(form||pending)}
+            onClick={()=>setPending({action:'discard',slug:row.slug,expect:row.revision})}>丢弃草稿</button>}
           <ol aria-label={row.slug+' 的版本'}>{row.versions.map((v,index)=><li key={v.id}>
             <span>{v.id} · {v.state==='published'?'已发布':'已停用'}{v.id===defaultPipeline?' · 当前默认':''}</span>
             {v.state==='published' && v.id!==defaultPipeline && defaultPipeline && <button type="button" className="ct-button"
@@ -79,8 +83,9 @@ export function PipelineCatalog({machine, defaultPipeline, onPublished}: {
         </details>)}
         {pending && <div className="peer-settings-preview" role="group" aria-label="确认模板操作">
           <p>{pending.action==='publish' ? `发布 ${pending.slug} 将生成不可变的新版本，不会改默认值。`
+            : pending.action==='discard' ? `丢弃 ${pending.slug} 的草稿。已发布的版本不受影响。`
             : `停用 ${pending.slug} 的第 ${pending.action==='retire'?pending.version:0} 个版本后，已有任务仍保留原版本。`}</p>
-          <button type="button" className="ct-button" disabled={saving} onClick={()=>void save(pending)}>{pending.action==='publish'?'确认发布':'确认停用'}</button>
+          <button type="button" className="ct-button" disabled={saving} onClick={()=>void save(pending)}>{pending.action==='publish'?'确认发布':pending.action==='discard'?'确认丢弃':'确认停用'}</button>
           <button type="button" className="ct-button" disabled={saving} onClick={()=>setPending(undefined)}>取消</button>
         </div>}
         {form && <form aria-label="Pipeline 草稿" onSubmit={e=>{

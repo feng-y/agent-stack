@@ -17,7 +17,7 @@ import { WorkbenchPanels } from './WorkbenchPanels.tsx';
 import { WORKBENCH_DRAWER_QUERY } from './workbenchLayout.ts';
 import { BotSettings, PipelineSettings, ProjectMemorySettings } from './WorkspaceTemplates.tsx';
 import './settings-workbench.css';
-import type { AgentDetailDto, ChannelDto, StateDto, ThreadSummary } from '../api/types.ts';
+import type { AgentDetailDto, ChannelDto, StateDto, ThreadSummary, TaskAct } from '../api/types.ts';
 import { Markdown } from '../components/Markdown.tsx';
 import { ChatMessage } from '../features/chat/ChatMessage.tsx';
 import { channelTasks, chatEvents, excerpt, firstThread, goalName, headline, INBOX_LABEL, agentRuntimeName, pipelineFocus, reportSentence, shortHashes, stageTimes, taskBrief, threadReport, tidy, UNOWNED, workbenchChat, workspaceInbox } from './workbench.ts';
@@ -26,6 +26,7 @@ import { railModel, STAGE_LABEL, WORKER_STATE } from './model/rail.ts';
 import { sidebarModel, sortTasks, TASK_FILTERS, type TaskFilter } from './model/sidebar.ts';
 import { clock, date, dayTime, elapsed } from './model/time.ts';
 import { SideHandle } from '../../../../ui/side-handle.tsx';
+import { Confirm } from './Confirm.tsx';
 import { closeTab, DEFAULT_WORKSPACE_KEY, openTab, readFolded, readProjects, readTabs, writeFolded, writeProjects, writeTabs, type Folded, type ProjectPreference } from './store/browser.ts';
 import { EventLine, MessageMap, ProgressReport } from './view/Conversation.tsx';
 import { Rail } from './view/Rail.tsx';
@@ -188,7 +189,8 @@ function SettingsPage({ keep, machine, route, channel, info, projects, loading, 
               : loading ? <p role="status">正在读取项目…</p> : !projects?.length && <p>这个工作区还没有关联项目。</p>}
             <ul className="peer-settings-list">{(projects??[]).map(entry=><li key={entry.name}>
               <div><b>{entry.name}</b><small>{entry.repo}</small></div>
-              <button type="button" className="ct-button" disabled={down} onClick={()=>onOpenProject(entry.name)}>打开项目</button>
+              <span className="peer-provider-actions"><button type="button" className="ct-button" disabled={down} onClick={()=>onOpenProject(entry.name)}>打开项目</button>
+                <Confirm label="取消关联" ask={`只取消关联，代码目录和已有任务都保留。取消关联 ${entry.name}？`} disabled={down} act={() => peers.unlinkChannel(machine, entry)} done={onRetry}/></span>
             </li>)}</ul>
             <ChannelLinker machine={machine} dialog={addProject} disabled={down || loading} linked={entry => {
               onLinked(entry); onOpenProject(entry.name);
@@ -496,6 +498,30 @@ function DirectRuntimeControls({machine,goal,profile,revision,onChanged}:{
     </div>}
     {error&&<p role="alert">{error}</p>}
   </details>;
+}
+
+const ACTS: Record<TaskAct, { label: string; ask?: string }> = {
+  authorize: { label: '授权执行', ask: '授权后，Hoopoe 可以为这个任务建工作目录、启动 Agent、给它们发消息。合入仍然要你确认。' },
+  pause: { label: '暂停' }, resume: { label: '继续' },
+  cancel: { label: '取消任务', ask: '取消后不再推进，记录会保留在历史任务里，之后可以恢复。已经在运行的 Agent 不会被强行关闭。' }, reopen: { label: '恢复任务' },
+};
+/** The one Todo a Task from this page starts with. */
+const ownTodo = (state: StateDto) => state.todos.find(t => t.id === 'work') ?? (state.todos.length === 1 ? state.todos[0] : undefined);
+/** What the person can do with the Task itself, by the state it is in. */
+function TaskActs({ machine, goal, state, disabled, refresh }: { machine: string; goal: string; state: StateDto; disabled: boolean; refresh: () => void }) {
+  const [asking, ask] = useState<TaskAct | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const todo = ownTodo(state);
+  if (!todo || state.profile.frozen || todo.status === 'completed') return null;
+  const acts: TaskAct[] = todo.status === 'cancelled' ? ['reopen'] : [...(state.thread.workbenchStart === 'observe' ? ['authorize'] as const : []), todo.mode === 'paused' ? 'resume' : 'pause', 'cancel'];
+  const run = async (action: TaskAct) => {
+    setBusy(true); setError('');
+    try { await peers.actOnGoal(machine, goal, state.served.profileId, { todoId: todo.id, action, revision: todo.revision, seen: '' }); ask(null); }
+    catch (e) { setError(e instanceof Error ? e.message : '没有收到结果，请刷新后核对。'); } finally { setBusy(false); refresh(); }
+  };
+  return <div className="peer-task-acts" role="group" aria-label="任务操作">{asking ? <><span>{ACTS[asking].ask}</span>
+      <button type="button" className="ct-button" data-main="" disabled={busy || disabled} onClick={() => void run(asking)}>确认{ACTS[asking].label}</button><button type="button" className="ct-button" disabled={busy} onClick={() => ask(null)}>不了</button></>
+    : acts.map(a => <button type="button" key={a} className="ct-button" data-main={a === 'authorize' ? '' : undefined} disabled={busy || disabled} onClick={() => { setError(''); if (ACTS[a].ask) ask(a); else void run(a); }}>{ACTS[a].label}</button>)}
+    {error && <p role="alert">{error}</p>}</div>;
 }
 
 function StartTask({machine,goal,state,disabled,refresh}:{machine:string;goal:string;state:StateDto;disabled:boolean;refresh:()=>void}) {
@@ -988,7 +1014,8 @@ function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh, onCo
   const initialStatus = start === 'observe' ? '已登记，未启动' : '未启动';
   const startIssue = canStart && thread.chiefStart
     ? (thread.chiefStart.state === 'waiting_for_native_readiness' ? '等待启动核对' : '启动受阻') : null;
-  const taskStatus = live ? '已上线' : runtimeBlock ?? (brief.decision?.kind === 'merge' ? '等你确认合入'
+  const own = ownTodo(state), halted = own?.status === 'cancelled' ? '已取消' : own?.mode === 'paused' && own.status !== 'completed' ? '已暂停' : null;
+  const taskStatus = live ? '已上线' : halted ? halted : runtimeBlock ?? (brief.decision?.kind === 'merge' ? '等你确认合入'
     : brief.decision ? r.status : chiefApproval ? '主控等待审批' : startIssue ?? (initial ? initialStatus : r.status));
   const owner = brief.owner === '你' ? '你' : brief.owner ? nativeId(machine,brief.owner) || brief.owner : '未记录责任人';
   const review = brief.review;
@@ -1002,8 +1029,8 @@ function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh, onCo
     stagesDialog.current?.close();
     focusDecision(brief.decision.id);
   };
-  const nextAction = live ? '上线已核验' : brief.decision ? brief.action
-    : start === 'observe' ? (initial ? '仅登记，未授权推进。' : '当前 Todo 未授权启动。')
+  const nextAction = live ? '上线已核验' : halted === '已取消' ? '不再推进，可以恢复' : halted ? '点「继续」后接着做' : brief.decision ? brief.action
+    : start === 'observe' ? '还没有授权，Hoopoe 不会开始。'
     : start === 'configure' ? '所属工作区未配置默认主控执行入口。'
     : start === 'waiting' && initial ? '当前 Todo 暂不具备自动推进条件。'
     : canStart ? (start === 'resume' ? '恢复 Hoopoe' : startIssue ? '核对启动' : '启动 Hoopoe')
@@ -1013,7 +1040,7 @@ function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh, onCo
   return <section className="peer-task-strip" aria-label="任务进展">
     <div className="peer-task-strip-line">
       <strong>{active?.title ?? (next ? `待开始 · ${next.title}` : live ? '交付完成' : thread.pipeline ? '未记录当前阶段' : '')}{stageElapsed && ` · ${stageElapsed}`}</strong>
-      {(down || !active || brief.decision || runtimeBlock || active.status === 'blocked') &&
+      {(down || halted || !active || brief.decision || runtimeBlock || active.status === 'blocked') &&
         <span className="peer-strip-status">{down ? 'Core 离线' : taskStatus}</span>}
       <div className="peer-task-strip-next">下一步：{down ? '恢复连接后核对'
         : brief.decision ? <button className="peer-plain" type="button" onClick={openDecision}>{nextAction}</button>
@@ -1024,6 +1051,7 @@ function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh, onCo
             <button type="button" className="peer-thread-link" onClick={onConfigure}>打开默认执行设置</button>}</>}</div>
       <button type="button" className="peer-badge peer-strip-open" aria-haspopup="dialog" onClick={()=>stagesDialog.current?.showModal()}>查看 Pipeline ↗</button>
     </div>
+    <TaskActs machine={machine} goal={goal} state={state} disabled={down} refresh={refresh}/>
     <dialog ref={stagesDialog} className="peer-progress-dialog peer-stage-dialog" aria-labelledby="task-stage-title">
       <div className="peer-dialog-head"><h2 id="task-stage-title">阶段与证据</h2>
         <button type="button" className="ct-icon-button" aria-label="关闭阶段与证据" onClick={()=>stagesDialog.current?.close()}><X size={16}/></button></div>

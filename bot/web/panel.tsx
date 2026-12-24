@@ -6,11 +6,11 @@ import type { BotsHost } from './bots-page.tsx';
 import { Face } from './face.tsx';
 
 export type Toast = { text: string; undo?: () => void };
-type Props = { bot: BotView; state: BotState; host: BotsHost; update: (bot: BotView) => void; act: (work: () => Promise<BotTalk>) => Promise<boolean>; toast: (t: Toast) => void };
+type Props = { bot: BotView; state: BotState; host: BotsHost; update: (bot: BotView) => void; act: (work: () => Promise<BotTalk>) => Promise<boolean>; gone: () => void; toast: (t: Toast) => void };
 
 /** What a Bot carries: when it wakes, what it reads, what it remembers, what it is for and what runs it. */
-export function Panel({ bot, state, host, update, act, toast }: Props) {
-  const { api } = host, [busy, setBusy] = useState(false), [duty, setDuty] = useState<string | null>(null), [text, setText] = useState(''), [everyone, setEveryone] = useState(false);
+export function Panel({ bot, state, host, update, act, gone, toast }: Props) {
+  const { api } = host, [busy, setBusy] = useState(false), [leaving, leave] = useState(false), [duty, setDuty] = useState<string | null>(null), [text, setText] = useState(''), [everyone, setEveryone] = useState(false);
   const change = async (work: () => Promise<BotView>, done?: Toast) => { setBusy(true); try { update(await work()); if (done) toast(done); return true; } catch (error) { toast({ text: reason(error) }); return false; } finally { setBusy(false); } };
   const forget = (n: BotNote) => change(() => api.forget(bot.id, n.id), { text: '已忘记', undo: () => void change(() => api.remember(bot.id, n.text, n.everyone)) });
   return <>
@@ -34,6 +34,9 @@ export function Panel({ bot, state, host, update, act, toast }: Props) {
           <textarea rows={10} aria-label="职责" value={duty} onChange={e => setDuty(e.target.value)}/><div className="bot-opts"><button className="bot-btn bot-main" disabled={busy || !duty.trim()}>保存</button><button type="button" className="bot-btn" onClick={() => setDuty(null)}>取消</button></div></form>}</section>
     <section><h3>权限</h3><p className="bot-quiet">只读资料和回答，不能替你操作。</p>
       {!bot.builtin && <div className="bot-item"><div>{bot.paused ? '已停用，不会定时醒来' : '启用中'}</div><Switch on={!bot.paused} label="启用" disabled={busy} flip={() => void change(() => api.save(bot.id, { paused: !bot.paused }))}/></div>}</section>
+    {!bot.builtin && <section><h3>删除</h3>{leaving ? <><p className="bot-quiet">它的对话、定时和自己的记忆会一起删掉，找不回来。它让所有 Bot 都知道的事会保留。</p>
+      <div className="bot-opts"><button type="button" className="bot-btn bot-danger" disabled={busy} onClick={() => { setBusy(true); api.remove(bot.id).then(() => { toast({ text: `已删除 ${bot.name}` }); gone(); }, error => { toast({ text: reason(error) }); setBusy(false); leave(false); }); }}>确认删除</button><button type="button" className="bot-btn" disabled={busy} onClick={() => leave(false)}>不了</button></div></>
+      : <button type="button" className="bot-btn" onClick={() => leave(true)}>删除 {bot.name}</button>}</section>}
   </>;
 }
 const Switch = ({ on, label, disabled, flip }: { on: boolean; label: string; disabled: boolean; flip: () => void }) => <button type="button" className="bot-switch" role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={flip}/>;

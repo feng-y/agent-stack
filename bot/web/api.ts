@@ -17,6 +17,7 @@ export const botsApi = (call: Call) => {
     settle: (id: string, entry: string, keep: 'new' | 'old') => post<BotTalk>(at(id, '/settle'), { entry, keep }),
     activate: (id: string, ask: { choice: string; model: string; repo: string }) => post<BotView>(at(id, '/activate'), ask),
     remember: (id: string, text: string, everyone: boolean) => post<BotView>(at(id, '/remember'), { request: newKey(), text, everyone }),
+    remove: (id: string) => post<{ removed: true }>(at(id, '/remove'), {}),
     forget: (id: string, note: string) => post<BotView>(at(id, '/forget'), { note }),
   };
 };

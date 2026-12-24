@@ -190,3 +190,5 @@
   .bot-panel[data-sheet=true] { width: calc(100vw - var(--rail-width, 0px)); }
 }
 @media (prefers-reduced-motion: reduce) { .bot-eyes, .bots .bot-look, .bot-turning { animation: none; } }
+.bots .bot-danger { border-color: var(--b-danger); color: var(--b-danger); }
+.bot-panel section .bot-quiet + .bot-opts { margin-top: 8px; }

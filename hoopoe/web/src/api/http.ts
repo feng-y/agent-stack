@@ -157,7 +157,7 @@ export const peers = {
   status: (key: string, signal?: AbortSignal) => machineCall<{ version: string }>(`${machinePath(key)}/status`, undefined, signal),
   runtimes: (key: string, signal?: AbortSignal) => machineCall<RuntimeDto[]>(`${machinePath(key)}/runtimes`, undefined, signal),
   choices: (key: string, signal?: AbortSignal) => machineCall<RuntimeChoicesDto>(`${machinePath(key)}/runtime-choices`, undefined, signal),
-  editMagpie: (key: string, data: {action:'probe'|'save'; port:number; expect:number}) =>
+  editMagpie: (key: string, data: {action:'probe'|'save'|'remove'; port:number; expect:number}) =>
     machineCall<{saved:boolean; port:number; modelCount:number}>(`${machinePath(key)}/magpie-config`,data),
   setRuntimeDefault: (key: string, data:{role:'chief'|'development'; choice:string; model:string; expect:string}) =>
     machineCall<RuntimeChoicesDto['defaults']>(`${machinePath(key)}/runtime-default`,data),
@@ -180,6 +180,10 @@ export const peers = {
   taskOptions: (key: string, signal?: AbortSignal) => machineCall<TaskOptionsDto>(`${machinePath(key)}/task-options`, undefined, signal),
   linkChannel: (key: string, data: ChannelDto, expected?: ChannelDto) => machineCall<ChannelDto>(`${machinePath(key)}/channels`,
     expected ? { ...data, expectRepo: expected.repo, expectWorktreeRoot: expected.worktreeRoot } : data),
+  /** The link goes; the directories and the Tasks stay. */
+  unlinkChannel: (key: string, { name, repo }: ChannelDto) => machineCall<{ removed: string }>(`${machinePath(key)}/channels/remove`, { name, repo }),
+  addRuntime: (key: string, data: { name: string; kind: string; executable: string; args: string }) => machineCall<RuntimeDto>(`${machinePath(key)}/runtimes`, data),
+  removeRuntime: (key: string, ref: string) => machineCall<{ removed: string }>(`${machinePath(key)}/runtimes/remove`, { ref }),
   pipelineTemplates: (key: string, signal?: AbortSignal) =>
     machineCall<{templates:PipelineTemplateEntry[]}>(`${machinePath(key)}/pipeline-templates`, undefined, signal),
   writePipelineTemplate: (key: string, request: PipelineTemplateWrite) =>
@@ -221,5 +225,5 @@ export type PipelineDefinition = {name:string;stages:PipelineStageDefinition[];c
 export type PipelineTemplateEntry = {slug:string;revision:number;draft:PipelineDefinition|null;
   versions:(PipelineDefinition & {id:string;state:'published'|'retired'})[]};
 export type PipelineTemplateWrite = {slug:string;expect:number} & (
-  {action:'draft';definition:PipelineDefinition} | {action:'publish'} | {action:'retire';version:number}
+  {action:'draft';definition:PipelineDefinition} | {action:'publish'} | {action:'discard'} | {action:'retire';version:number}
 );
