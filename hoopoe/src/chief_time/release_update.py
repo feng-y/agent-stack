@@ -139,7 +139,18 @@ def _restart(catalog, root, commit, service):
     return "新版本没有启动成功，用 hoopoe-core logs 查看原因"
 
 
-def change(catalog, *, version=None, rollback=False, check=False, say=print):
+def ask(question):
+    """Only a person who typed yes has agreed. A program says so with --yes."""
+    if not sys.stdin.isatty():
+        raise UpdateError(question + "\n没有终端可以确认，没有更新。确定要更新就加 --yes")
+    try:
+        return input(question + "继续吗？[y/N] ").strip().lower() in ("y", "yes")
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return False
+
+
+def change(catalog, *, version=None, rollback=False, check=False, say=print, agree=ask):
     from .service import _unrecorded, running
     root = home()
     with open(root / ".update.lock", "a") as lock:
@@ -169,6 +180,10 @@ def change(catalog, *, version=None, rollback=False, check=False, say=print):
             raise UpdateError(f"服务不是由 hoopoe-core 启动的，不能替你重启。先停掉它，再更新：{service['origin']}")
         if service and service["manager"] == "hoopoe-core" and "HC_TERMINAL_ID" in os.environ:
             raise UpdateError("在 hc 终端里不能重新启动服务。请在普通终端里更新")
+        verb, to = ("退回", named(root, target)) if rollback else ("更新", f"{release['version']} ({target[:8]})")
+        if not agree((f"从 {named(root, active)} {verb}到 {to}" if active else f"启用 {to}") + ("，会重启服务。" if service else "。")):
+            say("没有更新" if not rollback else "没有退回")
+            return 0
         if not rollback:
             say(f"正在安装 {release['version']}…")
             _install(root, release)

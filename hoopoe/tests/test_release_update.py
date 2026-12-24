@@ -47,7 +47,7 @@ class UpdateTests(unittest.TestCase):
         (self.site / "release.json").write_text(json.dumps({"version": "v0.2.0", "commit": NEW, "files": files, **over}))
 
     def change(self, **args):
-        return update.change(self.root / "goals", say=self.said.append, **args)
+        return update.change(self.root / "goals", say=self.said.append, **{"agree": lambda question: True, **args})
 
     def restarting(self, *problems):
         answers = iter(problems)
@@ -69,6 +69,24 @@ class UpdateTests(unittest.TestCase):
             self.assertIn("已经是最新", self.said[-1])
             self.change(rollback=True)
         self.assertEqual((update.current(self.root), self.restarts), (OLD, [NEW, OLD]))
+
+    def test_it_says_from_which_version_to_which_and_waits_for_a_yes(self):
+        self.add(NEW)
+        (self.root / "releases" / OLD / "release-version").write_text("v0.1.0\n")
+        self.service = {"manager": "launchd", "pid": 1, "origin": "http://127.0.0.1:1", "release": OLD}
+        asked = []
+        with self.restarting():
+            self.assertEqual(self.change(agree=lambda question: asked.append(question)), 0)
+        self.assertEqual((asked, self.said), (["从 v0.1.0 (aaaaaaaa) 更新到 v0.2.0 (bbbbbbbb)，会重启服务。"], ["没有更新"]))
+        with patch.object(sys, "stdin") as typed:
+            typed.isatty.return_value = False
+            with self.assertRaisesRegex(update.UpdateError, "加 --yes"):
+                self.change(agree=update.ask)
+            typed.isatty.return_value = True
+            for answer, agreed in (("", False), ("n", False), ("Y", True), (EOFError, False), (KeyboardInterrupt, False)):
+                with patch("builtins.input", side_effect=[answer]), patch("builtins.print"):
+                    self.assertEqual(update.ask("?"), agreed, answer)
+        self.assertEqual((update.current(self.root), self.restarts), (OLD, []))
 
     def test_nothing_is_switched_unless_the_new_release_is_whole_and_reads_every_task(self):
         with self.assertRaisesRegex(update.UpdateError, "安装失败"):

@@ -58,17 +58,20 @@ hoopoe update | grep "已经是最新"
 
 url="file://$v2"
 hoopoe update --check | grep "有新版本：$two"
-hoopoe update
+if out="$(hoopoe update </dev/null 2>&1)"; then echo "updated without being told to: $out" >&2; exit 1; fi
+grep "从 $one .* 更新到 $two" <<<"$out"
+expect "$(serves)" "$one True $by $auto"
+hoopoe update --yes
 expect "$(serves)" "$two True $by $auto"
 expect "$(parts)" "chief,workflow-bot True"
-hoopoe update --rollback
+hoopoe update --rollback --yes
 expect "$(serves)" "$one True $by $auto"
 
 # The release is on disk, but it no longer starts: the previous one must serve again.
 bin="$home/.local/share/hoopoe-workbench/releases/$(field "$v2" commit)/bin/hoopoe-core"
 cp "$bin" "$bin.good"
 { echo '#!/bin/sh'; echo 'case "$1" in serve|start) echo broken; exit 1;; esac'; tail -n +2 "$bin.good"; } > "$bin"
-if out="$(hoopoe update 2>&1)"; then echo "a broken release was accepted: $out" >&2; exit 1; fi
+if out="$(hoopoe update --yes 2>&1)"; then echo "a broken release was accepted: $out" >&2; exit 1; fi
 echo "$out" | grep "已退回"
 expect "$(serves)" "$one True $by $auto"
 

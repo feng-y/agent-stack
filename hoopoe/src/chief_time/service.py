@@ -332,8 +332,8 @@ def main(catalog, args):
         print(logs())
         return 0
     if action == "update":
-        from .release_update import change
-        return change(catalog, version=args.version, rollback=args.rollback, check=args.check)
+        from .release_update import ask, change
+        return change(catalog, version=args.version, rollback=args.rollback, check=args.check, agree=(lambda _: True) if args.yes else ask)
     if action in ("enable", "disable"):
         code, text = enable(catalog, args.port) if action == "enable" else disable()
         print(text, file=sys.stderr if code else sys.stdout)

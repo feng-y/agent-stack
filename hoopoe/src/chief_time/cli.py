@@ -576,6 +576,7 @@ def parser():
     p.add_argument("--version",help="with update: a published version such as v0.2.0")
     p.add_argument("--rollback",action="store_true",help="with update: return to the previous version")
     p.add_argument("--check",action="store_true",help="with update: only look for a new version")
+    p.add_argument("--yes",action="store_true",help="with update: do not ask before switching")
     p.add_argument("--port",type=int,default=8765);p.add_argument("--json",action="store_true")
     p.add_argument("--add",metavar="SSH_HOST",help="with discover: add this host as a workspace")
     p=cmd("serve");p.add_argument("--port",type=int,default=8765)
