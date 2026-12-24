@@ -40,6 +40,7 @@ const FULL = `
 更多用法：
   hoopoe-core update --check              只看有没有新版
   hoopoe-core update --version v0.2.0     换到指定版本
+  hoopoe-core update --yes                不询问，直接更新
   hoopoe-core status --json               给程序读的状态
   hoopoe-core start --port 8765           指定端口
   hoopoe-core discover                    找出可以添加的机器
