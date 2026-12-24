@@ -45,6 +45,8 @@ one="$(field "$v1" version)"
 two="$(field "$v2" version)"
 expect "$(serves)" "$one True $by $auto"
 hoopoe status
+bare="$(hoopoe)"
+expect "$(grep -cE '^服务 +正在运行|hoopoe-core open' <<<"$bare")" "2"
 hoopoe update | grep "已经是最新"
 
 url="file://$v2"

@@ -156,6 +156,7 @@ def install(home, archive, digest, node):
             core.write_text("#!/bin/sh\n" + version + "export HOOPOE_LOCAL_CLI="+shlex.quote(str(cli))+"\n"
                             'if [ "${1:-}" = serve ]; then shift; export HOOPOE_CORE_HELPER=' + shlex.quote(str(core)) +
                             '; exec "$HOOPOE_LOCAL_CLI" serve "$@"; fi\n'
+                            'if [ "$#" -eq 0 ]; then "$0" status || true; echo; fi\n'
                             'case "${1:-}" in status|start|stop|restart|enable|disable|logs|discover|update) export HOOPOE_CORE_HELPER=' + shlex.quote(str(core)) +
                             '; exec "$HOOPOE_LOCAL_CLI" service "$@";; esac\n'
                             'if [ "${1:-}" = open ]; then shift; exec "$HOOPOE_LOCAL_CLI" open-web "$@"; fi\nexec ' +
