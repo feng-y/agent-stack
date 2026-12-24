@@ -9,10 +9,10 @@ import { Face } from './face.tsx';
 
 const day = (t: number) => { const d = new Date(t), now = new Date(), days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 864e5); return days === 0 ? '今天' : days === 1 ? '昨天' : d.toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) }); };
 
-export type TalkProps = { bot: BotView; bots: BotSummary[]; talk: BotTalk | undefined; host: BotsHost; how: string; starting: boolean; act: (work: () => Promise<BotTalk>) => Promise<boolean>; go: (id: string) => void; retry: () => void; error: string };
+export type TalkProps = { bot: BotView; bots: BotSummary[]; talk: BotTalk | undefined; host: BotsHost; how: string; model: ReactNode; starting: boolean; act: (work: () => Promise<BotTalk>) => Promise<boolean>; go: (id: string) => void; retry: () => void; error: string };
 
 /** One Bot's conversation. It has no beginning to choose and no end: there is only this one. */
-export function Talk({ bot, bots, talk, host, how, starting, act, go, retry, error }: TalkProps) {
+export function Talk({ bot, bots, talk, host, how, model, starting, act, go, retry, error }: TalkProps) {
   const log = useRef<HTMLDivElement>(null), stay = useRef(true), entries = talk?.entries ?? [], last = entries.at(-1), chief = bot.id === 'chief';
   useLayoutEffect(() => { if (stay.current && log.current) log.current.scrollTop = log.current.scrollHeight; }, [last?.id, last?.card?.state, last?.card?.draft.face, talk?.busy, starting]);
   const waiting = chief ? bots.filter(b => b.state === 'need' && b.id !== 'chief') : [];
@@ -25,11 +25,11 @@ export function Talk({ bot, bots, talk, host, how, starting, act, go, retry, err
         <Entry entry={e} last={e === last} host={host} how={how} bot={bot} bots={bots} act={act} go={go} busy={!!talk?.busy}/></div>)}
       {waiting.map(b => <article className="bot-msg" key={b.id}><p>{b.name}在等你决定：{b.line}</p><p className="bot-opts"><button type="button" className="bot-btn" onClick={() => go(b.id)}>去看看{b.name}</button></p></article>)}
       {kits && <article className="bot-msg"><p>{starting ? '想把什么事交出去？说一句就行，或者从模板创建：' : '可以从模板创建，也可以直接说你想要的：'}</p>
-        <div className="bot-kits">{templates.map(t => <button type="button" className="bot-kit" key={t.id} title={t.job} onClick={() => go(templateBot(t.id))}><Face face={t.face} size={26}/>{t.about}</button>)}</div></article>}
+        <div className="bot-kits">{templates.map(t => <button type="button" className="bot-kit" key={t.id} title={t.job} onClick={() => go(templateBot(t.id))}><Face face={t.face} size={32}/><span><b>{t.name}</b><small>{t.about}</small></span></button>)}</div></article>}
       {talk?.busy && <p className="bot-busy" role="status"><span className="bot-turning"/>{talk.busy}</p>}
       {talk && !entries.length && <p className="bot-quiet">和{bot.name}说点什么。</p>}
     </div>
-    <Write bot={bot} host={host} how={how} need={!!(last?.ask && !last.ask.done)} send={text => { stay.current = true; return act(() => host.api.say(bot.id, text)); }} starting={starting}/>
+    <Write bot={bot} host={host} model={model} need={!!(last?.ask && !last.ask.done)} send={text => { stay.current = true; return act(() => host.api.say(bot.id, text)); }} starting={starting}/>
   </>;
 }
 
@@ -69,7 +69,7 @@ function Card({ entry, card: { draft, bot, changed, state, made }, how, bots, ap
   </form>;
 }
 
-function Write({ bot, host, how, need, send, starting }: { bot: BotView; host: BotsHost; how: string; need: boolean; send: (text: string) => Promise<boolean>; starting: boolean }) {
+function Write({ bot, host, model, need, send, starting }: { bot: BotView; host: BotsHost; model: ReactNode; need: boolean; send: (text: string) => Promise<boolean>; starting: boolean }) {
   const key = 'bot-draft:' + bot.id, box = useRef<HTMLTextAreaElement>(null);
   const [text, put] = useState(() => host.keep.get(key) ?? ''), [busy, setBusy] = useState(false), set = (v: string) => { put(v); host.keep.set(key, v); };
   useEffect(() => { if (starting) box.current?.focus(); }, [starting]);
@@ -78,5 +78,5 @@ function Write({ bot, host, how, need, send, starting }: { bot: BotView; host: B
     <textarea ref={box} rows={2} aria-label={'发给 ' + bot.name} disabled={bot.paused} value={text} onChange={e => set(e.target.value)}
       placeholder={bot.id === 'chief' ? '想把什么事交出去？也可以问它任何事' : bot.paused ? '已停用，启用后可以对话' : need ? '也可以直接用自己的话回答' : '交代一件事，或者问它'}
       onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit(); } }}/>
-    <div className="bot-bar"><span>{how}</span><button type="submit" className="bot-send" aria-label="发送" disabled={busy || bot.paused || !text.trim()}><ArrowUp size={16} aria-hidden="true"/></button></div></form></div>;
+    <div className="bot-bar">{typeof model === 'string' ? <span>{model}</span> : model}<button type="submit" className="bot-send" aria-label="发送" disabled={busy || bot.paused || !text.trim()}><ArrowUp size={16} aria-hidden="true"/></button></div></form></div>;
 }

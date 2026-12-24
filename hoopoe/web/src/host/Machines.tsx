@@ -12,26 +12,30 @@ const REFUSED: Partial<Record<SshProbeDto['state'], ReactNode>> = {
 };
 const why = (error: unknown) => error instanceof Error ? error.message : '没有收到结果，请重试。';
 
-/** The machines Hoopoe reaches, this one first. */
-export function Machines({ machines, current, preferred, onChanged, onOpen, onRemoved }: {
-  machines: MachineDto[]; current: string; preferred: string; onChanged: () => void; onOpen: (key: string) => void; onRemoved: (key: string) => void;
+const parts = (version: string) => version.replace(/^v/, '').split('.').map(n => parseInt(n, 10) || 0);
+/** Whether a workspace runs an older release than this machine; patch releases stay compatible. */
+const older = (its: string, ours: string) => { const [a, b] = [parts(its), parts(ours)]; return a[0]! < b[0]! || (a[0] === b[0] && a[1]! < b[1]!); };
+
+/** The workspaces Hoopoe reaches, this machine first. */
+export function Machines({ machines, current, preferred, manual, onPrefer, onChanged, onOpen, onConfigure, onRemoved }: {
+  machines: MachineDto[]; current: string; preferred: string; manual: ReactNode; onPrefer: (key: string) => boolean; onChanged: () => void; onOpen: (key: string) => void; onConfigure: (key: string) => void; onRemoved: (key: string) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null), [adding, setAdding] = useState(false);
+  const [local] = useState(() => (signal: AbortSignal) => peers.status('local', signal)), { data: here } = useRead(local, 0, 600_000);
   return <>
-    <ul className="machine-list" aria-label="机器">
-      {machines.map(m => <Machine key={m.key} machine={m} current={m.key === current} preferred={m.key === preferred} onChanged={onChanged} onOpen={() => onOpen(m.key)} onRemoved={() => onRemoved(m.key)}/>)}
-      <li><button type="button" className="ct-button" aria-haspopup="dialog" onClick={() => { setAdding(true); dialog.current?.showModal(); }}>添加机器</button></li>
+    <ul className="machine-list" aria-label="工作区">
+      {machines.map(m => <Machine key={m.key} machine={m} current={m.key === current} preferred={m.key === preferred} ours={here?.version} onPrefer={() => onPrefer(m.key)} onConfigure={() => onConfigure(m.key)} onChanged={onChanged} onOpen={() => onOpen(m.key)} onRemoved={() => onRemoved(m.key)}/>)}
+      <li><button type="button" className="ct-button" aria-haspopup="dialog" onClick={() => { setAdding(true); dialog.current?.showModal(); }}>添加工作区</button></li>
     </ul>
-    <p>你的机器，通过 SSH 连接。断开以后，上面的任务照常运行。</p>
     <dialog ref={dialog} className="peer-progress-dialog peer-runtime-picker machine-dialog" aria-labelledby="add-machine" onClose={() => setAdding(false)}>
-      <div className="peer-dialog-head"><h2 id="add-machine">添加机器</h2>
+      <div className="peer-dialog-head"><h2 id="add-machine">添加工作区</h2>
         <button type="button" className="ct-icon-button" aria-label="关闭" onClick={() => dialog.current?.close()}><X size={16}/></button></div>
-      {adding && <AddMachine machines={machines} onAdded={onChanged}/>}
+      {adding && <><AddMachine machines={machines} onAdded={onChanged}/>{manual}</>}
     </dialog>
   </>;
 }
 
-function Machine({ machine: m, current, preferred, onChanged, onOpen, onRemoved }: { machine: MachineDto; current: boolean; preferred: boolean; onChanged: () => void; onOpen: () => void; onRemoved: () => void }) {
+function Machine({ machine: m, current, preferred, ours, onPrefer, onConfigure, onChanged, onOpen, onRemoved }: { machine: MachineDto; current: boolean; preferred: boolean; ours?: string; onPrefer: () => boolean; onConfigure: () => void; onChanged: () => void; onOpen: () => void; onRemoved: () => void }) {
   const [read] = useState(() => (signal: AbortSignal) => peers.status(m.key, signal)), { data, down } = useRead(read, 0, 15000);
   const [mode, setMode] = useState<'' | 'rename' | 'remove'>(''), [name, setName] = useState(m.label), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const act = async (work: () => Promise<unknown>, done: () => void) => { setBusy(true); setError(''); try { await work(); setMode(''); done(); onChanged(); } catch (e) { setError(why(e)); } finally { setBusy(false); } };
@@ -40,9 +44,12 @@ function Machine({ machine: m, current, preferred, onChanged, onOpen, onRemoved 
     <i className="machine-dot" data-state={down ? 'down' : data ? 'up' : ''} aria-hidden="true"/>
     {mode === 'rename' ? <form className="machine-name" onSubmit={rename}><input autoFocus aria-label={'新名字：' + m.label} value={name} maxLength={80} disabled={busy} onChange={e => setName(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') setMode(''); }}/>
         <button type="submit" className="ct-button" disabled={busy || !name.trim()}>保存</button><button type="button" className="ct-button" onClick={() => setMode('')}>取消</button></form>
-      : <div className="machine-name"><b>{m.label}</b><small>{[m.ssh, down ? '连接不上' : data ? '已连接' : '正在连接…', data && 'Hoopoe ' + data.version.replace(/^v/, ''), current && '正在使用', preferred && !m.local && '默认打开'].filter(Boolean).join(' · ')}</small></div>}
+      : <div className="machine-name"><b>{m.label}</b><small>{[m.ssh, down ? '连接不上' : data ? '已连接' : '正在连接…', data && 'Hoopoe ' + data.version.replace(/^v/, ''), current && '正在使用', preferred && '默认打开'].filter(Boolean).join(' · ')}</small>
+        {!m.local && data && ours && older(data.version, ours) && <small className="machine-old">版本比本机旧，新功能在那边用不了。先把那台机器上的 Hoopoe 更新到 {ours}。</small>}</div>}
     {mode === '' && <div className="machine-actions">
       {!current && <button type="button" className="ct-button" aria-label={'打开 ' + m.label} onClick={onOpen}>打开</button>}
+      <button type="button" className="ct-button" aria-label={'设置 ' + m.label} onClick={onConfigure}>设置</button>
+      {!preferred && <button type="button" className="ct-button" aria-label={'默认打开 ' + m.label} onClick={() => setError(onPrefer() ? '' : '浏览器不允许保存。')}>设为默认</button>}
       {!m.local && <><button type="button" className="ct-button" aria-label={'改名 ' + m.label} onClick={() => { setName(m.label); setMode('rename'); }}>改名</button>
         <button type="button" className="ct-button" aria-label={'移除 ' + m.label} onClick={() => setMode('remove')}>移除</button></>}</div>}
     {mode === 'remove' && <div className="machine-actions"><span>只从这里移除，那台机器上的任务不受影响。</span>

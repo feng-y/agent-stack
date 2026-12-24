@@ -1,19 +1,18 @@
 import { useState, type FormEvent } from 'react';
-import { reason, type RuntimeOption } from '../../ui/host.ts';
+import { reason } from '../../ui/host.ts';
 import { sayWhen } from '../src/schedule.ts';
 import { newFace, sourceLabel, type BotNote, type BotState, type BotTalk, type BotView } from '../src/view.ts';
 import type { BotsHost } from './bots-page.tsx';
 import { Face } from './face.tsx';
 
 export type Toast = { text: string; undo?: () => void };
-type Props = { bot: BotView; state: BotState; host: BotsHost; how: string; runtimes: RuntimeOption[] | undefined; update: (bot: BotView) => void; act: (work: () => Promise<BotTalk>) => Promise<boolean>; toast: (t: Toast) => void };
+type Props = { bot: BotView; state: BotState; host: BotsHost; update: (bot: BotView) => void; act: (work: () => Promise<BotTalk>) => Promise<boolean>; toast: (t: Toast) => void };
 
 /** What a Bot carries: when it wakes, what it reads, what it remembers, what it is for and what runs it. */
-export function Panel({ bot, state, host, how, runtimes, update, act, toast }: Props) {
+export function Panel({ bot, state, host, update, act, toast }: Props) {
   const { api } = host, [busy, setBusy] = useState(false), [duty, setDuty] = useState<string | null>(null), [text, setText] = useState(''), [everyone, setEveryone] = useState(false);
   const change = async (work: () => Promise<BotView>, done?: Toast) => { setBusy(true); try { update(await work()); if (done) toast(done); return true; } catch (error) { toast({ text: reason(error) }); return false; } finally { setBusy(false); } };
   const forget = (n: BotNote) => change(() => api.forget(bot.id, n.id), { text: '已忘记', undo: () => void change(() => api.remember(bot.id, n.text, n.everyone)) });
-  const pick = runtimes?.find(r => r.id === bot.choice) ?? runtimes?.find(r => bot.builtin || r.agent === bot.agent);
   return <>
     <div className="bot-id"><Face face={bot.face} size={92} state={state}/><h2>{bot.name}</h2><p>{bot.job}</p><button type="button" className="bot-x" disabled={busy} onClick={() => void change(() => api.save(bot.id, { face: newFace([bot.face.c]) }))}>换个样子</button></div>
     {!bot.builtin && <section><h3>定时</h3>{bot.routines.map(r => <div className="bot-item" key={r.id}><div>{r.title}<small>{sayWhen(r.when)}{r.last && `，上次 ${new Date(r.last.at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}${r.last.quiet ? ' 没有新内容' : ''}`}</small>
@@ -33,10 +32,7 @@ export function Panel({ bot, state, host, how, runtimes, update, act, toast }: P
       {duty === null ? bot.builtin && bot.id !== 'chief' ? <p className="bot-quiet">随产品一起更新，不能在这里修改。</p> : <div className="bot-duty">{bot.duty}</div>
         : <form onSubmit={e => { e.preventDefault(); void change(() => api.save(bot.id, { duty }), { text: '职责已更新，下一句话开始生效' }).then(ok => { if (ok) setDuty(null); }); }}>
           <textarea rows={10} aria-label="职责" value={duty} onChange={e => setDuty(e.target.value)}/><div className="bot-opts"><button className="bot-btn bot-main" disabled={busy || !duty.trim()}>保存</button><button type="button" className="bot-btn" onClick={() => setDuty(null)}>取消</button></div></form>}</section>
-    <section><h3>运行方式</h3>{!bot.talks ? <p className="bot-quiet">每次对话时选择。</p> : bot.editable || bot.builtin ? <div className="bot-run">
-        <select aria-label="执行入口" value={pick?.id ?? ''} disabled={busy || !runtimes} onChange={e => void change(() => api.save(bot.id, { choice: e.target.value, model: '' }))}>{!pick && <option value="">暂不可用</option>}{runtimes?.map(r => <option key={r.id} value={r.id} disabled={!r.ready}>{r.name}{!r.ready && '（不可用）'}</option>)}</select>
-        <select aria-label="模型" value={bot.model} disabled={busy || !pick} onChange={e => void change(() => api.save(bot.id, { choice: pick!.id, model: e.target.value }))}><option value="">默认模型</option>{bot.model && !pick?.models.some(m => m.id === bot.model) && <option value={bot.model} disabled>{bot.model}（已下线）</option>}{pick?.models.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</select></div>
-      : <p className="bot-quiet">{how}</p>}<p className="bot-quiet">只读资料和回答，不能替你操作。</p>
+    <section><h3>权限</h3><p className="bot-quiet">只读资料和回答，不能替你操作。</p>
       {!bot.builtin && <div className="bot-item"><div>{bot.paused ? '已停用，不会定时醒来' : '启用中'}</div><Switch on={!bot.paused} label="启用" disabled={busy} flip={() => void change(() => api.save(bot.id, { paused: !bot.paused }))}/></div>}</section>
   </>;
 }

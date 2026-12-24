@@ -19,7 +19,7 @@ export function Face({ face: { c, s, e, w, r }, size, state = '', grey }: { face
     const t = i / 72 * Math.PI * 2, d = 17.4 * (1 + depth * Math.cos(petals * t + r));
     return `${(20 + d * Math.cos(t)).toFixed(2)} ${(20 + d * Math.sin(t)).toFixed(2)}`;
   });
-  return <span className="bot-face" data-state={state} data-grey={grey || undefined} style={{ width: size, height: size }}><svg viewBox="0 0 40 40" aria-hidden="true">
+  return <span className="bot-face" data-state={state} data-grey={grey || undefined} style={{ width: size, height: size, padding: size * .07, background: `color-mix(in srgb, ${COLORS[c]} 20%, #fff)` }}><svg viewBox="0 0 40 40" aria-hidden="true">
     <path d={`M${points.join('L')}Z`} fill={COLORS[c]}/>
     <g className="bot-look"><g className="bot-eyes" style={{ animationDelay: `-${(c * .7 + s).toFixed(1)}s` }}>{state === 'off' ? <>{arc(13.6, false)}{arc(26.4, false)}</> : <>{eye(e, 13.6)}{eye(e, 26.4)}</>}</g></g>{WEAR[w]}</svg></span>;
 }

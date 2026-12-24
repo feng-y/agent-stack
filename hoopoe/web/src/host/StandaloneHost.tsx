@@ -153,7 +153,7 @@ export function StandaloneHost() {
     const shown = () => pageRef.current.view === 'peer' ? pageRef.current.machine : null;
     const peer = page;
     content = <PeerView key={page.machine} machine={page.machine} channel={page.channel} goal={page.goal} settings={page.settings ?? null}
-      onMachine={machine => go({ view: 'peer', machine, channel: null, goal: null })}
+      onMachine={(machine, settings) => go({ view: 'peer', machine, channel: null, goal: null, settings: settings ?? null })}
       onSettings={settings => go({ ...peer, settings })}
       onOpen={forWorkspace(page.machine, shown, (goal: string, channel: string | null) => go({ ...peer, goal, channel, settings: null }))}
       onChannel={forWorkspace(page.machine, shown, (channel: string | null) => go({ ...peer, channel, goal: null, settings: null }))} draftStore={draftStore} />;

@@ -54,12 +54,13 @@ export function PipelineSettings({ machine }: { machine: string }) {
   </section>;
 }
 
-export function BotSettings({ machine, onRuntimeSettings }: { machine: string; onRuntimeSettings: () => void }) {
+/** `titled`: the page around it does not name the Bot yet. */
+export function BotSettings({ machine, titled = true, onRuntimeSettings }: { machine: string; titled?: boolean; onRuntimeSettings: () => void }) {
   const [scope, pick] = useState<'soul' | 'memory'>('soul');
   return <section className="peer-runtime-picker" aria-label="开发 Bot 和 Memory">
     <div className="peer-settings-section-head">
-      <div><h3>开发 Bot</h3><p>开发任务都按这里的职责和记忆工作。用什么程序和模型在另一页设置，不必先连接 Magpie。</p></div>
-      <button type="button" className="ct-button" onClick={onRuntimeSettings}>配置 Runtime 与模型</button>
+      <div>{titled && <h3>开发 Bot</h3>}<p>开发任务都按这里的职责和记忆工作。改动只影响之后新建的任务。</p></div>
+      <button type="button" className="ct-button" onClick={onRuntimeSettings}>选择程序与模型</button>
     </div>
     <div className="peer-settings-toggle" role="group" aria-label="Bot 设置范围">
       <button type="button" className="ct-button" aria-pressed={scope === 'soul'} onClick={() => pick('soul')}>职责</button>
@@ -70,13 +71,13 @@ export function BotSettings({ machine, onRuntimeSettings }: { machine: string; o
 }
 
 export function ProjectMemorySettings({ machine, channel }: { machine: string; channel: string }) {
-  return <section className="peer-runtime-picker" aria-label="项目 Memory">
-    <h3>项目 Memory</h3>
+  return <section className="peer-runtime-picker" aria-label="项目记忆">
+    <h3>项目记忆</h3>
     <BotEditor machine={machine} field="project" channel={channel}/>
   </section>;
 }
 
-const BOT_LABEL: Record<BotField, string> = { soul: 'Bot 模板', memory: 'Bot 共用 Memory', project: '项目 Memory' };
+const BOT_LABEL: Record<BotField, string> = { soul: '职责', memory: '共用记忆', project: '项目记忆' };
 
 function BotEditor({ machine, field, channel }: { machine: string; field: BotField; channel: string }) {
   const [load] = useState(() => (signal: AbortSignal) => peers.botSettings(machine, channel, signal));
@@ -103,25 +104,24 @@ function BotEditor({ machine, field, channel }: { machine: string; field: BotFie
       const receipt = await peers.saveBotSetting(machine, channel, field, edit.text, edit.expect);
       if (receipt.text !== edit.text.trim()) throw Error('未收到对应版本，请重新读取。');
       setData({ ...data, fields: { ...data.fields, [field]: receipt } }); setEdit(undefined);
-      setEditing(false); setFeedback('已保存。新 Task 创建时采用。');
+      setEditing(false); setFeedback('已保存。之后新建的任务会用到。');
     } catch (error) {
       setFeedback(error instanceof Error ? error.message : '保存结果待核对。');
     } finally { busy.current = false; setSaving(false); reload(v => v + 1); }
   }}>
-    {down ? <p role="status">Bot 设置暂不可读。 <button type="button" className="ct-button" onClick={() => reload(v => v + 1)}>重试</button></p>
-      : !data && <p role="status">正在读取 Bot 设置…</p>}
+    {down ? <p role="status">暂时读不了。 <button type="button" className="ct-button" onClick={() => reload(v => v + 1)}>重试</button></p>
+      : !data && <p role="status">正在读取…</p>}
     {data && current && <>
       {field === 'soul' ? <>
-        <h4>{data.bot.name} <small>{data.bot.version}</small></h4>
-        <p><strong>{current.text ? '使用工作区覆盖' : '使用 Core 内置职责'}</strong> · 仅对新 Task 生效。</p>
-        <details><summary>查看内置职责</summary><pre className="peer-bot-text">{data.defaultSoul}</pre></details>
-      </> : <p><strong>{current.text ? '已配置' : '未配置'}</strong> · {field === 'project' ? `只用于 ${channel} 的新 Task。` : '用于此工作区所有新 Task。'}</p>}
+        <p><strong>{current.text ? '正在用你写的职责' : '正在用自带的职责'}</strong></p>
+        {!editing && !current.text && <pre className="peer-bot-text">{data.defaultSoul}</pre>}
+      </> : <p><strong>{current.text ? '已经记住下面的内容' : '还没有记住什么'}</strong> · {field === 'project' ? `只用于 ${channel} 的新任务。` : '这个工作区的新任务都会用到。'}</p>}
       {!editing && <>
-        {current.text && <details><summary>查看保存内容</summary><pre className="peer-bot-text">{current.text}</pre></details>}
-        <div><button type="button" className="ct-button" disabled={down} onClick={() => setEditing(true)}>编辑{label}</button></div>
+        {current.text && <pre className="peer-bot-text">{current.text}</pre>}
+        <div><button type="button" className="ct-button" disabled={down} onClick={() => setEditing(true)}>修改{label}</button></div>
       </>}
       {editing && <>
-      {field === 'soul' && <p>可使用 Orca 的 SOUL.md 文本。留空沿用 Core 默认职责。</p>}
+      {field === 'soul' && <p>留空就用自带的职责。</p>}
       <label>{label}<textarea rows={5} value={edit?.text ?? current.text} disabled={down || saving}
         onChange={e => change(e.target.value)}/></label>
       {field !== 'project' && <FoundBots machine={machine} field={field} disabled={down || saving} onPick={change}/>}

@@ -10,8 +10,8 @@ try {
   await page.goto(launch);
   await page.waitForFunction(()=>!location.hash);
   await page.getByRole('link',{name:'设置',exact:true}).click();
-  await page.getByRole('button',{name:'添加机器',exact:true}).click();
-  const adding=page.getByRole('dialog',{name:'添加机器'});
+  await page.getByRole('button',{name:'添加工作区',exact:true}).click();
+  const adding=page.getByRole('dialog',{name:'添加工作区'});
   await adding.getByRole('button',{name:'添加 closed-ssh',exact:true}).click();
   await adding.getByText('不能免密登录').waitFor();
   if (process.env.HOOPOE_TEST_SCREENSHOTS) await page.screenshot({path:process.env.HOOPOE_TEST_SCREENSHOTS+'/discover-ssh.png'});
@@ -19,6 +19,7 @@ try {
   await adding.getByText('已添加',{exact:true}).waitFor();
   await adding.getByRole('button',{name:'关闭',exact:true}).click();
   await page.getByRole('button',{name:'打开 fresh-ssh',exact:true}).waitFor();
+  await page.getByRole('button',{name:'添加工作区',exact:true}).click();
   assert.equal((await page.request.post(new URL('/api/chief/v1/machines/ssh-add',launch).href,
     {data:{ssh:'fresh-ssh'},headers:{Origin:'https://example.invalid'}})).status(),403);
   const payload={key:'fixture-host',label:'Fixture Core',ssh:'fixture-ssh',node,cli};
@@ -39,9 +40,10 @@ try {
   await page.waitForURL(u=>u.searchParams.get('machine')==='fixture-host');
   await page.getByRole('button',{name:'关联已有项目',exact:true}).waitFor();
   await page.getByRole('link',{name:'设置',exact:true}).click();
+  await page.getByRole('navigation', { name: '设置', exact: true }).getByRole('button', { name: 'Fixture Core', exact: true }).click();
   await page.getByRole('button',{name:'Bot 与记忆',exact:true}).click();
-  await page.getByRole('button',{name:'配置 Runtime 与模型',exact:true}).waitFor();
-  await page.getByRole('button',{name:'工作区与项目',exact:true}).click();
+  await page.getByRole('button',{name:'选择程序与模型',exact:true}).waitFor();
+  await page.getByRole('button',{name:'项目',exact:true}).click();
   await page.getByRole('region',{name:'工作区设置入口'}).getByRole('button',{name:'关联已有项目',exact:true}).click();
   await page.getByRole('button',{name:'关联 repo',exact:true}).waitFor();
   if (process.env.HOOPOE_TEST_SCREENSHOTS) await page.screenshot({path:process.env.HOOPOE_TEST_SCREENSHOTS+'/discover-project.png'});
