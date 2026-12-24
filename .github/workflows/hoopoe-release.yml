@@ -65,6 +65,12 @@ jobs:
       matrix:
         # Linux and Apple silicon decide a release. Intel is reported, but does not hold one back.
         os: [ubuntu-latest, macos-latest, macos-15-intel]
+        node: ['22.23.2']
+        include:
+          - os: ubuntu-latest
+            node: '22.18.0'
+          - os: macos-latest
+            node: '24'
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.os == 'macos-15-intel' }}
     timeout-minutes: 15
@@ -72,7 +78,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '22.23.2'
+          node-version: ${{ matrix.node }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

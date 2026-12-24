@@ -107,8 +107,9 @@ def install(home, archive, digest, node):
         raise ValueError("archive checksum mismatch")
     node=stable_node(Path(shutil.which(node) or node).expanduser().resolve(strict=True))
     version=subprocess.check_output([node,"-p","process.versions.node"],text=True).strip().split(".")
-    if int(version[0])!=22 or int(version[1])<20:
-        raise ValueError("Node >=22.20.0 <23 required")
+    major,minor=int(version[0]),int(version[1])
+    if not (major==22 and minor>=18 or major>=24):
+        raise ValueError("Node 22.18 or later 22.x, or 24 and later, required")
     releases=home/"releases"
     releases.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".verify-",dir=home) as d:
