@@ -58,7 +58,7 @@ export const BOT_TEMPLATES: BotTemplate[] = [
       { title: '审查配置', when: { days: [1], at: ['10:00'] }, prompt: '审查主人的配置，提出最多 3 条升级或删减方案，每条写清改哪里、原文、改成什么和依据，然后问主人批准哪几条。' }],
     sources: [
       { kind: 'web', url: 'https://github.com/cursor/plugins/commits/main/pstack.atom', name: 'pstack 的更新' }, { kind: 'web', url: 'https://github.com/poteto.atom', name: 'poteto 的 GitHub 动态' },
-      { kind: 'web', url: 'https://karpathy.github.io/feed.xml', name: 'Karpathy 的博客' }, { kind: 'web', url: 'https://www.thariq.io/', name: 'Thariq 的网站' },
+      { kind: 'web', url: 'https://karpathy.github.io/feed.xml', name: 'Karpathy 的博客' }, { kind: 'web', url: 'https://www.thariq.io/', name: 'Thariq 的网站' }, { kind: 'web', url: 'https://www.anthropic.com/engineering', name: 'Anthropic 工程博客' },
       { kind: 'web', url: 'https://github.com/stablyai/orca/releases.atom', name: 'Orca 的发布' }, { kind: 'web', url: 'https://github.com/anthropics/claude-code/releases.atom', name: 'Claude Code 的发布' },
       { kind: 'files', path: '~/.claude/CLAUDE.md' }, { kind: 'files', path: '~/.claude/pstack-models.md' }, { kind: 'files', path: '~/.codex/AGENTS.md' }, { kind: 'files', path: '~/.claude/skills' }, { kind: 'bots' }] },
   { id: 'pr-review', orca: 'pr-review', name: '老审', job: '评审等你看的 PR，指出有风险的改动', about: '评审等你看的 PR',

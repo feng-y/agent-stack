@@ -106,7 +106,7 @@ export function readPage(body: string): { note: string; text: string } {
   const items = body.match(/<(entry|item)\b[\s\S]*?<\/\1>/g);
   if (!items) return { note: '网页', text: cut(plain(body), 14_000) };
   const of = (item: string, ...names: string[]) => { for (const n of names) { const m = new RegExp(`<${n}\\b[^>]*>([\\s\\S]*?)</${n}>`).exec(item); if (m) return plain(m[1]!); } return ''; };
-  return { note: `最近 ${Math.min(items.length, 15)} 条`, text: items.slice(0, 15).map(i => [of(i, 'published', 'updated', 'pubDate', 'dc:date'), of(i, 'title'), /<link\b[^>]*href="([^"]+)"/.exec(i)?.[1] ?? of(i, 'link'), cut(of(i, 'content', 'content:encoded', 'summary', 'description'), 900)].filter(Boolean).join('\n')).join('\n\n') };
+  return { note: `最近 ${Math.min(items.length, 15)} 条`, text: items.slice(0, 15).map((i, n) => [of(i, 'published', 'updated', 'pubDate', 'dc:date'), of(i, 'title'), /<link\b[^>]*href="([^"]+)"/.exec(i)?.[1] ?? of(i, 'link'), cut(of(i, 'content', 'content:encoded', 'summary', 'description'), n < 4 ? 3500 : 700)].filter(Boolean).join('\n')).join('\n\n') };
 }
 
 const skill = (text: string) => { const d = /^description:\s*(?:[>|][+-]?\s*\n)?\s*(.+)/m.exec(text.slice(0, 4000))?.[1] ?? ''; return d.length > 110 ? d.slice(0, 110) + '…' : d; };
