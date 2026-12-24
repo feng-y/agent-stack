@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react';
-import { peers, type SshProbeDto } from '../api/http.ts';
+import { useState } from 'react';
+import { peers } from '../api/http.ts';
 import type { ChannelDto } from '../api/types.ts';
 import { useRead } from './useRead.ts';
 
@@ -9,61 +9,6 @@ const useDiscovery = (machine: string) => {
   const [load] = useState(() => (signal: AbortSignal) => peers.discover(machine, signal));
   return useRead(load, 0, ONCE);
 };
-
-const PROBE_TEXT: Record<SshProbeDto['state'] | 'checking' | 'failed', string> = {
-  checking: '正在连接…', failed: '没有收到结果，请重试', found: '已安装 Hoopoe', registered: '已添加', local: '就是当前这台机器',
-  uninitialized: '已安装 Hoopoe，还没有初始化', missing: '没有安装 Hoopoe', auth: '不能免密登录', unreachable: '连接不上',
-  hostkey: '主机密钥未确认，先在终端里 ssh 一次', unreadable: 'Hoopoe 没有正常应答',
-};
-type Row = SshProbeDto | { state: 'checking' | 'failed' };
-
-export function SshHosts({ onSaved, onOpen }: { onSaved: () => void; onOpen: (id: string) => void }) {
-  const [load] = useState(() => (signal: AbortSignal) => peers.sshHosts(signal));
-  const { data: hosts, down } = useRead(load, 0, ONCE);
-  const [rows, setRows] = useState<Record<string, Row>>({});
-  const active = useRef(new Set<string>());
-  const [error, setError] = useState('');
-  const ask = async (ssh: string, add = false) => {
-    if (active.current.has(ssh)) return;
-    active.current.add(ssh);
-    const put = (row: Row) => setRows(current => ({ ...current, [ssh]: row }));
-    put({ state: 'checking' });
-    try {
-      const row = await (add ? peers.sshAdd : peers.sshProbe)(ssh);
-      put(row);
-      if (add && row.state === 'registered') onSaved();
-    } catch (reason) {
-      put({ state: 'failed' });
-      setError(reason instanceof Error ? reason.message : '没有收到结果，请重试。');
-    } finally { active.current.delete(ssh); }
-  };
-  const all = async () => {
-    setError('');
-    const queue = (hosts ?? []).map(h => h.ssh).filter(ssh => rows[ssh]?.state !== 'registered');
-    // Four connections at a time leaves the browser room for the page's own reads.
-    await Promise.all(Array.from({ length: 4 }, async () => { for (let next; (next = queue.shift());) await ask(next); }));
-  };
-  const checking = Object.values(rows).some(row => row.state === 'checking');
-  return <>
-    <p>主机来自 Hoopoe 所在机器的 <code>~/.ssh/config</code>。检测时才会连接，不需要输入密码或私钥。</p>
-    {down ? <p role="status">SSH 主机列表暂不可读，可以手动填写。</p>
-      : !hosts ? <p role="status">正在读取 SSH 主机…</p>
-      : !hosts.length ? <p role="status">SSH 配置里没有可用的主机。</p> : <>
-        <button type="button" className="ct-button" disabled={checking} onClick={() => void all()}>{checking ? '正在检测…' : '检测全部'}</button>
-        <ul className="peer-settings-list" aria-label="SSH 主机">{hosts.map(({ ssh, host }) => {
-          const row = rows[ssh];
-          const add = row?.state === 'found' || row?.state === 'uninitialized';
-          const verb = row?.state === 'uninitialized' ? '初始化并添加' : add ? '添加' : row ? '重新检测' : '检测';
-          return <li key={ssh}>
-            <div><b>{ssh}</b><small>{host !== ssh && host + ' · '}{row ? PROBE_TEXT[row.state] : '未检测'}</small></div>
-            {row?.state === 'registered' ? <button type="button" className="ct-button" aria-label={'打开 ' + row.label} onClick={() => onOpen(row.key)}>打开</button>
-              : row?.state !== 'local' && <button type="button" className="ct-button" disabled={row?.state === 'checking'} aria-label={verb + ' ' + ssh}
-                onClick={() => { setError(''); void ask(ssh, add); }}>{verb}</button>}
-          </li>;
-        })}</ul></>}
-    {error && <p role="alert">{error}</p>}
-  </>;
-}
 
 const SHOWN = 8;
 export function FoundProjects({ machine, disabled, onPick }: { machine: string; disabled: boolean; onPick: (entry: ChannelDto) => void }) {

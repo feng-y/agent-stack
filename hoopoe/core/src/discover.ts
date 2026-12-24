@@ -2,9 +2,9 @@ import { execFile } from 'node:child_process';
 import { globSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
-import { cliPath, hex, PEER_PROTOCOL, slug, sshArgs } from './peers.js';
+import { cliPath, hex, PEER_PROTOCOL, slug, sshArgs, sshTarget } from './peers.js';
 
-export interface SshHost { ssh: string; host: string }
+export interface SshHost { ssh: string; host: string; user?: string }
 export type Probe = { state: 'found'; node: string; cli: string } | { state: 'uninitialized' | 'missing' | 'hostkey' | 'auth' | 'unreachable' | 'unreadable' };
 
 // OpenSSH arguments: double quotes group, an unquoted # starts a comment.
@@ -48,7 +48,7 @@ export function sshHosts(path = resolve(homedir(), '.ssh/config')): SshHost[] {
   }
   // A git-only account can never run Hoopoe.
   return [...found].filter(([alias, entry]) => entry.user !== 'git' && alias !== 'github.com')
-    .map(([ssh, entry]) => ({ ssh, host: entry.host ?? ssh }));
+    .map(([ssh, entry]) => ({ ssh, host: entry.host ?? ssh, ...(entry.user ? { user: entry.user } : {}) }));
 }
 
 // Fixed program text; the alias is the only variable argument. `exec` hands the request on stdin to the remote Core.
@@ -69,7 +69,7 @@ const overSsh: Run = async (alias, command, request) => {
 
 /** Ask one host for its Core. A Core refuses an unpinned request with its own identity, so finding it runs nothing. */
 export async function probe(alias: string, init = false, run: Run = overSsh): Promise<Probe> {
-  if (!slug.test(alias)) throw Error('invalid SSH alias');
+  if (!sshTarget.test(alias)) throw Error('invalid SSH alias');
   const id = '0'.repeat(32);
   const { code, stdout, stderr } = await run(alias, script(init), JSON.stringify({ v: PEER_PROTOCOL, id, node: id, op: 'status', args: {} }));
   if (code === 44) return { state: 'missing' };

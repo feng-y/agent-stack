@@ -1,0 +1,8 @@
+.sign-in { display: grid; place-items: center; box-sizing: border-box; min-height: 100dvh; padding: 24px; background: #f5f7fa; color: #202532; color-scheme: light; font: 15px/1.7 -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; }
+.sign-in > div { box-sizing: border-box; width: min(440px, 100%); padding: 32px; border: 1px solid #e4e8ef; border-radius: 16px; background: #fff; }
+.sign-in h1 { margin: 0 0 12px; font-size: 20px; font-weight: 600; }
+.sign-in p { margin: 0 0 12px; }
+.sign-in-command { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-radius: 10px; background: #1c2230; color: #fff; }
+.sign-in-command code { font: 14px ui-monospace, "SF Mono", Consolas, monospace; user-select: all; }
+.sign-in-command button { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: #a9c3f6; font: inherit; font-size: 13px; cursor: pointer; }
+.sign-in small { color: #6b7382; font-size: 13px; }

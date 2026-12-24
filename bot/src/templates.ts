@@ -1,12 +1,13 @@
 import type { BotFace, BotRoutine, BotSource } from './view.js';
 
 /**
- * Bots to start from. `orca` names the template of Orca (https://github.com/stablyai/orca) whose duties and working
+ * The Bots that come with the product. Each is there from the start and sleeps until a person binds a Runtime to it. `orca` names the template of Orca (https://github.com/stablyai/orca) whose duties and working
  * method were adapted; its license is below. Orca's Bots have connectors and tools; these read
  * what the host reads for them and answer, so templates that need Slack, Linear, mail, a calendar or a workspace are not here.
  */
 export type BotTemplate = { id: string; orca?: string; name: string; job: string; about: string; duty: string; face: BotFace; routines: Omit<BotRoutine, 'id' | 'on'>[]; sources: BotSource[] };
 
+export const templateBot = (id: string) => 'bot-' + id;
 const workdays = [1, 2, 3, 4, 5];
 const github = (...reads: Extract<BotSource, { kind: 'github' }>['read'][]): BotSource[] => reads.map(read => ({ kind: 'github', repo: '', read }));
 

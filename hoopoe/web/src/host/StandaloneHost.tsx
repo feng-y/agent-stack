@@ -1,7 +1,7 @@
 import { Monitor, ArrowUp, Boxes, ChevronRight, Folder, LayoutDashboard, Menu, Paperclip, Plus, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { errorCode } from '../api/error.ts';
-import { goalCatalog } from '../api/http.ts';
+import { goalCatalog, signIn } from '../api/http.ts';
 import type { ApiErrorCode, StateDto, ThreadSummary } from '../api/types.ts';
 import { ERROR_TEXT, label, stalledText } from '../components/ui.tsx';
 import { summaryText, threadName, workStatusText } from '../components/coreText.ts';
@@ -11,6 +11,7 @@ import { HerdrViewer } from '../features/agents/HerdrViewer.tsx';
 import { DEFAULT_WORKSPACE_KEY, localDraftStore } from './store/browser.ts';
 import { MachineSettings, PeerView, settingsRoute, type SettingsRoute } from './PeerView.tsx';
 import { forWorkspace } from './workbench.ts';
+import { SignIn } from './SignIn.tsx';
 import { PushControl } from './PushControl.tsx';
 import { Rail as EntryRail } from '../../../../ui/rail.tsx';
 import { BotsPage } from '../../../../bot/web/bots-page.tsx';
@@ -63,6 +64,7 @@ function writePage(page: Page, push: boolean) {
 }
 
 export function StandaloneHost() {
+  const signedIn = useSyncExternalStore(signIn.subscribe, signIn.get);
   const [draftStore] = useState(localDraftStore);
   const theme = (new URLSearchParams(location.search).get('theme') ?? 'system') as ChiefTheme;
   const [threads, setThreads] = useState<ThreadSummary[] | null>(null);
@@ -122,9 +124,14 @@ export function StandaloneHost() {
   const apps = useMemo(() => ({ bots: botsHost(draftStore, () => goRef.current({ view: 'workflow', page: null, run: null })), workflow: workflowHost(draftStore),
     own: [developmentBot(() => goRef.current({ view: 'peer', machine: 'local', channel: null, goal: null, settings: 'execution' }))] }), [draftStore]);
   const lastPages = useRef(new Map<string, Page>()); // an entry opens where the person left it
-  lastPages.current.set(page.view, page);
-  const open = (id: string) => go(lastPages.current.get(id) ?? (id === 'bots' ? { view: 'bots', bot: null } : id === 'workflow' ? { view: 'workflow', page: null, run: null }
-    : { view: 'peer', machine: draftStore.get(DEFAULT_WORKSPACE_KEY) ?? 'local', channel: null, goal: null }));
+  const entry = page.view === 'peer' && page.settings ? 'settings' : page.view;
+  lastPages.current.set(entry, page);
+  const open = (id: string) => {
+    const tasks = lastPages.current.get('peer') ?? { view: 'peer', machine: draftStore.get(DEFAULT_WORKSPACE_KEY) ?? 'local', channel: null, goal: null };
+    // Settings belong to the workspace whose Tasks were open last.
+    go(id === 'settings' ? { ...tasks, settings: 'workspace' } as Page : id === 'peer' ? tasks
+      : lastPages.current.get(id) ?? (id === 'bots' ? { view: 'bots', bot: null } : { view: 'workflow', page: null, run: null }));
+  };
 
   // The open Thread's counts come from the module's own snapshot, so the tree, header and Agents panel never disagree.
   // Leaving a Thread keeps that last snapshot, so the overview row reflects an answer immediately, not after the next 4s list poll.
@@ -171,9 +178,10 @@ export function StandaloneHost() {
       onState={state => setLive({ thread: page.thread, state })} />;
   }
 
+  if (!signedIn) return <SignIn/>;
   return (
     <div className="host" data-theme={theme} data-rail={railOpen || undefined} data-peer={railed || undefined}>
-      {railed && <EntryRail entries={RAIL} current={page.view} onOpen={open} />}
+      {railed && <EntryRail entries={RAIL} current={entry} onOpen={open} />}
       {!railed && <Rail threads={merged} error={error} page={page} onOverview={() => go({ view: 'overview' })}
         onMachine={machine => go(machine === 'local' ? { view: 'overview' } : { view: 'peer', machine, channel: null, goal: null })}
         onHerdr={() => go({ view: 'herdr' })} onNew={project => go({ view: 'new', project })} onOpen={openThread} onClose={() => setRailOpen(false)} />}

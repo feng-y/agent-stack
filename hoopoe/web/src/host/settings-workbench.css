@@ -93,3 +93,30 @@
 /* Hoopoe's settings inside another application's page. */
 [data-chief-time].ct-root.peer-root.peer-apple.hosted-settings { display: block; height: auto; overflow: visible; }
 .hosted-settings > .peer-settings-v4 { padding: 0; }
+
+/* Machines */
+.peer-settings-v4 .machine-list { list-style: none; margin: 8px 0; padding: 0; border: 1px solid var(--peer-line-2); border-radius: 12px; overflow: hidden; }
+.machine-list > li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-block-size: 60px; box-sizing: border-box; padding: 10px 16px; }
+.machine-list > li + li { border-block-start: 1px solid var(--peer-line); }
+.machine-dot { flex: none; inline-size: 8px; block-size: 8px; border-radius: 50%; background: var(--peer-line-2); }
+.machine-dot[data-state=up] { background: #2f9e63; }
+.machine-dot[data-state=down] { background: #c8453b; }
+.machine-name { flex: 1 1 200px; min-inline-size: 0; overflow-wrap: anywhere; }
+.machine-name b { font-weight: 500; }
+.machine-name small { color: var(--peer-muted); font-size: 13px; }
+.machine-list .machine-name small { display: block; }
+.machine-list form.machine-name { display: flex; gap: 8px; }
+.machine-list form.machine-name input { flex: 1; min-inline-size: 0; }
+.machine-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.machine-actions span { color: var(--peer-muted); font-size: 13px; }
+.machine-list p, .machine-add li p { flex-basis: 100%; }
+.machine-add { padding: 4px 8px 8px; }
+.machine-add h3 { margin-block: 16px 4px !important; color: var(--peer-muted); font-size: 13px !important; font-weight: 400; }
+.machine-add ul { list-style: none; margin: 0; padding: 0; }
+.machine-add li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-block-size: 44px; }
+.machine-add li > svg { flex: none; color: var(--peer-muted); }
+.machine-add .machine-name small { margin-inline-start: 10px; }
+.machine-added { display: inline-flex; align-items: center; gap: 6px; color: #23784b; font-size: 13px; }
+.machine-add form { display: flex; gap: 8px; margin-block-start: 6px; }
+.machine-add form input { flex: 1; min-inline-size: 0; }
+.machine-add code { user-select: all; overflow-wrap: anywhere; }

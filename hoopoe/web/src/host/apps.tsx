@@ -1,4 +1,4 @@
-import { Bot, ListChecks, Workflow } from 'lucide-react';
+import { Bot, ListChecks, Settings, Workflow } from 'lucide-react';
 import { botsApi } from '../../../../bot/web/api.ts';
 import type { BotsHost, HostBot } from '../../../../bot/web/bots-page.tsx';
 import type { RuntimeOption } from '../../../../ui/host.ts';
@@ -15,6 +15,7 @@ export const RAIL: RailEntry[] = [
   { id: 'peer', label: '任务', icon: ListChecks, href: './' },
   { id: 'bots', label: 'Bots', icon: Bot, href: './?view=bots' },
   { id: 'workflow', label: 'Workflow', icon: Workflow, href: './?view=workflow' },
+  { id: 'settings', label: '设置', icon: Settings, href: './?machine=local&settings=workspace', last: true },
 ];
 const AGENT: Record<string, string> = { 'native:claude-code': 'claude', 'native:codex': 'codex' };
 const runtimes = async (signal: AbortSignal): Promise<RuntimeOption[]> => (await peers.choices('local', signal)).choices.flatMap(c => AGENT[c.id] ? [{ id: c.id, agent: AGENT[c.id]!, name: c.name, ready: c.ready, models: c.models }] : []);

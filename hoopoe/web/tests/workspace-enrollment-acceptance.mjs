@@ -10,15 +10,15 @@ try {
   await page.goto(launch);
   await page.waitForFunction(()=>!location.hash);
   await page.getByRole('button',{name:'设置',exact:true}).click();
-  await page.getByRole('button',{name:'新增工作区',exact:true}).click();
-  const hosts=page.getByRole('list',{name:'SSH 主机'});
-  await page.getByRole('button',{name:'检测 closed-ssh',exact:true}).waitFor();
-  await page.getByRole('button',{name:'检测全部',exact:true}).click();
-  await hosts.getByText('不能免密登录').waitFor();
-  await hosts.getByText('192.0.2.1 · 已安装 Hoopoe，还没有初始化').waitFor();
+  await page.getByRole('button',{name:'添加机器',exact:true}).click();
+  const adding=page.getByRole('dialog',{name:'添加机器'});
+  await adding.getByRole('button',{name:'添加 closed-ssh',exact:true}).click();
+  await adding.getByText('不能免密登录').waitFor();
   if (process.env.HOOPOE_TEST_SCREENSHOTS) await page.screenshot({path:process.env.HOOPOE_TEST_SCREENSHOTS+'/discover-ssh.png'});
-  await page.getByRole('button',{name:'初始化并添加 fresh-ssh',exact:true}).click();
-  await page.getByRole('button',{name:'打开 fresh-ssh',exact:true}).first().waitFor();
+  await adding.getByRole('button',{name:'添加 fresh-ssh',exact:true}).click();
+  await adding.getByText('已添加',{exact:true}).waitFor();
+  await adding.getByRole('button',{name:'关闭',exact:true}).click();
+  await page.getByRole('button',{name:'打开 fresh-ssh',exact:true}).waitFor();
   assert.equal((await page.request.post(new URL('/api/chief/v1/machines/ssh-add',launch).href,
     {data:{ssh:'fresh-ssh'},headers:{Origin:'https://example.invalid'}})).status(),403);
   const payload={key:'fixture-host',label:'Fixture Core',ssh:'fixture-ssh',node,cli};
@@ -28,7 +28,7 @@ try {
   assert.equal((await post({...payload,node:'f'.repeat(32)},new URL(launch).origin)).status(),502);
   assert.equal((await (await page.request.get(url)).json()).length,2);
   const names={key:'工作区标识',label:'工作区名称',ssh:'已有 SSH 别名',node:'Core ID',cli:'Core 安装路径'};
-  await page.getByText('手动填写连接参数',{exact:true}).click();
+  await page.getByText('Hoopoe 装在别的路径时，手动填写',{exact:true}).click();
   for (const [key,label] of Object.entries(names)) await page.getByLabel(label,{exact:true}).fill(payload[key]);
   const response=page.waitForResponse(r=>r.url()===url && r.request().method()==='POST');
   await page.getByRole('button',{name:'核验并添加工作区',exact:true}).click();

@@ -6,6 +6,8 @@ import { dirname, join } from 'node:path';
 
 export const PEER_PROTOCOL = 'hoopoe-core.v1';
 export const slug = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/;
+/** An alias from the SSH config, or user@host. It can never read as an option. */
+export const sshTarget = /^(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,31}@)?[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/;
 export const hex = /^[0-9a-f]{32}$/;
 export const cliPath = /^\/[a-zA-Z0-9_.\/-]+\/hoopoe-core$/;
 // Keepalive drops a dead connection after about 30 s, so the next request opens a new one.
@@ -33,7 +35,7 @@ export function parsePeer(input: unknown): Peer {
   if (!input || typeof input !== 'object') throw Error('invalid peer');
   const p = input as Peer;
   if (Object.keys(p).sort().join() !== 'cli,key,label,node,ssh'
-    || p.key === 'local' || ![p.key, p.ssh].every(s => typeof s === 'string' && slug.test(s))
+    || p.key === 'local' || typeof p.key !== 'string' || !slug.test(p.key) || typeof p.ssh !== 'string' || !sshTarget.test(p.ssh)
     || typeof p.node !== 'string' || !hex.test(p.node)
     || typeof p.cli !== 'string' || !cliPath.test(p.cli)
     || typeof p.label !== 'string' || !p.label.trim() || p.label.length > 80 || /[\u0000-\u001f\u007f]/.test(p.label)) {

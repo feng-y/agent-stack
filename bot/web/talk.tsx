@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { ArrowUp, Bookmark, Clock } from 'lucide-react';
 import { reason } from '../../ui/host.ts';
 import { sayWhen } from '../src/schedule.ts';
-import { BOT_TEMPLATES } from '../src/templates.ts';
+import { BOT_TEMPLATES, templateBot } from '../src/templates.ts';
 import { sourceLabel, type BotCard, type BotEntry, type BotSummary, type BotTalk, type BotView } from '../src/view.ts';
 import type { BotsHost } from './bots-page.tsx';
 import { Face } from './face.tsx';
@@ -24,7 +24,7 @@ export function Talk({ bot, bots, talk, host, how, starting, act, go, retry, err
         <Entry entry={e} last={e === last} host={host} how={how} bot={bot} bots={bots} act={act} go={go} busy={!!talk?.busy}/></div>)}
       {waiting.map(b => <article className="bot-msg" key={b.id}><p>{b.name}在等你决定：{b.line}</p><p className="bot-opts"><button type="button" className="bot-btn" onClick={() => go(b.id)}>去看看{b.name}</button></p></article>)}
       {kits && <article className="bot-msg"><p>{starting ? '想把什么事交出去？说一句就行，或者从这些开始：' : '可以从这些开始，也可以直接说你想要的：'}</p>
-        <div className="bot-kits">{BOT_TEMPLATES.map(t => <button type="button" className="bot-kit" key={t.id} title={t.job} onClick={() => void act(() => host.api.template(t.id))}><Face face={t.face} size={26}/>{t.about}</button>)}</div></article>}
+        <div className="bot-kits">{BOT_TEMPLATES.map(t => <button type="button" className="bot-kit" key={t.id} title={t.job} onClick={() => go(templateBot(t.id))}><Face face={t.face} size={26}/>{t.about}</button>)}</div></article>}
       {talk?.busy && <p className="bot-busy" role="status"><span className="bot-turning"/>{talk.busy}</p>}
       {talk && !entries.length && <p className="bot-quiet">和{bot.name}说点什么。</p>}
     </div>

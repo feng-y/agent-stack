@@ -40,14 +40,13 @@ try {
   await assertWorkspace('local');
   await workspace().selectOption('fixture-host');
   await assertWorkspace('fixture-host');
-  await button('设置').click();
-  await page.getByLabel('浏览器默认工作区').selectOption('fixture-host');
-  await button('设为默认工作区').click();
-  await page.getByText('已保存默认工作区。', { exact: true }).waitFor();
+  await page.getByRole('link', { name: '设置', exact: true }).click();
+  await page.getByLabel('打开网页时默认用哪台').selectOption('fixture-host');
+  await button('设为默认').click();
+  await page.getByText('已保存。', { exact: true }).waitFor();
   const binding = page.getByRole('region', { name: '已登记工作区' });
   assert.equal(await binding.getByLabel('Core ID').isVisible(), false);
-  await binding.getByText('连接详情', { exact: true }).click();
-  await binding.getByText('fixture-ssh', { exact: true }).waitFor();
+  await binding.getByRole('list', { name: '机器' }).getByText(/fixture-ssh · 已连接/).waitFor();
   await shot('settings-01-workspace');
 
   await button('返回工作台').click();
@@ -108,7 +107,7 @@ try {
   await progress().locator('.peer-task-strip-line').getByText('启动受阻', { exact: true }).waitFor();
   await progress().getByRole('status').filter({ hasText: started.reason }).waitFor();
 
-  await button('设置').click();
+  await page.getByRole('link', { name: '设置', exact: true }).click();
   await button('模型与默认执行').click();
   const executionUrl = page.url();
   await shot('settings-02-execution');
@@ -239,7 +238,7 @@ try {
   assert.equal(await sidebar().getByRole('button', { name: 'Bot 与记忆', exact: true }).count(), 0);
   assert.equal(await sidebar().getByRole('button', { name: /工作区设置|新增工作区/ }).count(), 0);
   assert.equal(await sidebar().locator('footer button').count(), 1);
-  await sidebar().getByRole('button', { name: '设置', exact: true }).waitFor();
+  await page.getByRole('link', { name: '设置', exact: true }).waitFor();
   const folder = name => sidebar().getByRole('button', { name, exact: true });
   await folder('other').click();
   await sidebar().getByRole('group', { name: 'other 的任务' }).getByText('暂无任务').waitFor();
@@ -338,7 +337,7 @@ try {
 
   // Complete one real workspace template lifecycle without touching the existing task.
   await page.setViewportSize({width:1512,height:900});
-  await sidebar().getByRole('button',{name:'设置',exact:true}).click();
+  await page.getByRole('link', { name: '设置', exact: true }).click();
   await button('Pipeline').click();
   const defaultChoice = page.getByRole('button',{name:/rook-delivery@1/});
   assert.match(await defaultChoice.textContent(), /当前默认/);

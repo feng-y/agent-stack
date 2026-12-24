@@ -8,9 +8,10 @@ const peer = { key: 'pod', label: 'Pod', ssh: 'pod', node: 'a'.repeat(32), cli: 
 const respond = (request, change = {}) => JSON.stringify({ ...JSON.parse(request), status: 200, data: { ok: true }, ...change });
 
 test('SSH aliases and paths do not accept shell syntax or option-looking aliases', () => {
-  for (const patch of [{ ssh: '-oProxyCommand=x' }, { cli: '/tmp/x;id/hoopoe-core' }, { key: 'local' }])
+  for (const patch of [{ ssh: '-oProxyCommand=x' }, { ssh: '-x@pod' }, { ssh: 'me@-pod' }, { ssh: 'a@b@c' }, { key: 'me@pod' }, { cli: '/tmp/x;id/hoopoe-core' }, { key: 'local' }])
     assert.throws(() => parsePeer({ ...peer, ...patch }));
   assert.deepEqual(parsePeer(peer), peer);
+  assert.equal(parsePeer({ ...peer, ssh: 'me@10.0.0.1' }).ssh, 'me@10.0.0.1');
 });
 
 test('request identity is pinned and bodies never turn into SSH arguments', async () => {

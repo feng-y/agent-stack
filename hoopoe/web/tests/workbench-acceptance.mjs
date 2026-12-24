@@ -32,7 +32,7 @@ try {
   assert.equal(await page.getByRole('button', { name: '交办任务', exact: true }).count(), 0);
   await shot('01-empty-workspace');
 
-  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('link', { name: '设置', exact: true }).click();
   await page.getByRole('button', { name: 'Bot 与记忆', exact: true }).click();
   await page.getByRole('region', { name: '开发 Bot 和 Memory' }).getByText('不必先连接 Magpie', {exact:false}).waitFor();
   const readingChoices = response('runtime-choices');

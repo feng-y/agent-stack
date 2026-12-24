@@ -10,7 +10,8 @@ import { ArrowUp, PanelLeft, PanelRight, Plus, Settings, X } from 'lucide-react'
 import { agentGroups, candidateEvidence, deliveryReport, evidenceLink } from './report.ts';
 import { peers } from '../api/http.ts';
 import { useRead } from './useRead.ts';
-import { FoundProjects, SshHosts } from './Discovery.tsx';
+import { FoundProjects } from './Discovery.tsx';
+import { Machines } from './Machines.tsx';
 import { ExecutionSettings, RUNTIME_GROUPS } from './ExecutionSettings.tsx';
 import { WorkbenchPanels } from './WorkbenchPanels.tsx';
 import { WORKBENCH_DRAWER_QUERY } from './workbenchLayout.ts';
@@ -87,7 +88,8 @@ export function MachineSettings({ machine, onSelect }: { machine: string; onSele
   </>;
 }
 
-function WorkspaceEnrollment({onSaved,onOpen}: {onSaved:()=>void; onOpen:(id:string)=>void}) {
+/** For a Core that is not at its usual place. */
+function ManualMachine({onSaved,onOpen}: {onSaved:()=>void; onOpen:(id:string)=>void}) {
   const [form,change]=useState({key:'',label:'',ssh:'',node:'',cli:''});
   const [saving,setSaving]=useState(false);
   const [saved,setSaved]=useState<string>();
@@ -95,16 +97,8 @@ function WorkspaceEnrollment({onSaved,onOpen}: {onSaved:()=>void; onOpen:(id:str
   const lock=useRef(false);
   const fields=[['label','工作区名称','开发机'],['ssh','已有 SSH 别名','dev-linux'],['node','Core ID','运行 hoopoe-cli core-peer-id'],
     ['cli','Core 安装路径','/home/you/.local/bin/hoopoe-core']] as const;
-  const [open,setOpen]=useState(false);
   return <>
-    <div className="peer-settings-section-head">
-      <div><h2>工作区</h2><p>每台装了 Hoopoe 的机器是一个工作区。</p></div>
-      <button type="button" className="ct-button" aria-expanded={open} onClick={()=>setOpen(value=>!value)}>新增工作区</button>
-    </div>
-    <section className="peer-settings-inset" aria-label="新增工作区" hidden={!open}>
-    <h3>从 SSH 发现</h3>
-    {open && <SshHosts onSaved={onSaved} onOpen={onOpen}/>}
-    <details className="peer-settings-disclosure"><summary>手动填写连接参数</summary>
+    <details className="peer-settings-disclosure"><summary>Hoopoe 装在别的路径时，手动填写</summary>
     <form noValidate onSubmit={async e=>{
       e.preventDefault(); if (lock.current) return;
       const missing=fields.find(([key])=>!form[key].trim());
@@ -133,7 +127,7 @@ function WorkspaceEnrollment({onSaved,onOpen}: {onSaved:()=>void; onOpen:(id:str
     {error && <p role="alert">{error}</p>}
     {saved && <p role="status">已连接并保存。 <button type="button" className="ct-button" onClick={()=>onOpen(saved)}>打开新工作区</button></p>}
     </details>
-  </section></>;
+  </>;
 }
 
 function SettingsPage({ machine, route, channel, info, projects, loading, down, preferred, onPrefer, onSelect, onLinked, onRetry, onExecutionSettings, onOpenWorkspace, onOpenProject }: {
@@ -172,26 +166,19 @@ function SettingsPage({ machine, route, channel, info, projects, loading, down, 
         {route === 'workspace' && <>
           <p className="peer-settings-sub">管理 Hoopoe 能用的机器，以及当前机器上的项目。</p>
           <section className="peer-settings-card" aria-label="已登记工作区">
-            <WorkspaceEnrollment onSaved={() => recheck(v => v + 1)} onOpen={onOpenWorkspace}/>
-            {machinesDown && <p role="status">工作区列表暂不可读。</p>}
-            {!machines && !machinesDown && <p role="status">正在读取工作区…</p>}
-            <ul className="peer-settings-list">{(machines??[]).map(m=><li key={m.key}>
-              <div><b>{m.label}</b><small>{m.key===machine ? <>当前工作区 · <PeerHealth key={check} id={machine}/></> : '已添加 · 打开后检查连接'}{preferred===m.key && ' · 浏览器默认'}</small></div>
-              {m.key!==machine && <button type="button" className="ct-button" disabled={machinesDown} onClick={()=>onOpenWorkspace(m.key)}>打开 {m.label}</button>}
-            </li>)}</ul>
-            <details className="peer-settings-disclosure"><summary>连接详情</summary>
-              <p>{label} · <PeerHealth key={check} id={machine}/></p>
-              {owner?.ssh && <p>Host <code>{owner.ssh}</code> · Core <code>{owner.node}</code></p>}
-              <button type="button" className="ct-button" onClick={() => recheck(value => value + 1)}>重新检查连接</button>
-            </details>
+            <h2>机器</h2><p>每台装了 Hoopoe 的机器是一个工作区，有自己的项目和任务。</p>
+            {machines ? <Machines machines={machines} current={machine} preferred={preferred} onChanged={() => recheck(v => v + 1)} onOpen={onOpenWorkspace}
+              onRemoved={key => { if (key === preferred) { onPrefer('local'); select('local'); } if (key === machine) onOpenWorkspace('local'); }}/>
+              : <p role="status">{machinesDown ? '机器列表暂不可读。' : '正在读取…'}</p>}
+            <ManualMachine onSaved={() => recheck(v => v + 1)} onOpen={onOpenWorkspace}/>
             <div className="peer-provider-actions peer-settings-default">
-              <label>浏览器默认工作区<select value={chosen} disabled={machinesDown || !machines}
+              <label>打开网页时默认用哪台<select value={chosen} disabled={machinesDown || !machines}
                 onChange={e => { select(e.target.value); setFeedback(''); }}>
                 {!binding && <option value={chosen}>{chosen}</option>}
                 {machines?.map(m => <option key={m.key} value={m.key}>{m.label}</option>)}
               </select></label>
               <button type="button" className="ct-button" disabled={machinesDown || !binding || chosen===preferred}
-                onClick={() => setFeedback(onPrefer(chosen) ? '已保存默认工作区。' : '浏览器无法保存默认工作区。')}>设为默认工作区</button>
+                onClick={() => setFeedback(onPrefer(chosen) ? '已保存。' : '浏览器不允许保存。')}>设为默认</button>
             </div>
             {feedback && <p role="status">{feedback}</p>}
           </section>
@@ -678,7 +665,7 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
       workspace={<WorkspaceSwitch machine={machine} onSelect={selectWorkspace} onAdd={() => openSettings('workspace')}/>}
       onQuery={setSearch} onFilter={focusWorkspace} onCreate={() => create({ project: info?.name ?? null })} onLink={openLink}
       onExpand={(name, expanded) => updateProject(name, { expanded })} onPin={(name, pinned) => updateProject(name, { pinned })}
-      onProject={pick} onThread={openTask} onSettings={() => openSettings('workspace')}/>
+      onProject={pick} onThread={openTask}/>
     <WorkspaceTaskCreator machine={machine} projects={channels.data ?? []} disabled={!canLink} store={draftStore} request={creating}
       created={(id, project) => { refreshTasks(v => v + 1); openTask(id, project); }}/>
     {narrow && (sidebarOpen || contextOpen) && <button className="peer-scrim" type="button" aria-label="关闭侧栏面板" onClick={closePanels}/>}
@@ -740,7 +727,7 @@ function ChannelPage({ machine, channel, info, tasks, loading, down, unauthentic
     </div>}
     <div className="ct-scroll peer-channel-list">
       {down && <p role="status">
-        {unauthenticated ? <>浏览器会话已失效。请使用所属 Core 提供的工作台链接重新连接。</>
+        {unauthenticated ? '登录已失效。'
           : <>工作区暂不可用{tasks.length || info ? '，保留上次读取的结果' : ''}。 <button type="button" className="ct-button" onClick={onRetry}>重试</button></>}
       </p>}
       {!down && !loading && emptyWorkspace && !inbox.length && <div className="peer-conversation-empty">
