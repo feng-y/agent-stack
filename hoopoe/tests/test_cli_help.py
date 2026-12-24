@@ -14,13 +14,18 @@ class CliHelpTest(unittest.TestCase):
             return subprocess.run([sys.executable, "-m", "chief_time", *args], capture_output=True, text=True, timeout=30, env={**os.environ, "PYTHONPATH": SRC, "HOME": home, "CHIEF_TIME_CATALOG": home + "/goals"})
 
     def test_a_person_sees_a_short_help(self):
-        for args in ((), ("--help",)):
+        for args in ((), ("help",), ("--help",)):
             done = self.run_cli(*args)
             self.assertEqual((done.returncode, len(done.stdout.splitlines()) < 16, "hoopoe-core" in done.stdout), (0, True, True))
             self.assertNotIn("survey-watch", done.stdout)
 
-    def test_every_command_and_its_options_can_still_be_found(self):
-        self.assertIn("survey-watch-status", self.run_cli("help").stdout)
+    def test_full_help_has_every_command_once(self):
+        sys.path.insert(0, SRC)
+        from chief_time.cli import GROUPS, parser
+        grouped = " ".join(GROUPS.values()).split()
+        self.assertEqual(sorted(grouped), sorted(parser()._subparsers._group_actions[0].choices))
+        full = self.run_cli("help", "--full").stdout.split()
+        self.assertEqual([n for n in grouped if n not in full], [])
         self.assertIn("--interval", self.run_cli("survey-watch", "--help").stdout)
 
     def test_a_slip_names_the_likely_command_and_an_agent_still_gets_json(self):

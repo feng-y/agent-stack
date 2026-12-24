@@ -12,6 +12,7 @@ import subprocess
 import shlex
 import sqlite3
 import sys
+import textwrap
 import threading
 import time
 import uuid
@@ -507,7 +508,7 @@ HELP = """hoopoe-cli 主要给 Agent 用，输出是 JSON。你自己看状态�
   hoopoe-cli runtimes                列出执行入口
   hoopoe-cli doctor                  检查这台机器的安装
 
-  hoopoe-cli help                    列出全部命令
+  hoopoe-cli help --full             按用途列出全部命令
   hoopoe-cli 命令 --help             看一个命令的参数
 """
 
@@ -528,10 +529,29 @@ class _Parser(argparse.ArgumentParser):
         self.exit(2, message + "\n\n" + HELP)
 
 
-def all_commands():
-    names = sorted(parser()._subparsers._group_actions[0].choices)
-    width = max(map(len, names)) + 2
-    return "\n".join("  " + "".join(n.ljust(width) for n in names[i:i + 4]).rstrip() for i in range(0, len(names), 4))
+# Every command belongs to one group; a test fails when a new one is missing here.
+GROUPS = {
+    "看状态": "goals status page brief inspect history ui-state schema-status discover survey survey-watch survey-watch-status survey-read survey-status survey-assess",
+    "任务": "add update goal-propose goal-confirm goal-discard goal-accept criterion-check ask answer topic-add topic-update topic-show topics phase-set work-item-set fact-record handoff thread-status transfer-todo",
+    "主控": "activate mode start stop attach takeover driver start-driver rollout-driver tick timer claim settle recover-wake reconcile-wake",
+    "派活给 Agent": "launch send bind unbind adopt recover-plan recover-worker worker-inbox reconcile-action resolve-effect",
+    "对话": "chat group group-sync group-members group-message say post mail respond coordinate mention ack",
+    "执行入口": "runtimes runtime-choices runtime-select runtime-register runtime-pin runtime-bindings magpie-connect profiles profile-add native-execution",
+    "授权": "grant-environment revoke-environment permission-show grant-permission revoke-permission dispatch-permission-show",
+    "代码和合入": "worktrees worktree-create worktree-cleanup delivery-target review-open review-status delivery-merge delivery-reconcile",
+    "流程": "pipeline-bind pipeline-set pipeline-receipt pipeline-enter-review pipeline-return-development pipeline-observe-release pipeline-caster-preflight pipeline-caster-readback native-pipeline",
+    "产物和记忆": "artifact-pin artifacts artifact-show artifact-rebuild note notes note-show forget-note",
+    "Rook": "rook-account rook-projects rook-create rook-advance rook-update rook-act rook-link rook-show rook-activity rook-confirm-spec rook-sync rook-intents rook-reconcile",
+    "Bot": "bot",
+    "安装和服务": "service serve open-web doctor service-spec skill-path pi-extension-path install-skill install-herdr profile-export profile-import core-peer core-peer-id",
+}
+
+
+def full_help():
+    lines = ["hoopoe-cli 全部命令。看一个命令的参数：hoopoe-cli 命令 --help"]
+    for title, names in GROUPS.items():
+        lines += ["", title, textwrap.fill(names, 96, initial_indent="  ", subsequent_indent="  ", break_on_hyphens=False)]
+    return "\n".join(lines)
 
 
 def parser():
@@ -731,7 +751,10 @@ def parser():
 
 def main():
     if sys.argv[1:] in ([], ["help"]):
-        print(HELP if len(sys.argv) == 1 else "全部命令（参数用 hoopoe-cli 命令 --help 查看）：\n" + all_commands())
+        print(HELP, end="")
+        return 0
+    if sys.argv[1:] in (["help", "--full"], ["--help", "--full"], ["--full"]):
+        print(full_help())
         return 0
     a=parser().parse_args()
     from . import deployment

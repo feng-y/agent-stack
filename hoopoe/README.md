@@ -15,7 +15,7 @@ curl -fsSL https://github.com/feng-y/agent-stack/releases/latest/download/instal
 安装脚本核对校验值，把 Hoopoe 装到 `~/.local/share/hoopoe-workbench`，在 `~/.local/bin` 建立命令链接，
 再通过 launchd 或 systemd 用户服务开机自启。只安装、不自启：在 `sh` 前加 `HOOPOE_NO_SERVICE=1`。
 
-直接运行 `hoopoe-core` 会显示当前状态和常用命令。
+直接运行 `hoopoe-core` 会显示当前状态和常用命令。`hoopoe-core help --full` 和 `hoopoe-cli help --full` 列出全部命令。
 
 | 命令 | 作用 |
 |---|---|
