@@ -28,7 +28,7 @@ export type BotState = 'need' | 'work' | 'off' | '';
 export type BotSummary = { id: string; name: string; job: string; face: BotFace; agent: string; paused: boolean; builtin: boolean; state: BotState; line: string; at: number; dormant?: true };
 /** `everyone`: every Bot knows it. `from`: said in a conversation, or typed on the page. */
 export type BotNote = { id: string; text: string; createdAt: number; everyone: boolean; from: 'talk' | 'page' };
-/** `dormant`: it comes with the product and does nothing until a person binds a Runtime to it.
+/** `dormant`: not in use. Built in, it waits for a Runtime; otherwise it is a template to create a Bot from.
  * `editable` false: its duty came from code or a package. `talks` false: it is talked to elsewhere. */
 export type BotView = BotDraft & { id: string; agent: string; paused: boolean; builtin: boolean; editable: boolean; talks: boolean; notes: BotNote[]; dormant?: true };
 

@@ -58,8 +58,9 @@ test('words of a Bot change nothing: its own change waits for the click, and an 
 test('the Bots that come with the product sleep until a person binds a Runtime, and then exist once', async t => {
   const w = await desk(t), { desk: d } = w, find = async id => (await d.list()).filter(b => b.id === id);
   for (const x of BOT_TEMPLATES) assert.deepEqual(applyChange({ name: '', job: '', duty: '', face: { c: 0, s: 0, e: 0, w: 0, r: 0 }, routines: [], sources: [], choice: '', model: '' }, x).errors, [], x.id);
-  assert.deepEqual([(await d.list()).filter(b => b.dormant).length, (await find('bot-pr-review'))[0].state], [BOT_TEMPLATES.length, 'off']);
+  assert.deepEqual([(await d.list()).filter(b => b.dormant).map(b => b.name), await find('bot-pr-review'), (await d.read('bot-pr-review')).dormant], [['Poteto Bot', '小闸'], [], true], 'built-in ones are listed, templates are not');
   for (const early of [d.say('bot-pr-review', 'request-1', '在吗'), d.save('bot-pr-review', { name: 'x' }), d.remember('bot-pr-review', 'request-1', 'x')]) await assert.rejects(early, /还没有启用/);
+  assert.deepEqual((await d.list()).slice(0, 4).map(b => [b.name, b.dormant]), [['总管', undefined], ['Poteto Bot', true], ['小闸', true], ['Workflow Bot', undefined]]);
   w.now += 7 * 864e5; await d.tick(); assert.equal(w.seen.length, 0, 'a sleeping Bot costs nothing');
   await assert.rejects(d.activate('bot-pr-review', { repo: 'o/r' }), /执行入口/); await assert.rejects(d.activate('bot-pr-review', { choice: 'native:codex' }), /仓库/); await assert.rejects(d.activate('bot-pr-review', { choice: 'native:codex', repo: '--repo=x' }), /仓库/);
   const bot = await d.activate('bot-pr-review', { choice: 'native:codex', repo: 'https://github.com/o/r.git' });

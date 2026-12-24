@@ -181,9 +181,10 @@ export class BotDesk {
     const here = new Set((await this.host.listInstalled()).map(b => b.id));
     return BOT_TEMPLATES.filter(t => !here.has(templateBot(t.id)));
   }
-  /** Everyone there is, then the ones that come with the product and are not in use yet. */
+  /** Everyone there is, with the built-in ones that are not in use yet after the chief. */
   async list(): Promise<BotSummary[]> {
-    return [...await this.inUse(), ...(await this.dormant()).map(({ id, name, job, face }) => ({ id: templateBot(id), name, job, face, agent: '', paused: false, builtin: false, state: 'off' as const, line: job, at: 0, dormant: true as const }))];
+    const [chief, ...others] = await this.inUse(), asleep = (await this.dormant()).filter(t => t.main);
+    return [chief!, ...asleep.map(({ id, name, job, face }) => ({ id: templateBot(id), name, job, face, agent: '', paused: false, builtin: false, state: 'off' as const, line: job, at: 0, dormant: true as const })), ...others];
   }
   private async inUse(): Promise<BotSummary[]> {
     return Promise.all((await this.ids()).map(async id => {
@@ -199,7 +200,7 @@ export class BotDesk {
     if (!saved && !own) {
       const t = BOT_TEMPLATES.find(x => templateBot(x.id) === id);
       if (!t) throw new BotRefused(404, '没有这个 Bot');
-      return { id, ...applyChange(blank(), t).draft, agent: '', paused: false, builtin: false, editable: false, talks: false, notes: [], dormant: true };
+      return { id, ...applyChange(blank(), t).draft, agent: '', paused: false, builtin: !!t.main, editable: false, talks: false, notes: [], dormant: true };
     }
     const notes: BotNote[] = (saved ? await this.host.notes(id) : []).map(({ workRef, ...n }) => ({ ...n, from: workRef === 'page' ? 'page' : 'talk' }));
     const duty = own ? id === CHIEF ? CHIEF_DUTY : own.role : saved!.bundle.files['SOUL.md'] ?? '', profile = await this.profile(id, duty);
