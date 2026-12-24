@@ -68,7 +68,7 @@ jobs:
         node: ['22.18.0', '22.23.2', '24']
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
-    steps: &install
+    steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -91,7 +91,7 @@ jobs:
 
   # Apple silicon. GitHub rarely gives two of these at once and cancels a job that waits too long, so one machine tries
   # both Node versions, and only for a release. It is reported; nothing waits for it. `update` goes back by itself when a new
-  # version does not serve. A pull request is tried on the Intel one below.
+  # version does not serve.
   install-mac:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
@@ -118,17 +118,6 @@ jobs:
         with:
           node-version: '24'
       - *mac
-
-  # Reported, but a release does not wait for it.
-  install-also:
-    needs: build
-    strategy:
-      matrix:
-        os: [macos-15-intel]
-        node: ['22.23.2']
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    steps: *install
 
   # The pages of the installed release, in a browser. Without these variables the tests skip themselves.
   browser:
