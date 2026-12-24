@@ -6,7 +6,7 @@ Session 和持久 Profile。CLI 和 Herdr 读取同一份状态。Rook Kanban �
 
 ## 安装和升级 Hoopoe（网页、`hoopoe-core`、`hoopoe-cli`）
 
-macOS 和 Linux 用同一条命令。机器上需要 Node 22（22.20 以上）和 Python 3.10 以上：
+macOS 和 Linux 用同一条命令。机器上需要 Node（22.18 以上的 22 版，或者 24 以上）和 Python 3.10 以上：
 
 ```sh
 curl -fsSL https://github.com/feng-y/agent-stack/releases/latest/download/install.sh | sh
