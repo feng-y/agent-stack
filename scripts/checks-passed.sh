@@ -4,7 +4,7 @@
 set -euo pipefail
 [[ $# = 2 ]] || { echo "usage: $0 OWNER/NAME COMMIT" >&2; exit 2; }
 checks="$(gh api --paginate "repos/$1/commits/$2/check-runs?per_page=100" --jq '.check_runs[] | [.name, .status, .conclusion // "-"] | @tsv')"
-checks="$(grep -vE $'^(build|publish|browser|install(-also)? \\([^)]*\\))\t' <<<"$checks" || true)"
+checks="$(grep -vE $'^(build|publish|browser|install(-also)? \\([^)]*\\)|install-mac)\t' <<<"$checks" || true)"
 grep -qE $'^verify\t' <<<"$checks" || { echo "no verify check on $2" >&2; exit 1; }
 if open="$(grep -vE $'\tcompleted\t(success|skipped)$' <<<"$checks")"; then
   printf 'not passed:\n%s\n' "$open" >&2

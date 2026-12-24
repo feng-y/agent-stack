@@ -30,6 +30,7 @@ curl -fsSL https://github.com/feng-y/agent-stack/releases/latest/download/instal
 
 发布：在 `main` 的提交上推送 `v0.2.0` 形式的标签。GitHub Actions 构建安装包，在 macOS 和 Linux 上完成安装、升级和退回，
 通过后才发布到 GitHub Releases。
+发布时，一台 Apple 芯片的 Mac 依次试装 Node 22 和 24，两个都通过才发布。PR 只在 Linux 和 Intel Mac 上试装。
 
 ## 安装：Python Package + 原生 Skill
 
