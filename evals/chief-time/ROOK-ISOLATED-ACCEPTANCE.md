@@ -8,7 +8,7 @@
 - 服务端代码来自 Rook checkout `/code/b/rook-chief-kanban-20261209`，提交 `352d5993a0413e0f4818c310dace760ce2472851`。启动文件是 `skills/chief-time/tests/rook_real_api.mts`，它运行 Rook 自己的 `createRookServer`、`Kanban`、`KanbanViews`、`CompanySso` 和 `UserAdmission`。
 - 数据库是一次性的 MySQL 8.0.46，库名只能以 `rook_test_` 开头。一个库同一时刻只能有一个进程持有：Rook fixture 会对库名加 `GET_LOCK`。
 - SSO 走 fixture verifier：session 等于 username 即通过，名单外的 session 返回 401。这里不读取、不生成任何真实凭据。
-- 客户端是真实的 `rook-chat.mjs`。Node preload 只把 `https://multica.bilibili.co` 改写到 loopback 服务。`CHIEF_ROOK_FAULT=dns|lose-before:METHOD|lose-after:METHOD` 用于注入故障。
+- 客户端是真实的 `rook-chat.mjs`。Node preload 只把 Rook 的地址改写到 loopback 服务。`CHIEF_ROOK_FAULT=dns|lose-before:METHOD|lose-after:METHOD` 用于注入故障。
 - 协作开关已打开（`kanban.setCollaboration('1')`）。`agentTasks` 没有启用，所以超过 2000 字的 message 依赖的路径在这里测不到。
 
 ## 启动、查看、停止

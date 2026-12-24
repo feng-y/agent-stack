@@ -349,7 +349,7 @@ class Store:
         r.update(goal.fields(self,todo_id))
         r["unmet_dependencies"]=[d for d in r["depends_on"] if self.row("SELECT status FROM todos WHERE id=?",(d,))["status"]!="completed"]
         from .rook import summary
-        r["rook"]=summary(self.row("SELECT * FROM rook_tasks WHERE todo_id=?",(todo_id,)))
+        r["rook"]=summary(self,self.row("SELECT * FROM rook_tasks WHERE todo_id=?",(todo_id,)))
         r["criterion_evidence"]=acceptance.read(self,r)
         asked=self.row("SELECT kind FROM decisions WHERE id=?",(r["decision_id"],)) if r["decision"] else None
         r["decision_kind"]=asked["kind"] if asked else None
