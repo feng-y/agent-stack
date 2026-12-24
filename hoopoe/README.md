@@ -232,8 +232,8 @@ hoopoe-cli --goal package-fix start --terminal <chief-hc-address> --pi-ref /priv
 ```
 
 Web 监听 `127.0.0.1`。返回的 `link` 里的 `127.0.0.1` 是服务所在机器的 loopback，
-不等于 Mac 已能打开。已有授权 SSH 路径可以从 Mac 转发到同一
-lemon_32t 进程所在的主机或容器。先通过已有 SSH 别名核对远端身份和
+不等于 Mac 已能打开。已有授权 SSH 路径可以从 Mac 转发到
+运行 Hoopoe 的主机或容器。先通过已有 SSH 别名核对远端身份和
 Web 页面，再建立转发。Mac 端口与服务端口相同，返回的 Thread 链接就能原样打开。
 
 ```sh

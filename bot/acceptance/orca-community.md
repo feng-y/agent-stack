@@ -72,7 +72,7 @@ to a real MCP server.
   Codex command receipts showed successful reads of the decompose Skill, runtime.md
   and codex.md. The reply produced the separate API/UI plan, the Skill's completion
   rule, and the referenced Codex fallback. No worktree, worker, PR or scheduler was
-  created by the Bot. The same input on lemon_32t proved discovery only: bwrap
+  created by the Bot. The same input on a Linux host proved discovery only: bwrap
   blocked the reads, and we did not relax the sandbox.
 - Reproduce on a host that can run read-only shell commands in Codex:
   `node bot/acceptance/engineering-lead.mjs /path/to/pstack-orca /path/to/codex`.

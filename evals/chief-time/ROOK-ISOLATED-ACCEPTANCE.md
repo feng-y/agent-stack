@@ -83,6 +83,6 @@ Spec 版本是 `sha(title, description, criteria, relatedUrl)@Rook revision`。`
 
 ## 生产主机：未验证，单列
 
-- Linux `lemon_32t`：原生脚本只读调用返回 `multica_dns_unavailable`（主 Agent 现场证据）。
+- Linux 测试机：原生脚本只读调用返回 `multica_dns_unavailable`（主 Agent 现场证据）。
 - Mac：域名和 `/healthz` 正常，现有 SSO 返回 `401 authentication_required`（主 Agent 现场证据）。
 - 本轮没有重试生产调用，也没有在生产 Rook 上写入。这两项要等主机网络或 SSO 修复后由现场验收单独核实。
