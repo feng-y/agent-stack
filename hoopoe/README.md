@@ -28,9 +28,8 @@ curl -fsSL https://github.com/feng-y/agent-stack/releases/latest/download/instal
 `update` 把新版本装到新目录。新版本读不了现有任务时，它不切换；切换后网页打不开时，它自动退回。
 使用 supervisord 等其他服务管理器时，启动命令要指向 `~/.local/share/hoopoe-workbench/current/bin/hoopoe-core`。
 
-发布：在 `main` 的提交上推送 `v0.2.0` 形式的标签。GitHub Actions 构建安装包，在 macOS 和 Linux 上完成安装、升级和退回，
-通过后才发布到 GitHub Releases。
-发布时，一台 Apple 芯片的 Mac 依次试装 Node 22 和 24，两个都通过才发布。PR 只在 Linux 和 Intel Mac 上试装。
+发布：在 `main` 的提交上推送 `v0.2.0` 形式的标签。GitHub Actions 构建安装包，试装、升级和退回，再发布到 GitHub Releases。
+Linux 试装和浏览器测试通过就发布。Mac 试装只报告结果，不拦发布；新版本打不开时，`update` 会自动退回。
 
 ## 安装：Python Package + 原生 Skill
 
