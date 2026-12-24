@@ -15,6 +15,6 @@ export function SignIn() {
     <p>在运行 Hoopoe 的电脑上打开终端，执行：</p>
     <p className="sign-in-command"><code>{COMMAND}</code><CopyButton text={COMMAND} label="复制命令"/></p>
     <p>浏览器会打开一个已登录的新页面，这一页也会自动恢复。</p>
-    <small>直接输入网址不会带上登录，这样同一台电脑上的其他人就进不来。</small>
+    <small>每个浏览器登录一次，以后直接打开这个网址。30 天没有用过，才需要再登录。</small>
   </div></main>;
 }

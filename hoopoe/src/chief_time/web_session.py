@@ -9,7 +9,8 @@ import stat
 import tempfile
 import time
 
-TTL = 7 * 24 * 60 * 60
+DAY = 24 * 60 * 60
+TTL = 30 * DAY  # counted from the last day it was used
 TOKEN = re.compile(r"([0-9]{1,12})\.([0-9a-f]{32})\.([0-9a-f]{64})")
 
 
@@ -58,3 +59,8 @@ def valid(key, audience, value):
     if m is None or not time.time() < int(m[1]) <= time.time() + TTL + 1:
         return False
     return hmac.compare_digest(m[3], _signature(key, audience, m[1] + "." + m[2]))
+
+
+def due(value):
+    """Whether a valid session is more than a day old, so using it should extend it."""
+    return int(TOKEN.fullmatch(value)[1]) < time.time() + TTL - DAY

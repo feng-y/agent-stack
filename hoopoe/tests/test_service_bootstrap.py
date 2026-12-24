@@ -52,9 +52,26 @@ class ServiceBootstrapTest(unittest.TestCase):
             p=Path(d)/'start.url'
             url='http://127.0.0.1:18769/#cap='+'a'*43
             publish_start_link(p,url)
-            with patch('chief_time.web_open.webbrowser.open',return_value=True) as browser:
+            with patch('chief_time.web_open.answers',return_value=True),patch('chief_time.web_open.webbrowser.open',return_value=True) as browser:
                 self.assertEqual(open_local(p),0)
                 browser.assert_called_once_with(url)
             publish_start_link(p,'https://example.com/#cap='+'a'*43)
             with self.assertRaisesRegex(ValueError,'invalid local'):
                 open_local(p)
+
+    def test_open_ignores_the_link_an_old_install_left_behind(self):
+        from chief_time.web_open import open_local
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as d:
+            old='http://127.0.0.1:18769/#cap='+'a'*43
+            new='http://127.0.0.1:8765/#cap='+'b'*43
+            publish_start_link(Path(d)/'.local/share/hoopoe/run/start.url',old)
+            env={k:v for k,v in os.environ.items() if k!='HOOPOE_START_FILE'}
+            with patch.dict(os.environ,{**env,'HOME':d},clear=True),patch('chief_time.web_open.webbrowser.open',return_value=True) as browser:
+                with patch('chief_time.web_open.answers',return_value=False),self.assertRaisesRegex(ValueError,'hoopoe-core start'):
+                    open_local()
+                browser.assert_not_called()
+                publish_start_link(Path(d)/'.local/state/hoopoe/run/start.url',new)
+                with patch('chief_time.web_open.answers',return_value=True):
+                    open_local()
+                browser.assert_called_once_with(new)
