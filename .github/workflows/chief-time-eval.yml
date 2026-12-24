@@ -71,6 +71,10 @@ jobs:
           node-version: '22.23.2'
       - run: npm ci && npm run build
         working-directory: superagent
+      - name: Build what apps.ts puts together
+        run: |
+          (cd bot && npm ci && npm run build)
+          (cd workflow && npm ci && npm run build)
       - run: npm ci && npm run typecheck && node --test native.test.ts human.test.ts delivery.test.ts dispatch.test.ts
         working-directory: hoopoe/superagent-host
 
