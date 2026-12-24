@@ -128,6 +128,9 @@ def install(home, archive, digest, node):
             cli,core=bin_dir/"hoopoe-cli",bin_dir/"hoopoe-core"
             version = 'if [ "$#" -eq 1 ] && [ "$1" = --version ]; then printf "%s\\n" ' + shlex.quote(commit) + '; exit 0; fi\n'
             native = ""
+            def ours(key, path):
+                # A person's own value stays. One that another release of this installation left, as an update does, must not.
+                return ('case "${'+key+':-}" in ""|'+shlex.quote(str(releases))+'/*) export '+key+'='+shlex.quote(str(path))+';; esac\n')
             if (prepared/"herdr-tools").exists():
                 shutil.copytree(prepared/"herdr-tools",dest/"herdr-tools")
                 helper=bin_dir/"hoopoe-herdr-tools"
@@ -136,14 +139,14 @@ def install(home, archive, digest, node):
                 capabilities=json.loads(subprocess.check_output([helper,"version"],text=True))
                 if capabilities.get("ok") is not True or "interaction-receipt" not in capabilities.get("result", {}).get("commands", []):
                     raise ValueError("packaged helper does not support native receipt readback")
-                native='if [ -z "${CHIEF_HERDR_TOOLS:-}" ]; then export CHIEF_HERDR_TOOLS='+shlex.quote(str(helper))+'; fi\n'
+                native=ours("CHIEF_HERDR_TOOLS",helper)
             if (prepared/"superagent-host").exists():
                 host = dest/"superagent-host"
                 shutil.copytree(prepared/"superagent-host",host)
                 subprocess.run([node,str(host/"supervision.ts")],input="[]",text=True,check=True)
                 for key, path in (("CHIEF_SUPERAGENT_FOLLOWUP",host/"supervision.ts"),
                                   ("CHIEF_SUPERAGENT_HOST",host/"host.ts"),("CHIEF_SUPERAGENT_NODE",node)):
-                    native += 'if [ -z "${'+key+':-}" ]; then export '+key+'='+shlex.quote(str(path))+'; fi\n'
+                    native += ours(key,path)
                 program = host/"node_modules/@feng-y/bot/dist/cli.js"
                 if program.is_file():
                     bot = bin_dir/"agent-stack-bot"
@@ -152,7 +155,7 @@ def install(home, archive, digest, node):
                     with tempfile.TemporaryDirectory() as state:
                         subprocess.run([bot,state,"doctor"],check=True,stdout=subprocess.DEVNULL)
                     for key, path in (("HOOPOE_APPS_HOST",host/"apps.ts"),("HOOPOE_BOT_CLI",bot)):
-                        native += 'if [ -z "${'+key+':-}" ]; then export '+key+'='+shlex.quote(str(path))+'; fi\n'
+                        native += ours(key,path)
             cli.write_text("#!/bin/sh\n" + version + native + "exec "+shlex.join([str(py),"-I","-m","chief_time"])+' "$@"\n')
             core.write_text("#!/bin/sh\n" + version + "export HOOPOE_LOCAL_CLI="+shlex.quote(str(cli))+"\n"
                             'if [ "${1:-}" = serve ]; then shift; export HOOPOE_CORE_HELPER=' + shlex.quote(str(core)) +

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { BotNote } from '../../bot/src/view.ts';
 import { newKey, reason, type Keep, type RuntimeOption } from '../../ui/host.ts';
 import { check, contractOf, OPS, type Definition } from '../src/definition.ts';
@@ -12,7 +12,7 @@ import { Studio, Welcome, type Message, type Tab } from './studio.tsx';
 import { templates, type TemplateKey } from './templates.ts';
 import './workflow.css';
 
-export type WorkflowHost = { api: WorkflowApi; keep: Keep; runtimes: (signal: AbortSignal) => Promise<RuntimeOption[]>; apiPrefix: string };
+export type WorkflowHost = { api: WorkflowApi; keep: Keep; runtimes: (signal: AbortSignal) => Promise<RuntimeOption[]>; apiPrefix: string; /** What the host shows above the menu, such as whose workflows these are. */ top?: ReactNode };
 type Page = 'studio' | 'library' | 'runs' | 'integration' | 'design';
 const PAGES: Record<Page, [crumb: string, title: string, sub: string]> = { studio: ['Chat', '新建工作流', '描述你希望怎样工作。'], library: ['Workflows', 'Workflows', '创建、复用和发布工作流'], runs: ['Runs', 'Runs', '可追溯的执行与证据'],
   integration: ['Integration', 'Integrations', '一个独立系统，多个消费者'], design: ['Design', 'Product Design', '研究、产品设计、系统边界和路线图'] };
@@ -107,7 +107,7 @@ export function WorkflowPage({ host, page: asked, run, onOpen }: { host: Workflo
 
   const [crumb, title, sub] = PAGES[page], working = page === 'studio' && draft, valid = !errors.length;
   const entry = (id: Page, icon: string, label: string) => <button type="button" className={page === id ? 'active' : ''} aria-current={page === id ? 'page' : undefined} onClick={() => onOpen(id === 'studio' ? null : id)}><span className="navicon">{icon}</span>{label}</button>;
-  return <div className="workflow-app"><div className="app"><nav className="nav" aria-label="Workflow"><div className="brand"><span className="logo">W</span><div>Workflow<small>STUDIO</small></div></div><div className="nav-label">工作台</div>{entry('studio', '◈', 'Chat')}<button type="button" onClick={newChat}><span className="navicon">＋</span>新建 Chat</button>{entry('library', '▤', 'Workflows')}{entry('runs', '▷', 'Runs')}<div className="nav-label">平台</div>{entry('integration', '⌁', '集成与 API')}{entry('design', '▧', '产品方案')}<div className="nav-bottom"><span className="statusdot"/> <span>{service}</span></div></nav>
+  return <div className="workflow-app"><div className="app"><nav className="nav" aria-label="Workflow">{host.top}<div className="brand"><span className="logo">W</span><div>Workflow<small>STUDIO</small></div></div><div className="nav-label">工作台</div>{entry('studio', '◈', 'Chat')}<button type="button" onClick={newChat}><span className="navicon">＋</span>新建 Chat</button>{entry('library', '▤', 'Workflows')}{entry('runs', '▷', 'Runs')}<div className="nav-label">平台</div>{entry('integration', '⌁', '集成与 API')}{entry('design', '▧', '产品方案')}<div className="nav-bottom"><span className="statusdot"/> <span>{service}</span></div></nav>
     <main><header className="header"><div><div className="crumb">Workflow / <span>{crumb}</span></div><h1>{working ? draft.title : title}</h1><div className="subhead">{working ? draft.description : sub}</div></div>
       {working && <div className="header-actions"><span className={'pill ' + (valid ? 'green' : 'red')}>{valid ? '编译通过' : '编译失败'}</span><button type="button" className="btn" disabled={writing} onClick={() => void write(async () => { await saveDraft(); toast('已保存草稿'); })}>保存</button><button type="button" className="btn" onClick={() => void load().then(() => toast(valid ? '编译通过' : '发现编译错误'), e => toast(reason(e)))}>编译</button>
         <button type="button" className="btn" disabled={!valid} onClick={() => setTab('debug')}>Dry Run</button><button type="button" className="btn primary" disabled={!valid || writing} onClick={() => void publish()}>发布版本</button></div>}</header>

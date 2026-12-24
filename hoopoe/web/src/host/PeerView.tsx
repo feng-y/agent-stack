@@ -74,6 +74,14 @@ function WorkspaceSwitch({ machine, onSelect, onAdd }: { machine: string; onSele
   </div>;
 }
 
+/** The same choice above the pages of Bots and Workflow. */
+export function WorkspacePick({ machine, onSelect }: { machine: string; onSelect: (id: string) => void }) {
+  const [read] = useState(() => peers.list), { data } = useRead(read, 0, 15000);
+  return <label className="workspace-pick"><span>工作区</span><select aria-label="工作区" value={machine} onChange={e => onSelect(e.target.value)}>
+    {!data?.some(m => m.key === machine) && <option value={machine}>{machine === 'local' ? '本机' : machine}</option>}
+    {data?.map(m => <option key={m.key} value={m.key}>{m.label}</option>)}</select></label>;
+}
+
 export function MachineSettings({ machine, onSelect }: { machine: string; onSelect: (id: string) => void }) {
   const settings = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);

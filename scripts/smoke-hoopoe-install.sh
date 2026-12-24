@@ -31,6 +31,9 @@ print(",".join(b["id"] for b in call("apps/bots", cookie=cookie)[0] if not b.get
 PY
 }
 
+# Which release the process behind those parts was started from.
+parts_from() { ps -axww -o args= | grep -F "/$(basename "$home")/.local/share/hoopoe-workbench/" | sed -n 's#.*/releases/\([0-9a-f]*\)/superagent-host/apps\.ts.*#\1#p' | sort -u; }
+
 url="file://$v1"
 if [[ -n "${HOOPOE_SMOKE_AUTOSTART:-}" ]]; then
   if [[ "$(uname)" = Darwin ]]; then by=launchd; else by=systemd; fi
@@ -64,8 +67,11 @@ expect "$(serves)" "$one True $by $auto"
 hoopoe update --yes
 expect "$(serves)" "$two True $by $auto"
 expect "$(parts)" "chief,workflow-bot True"
+expect "$(parts_from)" "$(field "$v2" commit)"
 hoopoe update --rollback --yes
 expect "$(serves)" "$one True $by $auto"
+expect "$(parts)" "chief,workflow-bot True"
+expect "$(parts_from)" "$(field "$v1" commit)"
 
 # The release is on disk, but it no longer starts: the previous one must serve again.
 bin="$home/.local/share/hoopoe-workbench/releases/$(field "$v2" commit)/bin/hoopoe-core"

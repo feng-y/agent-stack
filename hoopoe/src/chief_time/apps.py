@@ -17,6 +17,7 @@ import threading
 PATH = re.compile(r"(?:bots|workflow)(?:/[A-Za-z0-9._-]+)*")
 MAX = 256 * 1024
 TURN = 340  # two Bot turns; every other request answers at once
+SOCKET = "api.path"  # where the socket is, which a long data path moves elsewhere
 PERSON = "Hoopoe 用户"  # the Core has one signed-in person
 
 
@@ -43,6 +44,34 @@ def runtimes():
             for kind, agent, program in found if program]
 
 
+def _request(sock, method, path, body):
+    talks = path.endswith("/chat")
+    if method == "POST":
+        body = {**body, "by": PERSON, **({"runtimes": runtimes()} if talks or path.startswith("bots") else {})}
+    connection = _Connection(sock, TURN if talks else 30)
+    try:
+        connection.request(method, "/" + path, None if method == "GET" else json.dumps(body))
+        response = connection.getresponse()
+        return response.status, json.loads(response.read())
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        raise Unavailable("组件没有回应，结果未知，请重新读取") from e
+    finally:
+        connection.close()
+
+
+def call_running(catalog, method, path, body=None):
+    """For another process of this machine, such as one SSH started: ask the process the running Core keeps, never start one."""
+    if method not in ("GET", "POST") or not PATH.fullmatch(path) or ".." in path:
+        return None
+    try:
+        sock = (Path(catalog) / ".workflow" / SOCKET).read_text()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+            probe.connect(sock)
+    except OSError as e:
+        raise Unavailable("那台机器上的 Hoopoe 没有在运行。在上面执行 hoopoe-core start") from e
+    return _request(sock, method, path, body)
+
+
 class Apps:
     def __init__(self, catalog):
         self.workflow, self.bots = Path(catalog) / ".workflow", Path(catalog).parent / "bots"
@@ -50,12 +79,13 @@ class Apps:
         self.child, self.lock, self.closed = None, threading.Lock(), False
 
     def resume(self):
-        """Open runs and the Bots' schedules go on without anyone looking at them."""
-        if (self.workflow / "workflow.db").is_file() or (self.bots / "bot.sqlite").is_file():
+        """Open runs and the Bots' schedules go on without anyone looking at them, and other workspaces can reach them."""
+        def start():
             try:
                 self._ensure()
             except Unavailable:
                 pass  # the page says so when it is opened
+        threading.Thread(target=start, daemon=True).start()
 
     def _ensure(self):
         from .resources import skill_path
@@ -92,6 +122,7 @@ class Apps:
                     self.child.kill()
                     self.child.wait()
                     raise Unavailable("Bot 和 Workflow 组件没有启动，详情见 " + str(self.workflow / "service.log"))
+                (self.workflow / SOCKET).write_text(self.socket)
             finally:
                 ready.cancel()
 
@@ -100,18 +131,7 @@ class Apps:
         if not PATH.fullmatch(path) or ".." in path:
             return None
         self._ensure()
-        talks = path.endswith("/chat")
-        if method == "POST":
-            body = {**body, "by": PERSON, **({"runtimes": runtimes()} if talks or path.startswith("bots") else {})}
-        connection = _Connection(self.socket, TURN if talks else 30)
-        try:
-            connection.request(method, "/" + path, None if method == "GET" else json.dumps(body))
-            response = connection.getresponse()
-            return response.status, json.loads(response.read())
-        except (OSError, ValueError, http.client.HTTPException) as e:
-            raise Unavailable("组件没有回应，结果未知，请重新读取") from e
-        finally:
-            connection.close()
+        return _request(self.socket, method, path, body)
 
     def close(self):
         with self.lock:

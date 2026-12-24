@@ -9,7 +9,7 @@ import { ChiefModule, type ChiefTheme, type DraftStore, type ThreadRoute, type T
 import { draftKey, newMessageId, startKey } from '../module/send.ts';
 import { HerdrViewer } from '../features/agents/HerdrViewer.tsx';
 import { DEFAULT_WORKSPACE_KEY, localDraftStore } from './store/browser.ts';
-import { MachineSettings, PeerView, settingsRoute, type SettingsRoute } from './PeerView.tsx';
+import { MachineSettings, PeerView, WorkspacePick, settingsRoute, type SettingsRoute } from './PeerView.tsx';
 import { forWorkspace } from './workbench.ts';
 import { SignIn } from './SignIn.tsx';
 import { PushControl } from './PushControl.tsx';
@@ -20,7 +20,7 @@ import { botsHost, developmentBot, RAIL, workflowHost } from './apps.tsx';
 
 const catalog = goalCatalog();
 type Live = Extract<ThreadSummary, { unavailable?: false }>;
-type Page = { view: 'peer'; machine: string; channel: string | null; goal: string | null; settings?: SettingsRoute | null } | { view: 'thread'; thread: string; route: ThreadRoute } | { view: 'overview' } | { view: 'bots'; bot: string | null } | { view: 'workflow'; page: string | null; run: string | null } | { view: 'herdr' } | { view: 'new'; project: string };
+type Page = { view: 'peer'; machine: string; channel: string | null; goal: string | null; settings?: SettingsRoute | null } | { view: 'thread'; thread: string; route: ThreadRoute } | { view: 'overview' } | { view: 'bots'; machine: string; bot: string | null } | { view: 'workflow'; machine: string; page: string | null; run: string | null } | { view: 'herdr' } | { view: 'new'; project: string };
 
 const wide = () => !window.matchMedia('(max-width: 900px)').matches;
 const TABS = new Set<ThreadTab>(['chat', 'progress', 'artifacts', 'management']);
@@ -32,13 +32,14 @@ function readPage(draftStore: DraftStore): Page {
   const q = new URLSearchParams(location.search);
   const thread = q.get('thread');
   const machine = q.get('machine');
+  const preferred = draftStore.get(DEFAULT_WORKSPACE_KEY) ?? 'local';
+  if (q.get('view') === 'bots') return { view: 'bots', machine: machine ?? preferred, bot: q.get('bot') };
+  if (q.get('view') === 'workflow') return { view: 'workflow', machine: machine ?? preferred, page: q.get('page'), run: q.get('run') };
   if (machine) return { view: 'peer', machine, channel: q.get('channel'), goal: thread, settings: settingsRoute(q.get('settings')) };
-  if (q.get('view') === 'bots') return { view: 'bots', bot: q.get('bot') };
-  if (q.get('view') === 'workflow') return { view: 'workflow', page: q.get('page'), run: q.get('run') };
   if (q.get('view') === 'herdr') return { view: 'herdr' };
   if (q.get('view') === 'new') return { view: 'new', project: q.get('project') ?? '' };
   if (q.get('view') === 'overview') return { view: 'overview' };
-  if (!thread) return { view: 'peer', machine: draftStore.get(DEFAULT_WORKSPACE_KEY) ?? 'local', channel: q.get('channel'), goal: null };
+  if (!thread) return { view: 'peer', machine: preferred, channel: q.get('channel'), goal: null };
   const tab = q.get('tab') as ThreadTab;
   return { view: 'thread', thread, route: { tab: TABS.has(tab) ? tab : 'chat', agent: q.get('agent'), focus: null, agentsOpen: q.has('agents') ? q.get('agents') === '1' : wide() } };
 }
@@ -46,8 +47,8 @@ function readPage(draftStore: DraftStore): Page {
 function writePage(page: Page, push: boolean) {
   const q = new URLSearchParams();
   if (page.view === 'peer') { q.set('machine', page.machine); if (page.channel) q.set('channel', page.channel); if (page.goal) q.set('thread', page.goal); if (page.settings) q.set('settings', page.settings); }
-  if (page.view === 'workflow') { q.set('view', 'workflow'); if (page.page) q.set('page', page.page); if (page.run) q.set('run', page.run); }
-  if (page.view === 'bots') { q.set('view', 'bots'); if (page.bot) q.set('bot', page.bot); }
+  if (page.view === 'workflow') { q.set('view', 'workflow'); q.set('machine', page.machine); if (page.page) q.set('page', page.page); if (page.run) q.set('run', page.run); }
+  if (page.view === 'bots') { q.set('view', 'bots'); q.set('machine', page.machine); if (page.bot) q.set('bot', page.bot); }
   if (page.view === 'herdr') q.set('view', 'herdr');
   if (page.view === 'overview') q.set('view', 'overview');
   if (page.view === 'new') { q.set('view', 'new'); if (page.project) q.set('project', page.project); }
@@ -113,7 +114,7 @@ export function StandaloneHost() {
   }, [draftStore]);
 
   function go(next: Page, push = true) {
-    writePage(next, push && (next.view !== page.view || (next.view === 'thread' && page.view === 'thread' && next.thread !== page.thread) || (next.view === 'peer' && page.view === 'peer' && (next.goal !== page.goal || next.channel !== page.channel || next.machine !== page.machine || next.settings !== page.settings)) || (next.view === 'bots' && page.view === 'bots' && next.bot !== page.bot) || (next.view === 'workflow' && page.view === 'workflow' && (next.page !== page.page || next.run !== page.run))));
+    writePage(next, push && (next.view !== page.view || (next.view === 'thread' && page.view === 'thread' && next.thread !== page.thread) || (next.view === 'peer' && page.view === 'peer' && (next.goal !== page.goal || next.channel !== page.channel || next.machine !== page.machine || next.settings !== page.settings)) || (next.view === 'bots' && page.view === 'bots' && (next.bot !== page.bot || next.machine !== page.machine)) || (next.view === 'workflow' && page.view === 'workflow' && (next.page !== page.page || next.run !== page.run || next.machine !== page.machine))));
     setPage(next);
     setRailOpen(false);
   }
@@ -121,16 +122,21 @@ export function StandaloneHost() {
   // The application pages keep their host for as long as this page lives; it always acts on the current address.
   const goRef = useRef(go);
   goRef.current = go;
-  const apps = useMemo(() => ({ bots: botsHost(draftStore, () => goRef.current({ view: 'workflow', page: null, run: null }), () => goRef.current({ view: 'peer', machine: 'local', channel: null, goal: null, settings: 'execution' })), workflow: workflowHost(draftStore),
-    own: [developmentBot(() => goRef.current({ view: 'peer', machine: 'local', channel: null, goal: null, settings: 'execution' }))] }), [draftStore]);
+  const machine = 'machine' in page ? page.machine : 'local';
+  const apps = useMemo(() => {
+    const go = (next: Page) => goRef.current(next), settings = () => go({ view: 'peer', machine, channel: null, goal: null, settings: 'execution' });
+    const pick = (view: 'bots' | 'workflow') => <WorkspacePick machine={machine} onSelect={next => go(view === 'bots' ? { view, machine: next, bot: null } : { view, machine: next, page: null, run: null })}/>;
+    return { bots: botsHost(machine, pick('bots'), draftStore, () => go({ view: 'workflow', machine, page: null, run: null }), settings), workflow: workflowHost(machine, pick('workflow'), draftStore), own: [developmentBot(machine, settings)] };
+  }, [draftStore, machine]);
   const lastPages = useRef(new Map<string, Page>()); // an entry opens where the person left it
   const entry = page.view === 'peer' && page.settings ? 'settings' : page.view;
   lastPages.current.set(entry, page);
   const open = (id: string) => {
-    const tasks = lastPages.current.get('peer') ?? { view: 'peer', machine: draftStore.get(DEFAULT_WORKSPACE_KEY) ?? 'local', channel: null, goal: null };
-    // Settings belong to the workspace whose Tasks were open last.
+    // Every entry shows the workspace that is open now.
+    const last = (view: string) => { const p = lastPages.current.get(view); return p && 'machine' in p && p.machine === machine ? p : undefined; };
+    const tasks = last('peer') ?? { view: 'peer', machine, channel: null, goal: null };
     go(id === 'settings' ? { ...tasks, settings: 'workspace' } as Page : id === 'peer' ? tasks
-      : lastPages.current.get(id) ?? (id === 'bots' ? { view: 'bots', bot: null } : { view: 'workflow', page: null, run: null }));
+      : last(id) ?? (id === 'bots' ? { view: 'bots', machine, bot: null } : { view: 'workflow', machine, page: null, run: null }));
   };
 
   // The open Thread's counts come from the module's own snapshot, so the tree, header and Agents panel never disagree.
@@ -158,9 +164,9 @@ export function StandaloneHost() {
       onOpen={forWorkspace(page.machine, shown, (goal: string, channel: string | null) => go({ ...peer, goal, channel, settings: null }))}
       onChannel={forWorkspace(page.machine, shown, (channel: string | null) => go({ ...peer, channel, goal: null, settings: null }))} draftStore={draftStore} />;
   } else if (page.view === 'bots') {
-    content = <BotsPage host={apps.bots} extra={apps.own} selected={page.bot} onSelect={bot => go({ view: 'bots', bot })} />;
+    content = <BotsPage key={machine} host={apps.bots} extra={apps.own} selected={page.bot} onSelect={bot => go({ view: 'bots', machine, bot })} />;
   } else if (page.view === 'workflow') {
-    content = <WorkflowPage host={apps.workflow} page={page.page} run={page.run} onOpen={(next, run = null) => go({ view: 'workflow', page: next, run })} />;
+    content = <WorkflowPage key={machine} host={apps.workflow} page={page.page} run={page.run} onOpen={(next, run = null) => go({ view: 'workflow', machine, page: next, run })} />;
   } else if (page.view === 'herdr') {
     content = <HerdrViewer onRail={() => setRailOpen(true)} />;
   } else if (page.view === 'overview') {

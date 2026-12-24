@@ -15,6 +15,7 @@ export type HostBot = { id: string; name: string; job: string; face: BotFace; pa
 /** Where a built-in Bot is talked to. */
 export type BotHome = { label: string; href: string; open: () => void };
 export type BotsHost = { api: BotsApi; keep: Keep; runtimes: (signal: AbortSignal) => Promise<RuntimeOption[]>; message: (text: string) => ReactNode; homes: Record<string, BotHome>;
+  /** What the host shows above the list, such as whose Bots these are. */ top?: ReactNode;
   /** Where a person sets up a Runtime. */ configure: BotHome };
 
 const AGENT: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', pi: 'Pi' }, STATE: Record<BotState, string> = { need: '在等你决定', work: '正在工作', off: '已停用', '': '空闲' };
@@ -30,7 +31,7 @@ export function BotsPage({ host, extra = [], selected, onSelect }: { host: BotsH
   const row = (b: { grey?: boolean; dormant?: true; id: string; name: string; face: BotFace; state: BotState; line: string; at: number }) => <button type="button" key={b.id} className="bot-row" data-state={b.state} aria-current={id === b.id ? 'page' : undefined} onClick={() => go(b.id)}><Face face={b.face} size={36} state={b.state} grey={b.grey}/>
     <span><span className="bot-top"><b>{b.name}</b>{b.state === 'work' ? <span className="bot-turning" role="img" aria-label="正在工作"/> : b.dormant ? <em>未启用</em> : <time>{when(b.at)}</time>}</span><small>{b.line}</small></span></button>;
   return <div className="bots" data-view={selected === null ? 'list' : 'talk'}>
-    <aside className="bot-list"><header><h1>Bots</h1><button type="button" className="bot-icon" aria-label="新建 Bot" title="新建 Bot" onClick={() => { onSelect('chief'); start(true); }}><Plus size={18} aria-hidden="true"/></button></header>
+    <aside className="bot-list">{host.top}<header><h1>Bots</h1><button type="button" className="bot-icon" aria-label="新建 Bot" title="新建 Bot" onClick={() => { onSelect('chief'); start(true); }}><Plus size={18} aria-hidden="true"/></button></header>
       <nav aria-label="Bot 列表">{ready === false && <p className="bot-setup">还没有可用的执行入口。<a href={host.configure.href} onClick={plainClick(host.configure.open)}>去配置</a>，配好就能激活它们。</p>}
         {data?.map(b => row(asleep(b)))}{extra.map(b => row(asleep({ ...b, state: '', line: b.job, at: 0 })))}
         {error && <p className="bot-quiet" role="status">{error.message}{data && '（显示上次读取的结果）'} <button type="button" className="bot-btn" onClick={again}>重试</button></p>}</nav></aside>

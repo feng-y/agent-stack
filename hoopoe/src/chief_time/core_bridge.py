@@ -17,11 +17,11 @@ MUTATIONS = {"message","decision","goal","task-start","task-create","channel-lin
              *(op for op, _ in NATIVE_MUTATIONS.values())}
 
 
-def run(*argv, body=None):
+def run(*argv, body=None, timeout=16):
     command = os.environ.get("HOOPOE_CORE_HELPER", "hoopoe-core")
     try:
         result = subprocess.run([command, *argv], input=json.dumps({} if body is None else body, ensure_ascii=False).encode(),
-                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=16, check=True)
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout, check=True)
         if len(result.stdout) > MAX_RESPONSE:
             raise ValueError
         return json.loads(result.stdout)
@@ -118,6 +118,16 @@ def route(handler, method, parts, query):
         raise ApiError(404, "not_found", "no such peer route")
     key = parts[1]
     tail = parts[2:]
+    if tail[0] == "apps":
+        from . import apps
+        path = "/".join(tail[1:])
+        args = {"method": method, "path": path, "body": json.dumps(handler.json_object(apps.MAX), ensure_ascii=False) if method == "POST" else ""}
+        reply = run("call", key, "app", body=args, timeout=apps.TURN + 10 if path.endswith("/chat") else 45)
+        if not isinstance(reply, dict):
+            reply = {"status": 502 if method == "POST" else 503, "error": "那台机器没有回应"}
+        if reply.get("error") == "invalid arguments":  # a Core from before this request existed
+            reply = {"status": 503, "error": "那台机器上的 Hoopoe 版本太旧，不能从这里看它的 Bots 和 Workflow。先在那台机器上更新"}
+        return finish(handler, reply, method == "POST")
     op, args = "", {}
     if method == "GET" and tail in (["status"], ["goals"], ["channels"], ["runtimes"], ["discover"], ["runtime-choices"], ["task-options"], ["pipeline-templates"], ["bot-templates"]):
         op = tail[0]
@@ -184,10 +194,15 @@ def route(handler, method, parts, query):
         reply = run("call", key, op, body=args)
     if not isinstance(reply, dict) or reply.get("status") not in (200, 400, 403, 404, 409, 502, 503):
         reply = {"status": 502 if op in MUTATIONS else 503, "error": "那台机器没有回应"}
+    return finish(handler, reply, op in MUTATIONS)
+
+
+def finish(handler, reply, wrote):
+    from .web_api import ApiError
     status = reply["status"]
     if status == 200 and "data" in reply:
         return handler.reply(200, reply["data"])
     if status == 200:
-        status = 502 if op in MUTATIONS else 503
+        status = 502 if wrote else 503
     code = {400: "invalid", 403: "forbidden", 404: "not_found", 409: "conflict", 502: "unknown", 503: "unavailable"}[status]
     raise ApiError(status, code, reply.get("error") or "请求没有成功，请重试")

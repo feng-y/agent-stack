@@ -159,6 +159,9 @@ def change(catalog, *, version=None, rollback=False, check=False, say=print, agr
         except BlockingIOError:
             raise UpdateError("另一个更新正在进行") from None
         active = current(root)
+        for key, value in list(os.environ.items()):  # what this release set for itself is not for the one that starts next
+            if value.startswith(str(root / "releases") + "/") and ":" not in value:
+                del os.environ[key]
         if rollback:
             try:
                 target = (root / "previous").read_text().strip()
