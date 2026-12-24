@@ -12,7 +12,6 @@ evidence="$(realpath "$evidence")"
 cp "$root/composition/WorkerEventLifecycle."{tla,cfg} "$work/"
 cd "$work"
 
-"$java" -cp "$jar" tla2sany.SANY WorkerEventLifecycle.tla >"$evidence/sany.log" 2>&1
 printf 'fault\tverdict\texpected\n' | tee "$evidence/summary.tsv"
 
 run() {
@@ -20,7 +19,10 @@ run() {
   local log="$evidence/$fault.tlc.log" row="$work/$fault.row"
   mkdir "$work/tmp-$fault"  # SANY unpacks the standard modules there; two at once would overwrite each other's
   sed "s/CONSTANT Fault = \"none\"/CONSTANT Fault = \"$fault\"/" WorkerEventLifecycle.cfg > "$fault.cfg"
-  timeout 180 "$java" -Djava.io.tmpdir="$work/tmp-$fault" -cp "$jar" tlc2.TLC -config "$fault.cfg" -workers "${TLC_WORKERS:-2}" \
+  # Most controls end within a second, where a light start counts more than a fast run.
+  local start="-XX:+UseSerialGC -XX:TieredStopAtLevel=1" workers=1
+  [ "$fault" != none ] || { start="-XX:+UseParallelGC"; workers=4; }
+  timeout 180 "$java" $start -Djava.io.tmpdir="$work/tmp-$fault" -cp "$jar" tlc2.TLC -config "$fault.cfg" -workers "${TLC_WORKERS:-$workers}" \
     -metadir "$work/states-$fault" WorkerEventLifecycle.tla >"$log" 2>&1 || rc=$?
   if [ "$fault" = none ]; then
     [ "$rc" -eq 0 ] && grep -q 'Model checking completed. No error has been found.' "$log" || { cat "$log"; return 1; }

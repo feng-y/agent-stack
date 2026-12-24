@@ -34,14 +34,14 @@ jobs:
       - run: npm run check
       - run: npm run build
 
-  # State machines and TLA+ (G0). The two largest models get a machine to themselves.
+  # State machines and TLA+ (G0). The largest model gets a machine to itself.
   formal:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        part: [largest, others, worker-events]
+        part: [largest, large, others, worker-events]
     steps:
       - uses: actions/checkout@v4
       - name: Check the ${{ matrix.part }} models
@@ -51,7 +51,7 @@ jobs:
           curl -fsSL --retry 3 -o "$TLA2TOOLS" https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
           echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  $TLA2TOOLS" | sha256sum -c -
           case "${{ matrix.part }}" in
-            largest) FORMAL_PART=largest FORMAL_JOBS=1 TLC_WORKERS=4 npm run verify:formal ;;
+            largest|large) FORMAL_PART=${{ matrix.part }} FORMAL_JOBS=1 TLC_WORKERS=4 npm run verify:formal ;;
             others) FORMAL_PART=others npm run verify:formal ;;
             worker-events) bash formal/verify-worker-events.sh ;;
           esac

@@ -23,11 +23,12 @@ POSITIVE="${FORMAL_POSITIVE-component/DocumentStore component/EventLog component
 [ -z "${FORMAL_FULL:-}" ] || POSITIVE="$POSITIVE component/Effect"
 NEGATIVE="${FORMAL_NEGATIVE-negative/EventLogScopeBug negative/OutboxResend negative/OutboxExpiredReclaim negative/DeferredForeign negative/RunDouble negative/RunReleaseExpired negative/TimerDouble negative/EffectExpiredReclaim negative/EffectAbsentInflight negative/EffectBlindRequeue negative/EffectNoRecheck negative/EffectInRun negative/EffectPauseSpends negative/NativeNoClaim negative/NativeResendUnknown negative/NativeConfirmUnproven negative/NativeReanswer negative/NativeAbsentOnUnproven negative/NativeDeferredSpent negative/NativeRecoveryNoClaim}"
 
-# FORMAL_PART=largest and FORMAL_PART=others together are the whole gate, for two machines.
+# The parts largest, large and others together are the whole gate, for three machines.
 largest="composition/CompositionAtomic split/EffectPair composition/CompositionDeferred"
 case "${FORMAL_PART:-all}" in
   all) ;;
-  largest) POSITIVE="$largest"; NEGATIVE="" ;;
+  largest) POSITIVE="${largest%% *}"; NEGATIVE="" ;;
+  large) POSITIVE="${largest#* }"; NEGATIVE="" ;;
   others) rest=""; for rel in $POSITIVE; do case " $largest " in *" $rel "*) ;; *) rest="$rest $rel";; esac; done; POSITIVE="$rest" ;;
   *) echo "unknown FORMAL_PART: $FORMAL_PART" >&2; exit 2 ;;
 esac
