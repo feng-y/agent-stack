@@ -9,7 +9,7 @@ try {
   page.setDefaultTimeout(12000);
   await page.goto(launch);
   await page.waitForFunction(()=>!location.hash);
-  await page.getByRole('button',{name:'设置',exact:true}).click();
+  await page.getByRole('link',{name:'设置',exact:true}).click();
   await page.getByRole('button',{name:'添加机器',exact:true}).click();
   const adding=page.getByRole('dialog',{name:'添加机器'});
   await adding.getByRole('button',{name:'添加 closed-ssh',exact:true}).click();
@@ -38,7 +38,7 @@ try {
   await page.getByRole('button',{name:'打开新工作区',exact:true}).click();
   await page.waitForURL(u=>u.searchParams.get('machine')==='fixture-host');
   await page.getByRole('button',{name:'关联已有项目',exact:true}).waitFor();
-  await page.getByRole('button',{name:'设置',exact:true}).click();
+  await page.getByRole('link',{name:'设置',exact:true}).click();
   await page.getByRole('button',{name:'Bot 与记忆',exact:true}).click();
   await page.getByRole('button',{name:'配置 Runtime 与模型',exact:true}).waitFor();
   await page.getByRole('button',{name:'工作区与项目',exact:true}).click();

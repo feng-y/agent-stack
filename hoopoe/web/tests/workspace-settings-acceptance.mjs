@@ -237,7 +237,7 @@ try {
   assert.equal(await sidebar().getByText('本机操作者', { exact: true }).count(),0);
   assert.equal(await sidebar().getByRole('button', { name: 'Bot 与记忆', exact: true }).count(), 0);
   assert.equal(await sidebar().getByRole('button', { name: /工作区设置|新增工作区/ }).count(), 0);
-  assert.equal(await sidebar().locator('footer button').count(), 1);
+  assert.equal(await sidebar().locator('footer').count(), 0);
   await page.getByRole('link', { name: '设置', exact: true }).waitFor();
   const folder = name => sidebar().getByRole('button', { name, exact: true });
   await folder('other').click();
@@ -273,13 +273,13 @@ try {
   const box = selector => page.locator(selector).boundingBox();
   const {navigation:navPanel,details:detailsPanel}=WORKBENCH_PANELS;
   for (const [width, height] of [[1512, 945], [2560, 1440]]) {
-    const left=navPanel.initial,right=detailsPanel.initial;
+    const left=navPanel.initial,right=detailsPanel.initial,rail=60;
     await page.setViewportSize({width, height});
     await twoFrames();
     const header = await box('header.peer-bar');
     const thread = await box('.peer-thread');
-    assert.deepEqual(header, {x: 0, y: 0, width, height: 48});
-    assert.deepEqual(thread, {x: left, y: 48, width: width - left - right, height: height - 48});
+    assert.deepEqual(header, {x: rail, y: 0, width: width - rail, height: 48});
+    assert.deepEqual(thread, {x: rail + left, y: 48, width: width - rail - left - right, height: height - 48});
     assert.equal((await box('.peer-tasks')).width, left);
     assert.equal((await box('.peer-agents')).width, right);
     // One centred column: the composer, what sits on it, and the messages above.
@@ -297,7 +297,7 @@ try {
   const draft = '未发送的任务反馈';
   const composer = page.getByRole('textbox', {name:'任务反馈'});
   await composer.fill(draft);
-  const sheet = { x: 0, y: 48, width: 390, height: 796 };
+  const sheet = { x: 48, y: 48, width: 342, height: 796 }; // beside the rail
   await button('展开任务详情').click();
   assert.deepEqual(await box('.peer-agents'), sheet);
   assert.equal(await page.locator('.peer-thread').getAttribute('inert'), '');

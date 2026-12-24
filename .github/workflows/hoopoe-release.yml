@@ -95,9 +95,37 @@ jobs:
           fi
           HOOPOE_SMOKE_AUTOSTART=1 bash scripts/smoke-hoopoe-install.sh files/hoopoe-release files/hoopoe-next
 
+  # The pages of the installed release, in a browser. Without these variables the tests skip themselves.
+  browser:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: hoopoe-release
+          path: release
+      - run: npm ci
+        working-directory: hoopoe/web
+      - name: Add a machine, change settings and open a task as a person does
+        run: |
+          HOOPOE_RELEASE_URL="file://$PWD/release" HOOPOE_NO_SERVICE=1 sh release/install.sh
+          bin="$HOME/.local/share/hoopoe-workbench/current/bin"
+          cd hoopoe/tests
+          HOOPOE_TEST_BROWSER=1 HOOPOE_TEST_CORE="$bin/hoopoe-core" HOOPOE_TEST_CLI="$bin/hoopoe-cli" PYTHONPATH=../src \
+            python3 -W ignore -m unittest test_workbench -v 2>&1 | tee "$RUNNER_TEMP/browser.log"
+          ! grep -q "skipped" "$RUNNER_TEMP/browser.log"
+
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: install
+    needs: [install, browser]
     runs-on: ubuntu-latest
     permissions:
       contents: write
