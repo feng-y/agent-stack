@@ -253,6 +253,23 @@ class WebApiTest(unittest.TestCase):
         self.assertEqual(self.request("goals", {}, host="hoopoe.example.test", origin="http://hoopoe.example.test")[0], 403)
         self.assertEqual(self.request("goals", host="127.0.0.1:9999")[0], 200)
 
+    def test_sign_in_outlives_the_browser_and_is_extended_by_use(self):
+        self.server.session_key = b"k" * 32
+        status, _, cookie = self.request("session", {"capability": self.server.capability})
+        self.assertIn("; Max-Age=2592000", cookie)
+        self.cookie = cookie.split(";", 1)[0]
+        self.assertEqual((self.request("goals")[0], self.request("goals")[2]), (200, None))
+        now, day = time.time(), 86400
+        with patch("chief_time.web_session.time.time", lambda: now + 29 * day):
+            status, _, renewed = self.request("goals")
+            self.assertEqual(status, 200)
+            self.assertIn("; Max-Age=2592000", renewed)
+        with patch("chief_time.web_session.time.time", lambda: now + 31 * day):
+            status, _, cookie = self.request("goals")
+            self.assertEqual((status, cookie), (401, None))
+            self.cookie = renewed.split(";", 1)[0]
+            self.assertEqual(self.request("goals")[0], 200)
+
     def test_inbox_names_the_action_each_wait_takes(self):
         ask = lambda ident, kind: {"id": ident, "kind": kind, "question": ident, "created": 7}
         kinds = lambda **m: [x["kind"] for x in web_api.inbox(None, m, "ok", [], [])]

@@ -19,7 +19,7 @@ curl -fsSL https://github.com/feng-y/agent-stack/releases/latest/download/instal
 
 | 命令 | 作用 |
 |---|---|
-| `hoopoe-core open` | 用浏览器打开并登录 |
+| `hoopoe-core open` | 用浏览器打开并登录。每个浏览器登录一次，以后直接访问 `http://127.0.0.1:8765`；30 天没用过才需要再登录 |
 | `hoopoe-core status` | 查看服务、版本、任务、执行入口和工作区 |
 | `hoopoe-core update` | 升级到最新发布，先显示从哪个版本到哪个版本，确认后才更新；`--check` 只查看，`--version v0.2.0` 指定版本，`--yes` 不询问 |
 | `hoopoe-core update --rollback` | 退回上一个版本 |

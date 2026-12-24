@@ -1122,6 +1122,7 @@ class Handler(BaseHTTPRequestHandler):
         self.dispatch("POST")
 
     def dispatch(self, method):
+        self.renewed = {}
         try:
             self.route(method)
         except ApiError as e:
@@ -1330,8 +1331,13 @@ class Handler(BaseHTTPRequestHandler):
         if not m:
             return False
         key = self.server.session_key
-        return (web_session.valid(key, self.session_audience(), m.value)
-                if key else m.value in self.server.sessions)
+        if not key:
+            return m.value in self.server.sessions
+        if not web_session.valid(key, self.session_audience(), m.value):
+            return False
+        if web_session.due(m.value):
+            self.renewed = self.set_cookie(web_session.issue(key, self.session_audience()))
+        return True
 
     def session_audience(self):
         host = self.headers.get("Host", "").lower()
@@ -1345,10 +1351,14 @@ class Handler(BaseHTTPRequestHandler):
         sid = web_session.issue(key, self.session_audience()) if key else secrets.token_urlsafe(32)
         if not key:
             self.server.sessions.add(sid)
-        secure = self.server.public_origin and self.headers.get("Origin") == self.server.public_origin
-        self.reply(200, {"authenticated": True},
-                   {"Set-Cookie": "%s=%s; HttpOnly; SameSite=Strict; Path=/api/chief/v1/%s" %
-                    (self.cookie_name(), sid, "; Secure" if secure else "")})
+        self.reply(200, {"authenticated": True}, self.set_cookie(sid))
+
+    def set_cookie(self, sid):
+        secure = self.server.public_origin and self.session_audience() == self.server.public_origin
+        # Without an age the browser forgets the sign-in when it quits.
+        age = "; Max-Age=%d" % web_session.TTL if self.server.session_key else ""
+        return {"Set-Cookie": "%s=%s; HttpOnly; SameSite=Strict; Path=/api/chief/v1/%s%s" %
+                (self.cookie_name(), sid, age, "; Secure" if secure else "")}
 
     def static(self, path):
         parts = [p for p in unquote(path).split("/") if p]
@@ -1378,7 +1388,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_raw(self, status, data, ctype, headers):
         self.send_response(status)
-        for k, v in {"Content-Type": ctype, "Content-Length": str(len(data)), **SECURITY, **headers}.items():
+        for k, v in {"Content-Type": ctype, "Content-Length": str(len(data)), **SECURITY, **self.renewed, **headers}.items():
             self.send_header(k, v)
         self.end_headers()
         self.wfile.write(data)

@@ -4,6 +4,9 @@ import './host.css';
 import './workbench.css';
 import { StandaloneHost } from './StandaloneHost.tsx';
 
+// The sign-in link pasted over an open page changes only the hash, which loads nothing by itself.
+addEventListener('hashchange', () => { if (location.hash.startsWith('#cap=')) location.reload(); });
+
 async function main() {
   const capability = new URLSearchParams(location.hash.slice(1)).get('cap');
   if (capability) {
