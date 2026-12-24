@@ -72,6 +72,16 @@ class AppsTest(test_web_api.WebApiTest):
         self.assertEqual(self.api("bots/none")[0], 404)
         self.assertEqual(self.request("goals")[1], [])
 
+    def test_a_long_data_path_still_has_a_socket(self):
+        from chief_time.apps import Apps
+        catalog = self.base / ("long-" * 30) / "goals"
+        catalog.mkdir(parents=True)
+        apps = Apps(catalog)
+        self.addCleanup(apps.close)
+        self.assertEqual(apps.call("GET", "bots")[0], 200)
+        Path(apps.socket).unlink()  # a cleaner of temporary files took it
+        self.assertEqual(apps.call("GET", "bots")[0], 200)
+
     def test_other_paths_do_not_start_anything(self):
         self.login()
         for path in ("nope", "workflow/../bots", "bots/a%20b"):

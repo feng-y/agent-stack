@@ -8,8 +8,10 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import socket
 import subprocess
+import tempfile
 import threading
 
 PATH = re.compile(r"(?:bots|workflow)(?:/[A-Za-z0-9._-]+)*")
@@ -44,7 +46,7 @@ def runtimes():
 class Apps:
     def __init__(self, catalog):
         self.workflow, self.bots = Path(catalog) / ".workflow", Path(catalog).parent / "bots"
-        self.socket = str(self.workflow / "api.sock")
+        self.socket, self.short = str(self.workflow / "api.sock"), None
         self.child, self.lock, self.closed = None, threading.Lock(), False
 
     def resume(self):
@@ -61,11 +63,23 @@ class Apps:
             if self.closed:
                 raise Unavailable("Hoopoe Core 正在停止")
             if self.child and self.child.poll() is None:
-                return
+                if Path(self.socket).exists():
+                    return
+                self.child.stdin.close()
+                try:
+                    self.child.wait(10)
+                except subprocess.TimeoutExpired:
+                    self.child.kill()
+                    self.child.wait()
             entry = Path(os.environ.get("HOOPOE_APPS_HOST") or skill_path() / "superagent-host/apps.ts")
             if not (entry.parent / "node_modules/@feng-y/workflow").is_dir():
                 raise Unavailable("这台 Core 没有安装 Bot 和 Workflow 组件")
             self.workflow.mkdir(parents=True, mode=0o700, exist_ok=True)
+            if len(os.fsencode(self.workflow / "api.sock")) > 100:  # macOS allows 104 bytes for the path of a socket
+                if self.short:
+                    shutil.rmtree(self.short, ignore_errors=True)
+                self.short = tempfile.mkdtemp(prefix="hoopoe-", dir="/tmp")  # only this user can enter it
+                self.socket = self.short + "/api.sock"
             with (self.workflow / "service.log").open("ab") as log:
                 self.child = subprocess.Popen([os.environ.get("CHIEF_SUPERAGENT_NODE", "node"), "--disable-warning=ExperimentalWarning", str(entry),
                                                str(self.workflow), str(self.bots), self.socket],
@@ -112,3 +126,5 @@ class Apps:
                 child.wait()
         if child:
             child.stdout.close()
+        if self.short:
+            shutil.rmtree(self.short, ignore_errors=True)
