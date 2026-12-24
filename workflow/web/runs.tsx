@@ -44,6 +44,8 @@ export function RunView({ api, id, changed }: { api: WorkflowApi; id: string; ch
   return <><div className="row wrap">{path.length > 1 && <button type="button" onClick={() => setPath(p => p.slice(0, -1))}>‹ 返回父运行</button>}<h3>{run.title}</h3><ModePill mode={run.mode}/><StatePill status={run.status} waiting={waiting}/><span className="push"/>
     {run.retry && <button type="button" disabled={busy} onClick={() => void act('retry')}>从「{titles.get(run.retry)?.title}」重试</button>}{run.status === 'running' && !run.parent && <button type="button" disabled={busy} onClick={() => void act('cancel')}>取消运行</button>}</div>
     <p className="hint mono">{run.workflow} · {run.id}</p>{run.note && <p>{run.note}</p>}
+    {run.outputs && Object.keys(run.outputs).length > 0 && <Values title="结果" values={run.outputs} copy/>}
+    {Object.keys(run.inputs).length > 0 && <Values title="输入" values={run.inputs}/>}
     {waiting === 'approval' && <div className="note approval"><b>{here.title}</b><p>批准后{run.mode === 'real' ? '会真实执行后面的步骤' : '继续模拟'}。批准的是下面这些内容：</p>
       <dl>{subject.length ? subject.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{shown(v)}</dd></div>) : <div><dd>没有绑定内容</dd></div>}</dl>{at.until && <p className="hint">{time(at.until)} 过期</p>}
       <div className="row"><button type="button" className="primary" disabled={busy} onClick={() => void act('decide', { node: run.at, attempt: at.attempt, decision: 'approve' })}>批准</button><button type="button" disabled={busy} onClick={() => void act('decide', { node: run.at, attempt: at.attempt, decision: 'reject' })}>拒绝</button></div></div>}
@@ -52,6 +54,13 @@ export function RunView({ api, id, changed }: { api: WorkflowApi; id: string; ch
     <div>{run.definition.nodes.filter(n => run.nodes[n.id]!.status !== 'pending').map(n => { const s = run.nodes[n.id]!; return <div key={n.id} className="runnode" data-state={s.status}><b>{n.title}</b><span>{NODE[s.status]}{s.waits === 'time' && s.until ? '到 ' + time(s.until) : ''}{s.note ? ' · ' + s.note : ''}</span>
       {s.childRun && <button type="button" onClick={() => setPath(p => [...p, s.childRun!])}>查看子运行</button>}{s.outputs && Object.keys(s.outputs).length > 0 && <details><summary>结果</summary><pre>{JSON.stringify(s.outputs, null, 2)}</pre></details>}</div>; })}</div>
     <details><summary>事件记录（{run.trail.length}）</summary>{run.trail.map((e, i) => <div key={i} className="event"><div className="idx">{i + 1}</div><div>{e.text}<p>{time(e.at)}</p></div></div>)}</details></>;
+}
+
+/** What a run was given, and what it came to. The reason to run a workflow is often one of these values. */
+function Values({ title, values, copy }: { title: string; values: Record<string, unknown>; copy?: boolean }) {
+  const [copied, setCopied] = useState('');
+  return <section className="values" aria-label={title}><h4>{title}</h4><dl>{Object.entries(values).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{shown(v)}</dd>
+    {copy && <button type="button" aria-label={'复制 ' + k} onClick={() => void navigator.clipboard?.writeText(shown(v)).then(() => setCopied(k), () => {})}>{copied === k ? '已复制' : '复制'}</button>}</div>)}</dl></section>;
 }
 
 /** A person says what the platform could not. */
