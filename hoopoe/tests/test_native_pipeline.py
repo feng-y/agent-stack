@@ -53,7 +53,7 @@ class SuperAgent:
 
     def __init__(self, test, dispatching=True):
         self.records, self.dispatching = [], dispatching
-        step = native_pipeline.step
+        step, self.original = native_pipeline.step, superagent_effects.dispatches
 
         def stepped(s, todo, config, request, **options):
             if not self.dispatching:
@@ -243,6 +243,32 @@ class NativePipelineTest(unittest.TestCase):
                 self.assertEqual([(e["kind"],e["id"].rsplit(":",1)[1],e["todo_id"]) for e in s.pending_events()
                                   if e["kind"].startswith("pipeline.")],
                                  [("pipeline.native_verified","verification","work")])
+
+    def test_a_dispatch_recorded_during_the_step_is_not_foreign_and_a_foreign_turn_still_is(self):
+        with TemporaryDirectory() as d:
+            s, sha, plan = self.fixture(d, pipeline.DEFAULT)
+            with closing(s):
+                wire = Wire(sha)
+                native_pipeline.step(s, "work", plan, wire)
+                self.assertEqual(len(wire.sends), 1)
+                recorded = self.agent.records
+                late = iter(([], recorded))
+                with patch.object(superagent_effects, "dispatches", lambda *_: next(late)), patch.object(self.agent, "dispatching", False):
+                    self.assertEqual(native_pipeline.step(s, "work", plan, wire)["state"], "dispatched")
+                with patch.object(superagent_effects, "dispatches", lambda *_: []), patch.object(self.agent, "dispatching", False):
+                    with self.assertRaisesRegex(Conflict, "no matching authorized"):
+                        native_pipeline.step(s, "work", plan, wire)
+                self.assertEqual(len(wire.sends), 1)
+
+    def test_a_store_that_is_still_being_created_holds_no_dispatch(self):
+        import sqlite3
+        with TemporaryDirectory() as d:
+            s, _, _ = self.fixture(d, pipeline.DEFAULT)
+            with closing(s):
+                (s.root/"superagent").mkdir(exist_ok=True)
+                sqlite3.connect(s.root/"superagent/superagent.db").close()
+                (s.root/"superagent/superagent.db").touch()
+                self.assertEqual(self.agent.original(s, "work"), [])
 
     def test_uncertain_turn_does_not_replay_or_promote(self):
         with TemporaryDirectory() as d:
