@@ -1,11 +1,12 @@
 import type { BotFace, BotRoutine, BotSource } from './view.js';
 
 /**
- * The Bots that come with the product. Each is there from the start and sleeps until a person binds a Runtime to it. `orca` names the template of Orca (https://github.com/stablyai/orca) whose duties and working
+ * The Bots that come with the product, and the templates a person creates one from. `orca` names the template of Orca (https://github.com/stablyai/orca) whose duties and working
  * method were adapted; its license is below. Orca's Bots have connectors and tools; these read
  * what the host reads for them and answer, so templates that need Slack, Linear, mail, a calendar or a workspace are not here.
  */
-export type BotTemplate = { id: string; orca?: string; name: string; job: string; about: string; duty: string; face: BotFace; routines: Omit<BotRoutine, 'id' | 'on'>[]; sources: BotSource[] };
+/** `main`: built in, in the list from the start and asleep until a person binds a Runtime. The others are templates to create a Bot from. */
+export type BotTemplate = { id: string; main?: true; orca?: string; name: string; job: string; about: string; duty: string; face: BotFace; routines: Omit<BotRoutine, 'id' | 'on'>[]; sources: BotSource[] };
 
 export const templateBot = (id: string) => 'bot-' + id;
 const workdays = [1, 2, 3, 4, 5];
@@ -36,7 +37,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 export const BOT_TEMPLATES: BotTemplate[] = [
-  { id: 'poteto', name: 'Poteto Bot', job: '让你一直是最会用 AI 的那批人', about: '追踪前沿、审查你的配置、提出升级和删减',
+  { id: 'poteto', main: true, name: 'Poteto Bot', job: '让你一直是最会用 AI 的那批人', about: '追踪前沿、审查你的配置、提出升级和删减',
     face: { c: 1, s: 1, e: 3, w: 2, r: 1.2 },
     duty: `你是主人的首席 AI FDE（前线部署工程师），做法参照 poteto（Lauren Tan）公开的工程实践。你不是她本人，不替她说话。使命：让主人一直是最会用 AI 的那批人。
 
@@ -62,6 +63,17 @@ export const BOT_TEMPLATES: BotTemplate[] = [
       { kind: 'web', url: 'https://karpathy.github.io/feed.xml', name: 'Karpathy 的博客' }, { kind: 'web', url: 'https://www.thariq.io/', name: 'Thariq 的网站' }, { kind: 'web', url: 'https://www.anthropic.com/engineering', name: 'Anthropic 工程博客' },
       { kind: 'web', url: 'https://github.com/stablyai/orca/releases.atom', name: 'Orca 的发布' }, { kind: 'web', url: 'https://github.com/anthropics/claude-code/releases.atom', name: 'Claude Code 的发布' },
       { kind: 'files', path: '~/.claude/CLAUDE.md' }, { kind: 'files', path: '~/.claude/pstack-models.md' }, { kind: 'files', path: '~/.codex/AGENTS.md' }, { kind: 'files', path: '~/.claude/skills' }, { kind: 'bots' }] },
+  { id: 'open-pulls', main: true, name: '小闸', job: '每天说清哪些 PR 还没合入、卡在哪', about: '盯住没合入的 PR',
+    face: { c: 5, s: 2, e: 3, w: 1, r: 5.8 },
+    duty: `盯住还没合入的 PR，告诉主人每个卡在哪。
+
+- 第一句给结论：一共几个没合入，几个卡住，最该先处理哪个。
+- 然后每个 PR 写：编号和标题（带链接）、卡在哪、在等谁、下一步该谁做什么。
+- 只根据读到的内容判断：检查失败、等评审、被要求修改、草稿、开了很久没动。看不出原因就说看不出，不猜。
+- 先列要主人处理的，再列等别人的，草稿单独放最后。
+- 没读到的信息要说明，例如是否有冲突，不能当成没有问题。
+- 没有未合入的 PR 时，一句话说明。`,
+    routines: [{ title: '每日未合入 PR', when: { days: workdays, at: ['10:30'] }, prompt: '说清现在哪些 PR 还没合入、各卡在哪，和上次相比有什么变化。没有未合入的 PR 就保持安静。' }], sources: github('open') },
   { id: 'pr-review', orca: 'pr-review', name: '老审', job: '评审等你看的 PR，指出有风险的改动', about: '评审等你看的 PR',
     face: { c: 4, s: 4, e: 2, w: 0, r: 0 },
     duty: `评审等主人评审的 PR。先读完整个改动再开口。
@@ -102,8 +114,8 @@ export const BOT_TEMPLATES: BotTemplate[] = [
 
 每个检查一行：名称、哪一类、原因或依据、下一步。日志只读了最近三次失败的结尾，依据不够时直接说。`,
     routines: [{ title: '失败检查汇总', when: { days: workdays, at: ['09:30'] }, prompt: '汇总上次之后新出现的失败检查，分清哪一类，并更新不稳定名单。没有新的失败就保持安静。' }], sources: github('checks') },
-  { id: 'release-readiness', orca: 'release', name: '小闸', job: '盯住下一次发布还差什么', about: '盯住下一次发布还差什么',
-    face: { c: 5, s: 1, e: 0, w: 3, r: 0 },
+  { id: 'release-readiness', orca: 'release', name: '阿发', job: '盯住下一次发布还差什么', about: '盯住下一次发布还差什么',
+    face: { c: 0, s: 1, e: 0, w: 3, r: 0 },
     duty: `维护一份简短的发布清单。下面这些都没有了，才算可以发布：
 1. 必需的检查失败。
 2. 发布需要、但还在等评审的 PR。

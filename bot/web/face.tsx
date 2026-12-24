@@ -14,12 +14,12 @@ const WEAR = [null,
   <path d="M21.5-1 16.8 5h4l-1.6 4.6L24.6 3h-4z" fill="#e08a1e"/>];
 
 /** A Bot's face. Its state shows on it: a dot when it needs the person, moving eyes at work, closed ones when disabled. */
-export function Face({ face: { c, s, e, w, r }, size, state = '' }: { face: BotFace; size: number; state?: BotState }) {
+export function Face({ face: { c, s, e, w, r }, size, state = '', grey }: { face: BotFace; size: number; state?: BotState; /** Not in use yet: itself, only without colour. */ grey?: boolean }) {
   const [petals, depth] = SHAPES[s] ?? SHAPES[0], points = Array.from({ length: 73 }, (_, i) => {
     const t = i / 72 * Math.PI * 2, d = 17.4 * (1 + depth * Math.cos(petals * t + r));
     return `${(20 + d * Math.cos(t)).toFixed(2)} ${(20 + d * Math.sin(t)).toFixed(2)}`;
   });
-  return <span className="bot-face" data-state={state} style={{ width: size, height: size }}><svg viewBox="0 0 40 40" aria-hidden="true">
+  return <span className="bot-face" data-state={state} data-grey={grey || undefined} style={{ width: size, height: size }}><svg viewBox="0 0 40 40" aria-hidden="true">
     <path d={`M${points.join('L')}Z`} fill={COLORS[c]}/>
     <g className="bot-look"><g className="bot-eyes" style={{ animationDelay: `-${(c * .7 + s).toFixed(1)}s` }}>{state === 'off' ? <>{arc(13.6, false)}{arc(26.4, false)}</> : <>{eye(e, 13.6)}{eye(e, 26.4)}</>}</g></g>{WEAR[w]}</svg></span>;
 }

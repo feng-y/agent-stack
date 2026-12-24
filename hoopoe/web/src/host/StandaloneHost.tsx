@@ -121,7 +121,7 @@ export function StandaloneHost() {
   // The application pages keep their host for as long as this page lives; it always acts on the current address.
   const goRef = useRef(go);
   goRef.current = go;
-  const apps = useMemo(() => ({ bots: botsHost(draftStore, () => goRef.current({ view: 'workflow', page: null, run: null })), workflow: workflowHost(draftStore),
+  const apps = useMemo(() => ({ bots: botsHost(draftStore, () => goRef.current({ view: 'workflow', page: null, run: null }), () => goRef.current({ view: 'peer', machine: 'local', channel: null, goal: null, settings: 'execution' })), workflow: workflowHost(draftStore),
     own: [developmentBot(() => goRef.current({ view: 'peer', machine: 'local', channel: null, goal: null, settings: 'execution' }))] }), [draftStore]);
   const lastPages = useRef(new Map<string, Page>()); // an entry opens where the person left it
   const entry = page.view === 'peer' && page.settings ? 'settings' : page.view;

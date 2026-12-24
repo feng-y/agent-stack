@@ -89,7 +89,8 @@ searches for one.
   Addresses inside the network are refused. What could not be read, or was cut, is said.
 - **Memory**: facts from a conversation are kept with an undo. One that contradicts a note waits for the person's choice.
   Nothing is remembered from a scheduled turn.
-- **Templates** (`templates.ts`): ten are adapted from Orca (MIT, Copyright (c) 2026 Lovecast Inc.).
+- **Built in** (`templates.ts`, `main`): Poteto Bot and 小闸 are listed from the start, asleep until a person binds a Runtime. The other ten are
+  templates to create a Bot from, adapted from Orca (MIT, Copyright (c) 2026 Lovecast Inc.).
 
 The portable projection keeps the Orca identity and launch fields, SOUL.md, MEMORY.md and
 Markdown from memory/. Unknown record fields and unsupported files are reported and not

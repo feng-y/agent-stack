@@ -20,8 +20,9 @@ export const RAIL: RailEntry[] = [
 const AGENT: Record<string, string> = { 'native:claude-code': 'claude', 'native:codex': 'codex' };
 const runtimes = async (signal: AbortSignal): Promise<RuntimeOption[]> => (await peers.choices('local', signal)).choices.flatMap(c => AGENT[c.id] ? [{ id: c.id, agent: AGENT[c.id]!, name: c.name, ready: c.ready, models: c.models }] : []);
 
-export const botsHost = (keep: DraftStore, openWorkflow: () => void): BotsHost => ({ api: botsApi(appsCall), keep, runtimes, message: text => <Markdown text={text}/>,
-  homes: { 'workflow-bot': { label: 'Workflow', href: './?view=workflow', open: openWorkflow } } });
+export const botsHost = (keep: DraftStore, openWorkflow: () => void, openRuntimes: () => void): BotsHost => ({ api: botsApi(appsCall), keep, runtimes, message: text => <Markdown text={text}/>,
+  homes: { 'workflow-bot': { label: 'Workflow', href: './?view=workflow', open: openWorkflow } },
+  configure: { label: '模型与默认执行', href: './?machine=local&settings=execution', open: openRuntimes } });
 export const workflowHost = (keep: DraftStore): WorkflowHost => ({ api: workflowApi(appsCall), keep, runtimes, apiPrefix: APPS + 'workflow/' });
 
 /** Hoopoe's own Bot, configured with its Tasks. */

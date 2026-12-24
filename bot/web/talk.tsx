@@ -16,6 +16,7 @@ export function Talk({ bot, bots, talk, host, how, starting, act, go, retry, err
   const log = useRef<HTMLDivElement>(null), stay = useRef(true), entries = talk?.entries ?? [], last = entries.at(-1), chief = bot.id === 'chief';
   useLayoutEffect(() => { if (stay.current && log.current) log.current.scrollTop = log.current.scrollHeight; }, [last?.id, last?.card?.state, last?.card?.draft.face, talk?.busy, starting]);
   const waiting = chief ? bots.filter(b => b.state === 'need' && b.id !== 'chief') : [];
+  const templates = BOT_TEMPLATES.filter(t => !t.main && !bots.some(b => b.id === templateBot(t.id)));
   const kits = chief && !talk?.busy && (starting || entries.length <= 1);
   return <>
     <div className="bot-log" ref={log} role="log" aria-label={`和 ${bot.name} 的对话`} onScroll={e => { const x = e.currentTarget; stay.current = x.scrollHeight - x.scrollTop - x.clientHeight < 80; }}>
@@ -23,8 +24,8 @@ export function Talk({ bot, bots, talk, host, how, starting, act, go, retry, err
       {entries.map((e, i) => <div key={e.id}>{e.at > 0 && day(e.at) !== (entries[i - 1]?.at ? day(entries[i - 1]!.at) : '') && <p className="bot-day">{day(e.at)}</p>}
         <Entry entry={e} last={e === last} host={host} how={how} bot={bot} bots={bots} act={act} go={go} busy={!!talk?.busy}/></div>)}
       {waiting.map(b => <article className="bot-msg" key={b.id}><p>{b.name}在等你决定：{b.line}</p><p className="bot-opts"><button type="button" className="bot-btn" onClick={() => go(b.id)}>去看看{b.name}</button></p></article>)}
-      {kits && <article className="bot-msg"><p>{starting ? '想把什么事交出去？说一句就行，或者从这些开始：' : '可以从这些开始，也可以直接说你想要的：'}</p>
-        <div className="bot-kits">{BOT_TEMPLATES.map(t => <button type="button" className="bot-kit" key={t.id} title={t.job} onClick={() => go(templateBot(t.id))}><Face face={t.face} size={26}/>{t.about}</button>)}</div></article>}
+      {kits && <article className="bot-msg"><p>{starting ? '想把什么事交出去？说一句就行，或者从模板创建：' : '可以从模板创建，也可以直接说你想要的：'}</p>
+        <div className="bot-kits">{templates.map(t => <button type="button" className="bot-kit" key={t.id} title={t.job} onClick={() => go(templateBot(t.id))}><Face face={t.face} size={26}/>{t.about}</button>)}</div></article>}
       {talk?.busy && <p className="bot-busy" role="status"><span className="bot-turning"/>{talk.busy}</p>}
       {talk && !entries.length && <p className="bot-quiet">和{bot.name}说点什么。</p>}
     </div>

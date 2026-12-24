@@ -32,6 +32,7 @@
 .bot-face svg { display: block; width: 100%; height: 100%; overflow: visible; }
 .bot-face[data-state=need]::after { content: ""; position: absolute; right: -1px; bottom: -1px; width: 28%; height: 28%; min-width: 11px; min-height: 11px; max-width: 16px; max-height: 16px; border-radius: 50%; background: var(--b-need-dot); box-shadow: 0 0 0 2px var(--b-side); }
 .bot-face[data-state=off] svg { filter: saturate(.25); opacity: .7; }
+.bot-face[data-grey] svg { filter: grayscale(.85); opacity: .6; }
 .bot-eyes { transform-box: fill-box; transform-origin: center; animation: bot-blink 5.2s infinite; }
 .bot-face[data-state=off] .bot-eyes { animation: none; }
 .bot-face[data-state=work] .bot-look { animation: bot-look 1.8s ease-in-out infinite; }
@@ -106,7 +107,9 @@
 .bot-plan mark:has(.bot-line) { display: block; margin-inline: -6px; padding: 2px 6px; }
 .bot-plan > .bot-opts { padding: 0 16px 16px; }
 .bot-line { display: block; }
-.bot-list h2 { margin: 14px 8px 4px; color: var(--b-text-3); font-size: 12px; font-weight: 500; }
+.bot-setup { margin: 0 8px 8px !important; padding: 10px 12px !important; border-radius: 10px; background: var(--b-need-bg); font-size: 13px; }
+.bot-setup a { color: var(--b-accent); font-weight: 500; }
+.bot-lacking { margin: 16px 24px 0; }
 .bot-dormant { display: grid; gap: 14px; max-width: 600px; margin: 24px auto; padding: 0 24px 24px; }
 .bot-dormant .bot-plan-head { border-radius: 14px; }
 .bot-dormant dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 18px; padding-inline: 16px; font-size: 13px; }
