@@ -56,18 +56,34 @@ if [ ! -f "$root/releases/$commit/release-id" ]; then
   "$python" -I "$work/install-hoopoe-workbench.py" --home "$root" install "$work/hoopoe-workbench.tar.gz" --sha256 "$digest" --node "$node" >/dev/null 2>"$work/log" \
     || { cat "$work/log" >&2; fail "安装失败"; }
 fi
-if [ -e "$root/current" ] && [ "$(cat "$root/current/release-id" 2>/dev/null)" != "$commit" ]; then
-  fail "这台机器上已有 Hoopoe，没有切换版本。升级请用：hoopoe-core update"
+active="$(cat "$root/current/release-id" 2>/dev/null || true)"
+if [ -e "$root/current" ] && [ "$active" != "$commit" ]; then
+  for f in "$root"/current/venv/lib/python*/site-packages/chief_time/release_update.py; do
+    [ ! -f "$f" ] || fail "这台机器上已有 Hoopoe，没有切换版本。升级请用：hoopoe-core update"
+  done
+  # A version from before `update` existed. Switch only when the new one can read its tasks.
+  unread="$("$root/releases/$commit/bin/hoopoe-core" status --json 2>/dev/null | "$python" -I -c 'import json,sys; print(json.load(sys.stdin)["tasks"]["unreadable"])' 2>/dev/null)" || true
+  [ "$unread" = 0 ] || fail "新版已装好，但它读不了旧版的 ${unread:-一些} 个任务，所以没有切换，旧版照常可用"
 fi
 "$python" -I "$work/install-hoopoe-workbench.py" --home "$root" activate "$commit" >/dev/null
+if [ -n "$active" ] && [ "$active" != "$commit" ]; then printf '%s\n' "$active" > "$root/previous"; fi
 mkdir -p "$bin"
 for c in hoopoe-core hoopoe-cli; do
   if [ -e "$bin/$c" ] || [ -L "$bin/$c" ]; then
-    [ "$(readlink "$bin/$c" 2>/dev/null)" = "$root/current/bin/$c" ] || { echo "$bin/$c 已存在，没有改动" >&2; continue; }
+    [ "$(readlink "$bin/$c" 2>/dev/null)" != "$root/current/bin/$c" ] || continue
+    kept="$bin/$c.old-$(date +%Y%m%d%H%M%S)"
+    mv "$bin/$c" "$kept"
+    echo "原来的 $c 已改名为 $kept"
   fi
-  ln -sfn "$root/current/bin/$c" "$bin/$c"
+  ln -s "$root/current/bin/$c" "$bin/$c"
 done
 core="$root/current/bin/hoopoe-core"
 if [ -z "${HOOPOE_NO_SERVICE:-}" ]; then "$core" enable || "$core" start; fi
 echo "已安装 Hoopoe $version"
-case ":$PATH:" in *":$bin:"*) echo "打开网页：hoopoe-core open";; *) echo "打开网页：$bin/hoopoe-core open"; echo "把 $bin 加进 PATH 后可以直接用 hoopoe-core";; esac
+found="$(command -v hoopoe-core || true)"
+if [ "$found" = "$bin/hoopoe-core" ]; then echo "打开网页：hoopoe-core open"
+else
+  echo "打开网页：$bin/hoopoe-core open"
+  if [ -n "$found" ]; then echo "注意：直接输入 hoopoe-core 用的是另一个旧的：$found。把 $bin 放到 PATH 最前面就会用新的"
+  else echo "把 $bin 加进 PATH 后可以直接用 hoopoe-core"; fi
+fi

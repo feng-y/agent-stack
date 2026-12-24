@@ -38,7 +38,14 @@ if [[ -n "${HOOPOE_SMOKE_AUTOSTART:-}" ]]; then
   env HOOPOE_RELEASE_URL="$url" sh "$v1/install.sh"
 else
   by=hoopoe-core auto=False
+  # A version from before `update` existed must not be a dead end.
+  old="$home/.local/share/hoopoe-workbench"
+  mkdir -p "$old/releases/old/bin" "$home/.local/bin"
+  echo old > "$old/releases/old/release-id"
+  ln -s releases/old "$old/current"
+  echo "#!/bin/sh" > "$core"
   env -u HC_TERMINAL_ID HOME="$home" HOOPOE_RELEASE_URL="$url" HOOPOE_NO_SERVICE=1 sh "$v1/install.sh"
+  expect "$(cat "$old/previous") $(ls "$home/.local/bin" | grep -c 'hoopoe-core.old-')" "old 1"
   hoopoe start --port 18797
 fi
 one="$(field "$v1" version)"
