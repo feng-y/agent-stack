@@ -10,7 +10,7 @@ const PLATFORM = `#!${process.execPath}
 import { readFileSync, writeFileSync } from 'node:fs';
 const file = process.argv[2], verb = process.argv[3], db = JSON.parse(readFileSync(file, 'utf8')), { operationId, op, args } = JSON.parse(readFileSync(0, 'utf8'));
 const out = { 'git.checkout@1': { candidateSha: '${SHA}' }, 'container.build@1': { imageDigest: db.digest, receipt: { ok: true } }, 'git.tag@1': { tag: args.version, receipt: { ok: true } },
-  'release.order@1': { orderId: 'O-1', orderRevision: 'r1' }, 'release.deploy@1': { observedRevision: args.target + '/' + args.batch, deploymentReceipt: { ok: true } }, 'monitor.read@1': { measurements: db.measurements }, 'my.op@1': { word: 'hi' } }[op];
+  'release.order@1': { orderId: 'O-1', orderRevision: 'r1' }, 'release.deploy@1': { observedRevision: args.target + '/' + args.batch, deploymentReceipt: { ok: true } }, 'monitor.read@1': { measurements: db.measurements }, 'my.op@1': { word: db.words?.[db.done.filter(d => d.op === op).findIndex(d => d.operationId === operationId) >= 0 ? db.done.filter(d => d.op === op).findIndex(d => d.operationId === operationId) : db.done.filter(d => d.op === op).length] ?? 'hi' } }[op];
 const say = v => console.log(JSON.stringify(v)), save = () => writeFileSync(file, JSON.stringify(db)), behave = db.behave[op] ?? 'ok';
 if (verb === 'status') { db.asked.push(operationId); save(); const done = db.done.find(d => d.operationId === operationId);
   say(behave === 'running' ? { status: 'running' } : behave === 'mute' ? {} : behave === 'fail' ? { status: 'failed', error: 'platform said no' } : done ? { status: 'confirmed', outputs: out } : { status: 'absent' }); }

@@ -55,3 +55,11 @@ with different rights: the host names one actor. `hoopoe/src/chief_time/pipeline
 
     (cd superagent && npm ci && npm run build)
     (cd workflow && npm ci && npm test)
+
+## Repeating a workflow
+
+A node that calls a published workflow may set config `repeat` to the name of one of its `string` outputs. While a round ends with
+that output `yes`, the same workflow runs again with the same inputs; anything else goes on to the next node. This is the standard
+loop of a BPMN sub-process. It is for work whose number of steps is known only at run time, such as a release whose stops the platform
+decides. Each round is a run of its own, so an approval of one round never covers the next, and a failed round stops the whole run.
+After 20 rounds the run stops and waits for a person. A simulation shows one round.

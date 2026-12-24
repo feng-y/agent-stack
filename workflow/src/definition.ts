@@ -145,6 +145,8 @@ export function check(raw: unknown, catalog: Catalog): string[] {
     } else if (edges.length > 1 || edges.some(e => e.when !== 'next')) errors.push(n.id + ': 只有门禁可以分支');
     else if (!edges.length && ![REPORT, STOP].includes(n.call)) errors.push(n.id + ': 流程必须以输出结果或停止结束');
     if (edges.length && [REPORT, STOP].includes(n.call)) errors.push(n.id + ': 结束节点后面不能再有节点');
+    // Each round is a run of its own, so an approval of one round never covers the next.
+    if (config.repeat !== undefined && !(c.workflow && typeof config.repeat === 'string' && Object.hasOwn(c.out, config.repeat) && c.out[config.repeat] === 'string')) errors.push(n.id + '.repeat: 只能写在引用 Workflow 的节点上，值是它的一个 string 输出；这个输出是 yes 就再运行一轮');
     if (n.call === OBSERVE && !parseDuration(config.window)) errors.push(n.id + '.window: 写成 30s、5m 或 1h');
     if (APPROVALS.includes(n.call) && config.timeout !== undefined && !parseDuration(config.timeout)) errors.push(n.id + '.timeout: 写成 30m 或 24h');
   }

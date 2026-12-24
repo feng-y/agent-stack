@@ -5,7 +5,7 @@ export type Mode = 'real' | 'simulate';
 export type Scenario = 'pass' | 'fail' | 'unknown';
 export type NodeStatus = 'pending' | 'running' | 'waiting' | 'unknown' | 'succeeded' | 'skipped' | 'failed' | 'cancelled';
 export type NodeRun = { status: NodeStatus; attempt: number; startedAt?: number; endedAt?: number; note?: string; outputs?: Record<string, unknown>;
-  operationId?: string; childRun?: string; waits?: 'approval' | 'time' | 'child'; until?: number; subject?: Record<string, unknown> };
+  operationId?: string; childRun?: string; /** Earlier rounds of a repeated workflow, oldest first. */ rounds?: string[]; waits?: 'approval' | 'time' | 'child'; until?: number; subject?: Record<string, unknown> };
 export type Run = {
   id: string; workflow: string; title: string; mode: Mode; by: string; correlation?: unknown;
   status: 'running' | 'succeeded' | 'failed' | 'cancelled'; note: string; at: string; createdAt: number; updatedAt: number; endedAt?: number;
