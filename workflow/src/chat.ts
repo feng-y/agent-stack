@@ -44,7 +44,7 @@ Your \`text\` must be exactly one JSON object and nothing else:
 - edge: {"from", "to", "when"}. An ordinary node has at most one outgoing edge and its \`when\` is "next".
 - A "control.gate@1" node has exactly one edge for each of "pass", "fail" and "unknown". \`fail\` and \`unknown\` must lead to a "control.stop@1" node, never onwards. Only with config onSkipped "bypass" it also has one "skipped" edge.
 - A gate's \`threshold\` reads "<metric> ≤ <number>", for example "error_rate ≤ 0.1%", with the metric that its monitor node reads. \`window\` and \`timeout\` read like "30s", "5m" or "24h".
-- A catalog entry with \`workflow\` is a published workflow. When one does what a step asks for, call it as a single node instead of repeating its steps. It brings its own approvals and observations.
+- A catalog entry with \`workflow\` is a published workflow. When one does what a step asks for, call it as a single node instead of repeating its steps. It brings its own approvals and observations. When how often it runs is only known at run time, such as one round for each stage of a release, set config \`repeat\` to the name of its string output that says "yes" while another round is due.
 - Every node is reachable from \`entry\`, there are no cycles, and every path ends in "tool.report@1" or "control.stop@1".
 - Put an approval before a production deployment and bind the deployment to it.
 

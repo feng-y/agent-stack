@@ -216,3 +216,22 @@ test('a new op joins by its contract, and a broken ops.json disables adapters in
     await w.adapters(bad); const { problem, ready } = await w.service.catalog(); assert.match(problem, /ops\.json 不可用/); assert.ok(!ready.includes('release.deploy@1'));
   }
 });
+
+test('a repeated workflow runs a round at a time, each with its own approval, until it says there is no more', async t => {
+  const w = await world(t), node = (id, call, bindings, config = {}) => ({ id, call, title: id, config, ...(bindings ? { bindings } : {}) }), edges = (...ids) => ids.slice(1).map((to, i) => ({ from: ids[i], to, when: 'next' }));
+  // The platform's `my.op@1` answers `word`: yes while another round is due.
+  const contract = { title: '一段', in: { approvalReceipt: 'Approval', what: 'string' }, out: { word: 'string' }, approved: ['what'] };
+  await w.adapters({ 'my.op@1': { command: w.command, ...contract } });
+  await publish(w.service, { id: 'round', title: '一轮', description: 'd', entry: 'ok', inputs: { what: { type: 'string' } }, outputs: { more: { type: 'string', from: 'go.word' } },
+    nodes: [node('ok', 'control.confirm@1', { what: '$inputs.what' }), node('go', 'my.op@1', { what: '$inputs.what', approvalReceipt: '$step.ok.approvalReceipt' }), node('end', 'tool.report@1')], edges: edges('ok', 'go', 'end') });
+  const outer = repeat => ({ id: 'outer', title: '全部', description: 'd', entry: 'each', inputs: { what: { type: 'string', default: 'x' } }, outputs: { more: { type: 'string', from: 'each.more' } }, nodes: [node('each', 'round@v1', { what: '$inputs.what' }, repeat ? { repeat } : {}), node('end', 'tool.report@1')], edges: edges('each', 'end') });
+  assert.match((await w.service.compile(outer('nothing'))).errors.join(), /repeat/); assert.deepEqual((await w.service.compile(outer('more'))).errors, []);
+  await publish(w.service, outer('more')); await w.platform(db => { db.words = ['yes', 'yes', 'no']; });
+  const { id } = await start(w.service, { workflow: 'outer@v1' }), rounds = [];
+  for (let i = 0; i < 3; i++) { const { nodes: { each } } = await w.go(id); assert.equal((await w.done('my.op@1')).length, i, 'nothing goes before this round is approved'); rounds.push(each.childRun); assert.deepEqual(each.rounds ?? [], rounds.slice(0, -1)); if (i === 1) await w.crash(); await w.service.decide(each.childRun, 'ok', 1, 'approve', 'yan'); }
+  const run = await w.go(id); assert.deepEqual([run.status, run.outputs, new Set(rounds).size], ['succeeded', { more: 'no' }, 3]);
+  assert.deepEqual((await w.done('my.op@1')).map(d => d.args.approvalReceipt.run), rounds);
+  const sim = await w.service.startRun({ workflow: 'outer@v1', mode: 'simulate', key: 'simulated-1' }, 'yan'); let s = await w.go(sim.id); await w.service.decide(s.nodes.each.childRun, 'ok', 1, 'approve', 'yan'); s = await w.go(sim.id); assert.equal(s.status, 'succeeded', 'a simulation shows one round');
+  await w.platform(db => { db.words = Array(99).fill('yes'); }); let r = await start(w.service, { workflow: 'outer@v1' }), n = 0; const first = r.id;
+  while ((r = await w.go(first)).status === 'running') { n++; await w.service.decide(r.nodes.each.childRun, 'ok', 1, 'approve', 'yan'); } assert.deepEqual([r.status, n], ['failed', 20]); assert.match(r.note, /20 轮/);
+});

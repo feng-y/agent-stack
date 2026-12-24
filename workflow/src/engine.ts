@@ -17,6 +17,8 @@ export type Action =
 
 export const hash = (...parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 export const childId = (run: string, node: string, attempt: number) => hash('child', run, node, attempt).slice(0, 32);
+/** A repeated workflow that has not ended by then is wrong. */
+export const ROUNDS = 20;
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
 export function valueOf(run: Run, ref: string): unknown {
@@ -147,6 +149,12 @@ export function advance(before: Run, input: Input, now: number): { run: Run; act
       }
       if (run.status !== 'running' || s.status !== 'waiting') break;
       if (input.state !== 'succeeded') { failNode(input.node, '子运行' + (input.state === 'failed' ? '失败：' : '被取消：') + input.note, false); break; }
+      const n = node(input.node), rounds = [...s.rounds ?? [], s.childRun];
+      if (n.config?.repeat && input.outputs?.[String(n.config.repeat)] === 'yes') {
+        if (rounds.length >= ROUNDS) { failNode(input.node, `已经重复 ${ROUNDS} 轮还没有结束，停下来等你看`, false); break; }
+        say(`${n.title}：第 ${rounds.length} 轮完成，还有下一轮`, input.node);
+        enter(input.node); run.nodes[input.node]!.rounds = rounds; break;
+      }
       succeed(input.node, input.outputs ?? {}); follow(input.node, 'next'); break;
     }
     case 'effect': {

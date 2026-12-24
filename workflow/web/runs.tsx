@@ -52,7 +52,7 @@ export function RunView({ api, id, changed }: { api: WorkflowApi; id: string; ch
     {waiting === 'unknown' && <Resolve title={here.title} outputs={run.catalog[here.call]!.out} busy={busy} say={say} send={body => void act('resolve', { node: run.at, ...body })}/>}
     <p role="status" className="hint">{note}</p>
     <div>{run.definition.nodes.filter(n => run.nodes[n.id]!.status !== 'pending').map(n => { const s = run.nodes[n.id]!; return <div key={n.id} className="runnode" data-state={s.status}><b>{n.title}</b><span>{NODE[s.status]}{s.waits === 'time' && s.until ? '到 ' + time(s.until) : ''}{s.note ? ' · ' + s.note : ''}</span>
-      {s.childRun && <button type="button" onClick={() => setPath(p => [...p, s.childRun!])}>查看子运行</button>}{s.outputs && Object.keys(s.outputs).length > 0 && <details><summary>结果</summary><pre>{JSON.stringify(s.outputs, null, 2)}</pre></details>}</div>; })}</div>
+      {s.rounds?.map((r, i) => <button type="button" key={r} onClick={() => setPath(p => [...p, r])}>第 {i + 1} 轮</button>)}{s.childRun && <button type="button" onClick={() => setPath(p => [...p, s.childRun!])}>{s.rounds ? `第 ${s.rounds.length + 1} 轮` : '查看子运行'}</button>}{s.outputs && Object.keys(s.outputs).length > 0 && <details><summary>结果</summary><pre>{JSON.stringify(s.outputs, null, 2)}</pre></details>}</div>; })}</div>
     <details><summary>事件记录（{run.trail.length}）</summary>{run.trail.map((e, i) => <div key={i} className="event"><div className="idx">{i + 1}</div><div>{e.text}<p>{time(e.at)}</p></div></div>)}</details></>;
 }
 
