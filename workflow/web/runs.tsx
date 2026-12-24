@@ -89,8 +89,7 @@ export function RunsPage({ api, shown, onShow }: { api: WorkflowApi; shown: stri
     return () => { live = false; clearTimeout(timer); };
   }, [api, turn]);
   useEffect(() => { if (shown) detail.current?.scrollIntoView({ block: 'nearest' }); }, [shown]);
-  return <div className="pad"><div className="hero"><div><h2>Runs</h2><p>每次运行固定自己的定义、子 Workflow 和适配器。之后的修改不影响它。</p></div></div>
-    <div className="card tablewrap">{error && <p role="status">{error}</p>}{rows && <table className="table"><thead><tr><th>Workflow</th><th>方式</th><th>状态</th><th>开始</th><th/></tr></thead><tbody>
+  return <div className="pad"><div className="card tablewrap">{error && <p role="status">{error}</p>}{rows && <table className="table"><thead><tr><th>流程</th><th>方式</th><th>状态</th><th>开始</th><th/></tr></thead><tbody>
       {rows.length ? rows.map(r => <tr key={r.id}><td>{r.title}<br/><small className="mono">{r.workflow}</small></td><td><ModePill mode={r.mode}/></td><td><StatePill status={r.status} waiting={r.waiting}/>{r.note && <><br/><small>{r.note}</small></>}</td><td>{time(r.createdAt)}</td><td><button type="button" onClick={() => onShow(r.id)}>查看</button></td></tr>)
         : <tr><td colSpan={5} className="hint">还没有运行。</td></tr>}</tbody></table>}</div>
     {shown && <div ref={detail} className="card rundetail"><RunView key={shown} api={api} id={shown} changed={() => again(n => n + 1)}/></div>}</div>;

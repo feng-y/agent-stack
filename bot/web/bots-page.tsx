@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronLeft, PanelRight, Plus } from 'lucide-react';
 import { plainClick, reason, type Keep, type RuntimeOption } from '../../ui/host.ts';
+import { SideHandle } from '../../ui/side-handle.tsx';
 import { useRead } from '../../ui/use-read.ts';
 import type { BotFace, BotState, BotSummary, BotTalk, BotView } from '../src/view.ts';
 import type { BotsApi } from './api.ts';
@@ -31,7 +32,7 @@ export function BotsPage({ host, extra = [], selected, onSelect }: { host: BotsH
   const row = (b: { grey?: boolean; dormant?: true; id: string; name: string; face: BotFace; state: BotState; line: string; at: number }) => <button type="button" key={b.id} className="bot-row" data-state={b.state} aria-current={id === b.id ? 'page' : undefined} onClick={() => go(b.id)}><Face face={b.face} size={36} state={b.state} grey={b.grey}/>
     <span><span className="bot-top"><b>{b.name}</b>{b.state === 'work' ? <span className="bot-turning" role="img" aria-label="正在工作"/> : b.dormant ? <em>未启用</em> : <time>{when(b.at)}</time>}</span><small>{b.line}</small></span></button>;
   return <div className="bots" data-view={selected === null ? 'list' : 'talk'}>
-    <aside className="bot-list">{host.top}<header><h1>Bots</h1><button type="button" className="bot-icon" aria-label="新建 Bot" title="新建 Bot" onClick={() => { onSelect('chief'); start(true); }}><Plus size={18} aria-hidden="true"/></button></header>
+    <aside className="bot-list"><SideHandle keep={host.keep}/>{host.top}<header><h1>Bots</h1><button type="button" className="bot-icon" aria-label="新建 Bot" title="新建 Bot" onClick={() => { onSelect('chief'); start(true); }}><Plus size={18} aria-hidden="true"/></button></header>
       <nav aria-label="Bot 列表">{ready === false && <p className="bot-setup">还没有可用的执行入口。<a href={host.configure.href} onClick={plainClick(host.configure.open)}>去配置</a>，配好就能激活它们。</p>}
         {data?.map(b => row(asleep(b)))}{extra.map(b => row(asleep({ ...b, state: '', line: b.job, at: 0 })))}
         {error && <p className="bot-quiet" role="status">{error.message}{data && '（显示上次读取的结果）'} <button type="button" className="bot-btn" onClick={again}>重试</button></p>}</nav></aside>
@@ -42,10 +43,11 @@ export function BotsPage({ host, extra = [], selected, onSelect }: { host: BotsH
 }
 /** Which program and model answers, chosen where the person writes. */
 function ModelPick({ bot, agent, runtimes, save }: { bot: BotView; agent: RuntimeOption | undefined; runtimes: RuntimeOption[] | undefined; save: (patch: { choice: string; model: string }) => Promise<void> }) {
-  const [busy, setBusy] = useState(false), value = agent ? JSON.stringify([agent.id, bot.model]) : '', gone = agent && bot.model && !agent.models.some(m => m.id === bot.model);
-  return <select className="bot-model" aria-label="模型" value={value} disabled={busy || !runtimes} onChange={e => { const [choice, model] = JSON.parse(e.target.value) as [string, string]; setBusy(true); void save({ choice, model }).finally(() => setBusy(false)); }}>
-    {!agent && <option value="">执行入口暂不可读</option>}{gone && <option value={value} disabled>{agent.name} · {bot.model}（已下线）</option>}
-    {runtimes?.map(r => <optgroup key={r.id} label={r.name + (r.ready ? '' : '（不可用）')} disabled={!r.ready}>{[{ id: '', label: '默认模型' }, ...r.models].map(m => <option key={m.id} value={JSON.stringify([r.id, m.id])}>{r.name} · {m.label}</option>)}</optgroup>)}</select>;
+  const [busy, setBusy] = useState(false), off = busy || !runtimes, pick = (choice: string, model: string) => { setBusy(true); void save({ choice, model }).finally(() => setBusy(false)); };
+  return <span className="bot-models"><select className="bot-model" aria-label="执行入口" value={agent?.id ?? ''} disabled={off} onChange={e => pick(e.target.value, '')}>
+      {!agent && <option value="">执行入口暂不可读</option>}{runtimes?.map(r => <option key={r.id} value={r.id} disabled={!r.ready}>{r.name}{!r.ready && '（不可用）'}</option>)}</select>
+    <select className="bot-model" aria-label="模型" value={bot.model} disabled={off || !agent} onChange={e => pick(agent!.id, e.target.value)}><option value="">默认模型</option>
+      {bot.model && !agent?.models.some(m => m.id === bot.model) && <option value={bot.model} disabled>{bot.model}（已下线）</option>}{agent?.models.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</select></span>;
 }
 const Back = ({ go }: { go: () => void }) => <button type="button" className="bot-icon bot-back" aria-label="返回列表" onClick={go}><ChevronLeft size={20} aria-hidden="true"/></button>;
 

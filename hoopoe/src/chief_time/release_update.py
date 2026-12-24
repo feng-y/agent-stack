@@ -120,7 +120,7 @@ def _restart(catalog, root, commit, service):
     if service["manager"] == "hoopoe-core":
         port = service["origin"].rsplit(":", 1)[1]
         for command in (["stop"], ["start", "--port", port]):
-            done = subprocess.run([_core(root, commit), *command], capture_output=True, text=True, timeout=60)
+            done = subprocess.run([_core(root, commit), *command], capture_output=True, text=True, timeout=60, env={**os.environ, **(service.get("env") or {})})
             if done.returncode:
                 return (done.stderr or done.stdout).strip()
     else:

@@ -21,17 +21,18 @@ export type ModelChoice = { runtimes: RuntimeOption[] | null; failed: boolean; v
 /** The value is [runtime id, model id] as JSON, or empty for automatic. */
 export function ModelPicker({ runtimes, failed, value, onChange }: ModelChoice) {
   const usable = runtimes?.some(r => r.ready) ?? false;
-  return <select className="modelpick" aria-label="Chat 模型" title="Chat 模型" disabled={!usable} value={usable ? value : ''} onChange={e => onChange(e.target.value)}>
-    <option value="">{failed ? '模型暂不可读' : !runtimes ? '正在读取模型…' : usable ? '自动选择模型' : '没有可用的模型'}</option>
-    {usable && runtimes!.map(r => <optgroup key={r.id} label={r.name + (r.ready ? '' : '（不可用）')} disabled={!r.ready}>{[{ id: '', label: '默认模型' }, ...r.models].map(m => <option key={m.id} value={JSON.stringify([r.id, m.id])}>{r.name} · {m.label}</option>)}</optgroup>)}</select>;
+  const [choice = '', model = ''] = JSON.parse(usable && value ? value : '[]') as string[], picked = runtimes?.find(r => r.id === choice);
+  return <span className="modelpick"><select aria-label="执行入口" disabled={!usable} value={choice} onChange={e => onChange(e.target.value && JSON.stringify([e.target.value, '']))}>
+      <option value="">{failed ? '暂不可读' : !runtimes ? '正在读取…' : usable ? '自动选择' : '没有可用的程序'}</option>{usable && runtimes!.map(r => <option key={r.id} value={r.id} disabled={!r.ready}>{r.name}{!r.ready && '（不可用）'}</option>)}</select>
+    {picked && <select aria-label="模型" value={model} onChange={e => onChange(JSON.stringify([choice, e.target.value]))}><option value="">默认模型</option>{picked.models.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</select>}</span>;
 }
 
 export function Welcome({ text, setText, note, busy, models, onSend, onStarter, onMemory }: { text: string; setText: (text: string) => void; note: string; busy: boolean; models: ModelChoice; onSend: () => void; onStarter: (key: TemplateKey) => void; onMemory: () => void }) {
   const box = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { box.current?.focus(); }, []);
-  return <div className="welcome"><div className="welcome-icon">W</div><h2>想构建怎样的工作流？</h2><p>通过对话生成、修改和完善可执行定义。创建、预览、编译、测试和发布都在同一个 Chat 中完成。</p>
-    <div className="homecomposer"><textarea ref={box} rows={4} aria-label="描述工作流程" placeholder="描述你的工作流程，例如：构建镜像，创建上线单，审批后单机发布，观察指标再扩量…" value={text} onChange={e => setText(e.target.value)} onKeyDown={sendKey(onSend)}/><div className="row"><button type="button" onClick={onMemory}>记忆</button><span className="push"/><ModelPicker {...models}/><button type="button" className="primary" disabled={busy} onClick={onSend}>{busy ? '正在生成…' : '生成工作流'}</button></div></div>
-    <p className="hint homenote" role="status">{note}</p><div className="startergrid">{STARTERS.map(([key, title, steps]) => <button type="button" key={key} data-starter={key} onClick={() => onStarter(key)}><b>{title}</b><span>{steps}</span></button>)}</div><p className="smallprint">已发布的 Workflow 可以被其他 Workflow 调用；通过明确的参数与结果契约复用。</p></div>;
+  return <div className="welcome"><h2>你想怎样工作？说一句就行</h2>
+    <div className="homecomposer"><textarea ref={box} rows={4} aria-label="描述工作流程" placeholder="例如：构建镜像，创建上线单，审批后单机发布，观察指标再扩量…" value={text} onChange={e => setText(e.target.value)} onKeyDown={sendKey(onSend)}/><div className="row"><button type="button" onClick={onMemory}>记忆</button><span className="push"/><ModelPicker {...models}/><button type="button" className="primary" disabled={busy} onClick={onSend}>{busy ? '正在生成…' : '生成流程'}</button></div></div>
+    <p className="hint homenote" role="status">{note}</p><p className="hint starters">也可以从模板开始：</p><div className="startergrid">{STARTERS.map(([key, title, steps]) => <button type="button" key={key} data-starter={key} onClick={() => onStarter(key)}><b>{title}</b><span>{steps}</span></button>)}</div></div>;
 }
 
 export type StudioProps = {
@@ -58,7 +59,7 @@ export function Studio(p: StudioProps) {
 function Chat({ draft, template, messages, busy, models, prompt, setPrompt, promptBox, onSend, onSettle, onMemory, ask }: StudioProps & { ask: (text: string) => void }) {
   const log = useRef<HTMLDivElement>(null);
   useEffect(() => { log.current!.scrollTop = log.current!.scrollHeight; }, [messages, busy]);
-  return <aside className="panel assistant"><div className="panelhead chathead"><div><strong>Workflow Chat</strong><p>在同一对话中创建和修改草稿</p></div><button type="button" onClick={onMemory}>记忆</button></div>
+  return <aside className="panel assistant"><div className="panelhead chathead"><div><strong>对话</strong><p>直接说要改什么</p></div><button type="button" onClick={onMemory}>记忆</button></div>
     <div className="chat" ref={log} role="log" aria-label="对话">{messages.map((m, i) => <div key={i} className={'chatmsg ' + m.role}>{m.role === 'assistant' && <strong>Workflow Bot</strong>}<p>{m.text}</p>{m.list && <ul className="changes">{m.list.map(c => <li key={c}>{c}</li>)}</ul>}
       {m.change && !m.settled ? <div className="row"><button type="button" className="primary" onClick={() => onSettle(i, true)}>应用</button><button type="button" onClick={() => onSettle(i, false)}>放弃</button></div>
         : m.settled ? <span className={'pill gap-8 ' + (m.updated ? 'blue' : 'muted')}>{m.settled}</span> : m.role === 'assistant' && m.updated && <span className="pill gap-8 blue">已更新草稿</span>}

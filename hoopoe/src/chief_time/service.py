@@ -12,6 +12,8 @@ import sys
 import time
 from urllib.parse import urlsplit
 
+from .autostart import KEPT
+
 RECORD = ".serve.json"
 NOT_RUNNING = 3  # the exit code service managers use for "status: stopped"
 
@@ -53,7 +55,8 @@ def recorded(catalog, origin):
             yield  # another service already owns this data and stays the one on record
             return
         f.truncate(0)
-        json.dump({"pid": os.getpid(), "origin": origin, "startedAt": int(time.time()), "release": release(), "version": version(), "manager": _manager()}, f)
+        json.dump({"pid": os.getpid(), "origin": origin, "startedAt": int(time.time()), "release": release(), "version": version(), "manager": _manager(),
+                   "env": {k: os.environ[k] for k in KEPT if os.environ.get(k)}}, f)  # what an update from elsewhere starts it with
         f.flush()
         yield
 

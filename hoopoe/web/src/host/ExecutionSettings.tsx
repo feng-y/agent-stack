@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { peers } from '../api/http.ts';
 import type { RuntimeBindingDto, RuntimeChoicesDto } from '../api/types.ts';
 import { FoundMagpie } from './Discovery.tsx';
@@ -7,7 +7,7 @@ import { useRead } from './useRead.ts';
 type Choice = RuntimeChoicesDto['choices'][number];
 type Role = 'chief' | 'development';
 export const RUNTIME_GROUPS = [['native', '原生'], ['magpie', 'Magpie'], ['custom', '自定义']] as const;
-const ROLES = [['chief', '主控', '安排任务、跟进进展'], ['development', '开发', '写代码、跑测试']] as const;
+const ROLES = [['chief', '主控', '理解目标，拆分和安排工作，盯进度'], ['development', '开发', '写代码，跑测试']] as const;
 const KIND: Record<string, string> = { codex: 'Codex', 'claude-code': 'Claude Code' };
 
 // A custom entry is chosen by its exact version; the others by where the model comes from.
@@ -18,25 +18,41 @@ export function ExecutionSettings({ machine, label }: { machine: string; label: 
   const [revision, refresh] = useState(0);
   const { data, down } = useRead(load, revision, 15000);
   const reload = () => refresh(v => v + 1);
+  const [note, say] = useState(''), [using, setUsing] = useState(false);
+  /** Take one model for a role, straight from the list it is in. */
+  const use = async (roles: readonly Role[], choice: string, model: string) => {
+    if (using || down || !data) return;
+    setUsing(true); say('');
+    try {
+      for (const role of roles) if (!(await peers.setRuntimeDefault(machine, { role, choice, model, expect: data.defaults?.[role]?.ref ?? '' }))?.[role]) throw Error('没有收到可核对的回执，请刷新后核对。');
+      say('已保存，下一个新任务生效。');
+    } catch (error) { say(error instanceof Error ? error.message : '未确认保存，请刷新后核对。'); }
+    finally { setUsing(false); reload(); }
+  };
+  const first = data?.choices.find(c => c.ready && c.modelPolicy !== 'required'), unset = data ? ROLES.filter(([role]) => !data.defaults?.[role]) : [];
+  const row = (c: Choice) => <EntryRow key={c.id} choice={c} defaults={data?.defaults} off={using || down} onUse={(role, model) => void use([role], c.id, model)}/>;
   return <>
-    <p className="peer-settings-sub">选择新任务默认用哪个程序和模型执行。正在运行的任务不受影响。</p>
+    <p className="peer-settings-sub">一个任务由两个角色完成：主控安排，开发动手。在这里选它们各用什么程序和模型。正在运行的任务不受影响。</p>
     {down && <p role="status">{label} 暂时连不上{data ? '，下面是上次读到的内容，暂不能修改。' : '。'} <button type="button" className="ct-button" onClick={reload}>重试</button></p>}
     {!data ? !down && <p role="status">正在读取…</p> : <>
       <section className="peer-settings-card" aria-label="新任务默认执行">
-        <h2>默认用什么跑</h2>
+        <h2>新任务由谁执行</h2>
+        {unset.length > 0 && <div className="peer-exec-unset" role="status"><span>{unset.map(([, name]) => name).join('和')}还没有选，新任务现在不能开始。</span>
+          {first && <button type="button" className="ct-button" disabled={using || down} onClick={() => void use(unset.map(([role]) => role), first.id, '')}>{unset.length > 1 ? '都' : ''}用 {first.name}</button>}</div>}
         <div className="peer-exec-table">
           {ROLES.map(([role, name, job]) => <DefaultRow key={role} {...{ machine, role, name, job, data, down, reload }}/>)}
         </div>
       </section>
       <section className="peer-settings-card" aria-label="可用的执行入口">
-        <h2>可用的执行入口</h2>
+        <h2>这台机器上的程序</h2>
+        <p>展开模型，点「主控」或「开发」就会用它。</p>
         <ul className="peer-exec-table">
-          {data.choices.filter(c => c.source !== 'magpie').map(c => <EntryRow key={c.id} choice={c}
-            usedBy={ROLES.filter(([role]) => choiceId(data.defaults?.[role]) === c.id).map(([, name]) => name)}/>)}
+          {data.choices.filter(c => c.source !== 'magpie').map(row)}
         </ul>
         <p className="peer-settings-note">「可用」表示在这台机器上找到了程序，没有检查登录和实际调用。</p>
+        {note && <p role="status">{note}</p>}
       </section>
-      <MagpieSettings {...{ machine, data, down, reload }}/>
+      <MagpieSettings {...{ machine, data, down, reload, row }}/>
     </>}
   </>;
 }
@@ -69,7 +85,7 @@ function DefaultRow({ machine, role, name, job, data, down, reload }: {
   return <form className="peer-exec-row" aria-label={name + '的默认执行'} onSubmit={e => { e.preventDefault(); void save(); }}>
     <div><b>{name}</b><small>{job}</small></div>
     <select aria-label={name + '的执行入口'} disabled={off} value={choice} onChange={e => change({ choice: e.target.value, model: '' })}>
-      <option value="">未设置</option>
+      <option value="">还没有选</option>
       {choice && !entry && <option value={choice} disabled>{choice.split('@')[0]}（已失效）</option>}
       {RUNTIME_GROUPS.map(([group, title]) => <optgroup key={group} label={title}>
         {data.choices.filter(c => c.source === group).map(c => <option key={c.id} value={c.id} disabled={!c.ready}>{c.name}{!c.ready && '（不可用）'}</option>)}
@@ -90,21 +106,27 @@ function DefaultRow({ machine, role, name, job, data, down, reload }: {
   </form>;
 }
 
-function EntryRow({ choice, usedBy }: { choice: Choice; usedBy: string[] }) {
+type Use = (role: Role, model: string) => void;
+function EntryRow({ choice, defaults, off, onUse }: { choice: Choice; defaults: RuntimeChoicesDto['defaults']; off: boolean; onUse: Use }) {
+  const roles = ROLES.filter(([role]) => choiceId(defaults?.[role]) === choice.id), usedBy = roles.map(([, name]) => name);
   return <li className="peer-exec-row" data-off={!choice.ready || undefined}>
     <div><b>{choice.name}</b>{usedBy.map(name => <span key={name} className="peer-exec-tag">{name}默认</span>)}</div>
-    <span>{choice.source === 'native' ? '原生程序' : `自定义命令，运行 ${KIND[choice.kind] ?? choice.kind}`}</span>
-    {choice.models.length ? <Models models={choice.models}/> : <span className="peer-muted">{!choice.ready ? '' : choice.source === 'native' ? '程序自己的默认模型' : '模型由这个命令决定'}</span>}
+    <span>{choice.source === 'native' ? '原生程序' : choice.source === 'magpie' ? '经过 Magpie' : `自定义命令，运行 ${KIND[choice.kind] ?? choice.kind}`}</span>
+    {choice.models.length ? <Models choice={choice} defaults={defaults} off={off || !choice.ready} onUse={onUse}/> : <span className="peer-muted">{!choice.ready ? '' : choice.source === 'native' ? '程序自己的默认模型' : '模型由这个命令决定'}</span>}
     <span className="peer-exec-state" data-state={choice.ready ? 'ok' : undefined}>{choice.ready ? '可用' : choice.source === 'native' ? '未安装' : choice.reason ?? '不可用'}</span>
   </li>;
 }
 
-function Models({ models }: { models: Choice['models'] }) {
-  return <details className="peer-exec-models"><summary>{models.length} 个模型</summary>
-    <ul>{models.map(m => <li key={m.id}>{m.label}</li>)}</ul></details>;
+function Models({ choice, defaults, off, onUse }: { choice: Choice; defaults: RuntimeChoicesDto['defaults']; off: boolean; onUse: Use }) {
+  const models = choice.modelPolicy === 'optional' ? [{ id: '', label: '程序自己的默认模型' }, ...choice.models] : choice.models;
+  return <details className="peer-exec-models"><summary>{choice.models.length} 个模型</summary>
+    <ul>{models.map(m => <li key={m.id}><span>{m.label}</span>{ROLES.map(([role, name]) => {
+      const on = choiceId(defaults?.[role]) === choice.id && (defaults?.[role]?.model ?? '') === m.id;
+      return <button type="button" key={role} className="ct-button" aria-pressed={on} disabled={off || on} aria-label={`${name}用 ${choice.name} 的 ${m.label}`} onClick={() => onUse(role, m.id)}>{name}</button>;
+    })}</li>)}</ul></details>;
 }
 
-function MagpieSettings({ machine, data, down, reload }: { machine: string; data: RuntimeChoicesDto; down: boolean; reload: () => void }) {
+function MagpieSettings({ machine, data, down, reload, row }: { machine: string; data: RuntimeChoicesDto; down: boolean; reload: () => void; row: (choice: Choice) => ReactNode }) {
   const [editing, setEditing] = useState(false);
   const [status, setStatus] = useState('');
   const provider = data.magpieProvider;
@@ -121,9 +143,9 @@ function MagpieSettings({ machine, data, down, reload }: { machine: string; data
       {provider.configuredPort ? <div className="peer-exec-table"><div className="peer-exec-row">
         <b>本机连接</b>
         <code>{provider.endpoint}</code>
-        {provider.models.length ? <Models models={provider.models}/> : <span/>}
+        <span>{provider.models.length} 个模型</span>
         <span className="peer-exec-state" data-state={down ? undefined : provider.state === 'ready' ? 'ok' : 'stop'}>{down ? '状态未知' : provider.state === 'ready' ? '已连接' : '连接异常'}</span>
-      </div></div> : !down && !editing && <FoundMagpie machine={machine} onConnected={saved}/>}
+      </div><ul className="peer-exec-table peer-exec-inner">{data.choices.filter(c => c.source === 'magpie').map(row)}</ul></div> : !down && !editing && <FoundMagpie machine={machine} onConnected={saved}/>}
       {provider.error && !down && <p role="alert">{provider.error}</p>}
       {editing && <MagpieEditor machine={machine} port={provider.port ?? 3425} expect={provider.configuredPort ?? 0}
         credentialed={Boolean(provider.credentialed)} disabled={down} onSave={saved} onCancel={() => setEditing(false)}/>}

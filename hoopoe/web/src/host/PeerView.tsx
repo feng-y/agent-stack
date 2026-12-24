@@ -6,7 +6,7 @@ import { NativeInteraction } from './NativeInteraction.tsx';
 import type { DirectRuntimeState } from '../api/http.js';
 
 import { useEffect, useId, useRef, useState, type RefObject } from 'react';
-import { ArrowUp, PanelLeft, PanelRight, Plus, Settings, X } from 'lucide-react';
+import { ArrowLeft, ArrowUp, PanelLeft, PanelRight, Plus, Settings, X } from 'lucide-react';
 import { agentGroups, candidateEvidence, deliveryReport, evidenceLink } from './report.ts';
 import { peers } from '../api/http.ts';
 import { useRead } from './useRead.ts';
@@ -25,6 +25,7 @@ import { executionOf, recordsOf } from './model/source.ts';
 import { railModel, STAGE_LABEL, WORKER_STATE } from './model/rail.ts';
 import { sidebarModel, sortTasks, TASK_FILTERS, type TaskFilter } from './model/sidebar.ts';
 import { clock, date, dayTime, elapsed } from './model/time.ts';
+import { SideHandle } from '../../../../ui/side-handle.tsx';
 import { closeTab, DEFAULT_WORKSPACE_KEY, openTab, readFolded, readProjects, readTabs, writeFolded, writeProjects, writeTabs, type Folded, type ProjectPreference } from './store/browser.ts';
 import { EventLine, MessageMap, ProgressReport } from './view/Conversation.tsx';
 import { Rail } from './view/Rail.tsx';
@@ -139,8 +140,8 @@ function ManualMachine({onSaved,onOpen}: {onSaved:()=>void; onOpen:(id:string)=>
   </>;
 }
 
-function SettingsPage({ machine, route, channel, info, projects, loading, down, preferred, onPrefer, onSelect, onLinked, onRetry, onExecutionSettings, onOpenWorkspace, onConfigure, onOpenProject }: {
-  machine: string; route: SettingsRoute; channel: string | null; info?: ChannelDto; projects?: ChannelDto[]; loading: boolean; down: boolean;
+function SettingsPage({ keep, machine, route, channel, info, projects, loading, down, preferred, onPrefer, onSelect, onLinked, onRetry, onExecutionSettings, onOpenWorkspace, onConfigure, onOpenProject }: {
+  keep: DraftStore; machine: string; route: SettingsRoute; channel: string | null; info?: ChannelDto; projects?: ChannelDto[]; loading: boolean; down: boolean;
   preferred: string; onPrefer: (id: string) => boolean; onSelect: (route: SettingsRoute | null) => void;
   onLinked: (entry: ChannelDto) => void; onRetry: () => void; onExecutionSettings: () => void; onOpenWorkspace: (id:string) => void; onConfigure: (id:string, route: SettingsRoute) => void; onOpenProject: (id:string) => void;
 }) {
@@ -156,13 +157,13 @@ function SettingsPage({ machine, route, channel, info, projects, loading, down, 
   const project = route === 'project';
   return <>
     <header className="peer-bar">
-      <button type="button" className="peer-ctl" onClick={() => onSelect(null)}>返回工作台</button>
+      <button type="button" className="peer-ctl peer-back" aria-label="返回工作台" title="返回工作台" onClick={() => onSelect(null)}><ArrowLeft size={16} aria-hidden="true"/></button>
       <nav className="peer-settings-tabs" aria-label="设置"><button type="button" aria-current={route === 'workspace' ? 'page' : undefined} onClick={() => onSelect('workspace')}>工作区</button>
         {(owner ? machines! : [{ key: machine, label }, ...machines ?? []]).map(m => <button type="button" key={m.key} aria-current={route !== 'workspace' && m.key === machine ? 'page' : undefined}
           onClick={() => onConfigure(m.key, route === 'workspace' || project ? 'projects' : route)}>{m.label}</button>)}</nav>
     </header>
     <main className="peer-settings-page" data-all={route === 'workspace' || undefined}>
-      {route !== 'workspace' && <nav className="peer-settings-nav" aria-label={label + ' 的设置'}>
+      {route !== 'workspace' && <nav className="peer-settings-nav" aria-label={label + ' 的设置'}><SideHandle keep={keep}/>
         {WORKSPACE_SETTINGS.map(([id, title]) => <button type="button" key={id} aria-current={route === id ? 'page' : undefined}
           onClick={() => onSelect(id)}>{title}</button>)}
         {project && <span aria-current="page">项目设置{channel && '：' + channel}</span>}
@@ -630,7 +631,7 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
     closePanels();
     (narrowPanel === 'navigation' ? sidebarToggle : detailsToggle).current?.focus();
   }}>
-    {settings ? <SettingsPage key={JSON.stringify([machine, settings === 'project' ? current : null])} machine={machine}
+    {settings ? <SettingsPage keep={draftStore} key={JSON.stringify([machine, settings === 'project' ? current : null])} machine={machine}
       route={settings} channel={current} info={info} projects={channels.data} down={channels.down} loading={channels.data === undefined}
       preferred={preferred} onPrefer={preferMachine} onSelect={openSettings} onLinked={recordChannel} onOpenWorkspace={selectWorkspace} onConfigure={(id, route) => { closePanels(); onMachine(id, route); }} onOpenProject={pick} onExecutionSettings={() => openSettings('execution')} onRetry={retry}/> : <>
     <header className="peer-bar">
