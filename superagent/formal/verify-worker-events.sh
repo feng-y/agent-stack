@@ -18,8 +18,9 @@ printf 'fault\tverdict\texpected\n' | tee "$evidence/summary.tsv"
 run() {
   local fault="$1" wanted="$2" rc=0
   local log="$evidence/$fault.tlc.log" row="$work/$fault.row"
+  mkdir "$work/tmp-$fault"  # SANY unpacks the standard modules there; two at once would overwrite each other's
   sed "s/CONSTANT Fault = \"none\"/CONSTANT Fault = \"$fault\"/" WorkerEventLifecycle.cfg > "$fault.cfg"
-  timeout 180 "$java" -cp "$jar" tlc2.TLC -config "$fault.cfg" -workers "${TLC_WORKERS:-2}" \
+  timeout 180 "$java" -Djava.io.tmpdir="$work/tmp-$fault" -cp "$jar" tlc2.TLC -config "$fault.cfg" -workers "${TLC_WORKERS:-2}" \
     -metadir "$work/states-$fault" WorkerEventLifecycle.tla >"$log" 2>&1 || rc=$?
   if [ "$fault" = none ]; then
     [ "$rc" -eq 0 ] && grep -q 'Model checking completed. No error has been found.' "$log" || { cat "$log"; return 1; }

@@ -62,10 +62,10 @@ run_case() {
   fi
   # Stage the case beside the component modules so a negative control can EXTENDS the real spec.
   local stage="$work/$name/src"
-  mkdir -p "$stage"
+  mkdir -p "$stage" "$work/$name/tmp"  # SANY unpacks the standard modules there; two at once would overwrite each other's
   cp "$ROOT"/formal/component/*.tla "$stage/"
   cp "$file" "$cfg" "$stage/"
-  timeout 900 "$JAVA" $([ "$expect" = pass ] && echo "$STEADY" || echo "$QUICK") -cp "$JAR" tlc2.TLC -config "$stage/$name.cfg" -workers "${TLC_WORKERS:-2}" -metadir "$work/$name" "$stage/$name.tla" > "$tlc_log" 2>&1
+  timeout 900 "$JAVA" -Djava.io.tmpdir="$work/$name/tmp" $([ "$expect" = pass ] && echo "$STEADY" || echo "$QUICK") -cp "$JAR" tlc2.TLC -config "$stage/$name.cfg" -workers "${TLC_WORKERS:-2}" -metadir "$work/$name" "$stage/$name.tla" > "$tlc_log" 2>&1
   tlc_status=$?
   # TLC parses with SANY before it starts, so a second JVM for SANY alone would prove nothing more.
   grep -E '^(Parsing file|Semantic processing|\*\*\*|Semantic errors)' "$tlc_log" | sed "s#$work/$name/src/##" > "$sany_log"
