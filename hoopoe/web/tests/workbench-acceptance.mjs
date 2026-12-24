@@ -34,9 +34,9 @@ try {
 
   await page.getByRole('link', { name: '设置', exact: true }).click();
   await page.getByRole('button', { name: 'Bot 与记忆', exact: true }).click();
-  await page.getByRole('region', { name: '开发 Bot 和 Memory' }).getByText('不必先连接 Magpie', {exact:false}).waitFor();
+  await page.getByRole('region', { name: '开发 Bot 和 Memory' }).getByText('只影响之后新建的任务', {exact:false}).waitFor();
   const readingChoices = response('runtime-choices');
-  await page.getByRole('button', { name: '配置 Runtime 与模型', exact: true }).click();
+  await page.getByRole('button', { name: '选择程序与模型', exact: true }).click();
   const choices = await read(readingChoices);
   const provider = page.getByRole('region', { name: 'Magpie' });
   await provider.getByText('已连接', { exact: true }).waitFor();

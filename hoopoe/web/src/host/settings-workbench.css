@@ -4,6 +4,8 @@
 .peer-apple .peer-settings-nav { display: flex; flex-flow: column nowrap; align-items: stretch; gap: 2px; padding: 8px; border-inline-end: 1px solid var(--peer-line); background: var(--peer-side); }
 .peer-settings-nav > :is(button, span) { min-height: 32px; box-sizing: border-box; padding: 5px 8px; border: 0; border-radius: 8px; background: none; color: var(--peer-sub); font: inherit; text-align: start; }
 .peer-settings-nav > button { cursor: pointer; }
+.peer-settings-owner { display: grid; gap: 4px; margin-block: 12px 4px; padding: 12px 8px 0; border-block-start: 1px solid var(--peer-line); color: var(--peer-muted); font-size: 12px; }
+.peer-settings-owner select { min-inline-size: 0; block-size: 32px; padding: 0 8px; border: 1px solid var(--peer-line-2); border-radius: 8px; background: var(--peer-bg); color: var(--peer-text); font: inherit; font-size: 13px; }
 .peer-settings-nav > button:hover { background: var(--peer-soft); }
 .peer-settings-nav > [aria-current=page] { background: var(--peer-pick); color: var(--peer-text); }
 
@@ -83,16 +85,17 @@
 @media (max-width: 720px) {
   .peer-apple .peer-settings-page { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .peer-apple .peer-settings-nav { flex-flow: row nowrap; overflow-x: auto; border-inline-end: 0; border-block-end: 1px solid var(--peer-line); }
-  .peer-settings-nav > :is(button, span) { flex: none; }
+  .peer-settings-nav > :is(button, span, label) { flex: none; }
+  .peer-settings-owner { display: flex; align-items: center; margin: 0; padding: 0 8px; border: 0; }
   .peer-settings-v4 { padding: 20px 16px; scrollbar-gutter: auto; }
   .peer-settings-v4 :is(.peer-settings-grid, .peer-settings-template-layout, .peer-exec-row) { grid-template-columns: minmax(0, 1fr); }
   .peer-settings-v4 .peer-exec-row > :is(p, .peer-provider-actions) { grid-column: 1; }
 }
-.peer-settings-v4 .peer-settings-default { align-items: flex-end; margin-block-start: 8px; }
 
 /* Hoopoe's settings inside another application's page. */
 [data-chief-time].ct-root.peer-root.peer-apple.hosted-settings { display: block; height: auto; overflow: visible; }
-.hosted-settings > .peer-settings-v4 { padding: 0; }
+.hosted-settings > .peer-settings-v4 { max-inline-size: 768px; margin-inline: auto; padding: 24px; }
+.hosted-settings > .peer-settings-v4 > section { margin: 0; }
 
 /* Machines */
 .peer-settings-v4 .machine-list { list-style: none; margin: 8px 0; padding: 0; border: 1px solid var(--peer-line-2); border-radius: 12px; overflow: hidden; }
@@ -120,3 +123,4 @@
 .machine-add form { display: flex; gap: 8px; margin-block-start: 6px; }
 .machine-add form input { flex: 1; min-inline-size: 0; }
 .machine-add code { user-select: all; overflow-wrap: anywhere; }
+.machine-list .machine-name .machine-old { color: #a85a08; }

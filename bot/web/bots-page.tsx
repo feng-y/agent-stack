@@ -26,9 +26,9 @@ export function BotsPage({ host, extra = [], selected, onSelect }: { host: BotsH
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 4000); return () => clearTimeout(t); }, [toast]);
   const id = selected ?? 'chief', own = extra.find(b => b.id === id), go = (to: string | null) => { start(false); onSelect(to); };
   // Nothing can think without a Runtime, so everyone is grey until there is one. What waits for the person still says so.
-  const asleep = <B extends { state: BotState; line: string; dormant?: true }>(b: B): B => ready === false ? { ...b, state: b.state === 'need' ? 'need' : '', grey: true } : b.dormant ? { ...b, state: '', grey: true, line: '点开启用' } : b;
-  const row = (b: { grey?: boolean; id: string; name: string; face: BotFace; state: BotState; line: string; at: number }) => <button type="button" key={b.id} className="bot-row" data-state={b.state} aria-current={id === b.id ? 'page' : undefined} onClick={() => go(b.id)}><Face face={b.face} size={44} state={b.state} grey={b.grey}/>
-    <span><span className="bot-top"><b>{b.name}</b>{b.state === 'work' ? <span className="bot-turning" role="img" aria-label="正在工作"/> : <time>{when(b.at)}</time>}</span><small>{b.line}</small></span></button>;
+  const asleep = <B extends { state: BotState; line: string; dormant?: true }>(b: B): B => ready === false ? { ...b, state: b.state === 'need' ? 'need' : '', grey: true } : b.dormant ? { ...b, state: '', grey: true } : b;
+  const row = (b: { grey?: boolean; dormant?: true; id: string; name: string; face: BotFace; state: BotState; line: string; at: number }) => <button type="button" key={b.id} className="bot-row" data-state={b.state} aria-current={id === b.id ? 'page' : undefined} onClick={() => go(b.id)}><Face face={b.face} size={36} state={b.state} grey={b.grey}/>
+    <span><span className="bot-top"><b>{b.name}</b>{b.state === 'work' ? <span className="bot-turning" role="img" aria-label="正在工作"/> : b.dormant ? <em>未启用</em> : <time>{when(b.at)}</time>}</span><small>{b.line}</small></span></button>;
   return <div className="bots" data-view={selected === null ? 'list' : 'talk'}>
     <aside className="bot-list"><header><h1>Bots</h1><button type="button" className="bot-icon" aria-label="新建 Bot" title="新建 Bot" onClick={() => { onSelect('chief'); start(true); }}><Plus size={18} aria-hidden="true"/></button></header>
       <nav aria-label="Bot 列表">{ready === false && <p className="bot-setup">还没有可用的执行入口。<a href={host.configure.href} onClick={plainClick(host.configure.open)}>去配置</a>，配好就能激活它们。</p>}
@@ -39,17 +39,24 @@ export function BotsPage({ host, extra = [], selected, onSelect }: { host: BotsH
     {toast && <div className="bot-toast" role="status">{toast.text}{toast.undo && <button type="button" onClick={() => { toast.undo!(); setToast(null); }}>撤销</button>}</div>}
   </div>;
 }
+/** Which program and model answers, chosen where the person writes. */
+function ModelPick({ bot, agent, runtimes, save }: { bot: BotView; agent: RuntimeOption | undefined; runtimes: RuntimeOption[] | undefined; save: (patch: { choice: string; model: string }) => Promise<void> }) {
+  const [busy, setBusy] = useState(false), value = agent ? JSON.stringify([agent.id, bot.model]) : '', gone = agent && bot.model && !agent.models.some(m => m.id === bot.model);
+  return <select className="bot-model" aria-label="模型" value={value} disabled={busy || !runtimes} onChange={e => { const [choice, model] = JSON.parse(e.target.value) as [string, string]; setBusy(true); void save({ choice, model }).finally(() => setBusy(false)); }}>
+    {!agent && <option value="">执行入口暂不可读</option>}{gone && <option value={value} disabled>{agent.name} · {bot.model}（已下线）</option>}
+    {runtimes?.map(r => <optgroup key={r.id} label={r.name + (r.ready ? '' : '（不可用）')} disabled={!r.ready}>{[{ id: '', label: '默认模型' }, ...r.models].map(m => <option key={m.id} value={JSON.stringify([r.id, m.id])}>{r.name} · {m.label}</option>)}</optgroup>)}</select>;
+}
 const Back = ({ go }: { go: () => void }) => <button type="button" className="bot-icon bot-back" aria-label="返回列表" onClick={go}><ChevronLeft size={20} aria-hidden="true"/></button>;
 
 function One({ id, host, bots, runtimes, starting, started, go, changed, toast }: { id: string; host: BotsHost; bots: BotSummary[]; runtimes: RuntimeOption[] | undefined; starting: boolean; started: () => void; go: (id: string | null) => void; changed: () => void; toast: (t: Toast) => void }) {
   const { api } = host, { data: bot, setData: setBot, error, again } = useRead(useCallback((s: AbortSignal) => api.read(id, s), [api, id]));
-  const [busy, setBusy] = useState(false), talk = useRead(useCallback((s: AbortSignal) => api.talk(id, s), [api, id]), busy ? 1200 : 5000), [panel, setPanel] = useState(true), [sheet, setSheet] = useState(false);
+  const [busy, setBusy] = useState(false), talk = useRead(useCallback((s: AbortSignal) => api.talk(id, s), [api, id]), busy ? 1200 : 5000), [panel, setPanel] = useState(false), [sheet, setSheet] = useState(false);
   const was = useRef(''), now = talk.data?.busy ?? '';
   useEffect(() => { setBusy(!!now); if (was.current && !now) { again(); changed(); } was.current = now; }, [now, again, changed]);
   useEffect(() => { const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setSheet(false); }; addEventListener('keydown', esc); return () => removeEventListener('keydown', esc); }, []);
   const act = async (work: () => Promise<BotTalk>) => { try { talk.setData(await work()); talk.again(); again(); changed(); started(); return true; } catch (e) { toast({ text: reason(e) }); return false; } };
   if (!bot) return <main className="bot-talk"><header><Back go={() => go(null)}/></header><p className="bot-quiet bot-page" role="status">{error ? error.message : '正在读取…'}</p></main>;
-  if (bot.dormant) return <main className="bot-talk bot-own" aria-label={bot.name}><header><Back go={() => go(null)}/><span className="bot-who"><Face face={bot.face} size={38} grey/><span><h2>{bot.name}</h2><small>{bot.builtin ? '还没有启用' : '模板，还没有创建'}</small></span></span></header>
+  if (bot.dormant) return <main className="bot-talk bot-own" aria-label={bot.name}><header><Back go={() => go(null)}/><span className="bot-who"><span><h2>{bot.name}</h2><small>{bot.builtin ? '还没有启用' : '模板，还没有创建'}</small></span></span></header>
     <Dormant bot={bot} runtimes={runtimes} configure={host.configure} activate={async ask => { const next = await api.activate(id, ask); setBot(next); talk.again(); changed(); }}/></main>;
   const lacking = bot.talks && !!runtimes && !runtimes.some(r => r.ready);
   const listed = bots.find(b => b.id === id), state: BotState = bot.paused ? 'off' : now ? 'work' : listed?.state === 'work' ? '' : listed?.state ?? '', home = host.homes[id];
@@ -60,10 +67,10 @@ function One({ id, host, bots, runtimes, starting, started, go, changed, toast }
     <main className="bot-talk" aria-label={bot.name}><header><Back go={() => go(null)}/><button type="button" className="bot-who" aria-label={`查看 ${bot.name} 的资料`} onClick={toggle}><Face face={bot.face} size={38} state={state} grey={lacking}/><span><h2>{bot.name}</h2><small>{bot.talks ? STATE[state] + ' · ' : ''}{bot.job}</small></span></button>
       <button type="button" className="bot-btn bot-more" onClick={toggle}><PanelRight size={16} aria-hidden="true"/>记忆与设置</button></header>
       {lacking && <div className="bot-ask bot-lacking"><b>还差一步：配置执行入口</b><p>我要用 Claude Code 或 Codex 来思考。配好以后回到这里，就能开始。</p><p className="bot-opts"><a className="bot-btn bot-main" href={host.configure.href} onClick={plainClick(host.configure.open)}>去配置</a></p></div>}
-      {bot.talks ? <Talk bot={bot} bots={bots} talk={talk.data} host={host} how={how} starting={starting} act={act} go={go} retry={talk.again} error={talk.error?.message ?? ''}/>
+      {bot.talks ? <Talk bot={bot} bots={bots} talk={talk.data} host={host} how={how} model={bot.editable || bot.builtin ? <ModelPick bot={bot} agent={agent} runtimes={runtimes} save={async patch => { try { setBot(await api.save(bot.id, patch)); changed(); } catch (e) { toast({ text: reason(e) }); } }}/> : how} starting={starting} act={act} go={go} retry={talk.again} error={talk.error?.message ?? ''}/>
         : <div className="bot-log"><article className="bot-msg"><p>它在{home ? ` ${home.label} ` : '所属的应用'}里和你对话。它记住的事在右边的资料里。</p>{home && <p className="bot-opts"><a className="bot-btn" href={home.href} onClick={plainClick(home.open)}>打开 {home.label}</a></p>}</article></div>}
     </main>
     <aside className="bot-panel" data-panel={panel} data-sheet={sheet} aria-label={`关于 ${bot.name}`}><button type="button" className="bot-icon bot-close" aria-label="关闭资料" onClick={() => setSheet(false)}><ChevronLeft size={20} aria-hidden="true"/></button>
-      <Panel key={bot.id} bot={bot} state={state} host={host} how={how} runtimes={runtimes} update={(b: BotView) => { setBot(b); changed(); }} act={act} toast={toast}/></aside>
+      <Panel key={bot.id} bot={bot} state={state} host={host} update={(b: BotView) => { setBot(b); changed(); }} act={act} toast={toast}/></aside>
   </>;
 }

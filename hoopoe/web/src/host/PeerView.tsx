@@ -5,7 +5,7 @@ import { decisionText } from '../features/chat/provenance.ts';
 import { NativeInteraction } from './NativeInteraction.tsx';
 import type { DirectRuntimeState } from '../api/http.js';
 
-import { useEffect, useId, useRef, useState, type RefObject } from 'react';
+import { Fragment, useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { ArrowUp, PanelLeft, PanelRight, Plus, Settings, X } from 'lucide-react';
 import { agentGroups, candidateEvidence, deliveryReport, evidenceLink } from './report.ts';
 import { peers } from '../api/http.ts';
@@ -41,7 +41,8 @@ function PeerHealth({ id }: { id: string }) {
   return <small title={data && `Core v${data.version}`} data-state={down ? 'stop' : data ? 'done' : undefined}>{down ? '连接异常' : data ? '已连接' : '正在检查…'}</small>;
 }
 
-const WORKSPACE_SETTINGS = [['workspace','工作区与项目'], ['execution','模型与默认执行'],
+/** Workspaces come first; every other setting belongs to one of them. */
+const WORKSPACE_SETTINGS = [['workspace','工作区'], ['projects','项目'], ['execution','模型与默认执行'],
   ['pipeline','Pipeline'], ['bot','Bot 与记忆']] as const;
 export type SettingsRoute = typeof WORKSPACE_SETTINGS[number][0] | 'project';
 export function settingsRoute(value: string | null): SettingsRoute | null {
@@ -130,60 +131,51 @@ function ManualMachine({onSaved,onOpen}: {onSaved:()=>void; onOpen:(id:string)=>
   </>;
 }
 
-function SettingsPage({ machine, route, channel, info, projects, loading, down, preferred, onPrefer, onSelect, onLinked, onRetry, onExecutionSettings, onOpenWorkspace, onOpenProject }: {
+function SettingsPage({ machine, route, channel, info, projects, loading, down, preferred, onPrefer, onSelect, onLinked, onRetry, onExecutionSettings, onOpenWorkspace, onConfigure, onOpenProject }: {
   machine: string; route: SettingsRoute; channel: string | null; info?: ChannelDto; projects?: ChannelDto[]; loading: boolean; down: boolean;
   preferred: string; onPrefer: (id: string) => boolean; onSelect: (route: SettingsRoute | null) => void;
-  onLinked: (entry: ChannelDto) => void; onRetry: () => void; onExecutionSettings: () => void; onOpenWorkspace: (id:string) => void; onOpenProject: (id:string) => void;
+  onLinked: (entry: ChannelDto) => void; onRetry: () => void; onExecutionSettings: () => void; onOpenWorkspace: (id:string) => void; onConfigure: (id:string, route: SettingsRoute) => void; onOpenProject: (id:string) => void;
 }) {
   const [read] = useState(() => peers.list);
   const [check, recheck] = useState(0);
   const { data: machines, down: machinesDown } = useRead(read, check, 15000);
-  const [chosen, select] = useState(preferred);
-  const [feedback, setFeedback] = useState('');
   const [editing, edit] = useState<ChannelDto>();
   const [selectedProject,selectProject]=useState('');
   const editor = useRef<HTMLDialogElement>(null);
   const addProject = useRef<HTMLDialogElement>(null);
   const owner = machines?.find(m => m.key === machine);
   const label = owner?.label ?? (machine === 'local' ? '本机' : machine);
-  const binding = machines?.find(m => m.key === chosen);
   const project = route === 'project';
   return <>
     <header className="peer-bar">
       <button type="button" className="peer-ctl" onClick={() => onSelect(null)}>返回工作台</button>
       <b>设置</b>
       <span className="peer-grow"/>
-      <small>作用范围：{project && channel ? channel + ' · ' : ''}{label}{route === 'pipeline' && ' · 仅影响新任务'}</small>
+      {route !== 'workspace' && <small>作用范围：{project && channel ? channel + ' · ' : ''}{label}{route === 'pipeline' && ' · 仅影响新任务'}</small>}
     </header>
     <main className="peer-settings-page">
       <nav className="peer-settings-nav" aria-label="设置范围">
-        {WORKSPACE_SETTINGS.map(([id, title]) => <button type="button" key={id} aria-current={route === id ? 'page' : undefined}
-          onClick={() => onSelect(id)}>{title}</button>)}
+        {WORKSPACE_SETTINGS.map(([id, title]) => <Fragment key={id}><button type="button" aria-current={route === id ? 'page' : undefined}
+          onClick={() => onSelect(id)}>{title}</button>
+          {id === 'workspace' && <label className="peer-settings-owner">以下设置属于
+            <select aria-label="设置哪个工作区" value={machine} onChange={e => onConfigure(e.target.value, route === 'workspace' || project ? 'projects' : route)}>
+              {!owner && <option value={machine}>{label}</option>}{machines?.map(m => <option key={m.key} value={m.key}>{m.label}</option>)}</select></label>}</Fragment>)}
         {project && <span aria-current="page">项目设置</span>}
       </nav>
       <div className="ct-scroll peer-settings-content peer-settings-v4">
         <h1>{project ? '项目设置' : WORKSPACE_SETTINGS.find(([id]) => id === route)?.[1]}</h1>
         {route === 'workspace' && <>
-          <p className="peer-settings-sub">管理 Hoopoe 能用的机器，以及当前机器上的项目。</p>
+          <p className="peer-settings-sub">一个工作区就是一台装了 Hoopoe 的机器，有自己的任务、项目和设置。其他机器通过 SSH 连接。</p>
           <section className="peer-settings-card" aria-label="已登记工作区">
-            <h2>机器</h2><p>每台装了 Hoopoe 的机器是一个工作区，有自己的项目和任务。</p>
-            {machines ? <Machines machines={machines} current={machine} preferred={preferred} onChanged={() => recheck(v => v + 1)} onOpen={onOpenWorkspace}
-              onRemoved={key => { if (key === preferred) { onPrefer('local'); select('local'); } if (key === machine) onOpenWorkspace('local'); }}/>
-              : <p role="status">{machinesDown ? '机器列表暂不可读。' : '正在读取…'}</p>}
-            <ManualMachine onSaved={() => recheck(v => v + 1)} onOpen={onOpenWorkspace}/>
-            <div className="peer-provider-actions peer-settings-default">
-              <label>打开网页时默认用哪台<select value={chosen} disabled={machinesDown || !machines}
-                onChange={e => { select(e.target.value); setFeedback(''); }}>
-                {!binding && <option value={chosen}>{chosen}</option>}
-                {machines?.map(m => <option key={m.key} value={m.key}>{m.label}</option>)}
-              </select></label>
-              <button type="button" className="ct-button" disabled={machinesDown || !binding || chosen===preferred}
-                onClick={() => setFeedback(onPrefer(chosen) ? '已保存。' : '浏览器不允许保存。')}>设为默认</button>
-            </div>
-            {feedback && <p role="status">{feedback}</p>}
+            {machines ? <Machines machines={machines} current={machine} preferred={preferred} onPrefer={onPrefer} onChanged={() => recheck(v => v + 1)} onOpen={onOpenWorkspace} onConfigure={key => onConfigure(key, 'projects')}
+              onRemoved={key => { if (key === preferred) onPrefer('local'); if (key === machine) onOpenWorkspace('local'); }}
+              manual={<ManualMachine onSaved={() => recheck(v => v + 1)} onOpen={onOpenWorkspace}/>}/>
+              : <p role="status">{machinesDown ? '工作区列表暂不可读。' : '正在读取…'}</p>}
           </section>
+        </>}
+        {route === 'projects' && <>
           <section className="peer-settings-card" aria-label="工作区设置入口">
-            <div className="peer-settings-section-head"><div><h2>{label}的项目</h2><p>这台机器上已关联的 Git 仓库。</p></div>
+            <div className="peer-settings-section-head"><p>{label} 上已关联的 Git 仓库。</p>
               <button type="button" className="ct-button" aria-haspopup="dialog" disabled={down || loading}
                 onClick={() => addProject.current?.showModal()}>关联已有项目</button></div>
             {down ? <p role="status">项目暂不可读。 <button type="button" className="ct-button" onClick={onRetry}>重试</button></p>
@@ -524,7 +516,7 @@ function StartTask({machine,goal,state,disabled,refresh}:{machine:string;goal:st
 export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, onMachine, onSettings, draftStore }: {
   machine: string; channel: string | null; goal: string | null; settings: SettingsRoute | null; draftStore: DraftStore;
   onSettings: (route: SettingsRoute | null) => void;
-  onOpen: (goal: string, channel: string | null) => void; onChannel: (channel: string | null) => void; onMachine: (machine: string) => void;
+  onOpen: (goal: string, channel: string | null) => void; onChannel: (channel: string | null) => void; onMachine: (machine: string, settings?: SettingsRoute) => void;
 }) {
   const [read] = useState(() => (signal: AbortSignal) => peers.goals(machine, signal));
   const [readChannels] = useState(() => (signal: AbortSignal) => peers.channels(machine, signal));
@@ -635,7 +627,7 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
   }}>
     {settings ? <SettingsPage key={JSON.stringify([machine, settings === 'project' ? current : null])} machine={machine}
       route={settings} channel={current} info={info} projects={channels.data} down={channels.down} loading={channels.data === undefined}
-      preferred={preferred} onPrefer={preferMachine} onSelect={openSettings} onLinked={recordChannel} onOpenWorkspace={selectWorkspace} onOpenProject={pick} onExecutionSettings={() => openSettings('execution')} onRetry={retry}/> : <>
+      preferred={preferred} onPrefer={preferMachine} onSelect={openSettings} onLinked={recordChannel} onOpenWorkspace={selectWorkspace} onConfigure={(id, route) => { closePanels(); onMachine(id, route); }} onOpenProject={pick} onExecutionSettings={() => openSettings('execution')} onRetry={retry}/> : <>
     <header className="peer-bar">
       <button ref={sidebarToggle} type="button" className="peer-ctl peer-panel-toggle" aria-label={sidebarOpen ? '折叠侧栏' : '展开侧栏'}
         aria-expanded={sidebarOpen} aria-controls="peer-workspace-sidebar"

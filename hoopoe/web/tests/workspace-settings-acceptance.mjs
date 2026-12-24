@@ -41,12 +41,10 @@ try {
   await workspace().selectOption('fixture-host');
   await assertWorkspace('fixture-host');
   await page.getByRole('link', { name: '设置', exact: true }).click();
-  await page.getByLabel('打开网页时默认用哪台').selectOption('fixture-host');
-  await button('设为默认').click();
-  await page.getByText('已保存。', { exact: true }).waitFor();
+  await button('默认打开 Fixture Core').click();
   const binding = page.getByRole('region', { name: '已登记工作区' });
   assert.equal(await binding.getByLabel('Core ID').isVisible(), false);
-  await binding.getByRole('list', { name: '机器' }).getByText(/fixture-ssh · 已连接/).waitFor();
+  await binding.getByRole('list', { name: '工作区' }).getByText(/fixture-ssh · 已连接.*默认打开/).waitFor();
   await shot('settings-01-workspace');
 
   await button('返回工作台').click();
@@ -119,14 +117,14 @@ try {
 
   await button('Bot 与记忆').click();
   assert.equal(await page.getByLabel('载入 Orca Markdown').count(), 0);
-  await button('编辑Bot 模板').click();
+  await button('修改职责').click();
   await page.getByLabel('载入 Orca Markdown').setInputFiles({ name: 'SOUL.md', mimeType: 'text/markdown', buffer: Buffer.from(role) });
-  const soul = await read('bot-settings', () => button('保存Bot 模板').click());
+  const soul = await read('bot-settings', () => button('保存职责').click());
   assert.equal(soul.text, role);
   await button('共用记忆').click();
-  await button('编辑Bot 共用 Memory').click();
-  await page.getByRole('textbox', { name: 'Bot 共用 Memory', exact: true }).fill(common);
-  assert.equal((await read('bot-settings', () => button('保存Bot 共用 Memory').click())).text, common);
+  await button('修改共用记忆').click();
+  await page.getByRole('textbox', { name: '共用记忆', exact: true }).fill(common);
+  assert.equal((await read('bot-settings', () => button('保存共用记忆').click())).text, common);
 
   await button('返回工作台').click();
   await button('打开 fixture 项目').click();
@@ -138,9 +136,9 @@ try {
   assert.equal(channel.worktreeRoot, worktreeRoot);
   const projectRegion = () => page.getByRole('region', { name: '项目目录' });
   await projectRegion().getByText(worktreeRoot, { exact: true }).waitFor();
-  await button('编辑项目 Memory').click();
-  await page.getByRole('textbox', { name: '项目 Memory' }).fill(project);
-  const memory = await read('channels/fixture/bot-settings', () => button('保存项目 Memory').click());
+  await button('修改项目记忆').click();
+  await page.getByRole('textbox', { name: '项目记忆' }).fill(project);
+  const memory = await read('channels/fixture/bot-settings', () => button('保存项目记忆').click());
   assert.equal(memory.text, project);
   const projectUrl = page.url();
 
@@ -150,8 +148,8 @@ try {
   await assertWorkspace('fixture-host');
   await page.goto(projectUrl);
   await projectRegion().getByText(worktreeRoot, { exact: true }).waitFor();
-  await button('编辑项目 Memory').click();
-  const projectMemory = () => page.getByRole('textbox', { name: '项目 Memory', exact: true });
+  await button('修改项目记忆').click();
+  const projectMemory = () => page.getByRole('textbox', { name: '项目记忆', exact: true });
   await projectMemory().waitFor();
   assert.equal(await projectMemory().inputValue(), project);
   await shot('settings-03-project-readback');
@@ -166,7 +164,7 @@ try {
   await assertNarrowSettings();
   await shot('settings-03-project-readback-narrow');
   await page.reload();
-  await button('编辑项目 Memory').click();
+  await button('修改项目记忆').click();
   await assertNarrowSettings();
   await page.setViewportSize({ width: 1440, height: 900 });
 
@@ -181,7 +179,7 @@ try {
   await shot('settings-04-pipeline-readback');
   for (const width of [1512, 2560, 390]) {
     await page.setViewportSize({width, height: 900});
-    for (const section of ['工作区与项目', '模型与默认执行', 'Pipeline', 'Bot 与记忆']) {
+    for (const section of ['工作区', '项目', '模型与默认执行', 'Pipeline', 'Bot 与记忆']) {
       await button(section).click();
       const panel = page.locator('.peer-settings-v4');
       await panel.getByRole('heading', {level: 1}).waitFor();
@@ -190,13 +188,13 @@ try {
   }
   await page.setViewportSize({width:1440, height:900});
   await button('Bot 与记忆').click();
-  await button('编辑Bot 模板').click();
-  await page.getByRole('textbox', { name: 'Bot 模板', exact: true }).waitFor();
-  assert.equal(await page.getByRole('textbox', { name: 'Bot 模板', exact: true }).inputValue(), role);
+  await button('修改职责').click();
+  await page.getByRole('textbox', { name: '职责', exact: true }).waitFor();
+  assert.equal(await page.getByRole('textbox', { name: '职责', exact: true }).inputValue(), role);
   await button('共用记忆').click();
-  await button('编辑Bot 共用 Memory').click();
-  await page.getByRole('textbox', { name: 'Bot 共用 Memory', exact: true }).waitFor();
-  assert.equal(await page.getByRole('textbox', { name: 'Bot 共用 Memory', exact: true }).inputValue(), common);
+  await button('修改共用记忆').click();
+  await page.getByRole('textbox', { name: '共用记忆', exact: true }).waitFor();
+  assert.equal(await page.getByRole('textbox', { name: '共用记忆', exact: true }).inputValue(), common);
   await button('返回工作台').click();
 
   await button('打开 fixture 项目').click();

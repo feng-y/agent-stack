@@ -122,8 +122,8 @@ try {
   const pinned=await get('goals/'+created.json.thread+'/state');
   assert.equal(pinned.thread.developmentBot.id,id);
   await page.getByRole('button',{name:'共用记忆',exact:true}).click();
-  await page.getByRole('button',{name:'编辑Bot 共用 Memory',exact:true}).click();
-  await page.getByRole('textbox',{name:'Bot 共用 Memory',exact:true}).waitFor();
+  await page.getByRole('button',{name:'修改共用记忆',exact:true}).click();
+  await page.getByRole('textbox',{name:'共用记忆',exact:true}).waitFor();
   console.log(JSON.stringify({realCore:true, draft:true, publish:true, clone:true, taskPinned:id, retire:true, rejectedStaleSelection:true, sharedMemory:true}));
 } finally {
   await browser?.close();
