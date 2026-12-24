@@ -82,6 +82,21 @@ class AppsTest(test_web_api.WebApiTest):
         Path(apps.socket).unlink()  # a cleaner of temporary files took it
         self.assertEqual(apps.call("GET", "bots")[0], 200)
 
+    def test_another_workspace_asks_the_running_core_and_never_starts_one(self):
+        from chief_time.core_peer import local_call
+        ask = lambda path, body=None, method=None: local_call(self.catalog, "app", {
+            "method": method or ("GET" if body is None else "POST"), "path": path, "body": "" if body is None else json.dumps(body)})
+        self.assertEqual((ask("bots")["status"], self.server.apps.child), (503, None))
+        self.login()
+        self.assertEqual(self.api("workflow/definitions")[0], 200)
+        self.assertEqual(ask("workflow/definitions", {"definition": FLOW, "expect": 0})["data"]["revision"], 1)
+        self.assertEqual(ask("workflow/definitions", {"definition": {**FLOW, "title": "x"}, "expect": 0})["status"], 409)
+        self.assertEqual([d["id"] for d in self.api("workflow/definitions")[1]], ["demo"])
+        self.assertEqual([ask("workflow/../bots")["status"], ask("nope")["status"], ask("bots", method="DELETE")["status"]], [404, 404, 404])
+        self.assertEqual(local_call(self.catalog, "app", {"method": "POST", "path": "bots", "body": "{"})["status"], 400)
+        self.server.apps.close()
+        self.assertEqual(ask("bots")["status"], 503)
+
     def test_other_paths_do_not_start_anything(self):
         self.login()
         for path in ("nope", "workflow/../bots", "bots/a%20b"):

@@ -26,10 +26,12 @@ export function sshArgs(alias: string, home = homedir()): Promise<string[]> {
   });
 }
 export interface Peer { key: string; label: string; ssh: string; node: string; cli: string }
-export type PeerOperation = 'status' | 'goals' | 'channels' | 'channel-link' | 'state' | 'agent' | 'artifact' | 'message' | 'decision' | 'goal' | 'runtimes' | 'discover' | 'runtime-choices' | 'task-options' | 'pipeline-default' | 'pipeline-templates' | 'pipeline-template-write' | 'bot-templates' | 'bot-template-write' | 'bot-settings' | 'bot-save' | 'runtime-select' | 'runtime-default' | 'magpie-connect' | 'task-create' | 'task-start' | 'native-runtime-state' | 'native-runtime-select' | 'native-runtime-submit' | 'native-runtime-answer' | 'native-runtime-interrupt' | 'native-runtime-queue';
+/** The most one request may hold: a Workflow draft with its conversation. */
+export const REQUEST_LIMIT = 512 * 1024;
+export type PeerOperation = 'app' | 'status' | 'goals' | 'channels' | 'channel-link' | 'state' | 'agent' | 'artifact' | 'message' | 'decision' | 'goal' | 'runtimes' | 'discover' | 'runtime-choices' | 'task-options' | 'pipeline-default' | 'pipeline-templates' | 'pipeline-template-write' | 'bot-templates' | 'bot-template-write' | 'bot-settings' | 'bot-save' | 'runtime-select' | 'runtime-default' | 'magpie-connect' | 'task-create' | 'task-start' | 'native-runtime-state' | 'native-runtime-select' | 'native-runtime-submit' | 'native-runtime-answer' | 'native-runtime-interrupt' | 'native-runtime-queue';
 type Args = Record<string, string>;
 export interface PeerResponse { status: number; data?: unknown; error?: string }
-type Invoke = (peer: Peer, request: string) => Promise<string>;
+type Invoke = (peer: Peer, request: string, timeout: number) => Promise<string>;
 
 export function parsePeer(input: unknown): Peer {
   if (!input || typeof input !== 'object') throw Error('invalid peer');
@@ -44,11 +46,11 @@ export function parsePeer(input: unknown): Peer {
   return { key: p.key, label: p.label.trim(), ssh: p.ssh, node: p.node, cli: p.cli };
 }
 
-export async function invokePeer(peer: Peer, request: string): Promise<string> {
+export async function invokePeer(peer: Peer, request: string, timeout: number): Promise<string> {
   const target = await sshArgs(peer.ssh);
   return new Promise((resolve, reject) => {
     // The remote program is a locally configured fixed absolute path. Arguments and user text travel only on stdin.
-    const child = execFile('ssh', [...target, peer.cli, "peer"], { timeout: 12000, maxBuffer: 4 * 1024 * 1024 + 8192 },
+    const child = execFile('ssh', [...target, peer.cli, "peer"], { timeout, maxBuffer: 4 * 1024 * 1024 + 8192 },
     (err, stdout) => err ? reject(Error('peer response unavailable')) : resolve(stdout));
     child.stdin?.on('error', () => {}); // execFile owns the outcome; a closed pipe is not proof of non-execution.
     child.stdin?.end(request);
@@ -59,8 +61,8 @@ export async function callPeer(peer: Peer, op: PeerOperation, args: Args, invoke
   const id = randomUUID().replaceAll('-', '');
   try {
     const request = JSON.stringify({ v: PEER_PROTOCOL, id, node: peer.node, op, args });
-    if (Buffer.byteLength(request) > 32768) return { status: 400, error: 'request exceeds size limit' };
-    const reply = JSON.parse(await invoke(peer, request)) as { v: unknown; id: unknown; node: unknown } & PeerResponse;
+    if (Buffer.byteLength(request) > REQUEST_LIMIT) return { status: 400, error: 'request exceeds size limit' };
+    const reply = JSON.parse(await invoke(peer, request, op !== 'app' ? 12000 : args.path?.endsWith('/chat') ? 345000 : 40000)) as { v: unknown; id: unknown; node: unknown } & PeerResponse;
     if (!reply || reply.v !== PEER_PROTOCOL || reply.id !== id) throw Error();
     if (reply.node !== peer.node) {
       if (reply.node && reply.status === 409) return { status: 409, error: 'peer identity changed' };
@@ -73,6 +75,7 @@ export async function callPeer(peer: Peer, op: PeerOperation, args: Args, invoke
   } catch {
     // Never reroute a write or mint a new message ID on a dropped connection.
     return ['runtime-select','runtime-default','pipeline-default','pipeline-template-write','bot-template-write','bot-save','magpie-connect','channel-link','task-create','task-start','native-runtime-select','native-runtime-submit','native-runtime-answer','native-runtime-interrupt','native-runtime-queue'].includes(op) ? { status: 502, error: 'Configuration outcome unknown; reload before retrying' }
+      : op === 'app' && args.method === 'POST' ? { status: 502, error: '那台机器没有回应，结果未知，请重新读取' }
       : op === 'goal' ? { status: 502, error: 'Goal outcome unknown; read back before acting again' }
       : op === 'decision' ? { status: 502, error: 'decision outcome unknown; read back before replying again' }
       : op === 'message' ? { status: 502, error: 'message outcome unknown; read back or retry with the same message ID' }

@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { probe, sshHosts } from './discover.js';
-import { callPeer, parsePeer, PeerCatalog } from './peers.js';
+import { callPeer, parsePeer, PeerCatalog, REQUEST_LIMIT } from './peers.js';
 import type { PeerOperation } from './peers.js';
 
 // For programs and SSH: list | ssh-hosts | probe SSH [init] | add KEY LABEL SSH NODE CLI | rename KEY LABEL | remove KEY | call KEY OP < JSON
@@ -15,7 +15,7 @@ async function input(): Promise<Record<string, string>> {
   let total = 0;
   for await (const chunk of process.stdin) {
     total += (chunk as Buffer).length;
-    if (total > 32768) throw Error('input exceeds size limit');
+    if (total > REQUEST_LIMIT) throw Error('input exceeds size limit');
     chunks.push(chunk as Buffer);
   }
   const value = JSON.parse(Buffer.concat(chunks).toString()) as Record<string, string>;
@@ -134,7 +134,7 @@ async function main() {
     return;
   }
   const op = rest[0] as PeerOperation;
-  if (cmd === 'call' && key && rest.length === 1 && ['status', 'goals', 'channels', 'channel-link', 'state', 'agent', 'artifact', 'message', 'decision', 'goal', 'runtimes', 'discover', 'runtime-choices', 'task-options', 'pipeline-default', 'pipeline-templates', 'pipeline-template-write', 'bot-templates', 'bot-template-write', 'bot-settings', 'bot-save', 'runtime-select', 'runtime-default', 'magpie-connect', 'task-create', 'task-start', 'native-runtime-state', 'native-runtime-select', 'native-runtime-submit','native-runtime-answer','native-runtime-interrupt','native-runtime-queue'].includes(op)) {
+  if (cmd === 'call' && key && rest.length === 1 && ['app', 'status', 'goals', 'channels', 'channel-link', 'state', 'agent', 'artifact', 'message', 'decision', 'goal', 'runtimes', 'discover', 'runtime-choices', 'task-options', 'pipeline-default', 'pipeline-templates', 'pipeline-template-write', 'bot-templates', 'bot-template-write', 'bot-settings', 'bot-save', 'runtime-select', 'runtime-default', 'magpie-connect', 'task-create', 'task-start', 'native-runtime-state', 'native-runtime-select', 'native-runtime-submit','native-runtime-answer','native-runtime-interrupt','native-runtime-queue'].includes(op)) {
     const p = (await catalog.list()).find(p => p.key === key);
     write(p ? await callPeer(p, op, await input()) : { status: 404, error: 'unknown peer' });
     return;

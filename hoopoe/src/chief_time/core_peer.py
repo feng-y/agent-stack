@@ -11,7 +11,7 @@ from pathlib import Path
 
 VERSION = "hoopoe-core.v1"
 HEX = re.compile(r"[a-f0-9]{32}")
-MAX = 32 * 1024
+MAX = 512 * 1024  # a Workflow draft with its conversation, as JSON inside JSON
 MAX_RESPONSE = 4 * 1024 * 1024
 
 
@@ -142,6 +142,26 @@ def local_call(catalog, op, args):
                         else development_bot.save_setting(catalog,args["field"],args["channel"],args["text"],args["expect"]))
             except ValueError as e:
                 return fail(400,str(e))
+        elif op == "app":
+            from . import apps
+            if set(args) != {"method", "path", "body"} or not all(isinstance(v, str) for v in args.values()):
+                return fail(400, "invalid App request")
+            try:
+                body = json.loads(args["body"] or "{}")
+            except ValueError:
+                body = None
+            if not isinstance(body, dict):
+                return fail(400, "invalid App request")
+            try:
+                answer = apps.call_running(catalog, args["method"], args["path"], body)
+            except apps.Unavailable as e:
+                return fail(503, str(e))
+            if not answer:
+                return fail(404, "no such route")
+            status, value = answer
+            if status != 200:
+                return fail(status if status in (400, 404, 409, 503) else 502, value["error"])
+            data = value
         elif op == "discover":
             if args:
                 return fail(400, "invalid arguments")

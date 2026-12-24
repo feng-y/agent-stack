@@ -123,8 +123,9 @@ export interface BotSettingsDto {
 }
 const machineCall = client(API_BASE);
 /** The routes of the Bots and Workflow components, for the pages that come with them. */
-export const APPS = `${API_BASE}/apps/`;
-export const appsCall: Call = (path, body, signal) => machineCall('apps/' + path, body, signal);
+const appsPath = (key: string) => key === 'local' ? 'apps/' : `machines/${encodeURIComponent(key)}/apps/`;
+export const appsPrefix = (key: string) => `${API_BASE}/${appsPath(key)}`;
+export const appsCall = (key: string): Call => (path, body, signal) => machineCall(appsPath(key) + path, body, signal);
 const machinePath = (key: string) => `machines/${encodeURIComponent(key)}`;
 const peerGoal = (key: string, goal: string) => `${machinePath(key)}/goals/${encodeURIComponent(goal)}`;
 const botPath = (key: string, channel: string) =>
