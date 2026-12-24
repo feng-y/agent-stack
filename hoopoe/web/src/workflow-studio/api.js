@@ -1,8 +1,8 @@
-// The Workflow service, through the Core that authenticates this browser.
+// `workflow/...` and `bots/...`, through the Core that authenticates this browser.
 export async function call(path, body) {
   let response;
   try {
-    response = await fetch('./api/chief/v1/workflow/' + path, body === undefined ? { credentials: 'same-origin' }
+    response = await fetch('./api/chief/v1/apps/' + path, body === undefined ? { credentials: 'same-origin' }
       : { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   } catch { throw Error('没有连上 Hoopoe Core，请重新读取。'); }
   const value = await response.json().catch(() => null);

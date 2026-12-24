@@ -13,12 +13,12 @@ const open = r => r.status === 'running' || Object.values(r.nodes).some(n => n.o
 export function watch(box, id, changed = () => {}) {
   let live = true, timer, last = '', trail = [id];
   const stop = () => { live = false; clearTimeout(timer); };
-  const act = async (path, body) => { box.querySelectorAll('button').forEach(b => { b.disabled = true; }); try { draw(await call(`api/runs/${trail.at(-1)}/${path}`, body)); changed(); } catch (e) { last = ''; await read(); note(e.message); } };
+  const act = async (path, body) => { box.querySelectorAll('button').forEach(b => { b.disabled = true; }); try { draw(await call(`workflow/runs/${trail.at(-1)}/${path}`, body)); changed(); } catch (e) { last = ''; await read(); note(e.message); } };
   const note = text => { const p = box.querySelector('[data-note]'); if (p) p.textContent = text; };
   async function read() {
     clearTimeout(timer);
     let run;
-    try { run = await call('api/runs/' + trail.at(-1)); } catch (e) { if (live) { note(e.message); if (!last) box.textContent = e.message; timer = setTimeout(read, 5000); } return; }
+    try { run = await call('workflow/runs/' + trail.at(-1)); } catch (e) { if (live) { note(e.message); if (!last) box.textContent = e.message; timer = setTimeout(read, 5000); } return; }
     if (!live || run.id !== trail.at(-1)) return;
     draw(run);
     if (open(run)) timer = setTimeout(read, 1500);
@@ -73,7 +73,7 @@ export function startReal(version, definition, { ops, ready }, started) {
   go.onclick = async () => {
     if (!form.reportValidity()) return;
     go.disabled = true;
-    try { const run = await call('api/runs', { workflow: version, mode: 'real', key, inputs: Object.fromEntries(Object.keys(definition.inputs).map(k => [k, form.elements.namedItem(k).value])) }); dialog.close(); started(run); }
+    try { const run = await call('workflow/runs', { workflow: version, mode: 'real', key, inputs: Object.fromEntries(Object.keys(definition.inputs).map(k => [k, form.elements.namedItem(k).value])) }); dialog.close(); started(run); }
     catch (e) { dialog.querySelector('[data-note]').textContent = e.message; go.disabled = false; }
   };
   dialog.showModal();

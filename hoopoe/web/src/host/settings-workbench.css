@@ -89,3 +89,15 @@
   .peer-settings-v4 .peer-exec-row > :is(p, .peer-provider-actions) { grid-column: 1; }
 }
 .peer-settings-v4 .peer-settings-default { align-items: flex-end; margin-block-start: 8px; }
+
+/* A Bot's Chat */
+.bot-chat { display: grid; gap: 12px; margin-block-start: 16px; }
+.bot-said { display: grid; gap: 12px; align-content: start; min-block-size: 240px; max-block-size: calc(100dvh - 360px); overflow: auto; }
+.bot-said > div[data-from] { max-inline-size: 85%; overflow-wrap: anywhere; }
+.bot-said > [data-from=user] { justify-self: end; padding: 8px 12px; border-radius: 12px; background: var(--peer-soft); }
+.peer-settings-v4 .bot-said > :is([data-from=user], [data-from=bot]) p { color: var(--peer-text); font-size: 14px; }
+.peer-settings-v4 .bot-said > [data-from=user] p { margin: 0; white-space: pre-wrap; }
+.bot-said > [data-from=error] { color: var(--stop); }
+.bot-said small { color: var(--peer-muted); }
+.bot-chat form { display: flex; align-items: end; gap: 8px; }
+.bot-chat textarea { flex: 1; min-inline-size: 0; }

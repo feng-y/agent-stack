@@ -1,5 +1,5 @@
 """Local loopback HTTP surface for the Chief Web: allowlisted DTOs over the existing core."""
-from . import acceptance, pipeline, runtime_catalog, web_session, workflow_service
+from . import acceptance, apps, pipeline, runtime_catalog, web_session
 from contextlib import closing
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1157,31 +1157,19 @@ class Handler(BaseHTTPRequestHandler):
         if parts[:1] == ["machines"]:
             from . import core_bridge
             return core_bridge.route(self, method, parts, url.query)
-        if parts[:1] == ["workflow"]:
-            from . import workflow_chat
-            service = self.server.workflow
+        if parts[:1] == ["apps"]:
             if url.query:
                 raise ApiError(404, "not_found", "no such route")
             try:
-                if parts == ["workflow", "chat"] and method == "POST":
-                    b = self.body(dict.fromkeys(("request", "text", "draft", "history", "choice", "model"), str))
-                    return self.reply(200, workflow_chat.chat(self.server.catalog, service, **b))
-                if parts[1:2] == ["api"]:
-                    answer = service.route(method, "/".join(parts[2:]), self.json_object(workflow_service.MAX) if method == "POST" else None)
-                    if not answer:
-                        raise ApiError(404, "not_found", "no such route")
-                    if answer[0] != 200:
-                        raise ApiError(answer[0], {400: "invalid", 404: "not_found", 409: "conflict"}.get(answer[0], "unknown"), answer[1]["error"])
-                    return self.reply(200, answer[1])
-                if parts == ["workflow", "memory"] and method == "GET":
-                    return self.reply(200, workflow_chat.memory(self.server.catalog))
-                if parts == ["workflow", "memory", "forget"] and method == "POST":
-                    return self.reply(200, workflow_chat.forget(self.server.catalog, self.body({"note": str})["note"]))
-            except (workflow_chat.Unavailable, workflow_service.Unavailable) as e:
+                answer = self.server.apps.call(method, "/".join(parts[1:]), self.json_object(apps.MAX) if method == "POST" else None)
+            except apps.Unavailable as e:
                 raise ApiError(503, "unavailable", str(e))
-            except ValueError as e:
-                raise ApiError(400, "invalid", str(e))
-            raise ApiError(404, "not_found", "no such route")
+            if not answer:
+                raise ApiError(404, "not_found", "no such route")
+            status, value = answer
+            if status != 200:
+                raise ApiError(status, {400: "invalid", 404: "not_found", 409: "conflict", 503: "unavailable"}.get(status, "unknown"), value["error"])
+            return self.reply(200, value)
         if parts[:1] == ["push"]:
             if url.query:
                 raise ApiError(404, "not_found", "no such route")
@@ -1416,8 +1404,8 @@ class Server(ThreadingHTTPServer):
 
     def server_close(self):
         super().server_close()
-        if getattr(self, "workflow", None):
-            self.workflow.close()
+        if getattr(self, "apps", None):
+            self.apps.close()
 
 
 def make_server(catalog, host="127.0.0.1", port=8765):
@@ -1436,7 +1424,7 @@ def make_server(catalog, host="127.0.0.1", port=8765):
         raise StartupError("cannot listen on %s:%d: %s" % (host, port, e.strerror or e))
     server.catalog, server.capability, server.sessions = catalog, secrets.token_urlsafe(32), set()
     server.session_key = None
-    server.workflow = workflow_service.WorkflowService(catalog)
+    server.apps = apps.Apps(catalog)
     try:
         server.public_origin = push_bridge.public_origin(os.environ.get("CHIEF_WEB_ORIGIN", ""))
         server.push = push_bridge.PushBridge(catalog, lambda: push_snapshot(catalog))
@@ -1493,7 +1481,7 @@ def serve(catalog, host, port, *, start_file=None):
                 return 2
             print("Hoopoe Core ready on %s" % origin, flush=True)
         handoff.record_web_url(server.catalog, origin)
-        server.workflow.resume()
+        server.apps.resume()
         server.push.start()
         native_runner = Runner(server.catalog)
         native_runner.start()

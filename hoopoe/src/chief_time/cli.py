@@ -699,7 +699,7 @@ def main():
         if a.root is not None or a.goal_profile is not None:
             print('Bot conversations use the shared local registry, not a Goal profile',file=sys.stderr);return 2
         from .bot_cli import run_bot
-        return run_bot(a.bot_args,STATE/"bots")
+        return run_bot(a.bot_args,CATALOG.parent/"bots")
     if c in ("runtime-register", "runtimes", "runtime-pin", "runtime-bindings", "runtime-choices", "magpie-connect", "runtime-select"):
         from . import runtime_catalog, execution_choices
         try:

@@ -112,6 +112,19 @@ export interface BotSettingsDto {
   fields: Partial<Record<BotField, BotTextDto>>;
 }
 const machineCall = client(API_BASE);
+export type BotSummary = { id: string; name: string; agent: string; paused: boolean; builtin: boolean };
+export type BotNote = { id: string; text: string; createdAt: number };
+export type BotView = BotSummary & { role: string; model: string; editable: boolean; version: string; notes: BotNote[] };
+export type BotDraft = { name: string; role: string; choice: string; model: string; paused: boolean; expect: string };
+const botAt = (id: string) => 'apps/bots/' + encodeURIComponent(id);
+export const bots = {
+  list: (signal?: AbortSignal) => machineCall<BotSummary[]>('apps/bots', undefined, signal),
+  read: (id: string, signal?: AbortSignal) => machineCall<BotView>(botAt(id), undefined, signal),
+  save: (id: string, draft: BotDraft) => machineCall<BotView>(id ? botAt(id) : 'apps/bots', draft),
+  chat: (id: string, data: { request: string; text: string; history: string[] }) => machineCall<{ message: string; remembered: BotNote[] }>(botAt(id) + '/chat', data),
+  remember: (id: string, data: { request: string; text: string }) => machineCall<BotView>(botAt(id) + '/remember', data),
+  forget: (id: string, note: string) => machineCall<BotView>(botAt(id) + '/forget', { note }),
+};
 const machinePath = (key: string) => `machines/${encodeURIComponent(key)}`;
 const peerGoal = (key: string, goal: string) => `${machinePath(key)}/goals/${encodeURIComponent(goal)}`;
 const botPath = (key: string, channel: string) =>

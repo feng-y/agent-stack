@@ -1,7 +1,8 @@
 # Workflow
 
 Definitions, versions and durable runs of workflows, on [SuperAgent](../superagent/README.md). Hoopoe is one host.
-No Hoopoe or Rook dependency.
+No Hoopoe or Rook dependency. A host creates a `WorkflowService` on its own `DocumentStore`; Hoopoe does so in
+[`superagent-host/apps.ts`](../hoopoe/superagent-host/apps.ts).
 
 | File | Owns |
 | --- | --- |
@@ -9,7 +10,7 @@ No Hoopoe or Rook dependency.
 | `src/engine.ts` | `advance(run, fact)`: the next state and what it asks for. Pure. |
 | `src/service.ts` | Drafts, versions and runs in one store. A state and its effects, timers and child runs commit together. |
 | `src/adapters.ts` | Runs the configured command of an op, or simulates it. |
-| `src/cli.ts` | The private API on a Unix socket. It ends when its stdin closes. |
+| `src/chat.ts` | One Chat message: the Workflow Bot proposes, the compiler checks. The host brings the Bots. |
 
 ## What it follows
 
