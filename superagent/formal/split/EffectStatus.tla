@@ -1,0 +1,3 @@
+---- MODULE EffectStatus ----
+EXTENDS Effect
+====

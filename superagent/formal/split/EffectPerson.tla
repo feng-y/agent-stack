@@ -1,0 +1,3 @@
+---- MODULE EffectPerson ----
+EXTENDS Effect
+====

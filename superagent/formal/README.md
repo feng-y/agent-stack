@@ -1,7 +1,7 @@
 # SuperAgent formal state-machine gate (G0)
 
-`bash formal/verify-formal.sh` (also `npm run verify:formal`) runs SANY and TLC 2.19 for
-every bounded model below, writes the raw SANY/TLC output and the toolchain identity to
+`bash formal/verify-formal.sh` (also `npm run verify:formal`) runs TLC 2.19, which parses with SANY first, for
+every bounded model below, several at a time (`FORMAL_JOBS`, `TLC_WORKERS`), writes the raw SANY/TLC output and the toolchain identity to
 `formal/evidence/`, and fails unless:
 
 - every positive model exhausts its state graph and prints `Model checking completed. No error has been found.`;
@@ -23,10 +23,16 @@ Positive models are finite and exhaustive. TLC is told the exact constants in ea
 | Deferred | 2 | n/a | 1 wait/scope | n/a | answer/approve/deny/consume/invalidate, scope binding |
 | Memory | 2 | n/a | 2 source keys × 2 digests, 1 message | n/a | dedupe, reported only after sent |
 | Outbox | 2 | 2 | 1 message/scope | clock 3, attempts 2 | claim fencing, effect vs receipt, expiry→unconfirmed, status reconciliation |
-| Effect | 3 (status, idempotent, person) | 2 | 1 Run + 1 effect/scope | clock 3, lease 1, attempts 2 | Run intent+ack atomic, claim fencing, recheck/deny/revoke, unknown → status/idempotent requeue/person, uncertain retry |
+| EffectStatus, EffectIdempotent, EffectPerson, EffectPair | 1, 1, 1, 2 (`split/`) | 2 | 1 Run + 1 effect/scope | clock 3, lease 1, attempts 2 | Run intent+ack atomic, claim fencing, recheck/deny/revoke, unknown → status/idempotent requeue/person, uncertain retry |
 | Lifecycle | n/a | n/a | 2 events, 1 timer, 1 message | n/a | start/stop/restart/wake, independent schedulers |
 | CompositionAtomic | 2 | 2 | work + timer event/scope | clock 1, 2 generations | X01/X03/X04/X05/X06 cross-boundary; effect vs receipt |
 | CompositionDeferred | 2 | 2 | work + answer event/scope | clock 1, 2 generations | X02 approval/consume/crash |
+
+`Effect` with all three scopes is 28,460,096 distinct states and took eight of the gate's nine minutes. Each of its actions
+and invariants concerns one scope; scopes share only `clock`, `paused` and two flags that are the OR of what each scope
+adds. So every step of the whole is a step, or no step, of each scope alone, and the three single-scope models decide the
+same invariants. `EffectPair` checks two scopes together, to notice when a later change breaks that premise. The whole
+model still runs weekly, and with `FORMAL_FULL=1`.
 
 `CompositionAtomic` and `CompositionDeferred` are split only to keep each exhaustive
 state graph tractable. Together they cover the X01–X06 boundaries; the split is not a

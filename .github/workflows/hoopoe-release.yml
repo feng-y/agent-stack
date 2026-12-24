@@ -13,6 +13,7 @@ on:
       - 'herdr-tools/**'
       - 'scripts/build-hoopoe-workbench.sh'
       - 'scripts/publish-hoopoe-files.sh'
+      - 'scripts/checks-passed.sh'
       - 'scripts/install-hoopoe-workbench.py'
       - 'scripts/install.sh'
       - 'scripts/smoke-hoopoe-install.sh'
@@ -139,8 +140,7 @@ jobs:
       - name: Only a tested commit on main may be published
         run: |
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-          passed="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=verify" --jq '[.check_runs[] | select(.conclusion == "success")] | length')"
-          [[ "$passed" -gt 0 ]]
+          bash scripts/checks-passed.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA"
       - uses: actions/download-artifact@v4
         with:
           name: hoopoe-release
