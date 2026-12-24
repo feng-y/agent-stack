@@ -1,6 +1,6 @@
 // CSS pixels. Keep the conversation usable before spending space on either side.
 export const WORKBENCH_CENTER_MIN = 560;
-export const WORKBENCH_DRAWER_QUERY = '(max-width: 1015px)'; // the least the three columns need is 220 + 560 + 236
+export const WORKBENCH_DRAWER_QUERY = '(max-width: 1075px)'; // the least the rail and three columns need is 60 + 220 + 560 + 236
 
 export const WORKBENCH_PANELS = {
   navigation: { min: 220, max: 400, initial: 264 },

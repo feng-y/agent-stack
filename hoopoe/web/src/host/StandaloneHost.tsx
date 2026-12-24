@@ -12,6 +12,7 @@ import { DEFAULT_WORKSPACE_KEY, localDraftStore } from './store/browser.ts';
 import { MachineSettings, PeerView, settingsRoute, type SettingsRoute } from './PeerView.tsx';
 import { forWorkspace } from './workbench.ts';
 import { PushControl } from './PushControl.tsx';
+import { PrimaryNav } from './view/PrimaryNav.tsx';
 
 const catalog = goalCatalog();
 type Live = Extract<ThreadSummary, { unavailable?: false }>;
@@ -150,6 +151,7 @@ export function StandaloneHost() {
 
   return (
     <div className="host" data-theme={theme} data-rail={railOpen || undefined} data-peer={page.view === 'peer' || undefined}>
+      {page.view === 'peer' && <PrimaryNav />}
       {page.view !== 'peer' && <Rail threads={merged} error={error} page={page} onOverview={() => go({ view: 'overview' })}
         onMachine={machine => go(machine === 'local' ? { view: 'overview' } : { view: 'peer', machine, channel: null, goal: null })}
         onHerdr={() => go({ view: 'herdr' })} onNew={project => go({ view: 'new', project })} onOpen={openThread} onClose={() => setRailOpen(false)} />}

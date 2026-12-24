@@ -65,6 +65,13 @@ Use separate work refs for independent jobs. A configuration update requires the
 version returned by installation; existing work keeps its version and native session.
 Pause stops new submissions, not already accepted work or answers to existing Waits.
 
+A Bot also keeps long-term notes, apart from its definition. The host decides what is kept; every later turn of any
+work receives the current notes as data. Up to 100 notes of 1000 bytes each:
+
+    node "$cli" "$STATE" remember "$BOT_ID" work-1 event-1 'Cluster X goes first'
+    node "$cli" "$STATE" memory "$BOT_ID"
+    node "$cli" "$STATE" forget "$BOT_ID" "$NOTE_ID"
+
 The portable projection keeps the Orca identity and launch fields, SOUL.md, MEMORY.md and
 Markdown from memory/. Unknown record fields and unsupported files are reported and not
 activated. Export returns the portable definition and files as JSON; it is not an Orca desktop

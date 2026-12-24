@@ -23,6 +23,13 @@ component="$host/node_modules/@superagent/core"
 mkdir -p "$component"
 (cd superagent && npm run build -- --outDir "$component/dist")
 cp superagent/package.json "$component/"
+# Workflow and the Bot behind its Chat run on the same SuperAgent as the host.
+(cd superagent && npm run build)
+for part in workflow bot; do
+  mkdir -p "$host/node_modules/@feng-y/$part"
+  (cd "$part" && npm run build -- --outDir "$host/node_modules/@feng-y/$part/dist")
+  cp "$part/package.json" "$host/node_modules/@feng-y/$part/"
+done
 cp hoopoe/superagent-host/{package.json,host.ts,chief.ts,chief.md,supervision.ts,bridge.ts} "$host/"
 # The Python follow-up loop must fail the build if the bundled SuperAgent host cannot import its actual core.
 (cd "$host" && node --disable-warning=ExperimentalWarning --input-type=module -e "await import('./supervision.ts')")
@@ -37,7 +44,7 @@ import hashlib, json, sys, zipfile
 from pathlib import Path
 bundle=Path(sys.argv[1]); wheel,=list((bundle/"wheel").glob("*.whl"))
 with zipfile.ZipFile(wheel) as z:
-    required={"chief_time/web_dist/index.html","chief_time/web_dist/.vite/manifest.json",
+    required={"chief_time/web_dist/index.html","chief_time/web_dist/workflow.html","chief_time/workflow-bot.md","chief_time/web_dist/.vite/manifest.json",
               "chief_time/core_peer.py","chief_time/pipeline.py"}
     if not required.issubset(z.namelist()):
         raise SystemExit("wheel missing Web/Pipeline/Core sources")

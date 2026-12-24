@@ -143,6 +143,15 @@ def install(home, archive, digest, node):
                 for key, path in (("CHIEF_SUPERAGENT_FOLLOWUP",host/"supervision.ts"),
                                   ("CHIEF_SUPERAGENT_HOST",host/"host.ts"),("CHIEF_SUPERAGENT_NODE",node)):
                     native += 'if [ -z "${'+key+':-}" ]; then export '+key+'='+shlex.quote(str(path))+'; fi\n'
+                parts = host/"node_modules/@feng-y"
+                if (parts/"workflow/dist/cli.js").is_file():
+                    bot = bin_dir/"agent-stack-bot"
+                    bot.write_text("#!/bin/sh\nexec "+shlex.join([str(node),"--disable-warning=ExperimentalWarning",str(parts/"bot/dist/cli.js")])+' "$@"\n')
+                    bot.chmod(0o700)
+                    with tempfile.TemporaryDirectory() as state:
+                        subprocess.run([bot,state,"doctor"],check=True,stdout=subprocess.DEVNULL)
+                    for key, path in (("HOOPOE_WORKFLOW_SERVICE",parts/"workflow/dist/cli.js"),("HOOPOE_BOT_CLI",bot)):
+                        native += 'if [ -z "${'+key+':-}" ]; then export '+key+'='+shlex.quote(str(path))+'; fi\n'
             cli.write_text("#!/bin/sh\n" + version + native + "exec "+shlex.join([str(py),"-I","-m","chief_time"])+' "$@"\n')
             core.write_text("#!/bin/sh\n" + version + "export HOOPOE_LOCAL_CLI="+shlex.quote(str(cli))+"\n"
                             'if [ "${1:-}" = serve ]; then shift; export HOOPOE_CORE_HELPER=' + shlex.quote(str(core)) +

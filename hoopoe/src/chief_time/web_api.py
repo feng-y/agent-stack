@@ -1,5 +1,5 @@
 """Local loopback HTTP surface for the Chief Web: allowlisted DTOs over the existing core."""
-from . import acceptance, pipeline, runtime_catalog, web_session
+from . import acceptance, pipeline, runtime_catalog, web_session, workflow_service
 from contextlib import closing
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1157,6 +1157,31 @@ class Handler(BaseHTTPRequestHandler):
         if parts[:1] == ["machines"]:
             from . import core_bridge
             return core_bridge.route(self, method, parts, url.query)
+        if parts[:1] == ["workflow"]:
+            from . import workflow_chat
+            service = self.server.workflow
+            if url.query:
+                raise ApiError(404, "not_found", "no such route")
+            try:
+                if parts == ["workflow", "chat"] and method == "POST":
+                    b = self.body(dict.fromkeys(("request", "text", "draft", "history", "choice", "model"), str))
+                    return self.reply(200, workflow_chat.chat(self.server.catalog, service, **b))
+                if parts[1:2] == ["api"]:
+                    answer = service.route(method, "/".join(parts[2:]), self.json_object(workflow_service.MAX) if method == "POST" else None)
+                    if not answer:
+                        raise ApiError(404, "not_found", "no such route")
+                    if answer[0] != 200:
+                        raise ApiError(answer[0], {400: "invalid", 404: "not_found", 409: "conflict"}.get(answer[0], "unknown"), answer[1]["error"])
+                    return self.reply(200, answer[1])
+                if parts == ["workflow", "memory"] and method == "GET":
+                    return self.reply(200, workflow_chat.memory(self.server.catalog))
+                if parts == ["workflow", "memory", "forget"] and method == "POST":
+                    return self.reply(200, workflow_chat.forget(self.server.catalog, self.body({"note": str})["note"]))
+            except (workflow_chat.Unavailable, workflow_service.Unavailable) as e:
+                raise ApiError(503, "unavailable", str(e))
+            except ValueError as e:
+                raise ApiError(400, "invalid", str(e))
+            raise ApiError(404, "not_found", "no such route")
         if parts[:1] == ["push"]:
             if url.query:
                 raise ApiError(404, "not_found", "no such route")
@@ -1275,20 +1300,9 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, value)
 
     def body(self, fields, *, optional=None):
-        if self.headers.get_content_type() != "application/json":
-            raise ApiError(400, "invalid", "Content-Type must be application/json")
-        try:
-            size = int(self.headers.get("Content-Length", ""))
-        except ValueError:
-            raise ApiError(400, "invalid", "Content-Length required")
-        if not 0 < size <= MAX_BODY:
-            raise ApiError(400, "invalid", "request body too large or empty")
-        try:
-            b = json.loads(self.rfile.read(size))
-        except (ValueError, UnicodeDecodeError):
-            raise ApiError(400, "invalid", "body is not JSON")
+        b = self.json_object(MAX_BODY)
         allowed = {**fields, **(optional or {})}
-        if not isinstance(b, dict) or not set(fields) <= set(b) <= set(allowed):
+        if not set(fields) <= set(b) <= set(allowed):
             raise ApiError(400, "invalid", "body must have exactly: " + ", ".join(fields))
         for k, kind in allowed.items():
             if k not in b:
@@ -1296,6 +1310,23 @@ class Handler(BaseHTTPRequestHandler):
             # bool is an int subclass; a revision must be a real integer.
             if not isinstance(b[k], kind) or isinstance(b[k], bool) or (kind is str and len(b[k]) > MAX_TEXT):
                 raise ApiError(400, "invalid", "invalid " + k)
+        return b
+
+    def json_object(self, limit):
+        if self.headers.get_content_type() != "application/json":
+            raise ApiError(400, "invalid", "Content-Type must be application/json")
+        try:
+            size = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            raise ApiError(400, "invalid", "Content-Length required")
+        if not 0 < size <= limit:
+            raise ApiError(400, "invalid", "request body too large or empty")
+        try:
+            b = json.loads(self.rfile.read(size))
+        except (ValueError, UnicodeDecodeError):
+            raise ApiError(400, "invalid", "body is not JSON")
+        if not isinstance(b, dict):
+            raise ApiError(400, "invalid", "body must be a JSON object")
         return b
 
     def cookie_name(self):
@@ -1383,6 +1414,11 @@ class Server(ThreadingHTTPServer):
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address[:2]
 
+    def server_close(self):
+        super().server_close()
+        if getattr(self, "workflow", None):
+            self.workflow.close()
+
 
 def make_server(catalog, host="127.0.0.1", port=8765):
     """Serve the Goal catalog independently of every Chief and Driver."""
@@ -1400,6 +1436,7 @@ def make_server(catalog, host="127.0.0.1", port=8765):
         raise StartupError("cannot listen on %s:%d: %s" % (host, port, e.strerror or e))
     server.catalog, server.capability, server.sessions = catalog, secrets.token_urlsafe(32), set()
     server.session_key = None
+    server.workflow = workflow_service.WorkflowService(catalog)
     try:
         server.public_origin = push_bridge.public_origin(os.environ.get("CHIEF_WEB_ORIGIN", ""))
         server.push = push_bridge.PushBridge(catalog, lambda: push_snapshot(catalog))
@@ -1456,6 +1493,7 @@ def serve(catalog, host, port, *, start_file=None):
                 return 2
             print("Hoopoe Core ready on %s" % origin, flush=True)
         handoff.record_web_url(server.catalog, origin)
+        server.workflow.resume()
         server.push.start()
         native_runner = Runner(server.catalog)
         native_runner.start()

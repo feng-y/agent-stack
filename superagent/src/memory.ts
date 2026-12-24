@@ -142,6 +142,18 @@ export class MemoryStore {
     }, connection);
   }
 
+  /** Removes one fact. Its source stays processed, so a replay of the same event does not bring it back. */
+  async forget(scope: Scope, id: string): Promise<boolean> {
+    checkedScope(scope);
+    return this.documents.transaction(async db => {
+      const { revision, value } = await this.read(scope, db, true);
+      const entries = value.entries.filter(entry => entry.id !== id);
+      if (entries.length === value.entries.length) return false;
+      await this.documents.write(memoryScope, scopeId(scope), scope.owner, revision, { ...value, entries }, db, { clearPrevious: true });
+      return true;
+    });
+  }
+
   async progress(scope: Scope, key: string, progress: Omit<MemoryProgress, 'updatedAt'>,
     connection?: TransactionContext): Promise<void> {
     checkedScope(scope);

@@ -1,0 +1,8 @@
+/* The first-level rail of both pages, as in Rook: it stays while the application beside it changes. */
+:root { --rail-width: 60px; }
+.primary-nav { box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 8px; width: var(--rail-width); height: 100dvh; padding: calc(12px + env(safe-area-inset-top)) 0 14px; border-right: 1px solid #e2e6ee; background: #f1f4f9; overflow: auto; }
+.primary-nav a { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 8px; color: #5b6679; }
+.primary-nav a:hover { background: #e8edf6; }
+.primary-nav a[aria-current=page] { background: #e4ecfb; color: #2f57a9; }
+.primary-nav a:focus-visible { outline: 2px solid #2563eb; outline-offset: -2px; }
+@media (max-width: 760px) { :root { --rail-width: 48px; } }

@@ -7,6 +7,8 @@ on:
     paths:
       - 'hoopoe/**'
       - 'superagent/**'
+      - 'bot/**'
+      - 'workflow/**'
       - 'herdr-tools/**'
       - 'scripts/build-hoopoe-workbench.sh'
       - 'scripts/publish-hoopoe-files.sh'
@@ -34,6 +36,8 @@ jobs:
           (cd hoopoe/web && npm ci)
           (cd superagent && npm ci && npm run build)
           (cd hoopoe/superagent-host && npm ci)
+          (cd bot && npm ci)
+          (cd workflow && npm ci)
           (cd herdr-tools && npm ci && npm run build)
           tarball="$(cd herdr-tools && npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP" | tail -1)"
           (cd hoopoe/core && npm install --no-save --package-lock=false --ignore-scripts "$RUNNER_TEMP/$tarball")
