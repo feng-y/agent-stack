@@ -53,12 +53,22 @@ class AppsTest(test_web_api.WebApiTest):
 
     def test_bots_see_only_the_runtimes_of_this_machine(self):
         self.login()
-        ask = {"name": "写作", "role": "改稿", "choice": "native:codex", "model": "", "paused": False, "expect": ""}
+        ask = {"name": "写作", "job": "改稿", "duty": "帮我改稿", "choice": "native:codex", "zone": "Asia/Shanghai"}
         made = self.api("bots", ask)
         self.assertEqual((made[0], made[1]["agent"]), (200, "codex"))
-        self.assertEqual([b["name"] for b in self.api("bots")[1]], ["Workflow Bot", "写作"])
+        self.assertEqual([b["name"] for b in self.api("bots")[1]], ["总管", "写作", "Workflow Bot"])
         self.assertEqual(self.api("bots", {**ask, "choice": "native:claude-code", "runtimes": [{"id": "native:claude-code", "agent": "claude", "program": "/bin/true", "models": []}]})[0], 503)
-        self.assertEqual(self.api("bots/%s/chat" % made[1]["id"], {"request": "request-1", "text": "你好", "history": []})[0], 503)
+        talk = "bots/%s/talk" % made[1]["id"]
+        self.assertEqual(self.api("bots/%s/say" % made[1]["id"], {"request": "request-1", "text": "你好"})[1]["entries"][-1]["text"], "你好")
+        for _ in range(100):
+            if not self.api(talk)[1]["busy"]:
+                break
+            time.sleep(0.05)
+        self.assertEqual([e["from"] for e in self.api(talk)[1]["entries"]], ["bot", "me", "error"])  # /bin/false is no Codex
+        first = self.server.apps.child
+        first.kill()
+        first.wait()
+        self.assertEqual(len(self.api(talk)[1]["entries"]), 3)  # the conversation is on disk
         self.assertEqual(self.api("bots/none")[0], 404)
         self.assertEqual(self.request("goals")[1], [])
 

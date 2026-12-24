@@ -24,5 +24,5 @@ export const botsHost = (keep: DraftStore, openWorkflow: () => void): BotsHost =
 export const workflowHost = (keep: DraftStore): WorkflowHost => ({ api: workflowApi(appsCall), keep, runtimes, apiPrefix: APPS + 'workflow/' });
 
 /** Hoopoe's own Bot, configured with its Tasks. */
-export const developmentBot = (onRuntimeSettings: () => void): HostBot => ({ id: 'development', name: '开发 Bot', note: '内置', page:
-  <div data-chief-time="" className="ct-root peer-root peer-v3 peer-apple hosted-settings"><div className="peer-settings-v4"><h1>开发 Bot</h1><p>Hoopoe 的开发任务由它执行。</p><BotSettings machine="local" onRuntimeSettings={onRuntimeSettings}/></div></div> });
+export const developmentBot = (onRuntimeSettings: () => void): HostBot => ({ id: 'development', name: '开发 Bot', job: 'Hoopoe 的开发任务由它执行', face: { c: 4, s: 0, e: 0, w: 3, r: 0 }, page:
+  <div data-chief-time="" className="ct-root peer-root peer-v3 peer-apple hosted-settings"><div className="peer-settings-v4"><BotSettings machine="local" onRuntimeSettings={onRuntimeSettings}/></div></div> });

@@ -48,8 +48,8 @@ class Apps:
         self.child, self.lock, self.closed = None, threading.Lock(), False
 
     def resume(self):
-        """Runs that were open when the Core stopped go on without anyone looking at them."""
-        if (self.workflow / "workflow.db").is_file():
+        """Open runs and the Bots' schedules go on without anyone looking at them."""
+        if (self.workflow / "workflow.db").is_file() or (self.bots / "bot.sqlite").is_file():
             try:
                 self._ensure()
             except Unavailable:
@@ -69,7 +69,8 @@ class Apps:
             with (self.workflow / "service.log").open("ab") as log:
                 self.child = subprocess.Popen([os.environ.get("CHIEF_SUPERAGENT_NODE", "node"), "--disable-warning=ExperimentalWarning", str(entry),
                                                str(self.workflow), str(self.bots), self.socket],
-                                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log)
+                                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
+                                              env={**os.environ, "HOOPOE_APPS_RUNTIMES": json.dumps(runtimes())})
             ready = threading.Timer(15, self.child.kill)
             ready.start()
             try:

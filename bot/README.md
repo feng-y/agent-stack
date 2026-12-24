@@ -72,9 +72,24 @@ work receives the current notes as data. Up to 100 notes of 1000 bytes each:
     node "$cli" "$STATE" memory "$BOT_ID"
     node "$cli" "$STATE" forget "$BOT_ID" "$NOTE_ID"
 
-`BotDesk` is the same Bots for an application's page: list, define, talk and remember. The page is in `web/`; its host
-passes in the API, storage and Runtimes, and draws the messages. See [`ui/`](../ui/README.md). The host passes the Runtimes it
-found; the desk never searches for one. Each message is its own work, without tools.
+Notes with `everyone` are shared: every Bot of the host reads them.
+
+`BotDesk` is the same Bots for an application's page. The page is in `web/`; its host passes in the API, storage and
+Runtimes, and draws the messages. See [`ui/`](../ui/README.md). The host passes the Runtimes it found; the desk never
+searches for one.
+
+- **One conversation per Bot**, kept in the store. What is said or due is first written down and then answered, one turn
+  at a time per Bot and three at a time in all, so it goes on after a restart. Each turn is its own work. A turn with an
+  unknown outcome is reported and never sent again.
+- **总管** is built in. It proposes Bots and changes to them. Every proposal is a card; only the person's click changes anything.
+- **Schedules** (`schedule.ts`) are one-shot SuperAgent timers on the control lane, set again with each delivery, on the
+  clock of the person's browser. Missed times while the host was off become one late turn.
+- **Sources** (`sources.ts`): the host reads GitHub through the machine's `gh`, public https pages and feeds, and Markdown
+  files, and gives the text to the turn. The Bot itself has no tools, so text from outside cannot make it do anything.
+  Addresses inside the network are refused. What could not be read, or was cut, is said.
+- **Memory**: facts from a conversation are kept with an undo. One that contradicts a note waits for the person's choice.
+  Nothing is remembered from a scheduled turn.
+- **Templates** (`templates.ts`): ten are adapted from Orca (MIT, Copyright (c) 2026 Lovecast Inc.).
 
 The portable projection keeps the Orca identity and launch fields, SOUL.md, MEMORY.md and
 Markdown from memory/. Unknown record fields and unsupported files are reported and not

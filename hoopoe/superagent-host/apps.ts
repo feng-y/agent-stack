@@ -15,7 +15,7 @@ if (!workflowDir || !botDir || !socket) { console.error('usage: apps.ts WORKFLOW
 process.umask(0o077);
 const open = async (directory: string, file: string) => { await mkdir(resolve(directory), { recursive: true, mode: 0o700 }); return new SqliteDocumentStore(join(resolve(directory), file)); };
 const workflowStore = await open(workflowDir, 'workflow.db'), botStore = await open(botDir, 'bot.sqlite');
-const workflow = new WorkflowService(workflowStore, resolve(workflowDir)), bots = new BotDesk(botStore, resolve(botDir), { [WORKFLOW_BOT]: { name: 'Workflow Bot', role: WORKFLOW_ROLE } });
+const workflow = new WorkflowService(workflowStore, resolve(workflowDir)), bots = new BotDesk(botStore, resolve(botDir), { [WORKFLOW_BOT]: { name: 'Workflow Bot', role: WORKFLOW_ROLE, job: '把你的做法变成可以运行的流程', face: { c: 3, s: 2, e: 1, w: 4, r: 0 } } });
 
 class NotFound extends Error { readonly status = 404; }
 class Invalid extends Error { readonly status = 400; }
@@ -30,14 +30,20 @@ async function route(method: string, [app, ...path]: string[], b: any): Promise<
   const by = typeof b.by === 'string' && b.by ? b.by : 'unknown', runtimes = Array.isArray(b.runtimes) ? b.runtimes : [];
   if (app === 'bots') {
     const [id = '', verb] = path;
-    switch (`${method} ${id && ':id'}${verb ? '/' + verb : ''}`) {
+    if (method === 'POST') await bots.seen(runtimes, b.zone);
+    switch (`${method} ${id === 'templates' ? id : id && ':id'}${verb ? '/' + verb : ''}`) {
       case 'GET ': return bots.list();
       case 'GET :id': return bots.read(id);
-      case 'POST ': return bots.save({ ...b, id: '' }, runtimes);
-      case 'POST :id': return bots.save({ ...b, id }, runtimes);
-      case 'POST :id/chat': return bots.chat(id, b, runtimes);
-      case 'POST :id/remember': return bots.remember(id, String(b.request), String(b.text ?? ''));
+      case 'GET :id/talk': return bots.talk(id);
+      case 'POST ': return bots.make(b);
+      case 'POST :id': return bots.save(id, b);
+      case 'POST :id/say': return bots.say(id, String(b.request), b.text);
+      case 'POST :id/run': return bots.run(id, String(b.request), String(b.routine));
+      case 'POST :id/card': return bots.card(id, String(b.entry), b.act, b.repo);
+      case 'POST :id/settle': return bots.settle(id, String(b.entry), b.keep);
+      case 'POST :id/remember': return bots.remember(id, String(b.request), String(b.text ?? ''), b.everyone === true);
       case 'POST :id/forget': return bots.forget(id, String(b.note));
+      case 'POST templates/use': return bots.template(String(b.template));
     }
   }
   if (app === 'workflow') {
@@ -76,9 +82,11 @@ const server = createServer((request, response) => {
   }).then(([code, value]) => { response.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(value)); });
 });
 let ending = false;
-async function end() { if (ending) return; ending = true; server.close(); await workflow.stop(); workflowStore.close(); botStore.close(); await rm(socket!, { force: true }); process.exit(0); }
+async function end() { if (ending) return; ending = true; server.close(); await bots.stop(); await workflow.stop(); workflowStore.close(); botStore.close(); await rm(socket!, { force: true }); process.exit(0); }
 await rm(socket, { force: true });
-server.listen(socket, () => { workflow.start(); console.log('ready'); });
+// Schedules may be due before anyone opens the page.
+if (process.env.HOOPOE_APPS_RUNTIMES) await bots.seen(JSON.parse(process.env.HOOPOE_APPS_RUNTIMES));
+server.listen(socket, () => { workflow.start(); void bots.start().catch(error => console.error('bots_start_failed', error)); console.log('ready'); });
 // Lives exactly as long as the Core. Runs are on disk and go on with the next start.
 process.stdin.resume().on('end', () => void end()).on('error', () => void end());
 process.on('SIGTERM', () => void end()); process.on('SIGINT', () => void end());

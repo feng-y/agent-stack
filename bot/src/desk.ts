@@ -1,65 +1,123 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import type { DocumentStore } from '@superagent/core';
+import { checkedScope, SuperAgent, type DocumentStore, type Scope, type TransactionContext } from '@superagent/core';
+import { CHIEF, CHIEF_DUTY, CHIEF_FACE, CHIEF_HELLO, CHIEF_JOB, CHIEF_ROLE, PROTOCOL } from './chief.js';
 import { BotHost } from './host.js';
 import { ClaudeBotRuntime } from './claude.js';
 import { CodexBotRuntime } from './codex.js';
-import { versionOf, type BotBundle } from './orca.js';
+import { digest, versionOf, type BotBundle } from './orca.js';
 import { BotRuntimeRegistry } from './runtime.js';
-import type { BotDraft, BotNote, BotSummary, BotView } from './view.js';
+import { nextAt, sayWhen, validWhen, validZone } from './schedule.js';
+import { cut, gather, readFrom, readSource, type SourceReader } from './sources.js';
+import { BOT_TEMPLATES } from './templates.js';
+import { FACE, newFace, sourceLabel, type BotDraft, type BotEntry, type BotFace, type BotNote, type BotRoutine, type BotSource, type BotState, type BotSummary, type BotTalk, type BotView } from './view.js';
 
 /** A Runtime the host found on its machine. The desk never looks for one itself. */
 export type BotRuntimeChoice = { id: string; agent: 'claude' | 'codex'; program: string; models: string[] };
-export type BotAnswer = { message: string; remembered: BotNote[]; value: Record<string, unknown> };
+/** A Bot an application defines: its role is code, and it is talked to in that application. */
+export type BuiltinBot = { name: string; role: string; job?: string; face?: BotFace };
+type Clash = { old: BotNote; text: string; everyone: boolean };
+export type BotAnswer = { message: string; remembered: BotNote[]; clashes: Clash[]; value: Record<string, unknown> };
+export type DeskOptions = { runtimeOf?: (r: BotRuntimeChoice) => ConstructorParameters<typeof BotHost>[1]; read?: SourceReader; clock?: () => number; pollMs?: number };
 /** A refusal the caller can act on. Nothing was changed. */
 export class BotRefused extends Error {
   constructor(readonly status: 400 | 404 | 409 | 503, message: string) { super(message); }
 }
 
-const requestId = /^[a-z0-9][a-z0-9-]{7,63}$/, maxInput = 32_000, maxRole = 8000;
-const protocol = 'Answer the last `message`; `history` holds the earlier ones, oldest first. Your `text` must be exactly one JSON object: ' +
-  '{"message": string, "remember": [string]}. `message` is the answer in the person\'s language, Markdown allowed. ' +
-  '`remember` is usually []. Add a short, self-contained fact only when the person states a lasting preference or rule, or asks ' +
-  'you to remember it. Never keep secrets, one-off values, guesses, or what `notes` already holds. You have no tools here: never ' +
-  'say that you ran, sent or changed anything.';
+type Profile = { job: string; face: BotFace; routines: BotRoutine[]; sources: BotSource[]; choice: string; model: string };
+type Pending = { request: string; routine?: string; dueAt?: number };
+type Talk = { entries: BotEntry[]; pending: Pending[] };
+type Here = { runtimes: BotRuntimeChoice[]; zone: string };
+
+const requestId = /^[a-z0-9][a-z0-9-]{7,63}$/, control = /[\x00-\x1f\x7f]/, LANE = 'bot-routine', OWNER = 'bot-desk', MOST = 300, AT_ONCE = 3, READING = 400_000;
+const blank = (): BotDraft => ({ name: '', job: '', duty: '', face: newFace(), routines: [], sources: [], choice: '', model: '' });
+const words = (markdown: string) => markdown.replace(/```[\s\S]*?```/g, ' ').replace(/^\s*[-*]\s+/gm, ' ').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[#*_`>|]+/g, '').replace(/\s+/g, ' ').trim();
+const short = (text: string, most: number) => text.length > most ? text.slice(0, most - 1) + '…' : text;
+const errorText = (error: unknown) => error instanceof BotRefused ? error.message : 'Bot 没有给出可用的结果。可以重新发送。';
 
 /** The input as JSON, giving up the oldest messages when it is too long. */
-export function fitInput(parts: Record<string, unknown>, history: unknown[]): string {
+export function fitInput(parts: Record<string, unknown>, history: unknown[], most = 32_000): string {
   for (let from = 0; ; from++) {
     const text = JSON.stringify({ ...parts, history: history.slice(from) });
-    if (Buffer.byteLength(text) <= maxInput) return text;
+    if (Buffer.byteLength(text) <= most) return text;
     if (from >= history.length) throw new BotRefused(400, '这条消息连同上下文太长');
   }
 }
 
 /** The agreed JSON. Anything else is only words: it changes and remembers nothing. */
-export function readAnswer(text: string): { message: string; remember: string[]; value: Record<string, unknown> } {
+export function readAnswer(text: string): { message: string; remember: { text: string; everyone: boolean; against: string }[]; value: Record<string, unknown> } {
   let value: any;
   try { value = JSON.parse(text.replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, '')); } catch { /* words */ }
-  if (!value || typeof value !== 'object' || typeof value.message !== 'string' || !value.message.trim()) return { message: text, remember: [], value: {} };
-  return { message: value.message, value, remember: Array.isArray(value.remember) ? value.remember.filter((t: unknown) => typeof t === 'string' && t.trim()).slice(0, 3) : [] };
+  if (!value || typeof value !== 'object' || typeof value.message !== 'string' || !(value.message.trim() || value.look || value.quiet || value.ask || value.change)) return { message: text, remember: [], value: {} };
+  const facts = (Array.isArray(value.remember) ? value.remember : []).map((f: any) => typeof f === 'string' ? { text: f, everyone: false, against: '' } : { text: f?.text, everyone: f?.everyone === true, against: typeof f?.against === 'string' ? f.against.trim() : '' });
+  return { message: value.message, value, remember: facts.filter((f: any) => typeof f.text === 'string' && f.text.trim()).slice(0, 3) };
+}
+
+/** Lays `raw` over `base` and says what is wrong with it. What `raw` leaves out stays. */
+export function applyChange(base: BotDraft, raw: any): { draft: BotDraft; changed: (keyof BotDraft)[]; errors: string[] } {
+  const draft: BotDraft = structuredClone(base), errors: string[] = [], has = (k: string) => raw?.[k] !== undefined;
+  const line = (k: 'name' | 'job', most: number, title: string) => { if (!has(k)) return; const v = typeof raw[k] === 'string' ? raw[k].trim() : ''; if (!v || v.length > most || control.test(v)) errors.push(`${title}需要 1 到 ${most} 个字，只能一行`); else draft[k] = v; };
+  line('name', 40, '名称'); line('job', 120, '一句话介绍');
+  if (has('duty')) { const v = typeof raw.duty === 'string' ? raw.duty.trim() : ''; if (!v || Buffer.byteLength(v) > 8000) errors.push('职责不能为空，最多 8000 字节'); else draft.duty = v; }
+  if (has('face')) { const f = raw.face; if (f && (Object.keys(FACE) as (keyof typeof FACE)[]).every(k => Number.isInteger(f[k]) && f[k] >= 0 && f[k] < FACE[k]) && Number.isFinite(f.r) && Math.abs(f.r) < 7) draft.face = { c: f.c, s: f.s, e: f.e, w: f.w, r: f.r }; else errors.push('没有这个样子'); }
+  if (has('routines')) {
+    const ids = new Set<string>();
+    if (!Array.isArray(raw.routines) || raw.routines.length > 12 || !raw.routines.every((r: any) => typeof r?.title === 'string' && r.title.trim() && r.title.length <= 60 && !control.test(r.title) && validWhen(r.when) && typeof r.prompt === 'string' && r.prompt.trim() && r.prompt.length <= 2000)) errors.push('定时最多 12 个，每个需要标题、星期（0-6）、时间（HH:MM）和要做的事');
+    else draft.routines = raw.routines.map((r: any): BotRoutine => {
+      const old = base.routines.find(o => !ids.has(o.id) && (r.id ? o.id === r.id : o.title === r.title.trim())), id = old?.id ?? 'r' + randomBytes(6).toString('hex');
+      ids.add(id);
+      return { id, title: r.title.trim(), when: { days: [...r.when.days], at: [...r.when.at] }, prompt: r.prompt.trim(), on: typeof r.on === 'boolean' ? r.on : old?.on ?? true, ...(old?.last ? { last: old.last } : {}) };
+    });
+  }
+  if (has('sources')) { const all = Array.isArray(raw.sources) && raw.sources.length <= 16 ? raw.sources.map(readSource) : [null]; if (all.some((s: BotSource | null) => !s)) errors.push('资料来源最多 16 个，只能是 GitHub 仓库、公开的 https 网页、本机的 .md 文件或目录'); else draft.sources = all as BotSource[]; }
+  for (const k of ['choice', 'model'] as const) if (has(k)) { if (typeof raw[k] === 'string' && raw[k].length <= 100 && !control.test(raw[k])) draft[k] = raw[k]; else errors.push('没有这个运行方式'); }
+  if (!draft.name || !draft.job || !draft.duty) errors.push('需要名称、一句话介绍和职责');
+  return { draft, errors, changed: (Object.keys(draft) as (keyof BotDraft)[]).filter(k => JSON.stringify(draft[k]) !== JSON.stringify(base[k])) };
 }
 
 /**
- * The Bots of one host as a page needs them: list, define, talk, remember.
- *
- * Each message is its own work, so a turn with an unknown outcome never blocks a Chat. What lasts across Chats is the
- * Bot's memory. These turns have no tools.
+ * The Bots of one host as a page needs them. Each Bot has one conversation, kept here, with one turn at a time.
+ * A turn that a person or a schedule asks for is first written down, so it goes on after a restart. Each turn is its own
+ * work on the BotHost: one with an unknown outcome is reported and never sent again, and it does not block the next.
+ * Bots have no tools. What they want changed is a card, and only the person's click changes anything.
  */
 export class BotDesk {
   private readonly host: BotHost;
+  private readonly agent: SuperAgent;
+  private readonly now: () => number;
+  private readonly builtins: Record<string, BuiltinBot>;
   private writing: Promise<unknown> = Promise.resolve();
+  private readonly active = new Set<string>();
+  private readonly doing = new Map<string, string>();
+  private readonly waiting: (() => void)[] = [];
+  private running = 0;
+  private stopped = false;
 
-  /** `builtins` are defined by the application: their role is code, and only their memory changes here. */
-  constructor(private readonly store: DocumentStore, private readonly directory: string,
-    private readonly builtins: Record<string, { name: string; role: string }> = {}, private readonly runtimeOf?: (r: BotRuntimeChoice) => ConstructorParameters<typeof BotHost>[1]) {
+  constructor(private readonly store: DocumentStore, private readonly directory: string, builtins: Record<string, BuiltinBot> = {}, private readonly options: DeskOptions = {}) {
+    this.now = options.clock ?? (() => Date.now());
+    this.builtins = { [CHIEF]: { name: '总管', role: CHIEF_ROLE, job: CHIEF_JOB, face: CHIEF_FACE }, ...builtins };
     this.host = this.with();
+    this.agent = new SuperAgent({ store, instanceId: randomUUID(), clock: this.now, timerIntervalMs: options.pollMs ?? 5000, runIntervalMs: options.pollMs ?? 5000,
+      scopes: async () => (await this.host.listInstalled()).map(b => this.scope(b.id)),
+      definition: { instructions: () => '', runtime: () => { throw new Error('a schedule never starts a model by itself'); },
+        control: async (scope, event) => { if (event.kind === 'timer.due') await this.due(scope.owner, event.payload as { scheduleId: string; dueAt: number }); return { state: 'handled' }; } } });
   }
 
-  private with(r?: BotRuntimeChoice) {
-    if (r && this.runtimeOf) return new BotHost(this.store, this.runtimeOf(r));
+  /** Goes on with what was written down before the last stop. */
+  async start() {
+    this.agent.start();
+    for (const { id } of await this.host.listInstalled()) { await this.sync(id); this.wake(id); }
+  }
+  /** Turns in progress are not waited for; the next start reports them as unknown. */
+  async stop() { this.stopped = true; await this.agent.stop(); }
+  /** One explicit cycle, for tests. */
+  async tick() { await this.agent.tick(); await this.agent.drain(); }
+
+  private scope(id: string): Scope { return checkedScope({ module: 'bot', owner: id, workRef: 'routines' }); }
+  private with(r?: BotRuntimeChoice, turnMs?: number) {
+    if (r && this.options.runtimeOf) return new BotHost(this.store, this.options.runtimeOf(r));
     const work = join(this.directory, 'work');
-    return new BotHost(this.store, new BotRuntimeRegistry(!r ? {} : r.agent === 'claude' ? { claude: new ClaudeBotRuntime(work, r.program) } : { codex: new CodexBotRuntime(work, r.program) }));
+    return new BotHost(this.store, new BotRuntimeRegistry(!r ? {} : r.agent === 'claude' ? { claude: new ClaudeBotRuntime(work, r.program, turnMs) } : { codex: new CodexBotRuntime(work, r.program, undefined, turnMs) }));
   }
   /** A definition and the work pinned to it are written without another write between them. */
   private alone<T>(work: () => Promise<T>): Promise<T> {
@@ -68,6 +126,34 @@ export class BotDesk {
     return next;
   }
 
+  // --- what is kept
+
+  private profileOf(id: string, db?: TransactionContext) { return this.store.read<Profile | null>('bot-profile', digest(id), OWNER, () => null, db); }
+  private async talkOf(id: string) { return (await this.store.read<Talk>('bot-talk', digest(id), OWNER, () => ({ entries: [], pending: [] }))).value; }
+  private editTalk(id: string, change: (talk: Talk, db: TransactionContext) => Promise<void> | void): Promise<void> {
+    return this.store.transaction(async db => {
+      const row = await this.store.readForUpdate<Talk>('bot-talk', digest(id), OWNER, () => ({ entries: [], pending: [] }), db), talk = structuredClone(row.value);
+      await change(talk, db);
+      talk.entries.splice(0, talk.entries.length - MOST);
+      if (JSON.stringify(talk) !== JSON.stringify(row.value)) await this.store.write('bot-talk', digest(id), OWNER, row.revision, talk, db);
+    });
+  }
+  private entry(from: BotEntry['from'], text: string, more: Partial<BotEntry> = {}): BotEntry { return { id: randomBytes(8).toString('hex'), at: this.now(), from, text, ...more }; }
+
+  private async here() { return (await this.store.read<Here>('bot-desk', 'here', OWNER, () => ({ runtimes: [], zone: Intl.DateTimeFormat().resolvedOptions().timeZone }))).value; }
+  /** What the host says about its machine and the person's clock. Schedules follow that clock. */
+  async seen(runtimes: BotRuntimeChoice[], zone?: unknown) {
+    const moved = await this.store.transaction(async db => {
+      const row = await this.store.readForUpdate<Here>('bot-desk', 'here', OWNER, () => ({ runtimes: [], zone: Intl.DateTimeFormat().resolvedOptions().timeZone }), db);
+      const next = { runtimes, zone: validZone(zone) ? zone : row.value.zone };
+      if (JSON.stringify(next) !== JSON.stringify(row.value)) await this.store.write('bot-desk', 'here', OWNER, row.revision, next, db);
+      return next.zone !== row.value.zone;
+    });
+    if (moved) for (const { id } of await this.host.listInstalled()) await this.sync(id);
+  }
+
+  // --- the Bots
+
   /** No choice means the first Runtime found. One that is gone is never replaced. */
   choose(runtimes: BotRuntimeChoice[], choice: string, model: string): BotRuntimeChoice {
     const found = choice ? runtimes.find(r => r.id === choice) : runtimes[0];
@@ -75,22 +161,41 @@ export class BotDesk {
     if (model && !found.models.includes(model)) throw new BotRefused(503, '所选模型已不可用，请重新选择。');
     return found;
   }
-
+  private builtin(id: string) { return Object.hasOwn(this.builtins, id) ? this.builtins[id] : undefined; }
   private async installed(id: string) { return this.host.installed(id).catch(() => null); }
+  private async profile(id: string, duty: string): Promise<Profile> {
+    const own = this.builtin(id), seed = parseInt(digest(id).slice(0, 8), 16);
+    return (await this.profileOf(id)).value ?? { job: own?.job ?? short(duty.split('\n')[0]!, 60), face: own?.face ?? { c: seed % FACE.c, s: (seed >> 4) % FACE.s, e: (seed >> 8) % FACE.e, w: (seed >> 12) % FACE.w, r: 0 }, routines: [], sources: [], choice: '', model: '' };
+  }
+  /** Chief first, then the person's Bots, then the ones applications bring. */
+  private async ids() {
+    const others = Object.keys(this.builtins).filter(id => id !== CHIEF), made = (await this.host.listInstalled()).map(b => b.id).filter(id => !this.builtin(id));
+    return [CHIEF, ...made, ...others];
+  }
 
+  private state(id: string, paused: boolean, talk: Talk): BotState {
+    const last = talk.entries.at(-1);
+    return paused ? 'off' : talk.pending.length ? 'work' : last && (last.ask && !last.ask.done || last.clash && !last.clash.done || id !== CHIEF && last.card?.state === 'open') ? 'need' : '';
+  }
   async list(): Promise<BotSummary[]> {
-    const others = (await this.host.listInstalled()).filter(b => !Object.hasOwn(this.builtins, b.id));
-    return [...Object.entries(this.builtins).map(([id, b]) => ({ id, name: b.name, agent: '', paused: false, builtin: true })),
-      ...others.map(({ id, name, agent, paused }) => ({ id, name, agent, paused, builtin: false }))];
+    return Promise.all((await this.ids()).map(async id => {
+      const b = await this.read(id), talk = await this.talkOf(id), last = talk.entries.at(-1), state = this.state(id, b.paused, talk);
+      const line = state === 'off' ? '已停用' : state === 'work' ? this.doing.get(id) ?? '正在想' : last?.ask && !last.ask.done ? last.ask.question : last?.clash && !last.clash.done ? '两条记忆不一致，以哪个为准？'
+        : last ? short(words(last.text) || (last.card ? `${last.card.draft.name}：等你确认` : ''), 80) : b.job;
+      return { id, name: b.name, job: b.job, face: b.face, agent: b.agent, paused: b.paused, builtin: b.builtin, state, line, at: last?.at ?? 0 };
+    }));
   }
 
   async read(id: string): Promise<BotView> {
-    const saved = await this.installed(id), own = Object.hasOwn(this.builtins, id) ? this.builtins[id] : undefined;
+    const saved = await this.installed(id), own = this.builtin(id);
     if (!saved && !own) throw new BotRefused(404, '没有这个 Bot');
-    const notes = saved ? await this.host.notes(id) : [];
-    if (own) return { id, ...own, agent: '', model: '', paused: false, builtin: true, editable: false, version: '', notes };
-    const { bundle, version } = saved!, { bot, files } = bundle;
-    return { id, name: bot.name, role: files['SOUL.md'] ?? '', agent: bot.agent, model: bot.launch?.model ?? '', paused: bot.paused, builtin: false, version, notes,
+    const notes: BotNote[] = (saved ? await this.host.notes(id) : []).map(({ workRef, ...n }) => ({ ...n, from: workRef === 'page' ? 'page' : 'talk' }));
+    const duty = own ? id === CHIEF ? CHIEF_DUTY : own.role : saved!.bundle.files['SOUL.md'] ?? '', profile = await this.profile(id, duty);
+    // What runs the chief is said by name, so that the page and the next turn cannot mean different ones.
+    if (id === CHIEF && !profile.choice) profile.choice = (await this.here()).runtimes[0]?.id ?? '';
+    if (own) return { id, ...profile, name: own.name, duty, agent: '', paused: false, builtin: true, editable: false, talks: id === CHIEF, notes };
+    const { bundle } = saved!, { bot, files } = bundle;
+    return { id, ...profile, name: bot.name, duty, agent: bot.agent, model: bot.launch?.model ?? '', paused: bot.paused, builtin: false, talks: true, notes,
       // A Bot that came with more than a role is changed where it came from, or the rest would be lost.
       editable: ['claude', 'codex'].includes(bot.agent) && Object.keys(files).every(f => f === 'SOUL.md') && !Object.keys(bot.launch?.options ?? {}).length &&
         !(bundle.skillSnapshot || bundle.mcpBindings?.length || bundle.toolkits?.length || bundle.routes?.length || bundle.profile || bundle.share || bundle.dependencies?.required.length) };
@@ -101,31 +206,277 @@ export class BotDesk {
       dependencies: { required: [], inactiveAutomations: [] } };
   }
 
-  /** `id` empty creates. `expect` is the version the person was editing. */
-  async save(ask: BotDraft & { id: string }, runtimes: BotRuntimeChoice[]): Promise<BotView> {
-    const name = String(ask.name ?? '').trim(), role = String(ask.role ?? '').trim();
-    if (!name || name.length > 100 || /[\x00-\x1f\x7f]/.test(name) || !role || Buffer.byteLength(role) > maxRole) throw new BotRefused(400, `需要名称和职责，职责最多 ${maxRole} 字节`);
-    if (!ask.choice) throw new BotRefused(400, '请选择执行入口');
-    if (ask.id && !(await this.read(ask.id)).editable) throw new BotRefused(400, '这个 Bot 不能在这里修改');
-    if (ask.id && !ask.expect) throw new BotRefused(400, '缺少要替换的版本');
-    const { agent } = this.choose(runtimes, ask.choice, ask.model), id = ask.id || 'bot-' + randomBytes(6).toString('hex');
-    await this.alone(() => this.host.install(this.bundle(id, name, role, agent, ask.model, ask.paused === true), ask.id ? ask.expect : undefined)).catch(error => {
-      throw (error as Error).message === 'bot_version_conflict' ? new BotRefused(409, '这个 Bot 已在别处改过，请重新打开') : error;
+  /** Changes the fields given and leaves the others. `paused` stops the conversation and the schedules. */
+  async save(id: string, raw: Record<string, unknown>): Promise<BotView> {
+    await this.alone(async () => {
+      const bot = await this.read(id), { draft, changed, errors } = applyChange(bot, raw), paused = typeof raw.paused === 'boolean' ? raw.paused : bot.paused, { runtimes } = await this.here();
+      if (errors.length) throw new BotRefused(400, errors.join('；'));
+      const touches = (...keys: (keyof BotDraft)[]) => keys.some(k => changed.includes(k));
+      if (bot.builtin && (paused || touches('name', 'job', 'duty', 'routines', 'sources'))) throw new BotRefused(400, '内置的 Bot 只能换样子、记忆和运行方式');
+      if (touches('choice', 'model')) this.choose(runtimes, draft.choice, draft.model);
+      if (!bot.builtin && (touches('name', 'duty', 'choice', 'model') || paused !== bot.paused)) {
+        const saved = (await this.installed(id))!;
+        if (!bot.editable && touches('name', 'duty', 'choice', 'model')) throw new BotRefused(400, '这个 Bot 带有其他设置，请在安装它的地方修改');
+        const agent = touches('choice') ? this.choose(runtimes, draft.choice, '').agent : bot.agent;
+        await this.host.install(bot.editable ? this.bundle(id, draft.name, draft.duty, agent, draft.model, paused) : { ...saved.bundle, bot: { ...saved.bundle.bot, paused } }, saved.version);
+      }
+      await this.keep(id, draft);
     });
+    await this.sync(id);
+    return this.read(id);
+  }
+  private keep(id: string, { job, face, routines, sources, choice, model }: BotDraft) {
+    return this.store.transaction(async db => {
+      const row = await this.store.readForUpdate<Profile | null>('bot-profile', digest(id), OWNER, () => null, db);
+      await this.store.write('bot-profile', digest(id), OWNER, row.revision, { job, face, routines, sources, choice, model }, db);
+    });
+  }
+
+  /** `id` makes repeating the same creation the same Bot. */
+  private async create(id: string, draft: BotDraft) {
+    const { agent } = this.choose((await this.here()).runtimes, draft.choice, draft.model);
+    await this.alone(async () => { if (!await this.installed(id)) await this.host.install(this.bundle(id, draft.name, draft.duty, agent, draft.model)); await this.keep(id, draft); });
+    const wakes = draft.routines.filter(r => r.on).map(r => sayWhen(r.when)).join('；');
+    await this.editTalk(id, talk => { if (!talk.entries.length) talk.entries.push(this.entry('bot', `我是${draft.name}，${draft.job}。\n\n${wakes ? `我会在${wakes}自己醒来。` : ''}有什么习惯要我记住，现在就可以告诉我。`, { hello: true })); });
+    await this.sync(id);
+  }
+  async make(raw: Record<string, unknown>): Promise<BotView> {
+    const { draft, errors } = applyChange(blank(), raw), id = 'bot-' + randomBytes(6).toString('hex');
+    if (errors.length) throw new BotRefused(400, errors.join('；'));
+    if (unfilled(draft)) throw new BotRefused(400, '请填写 GitHub 仓库');
+    await this.create(id, draft);
     return this.read(id);
   }
 
-  /** One message to one Bot. Repeating a request id returns the same answer and remembers nothing twice. */
-  async turn(id: string, request: string, input: string, runtime: BotRuntimeChoice, model = ''): Promise<BotAnswer> {
+  // --- memory
+
+  async remember(id: string, request: string, text: string, everyone = false): Promise<BotView> {
+    const own = this.builtin(id);
     if (!requestId.test(request)) throw new BotRefused(400, 'invalid request id');
-    const work = 'chat-' + request, own = this.builtins[id], host = this.with(runtime);
+    if (own) await this.alone(async () => { if (!await this.installed(id)) await this.host.install(this.bundle(id, own.name, own.role, 'claude', '')); });
+    await this.read(id);
+    await this.host.remember(id, 'page', request, text, everyone).catch(error => {
+      const why = { bot_memory_full: '记忆已满，请先忘记一些', bot_note_too_long: '一条记忆最多 1000 字节', invalid_bot_text: '请写明要记住的内容' }[(error as Error).message];
+      throw why ? new BotRefused(400, why) : error;
+    });
+    return this.read(id);
+  }
+  async forget(id: string, note: string): Promise<BotView> {
+    if (await this.installed(id)) await this.host.forget(id, note);
+    await this.editTalk(id, talk => { for (const e of talk.entries) if (e.kept) { e.kept = e.kept.filter(n => n.id !== note); if (!e.kept.length) delete e.kept; } });
+    return this.read(id);
+  }
+  /** The person says which of two contradicting facts holds. */
+  async settle(id: string, entry: string, keep: unknown): Promise<BotTalk> {
+    if (keep !== 'new' && keep !== 'old') throw new BotRefused(400, '请选择以哪个为准');
+    const clash = (await this.talkOf(id)).entries.find(e => e.id === entry)?.clash;
+    if (!clash || clash.done) throw new BotRefused(409, '这个问题已经处理过');
+    // The new fact is written before the old one goes, so stopping in between loses nothing.
+    if (keep === 'new') { await this.host.remember(id, 'talk', 'settle-' + entry, clash.text, clash.everyone); await this.host.forget(id, clash.old.id); }
+    await this.editTalk(id, talk => { const e = talk.entries.find(x => x.id === entry); if (e?.clash) e.clash.done = keep; });
+    return this.talk(id);
+  }
+
+  // --- the conversation
+
+  async talk(id: string): Promise<BotTalk> {
+    const { talks } = await this.read(id), { entries, pending } = await this.talkOf(id);
+    const hello: BotEntry[] = id === CHIEF && entries.length < MOST ? [{ id: 'hello', at: 0, from: 'bot', text: CHIEF_HELLO }] : [];
+    return { entries: talks ? [...hello, ...entries] : [], busy: pending.length ? this.doing.get(id) ?? '正在想' : '' };
+  }
+  private async open(id: string) {
+    const bot = await this.read(id);
+    if (!bot.talks) throw new BotRefused(400, `请在 ${bot.name} 所属的应用里和它对话`);
+    if (bot.paused) throw new BotRefused(400, '这个 Bot 已停用');
+    return bot;
+  }
+
+  /** Written down and answered later; the page reads the conversation. The same request is taken once. */
+  async say(id: string, request: string, text: unknown): Promise<BotTalk> {
+    if (!requestId.test(request) || request.length > 48) throw new BotRefused(400, 'invalid request id');
+    if (typeof text !== 'string' || !text.trim() || Buffer.byteLength(text) > 60_000) throw new BotRefused(400, '请写下要说的话，最多 60000 字节');
+    await this.open(id);
+    await this.editTalk(id, talk => {
+      if (talk.entries.some(e => e.id === request)) return;
+      if (talk.pending.length >= 5) throw new BotRefused(409, '它还没回答完，请稍后再说');
+      for (const e of talk.entries) if (e.ask && !e.ask.done) e.ask.done = text.trim();
+      talk.entries.push({ ...this.entry('me', text.trim()), id: request });
+      talk.pending.push({ request });
+    });
+    this.wake(id);
+    return this.talk(id);
+  }
+  /** A schedule's task, now. */
+  async run(id: string, request: string, routine: string): Promise<BotTalk> {
+    if (!requestId.test(request) || request.length > 48) throw new BotRefused(400, 'invalid request id');
+    if (!(await this.open(id)).routines.some(r => r.id === routine)) throw new BotRefused(404, '没有这个定时');
+    await this.editTalk(id, talk => { if (!talk.pending.some(p => p.routine === routine)) talk.pending.push({ request, routine }); });
+    this.wake(id);
+    return this.talk(id);
+  }
+  /** A template is a card at once; no model is needed for it. */
+  async template(name: string): Promise<BotTalk> {
+    const t = BOT_TEMPLATES.find(x => x.id === name);
+    if (!t) throw new BotRefused(404, '没有这个模板');
+    const draft = applyChange(blank(), t).draft, chief = await this.read(CHIEF);
+    draft.choice = chief.choice; draft.model = chief.model;
+    await this.editTalk(CHIEF, talk => {
+      this.shut(talk, 'old');
+      talk.entries.push(this.entry('me', `帮我安排：${t.about}`), this.entry('bot', unfilled(draft) ? '可以安排这样一个。填上要看的仓库就能创建：' : '可以安排这样一个：', { card: { draft, bot: '', changed: [], state: 'open' } }));
+    });
+    return this.talk(CHIEF);
+  }
+  private shut(talk: Talk, state: 'old' | 'gone') { for (const e of talk.entries) if (e.card?.state === 'open') e.card.state = state; }
+
+  /** The person's answer to a card. `made` twice is the same Bot. */
+  async card(id: string, entry: string, act: unknown, repo: unknown): Promise<BotTalk> {
+    const card = (await this.talkOf(id)).entries.find(e => e.id === entry)?.card;
+    if (card?.state !== 'open') throw new BotRefused(409, '这张卡片已经处理过');
+    let made = card.bot;
+    if (act === 'make') {
+      const filled = { ...card.draft, sources: card.draft.sources.map(s => s.kind === 'github' && !s.repo ? readSource({ ...s, repo: String(repo ?? '').trim().replace(/^https:\/\/github\.com\//, '').replace(/(\.git)?\/*$/, '') }) ?? s : s) };
+      if (unfilled(filled)) throw new BotRefused(400, '请填写 GitHub 仓库，例如 owner/name');
+      if (card.bot) await this.save(card.bot, Object.fromEntries(card.changed.map(k => [k, filled[k]])));
+      else await this.create(made = 'bot-' + digest(entry).slice(0, 12), filled);
+    } else if (act !== 'look' && act !== 'drop') throw new BotRefused(400, '没有这个操作');
+    await this.editTalk(id, talk => {
+      const c = talk.entries.find(e => e.id === entry)?.card;
+      if (!c || c.state !== 'open') return;
+      if (act === 'look') { c.draft.face = newFace([c.draft.face.c]); if (c.bot && !c.changed.includes('face')) c.changed.push('face'); } else { c.state = act === 'make' ? 'made' : 'gone'; if (act === 'make') c.made = made; }
+    });
+    return this.talk(id);
+  }
+
+  // --- schedules
+
+  /** Makes the timers match the schedules. A timer that is already right keeps its time, also when it is overdue. */
+  private async sync(id: string) {
+    const saved = await this.installed(id), routines = (await this.profileOf(id)).value?.routines ?? [], { zone } = await this.here(), scope = this.scope(id);
+    const timers = await this.agent.timers.list(scope), on = saved && !saved.bundle.bot.paused ? routines.filter(r => r.on) : [];
+    for (const key of Object.keys(timers)) if (!on.some(r => r.id === key)) await this.agent.timers.cancel(scope, key);
+    for (const r of on) if (JSON.stringify(timers[r.id]?.payload) !== JSON.stringify({ when: r.when, zone })) await this.agent.timers.put(scope, { scheduleId: r.id, dueAt: nextAt(r.when, zone, this.now()), control: LANE, payload: { when: r.when, zone } });
+  }
+  /** The turn and the next time are written together. However late, one missed time is one turn. */
+  private async due(id: string, { scheduleId, dueAt }: { scheduleId: string; dueAt: number }) {
+    const saved = await this.installed(id), { zone } = await this.here();
+    if (!saved || saved.bundle.bot.paused) return;
+    await this.editTalk(id, async (talk, db) => {
+      const r = (await this.profileOf(id, db)).value?.routines.find(x => x.id === scheduleId && x.on);
+      if (!r) return;
+      if (!talk.pending.some(p => p.routine === r.id)) talk.pending.push({ request: 'due-' + digest([id, scheduleId, dueAt]).slice(0, 32), routine: r.id, dueAt });
+      await this.agent.timers.put(this.scope(id), { scheduleId, dueAt: nextAt(r.when, zone, this.now()), control: LANE, payload: { when: r.when, zone } }, db);
+    });
+    this.wake(id);
+  }
+
+  // --- turns
+
+  private wake(id: string) {
+    if (this.stopped || this.active.has(id)) return;
+    this.active.add(id);
+    void this.work(id).catch(error => { console.error('bot_turn_failed', error); return true; }).then(failed => {
+      this.active.delete(id); this.doing.delete(id);
+      // Something may have been written down after the last look.
+      if (!failed) void this.talkOf(id).then(t => { if (t.pending.length) this.wake(id); }, () => {});
+    });
+  }
+  private async work(id: string): Promise<void> {
+    for (;;) {
+      const next = (await this.talkOf(id)).pending[0];
+      if (!next || this.stopped) return;
+      if (this.running >= AT_ONCE) { this.doing.set(id, '在等其他 Bot'); await new Promise<void>(go => this.waiting.push(go)); } else this.running++;
+      let entry: BotEntry | null;
+      try { this.doing.set(id, '正在想'); entry = await this.answer(id, next); } catch (error) {
+        if (!(error instanceof BotRefused)) console.error('bot_turn_failed', error);
+        entry = this.entry('error', errorText(error));
+      } finally { const go = this.waiting.shift(); if (go) go(); else this.running--; }
+      if (this.stopped) return;
+      const profile = (await this.profileOf(id)).value, routine = profile?.routines.find(r => r.id === next.routine);
+      if (entry && routine) entry.why = next.dueAt ? `定时 · ${routine.title}${this.now() - next.dueAt > 15 * 60_000 ? '（比原定时间晚）' : ''}` : `你让它现在做 · ${routine.title}`;
+      if (!entry && !next.dueAt) entry = this.entry('bot', '看过了，没有新的内容。', routine ? { why: `你让它现在做 · ${routine.title}` } : {});
+      await this.editTalk(id, async (talk, db) => {
+        talk.pending = talk.pending.filter(p => p.request !== next.request);
+        if (entry?.card) this.shut(talk, 'old');
+        if (entry) talk.entries.push(entry);
+        if (!routine) return;
+        const row = await this.store.readForUpdate<Profile | null>('bot-profile', digest(id), OWNER, () => null, db), mine = structuredClone(row.value), r = mine?.routines.find(x => x.id === routine.id);
+        if (r) { r.last = { at: this.now(), quiet: !entry }; await this.store.write('bot-profile', digest(id), OWNER, row.revision, mine, db); }
+      });
+    }
+  }
+
+  private async answer(id: string, next: Pending): Promise<BotEntry | null> {
+    const bot = await this.open(id), { runtimes, zone } = await this.here(), { entries } = await this.talkOf(id), at = entries.findIndex(e => e.id === next.request), said = entries[at];
+    const routine = bot.routines.find(r => r.id === next.routine), runtime = bot.builtin ? this.choose(runtimes, bot.choice, bot.model) : runtimes.find(r => r.id === bot.choice && r.agent === bot.agent) ?? runtimes.find(r => r.agent === bot.agent);
+    if (!runtime) throw new BotRefused(503, `这台机器没有可用的 ${bot.agent}。`);
+    if (!said && !routine) throw new BotRefused(400, '这个定时已经删掉了');
+    const time = (t: number) => new Date(t).toLocaleString('zh-CN', { timeZone: zone, dateStyle: 'short', timeStyle: 'short' });
+    const history = entries.slice(0, said ? at : undefined).filter(e => e.from !== 'error').slice(-24).map(e => ({ from: e.from === 'me' ? 'person' : 'you', at: time(e.at), ...(e.why ? { why: e.why } : {}), text: cut(e.text, 6000),
+      ...(e.ask ? { asked: e.ask.question } : {}), ...(e.card ? { card: `${e.card.draft.name}: ${{ open: 'not answered yet', made: 'the person agreed', gone: 'the person declined', old: 'replaced by a later card' }[e.card.state]}` } : {}) }));
+    const open = entries.findLast(e => e.card?.state === 'open')?.card, define = ({ name, job, duty, routines, sources }: BotDraft) => ({ name, job, duty, routines: routines.map(({ title, when, prompt, on }) => ({ title, when, prompt, on })), sources });
+    const parts: Record<string, unknown> = { instructions: PROTOCOL, now: `${time(this.now())} ${zone}`, ...(said ? { message: said.text } : { routine: { title: routine!.title, prompt: routine!.prompt } }),
+      you: id === CHIEF ? { name: bot.name } : (({ duty: _duty, ...mine }) => mine)(define(bot)), ...(open ? { open: define(open.draft) } : {}), ...(id === CHIEF ? await this.overview() : {}) };
+    const steps: BotEntry['steps'] = [], keep = { remember: !!said, turnMs: READING };
+    const look = async () => {
+      this.doing.set(id, '正在看资料');
+      const read = await gather(bot.sources, async (s, signal) => s.kind === 'bots' ? { note: '', text: JSON.stringify((await this.overview()).bots) } : (this.options.read ?? readFrom)(s, signal), 85_000);
+      steps.push(...read.map(r => ({ ok: r.ok, text: r.label + (r.note ? `，${r.note}` : '') })));
+      parts.read = read.map(({ label, ok, note, text }) => ({ source: label, ...(ok ? { text } : { failed: note }) }));
+      this.doing.set(id, '正在想');
+    };
+    if (!bot.sources.length) delete (parts.you as Record<string, unknown>).sources;
+    // A schedule is there to look at something; a person may only be talking.
+    if (routine && bot.sources.length) await look();
+    const ask = (request: string) => this.turn(id, request, fitInput(parts, history, 120_000), runtime, bot.model, keep);
+    let answer = await ask(next.request);
+    const kept = [...answer.remembered], clashes = [...answer.clashes], again = async (tag: string) => { answer = await ask(next.request + tag); kept.push(...answer.remembered); clashes.push(...answer.clashes); };
+    if (answer.value.look === true && !parts.read && bot.sources.length) { await look(); await again('-look'); }
+    let card: BotEntry['card'], errors: string[] = [];
+    const propose = async () => {
+      card = undefined; errors = [];
+      const raw = answer.value.change as Record<string, unknown> | undefined;
+      if (!raw || typeof raw !== 'object') return;
+      const target = id === CHIEF ? String(raw.bot ?? '') : id, from = id === CHIEF && raw.template ? BOT_TEMPLATES.find(t => t.id === raw.template) : undefined;
+      const other = target && target !== id ? await this.read(target).catch(() => null) : null;
+      if (id === CHIEF && raw.template && !from) errors = ['没有这个模板'];
+      else if (id === CHIEF && target && (!other || other.builtin)) errors = ['没有这个 Bot，或者它是内置的'];
+      else {
+        const fresh = from || raw.name && raw.job && raw.duty, goes = open && !fresh && (!target || target === open.bot);
+        const base = target ? pickDraft(other ?? bot) : { ...(from ? applyChange(blank(), from).draft : { ...blank(), face: newFace((await this.list()).map(b => b.face.c)) }), choice: bot.choice, model: bot.model };
+        const { choice: _c, model: _m, face: _f, ...fields } = raw, r = applyChange(goes ? open.draft : base, fields), on = goes ? open.bot : target;
+        errors = r.errors;
+        // On an existing Bot every difference counts, not only the last sentence's.
+        const changed = on ? applyChange(pickDraft(on === id ? bot : other ?? await this.read(on)), r.draft).changed : goes ? r.changed : [];
+        if (!errors.length && (changed.length || !on)) card = { draft: r.draft, bot: on, changed, state: 'open' };
+      }
+    };
+    await propose();
+    if (errors.length) { Object.assign(parts, { rejected: answer.value.change, errors }); await again('-fix'); await propose(); }
+    if (routine && answer.value.quiet === true) return null;
+    const q = answer.value.ask as { question?: unknown; options?: unknown } | undefined, text = answer.message.trim();
+    const options = Array.isArray(q?.options) ? q.options.filter(o => typeof o?.label === 'string' && o.label.trim()).slice(0, 4).map(o => ({ label: short(o.label.trim(), 60), hint: typeof o.hint === 'string' ? short(o.hint.trim(), 20) : '' })) : [];
+    const [clash] = clashes, asks = typeof q?.question === 'string' && q.question.trim() && !clash && !card ? { question: short(q.question.trim(), 300), options } : undefined;
+    return this.entry('bot', (errors.length ? `${text}\n\n这次的改动没有写对，没有改成：${errors.join('；')}` : text).trim() || (card || asks || clash ? '' : '看过了，没有要说的。'), { ...(steps.length ? { steps } : {}), ...(kept.length ? { kept } : {}), ...(card ? { card } : {}), ...(asks ? { ask: asks } : {}), ...(clash ? { clash } : {}) });
+  }
+
+  /** What the chief knows of the others. */
+  private async overview() {
+    const list = await this.list();
+    return { bots: await Promise.all(list.filter(b => b.id !== CHIEF).map(async b => { const v = await this.read(b.id); return { id: b.id, name: b.name, job: b.job, builtin: b.builtin, state: { need: 'waits for the person', work: 'working', off: 'disabled', '': 'idle' }[b.state], last: b.line, ...(b.builtin ? {} : { duty: cut(v.duty, 1500), routines: v.routines.map(({ title, when, prompt, on }) => ({ title, when, prompt, on, said: sayWhen(when) })), sources: v.sources }) }; })),
+      templates: BOT_TEMPLATES.map(({ id, name, job, sources, routines }) => ({ id, name, job, reads: sources.map(sourceLabel), wakes: routines.map(r => sayWhen(r.when)) })) };
+  }
+
+  /** One message to one Bot. Repeating a request id returns the same answer and remembers nothing twice. */
+  async turn(id: string, request: string, input: string, runtime: BotRuntimeChoice, model = '', options: { remember?: boolean; turnMs?: number } = {}): Promise<BotAnswer> {
+    if (!requestId.test(request)) throw new BotRefused(400, 'invalid request id');
+    const work = 'chat-' + request, own = this.builtin(id), host = this.with(runtime, options.turnMs);
     const status = () => host.status(id, work, 'message').catch(() => null);
     let now = await status();
-    if (!now) {
+    if (!now?.reply && !now?.waits.length && !now?.blocked) {
       try {
         await this.alone(async () => {
           if (own) { const next = this.bundle(id, own.name, own.role, runtime.agent, model), old = await this.installed(id); if (old?.version !== versionOf(next)) await host.install(next, old?.version); }
-          await host.submit(id, work, 'message', input);
+          if (!now?.event) await host.submit(id, work, 'message', input);
         });
       } catch (error) {
         const code = (error as Error).message;
@@ -137,37 +488,16 @@ export class BotDesk {
     if (now?.blocked) throw new BotRefused(503, now.blocked.includes('auth_unavailable') ? '执行入口还没有登录，请在这台机器上登录后重试。' : 'Bot 没有给出可用的结果。可以重新发送。');
     const said = now?.reply?.text ?? now?.waits[0]?.question;
     if (!said) throw new BotRefused(503, 'Bot 还在处理这条消息，请稍后重试。');
-    const { message, remember, value } = readAnswer(said), remembered: BotNote[] = [];
-    // A full memory or an overlong fact does not take the answer away.
-    for (const fact of remember) { const kept = await host.remember(id, work, 'message', fact).catch(() => null); if (kept?.note && !kept.duplicate) remembered.push(kept.note); }
-    return { message, remembered, value };
-  }
-
-  async chat(id: string, ask: { request: string; text: string; history: unknown }, runtimes: BotRuntimeChoice[]): Promise<Omit<BotAnswer, 'value'>> {
-    if (typeof ask.text !== 'string' || !ask.text.trim() || !Array.isArray(ask.history)) throw new BotRefused(400, '请写下要说的话');
-    const bot = await this.read(id);
-    if (bot.builtin) throw new BotRefused(400, `请在 ${bot.name} 所属的应用里和它对话`);
-    if (bot.paused) throw new BotRefused(400, '这个 Bot 已停用');
-    const runtime = runtimes.find(r => r.agent === bot.agent);
-    if (!runtime) throw new BotRefused(503, `这台机器没有可用的 ${bot.agent}。`);
-    const { message, remembered } = await this.turn(id, ask.request, fitInput({ instructions: protocol, message: ask.text }, ask.history), runtime);
-    return { message, remembered };
-  }
-
-  async remember(id: string, request: string, text: string): Promise<BotView> {
-    const own = this.builtins[id];
-    if (!requestId.test(request)) throw new BotRefused(400, 'invalid request id');
-    if (own) await this.alone(async () => { if (!await this.installed(id)) await this.host.install(this.bundle(id, own.name, own.role, 'claude', '')); });
-    await this.read(id);
-    await this.host.remember(id, 'page', request, text).catch(error => {
-      const why = { bot_memory_full: '记忆已满，请先删除一些', bot_note_too_long: '一条记忆最多 1000 字节', invalid_bot_text: '请写明要记住的内容' }[(error as Error).message];
-      throw why ? new BotRefused(400, why) : error;
-    });
-    return this.read(id);
-  }
-
-  async forget(id: string, note: string): Promise<BotView> {
-    if (await this.installed(id)) await this.host.forget(id, note);
-    return this.read(id);
+    const { message, remember, value } = readAnswer(said), remembered: BotNote[] = [], clashes: Clash[] = [], known = await this.host.notes(id);
+    for (const fact of options.remember === false ? [] : remember) {
+      const old = fact.against && fact.against !== fact.text.trim() ? known.find(n => n.text === fact.against) : undefined;
+      if (old) { const { workRef, ...note } = old; clashes.push({ old: { ...note, from: workRef === 'page' ? 'page' : 'talk' }, text: fact.text.trim(), everyone: old.everyone }); continue; }
+      // A full memory or an overlong fact does not take the answer away.
+      const kept = await host.remember(id, work, 'message', fact.text, fact.everyone).catch(() => null);
+      if (kept?.note && !kept.duplicate) { const { workRef: _w, ...note } = kept.note; remembered.push({ ...note, from: 'talk' }); }
+    }
+    return { message, remembered, clashes, value };
   }
 }
+const unfilled = (d: BotDraft) => d.sources.some(s => s.kind === 'github' && !s.repo);
+const pickDraft = ({ name, job, duty, face, routines, sources, choice, model }: BotDraft): BotDraft => ({ name, job, duty, face, routines, sources, choice, model });
