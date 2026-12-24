@@ -15,3 +15,11 @@ export const plainClick = (act: () => void) => (event: { metaKey: boolean; ctrlK
   if (event.metaKey || event.ctrlKey || event.shiftKey) return;
   event.preventDefault(); act();
 };
+/** Copies text, and says whether it did. Browsers keep the clipboard from a page read over plain http on the network; the old command still works there. */
+export async function copyText(text: string): Promise<boolean> {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* the old command below */ }
+  const back = document.activeElement, area = document.createElement('textarea');
+  area.value = text; area.style.position = 'fixed'; area.style.opacity = '0';
+  document.body.append(area); area.select();
+  try { return document.execCommand('copy'); } catch { return false; } finally { area.remove(); if (back instanceof HTMLElement) back.focus({ preventScroll: true }); }
+}

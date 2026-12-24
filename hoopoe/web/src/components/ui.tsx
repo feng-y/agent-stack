@@ -1,5 +1,6 @@
 import { Check, Copy } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
+import { copyText } from '../../../../ui/host.ts';
 import type { ApiErrorCode, StalledDto } from '../api/types.ts';
 
 export const ERROR_TEXT: Record<ApiErrorCode, string> = {
@@ -60,12 +61,7 @@ export function Tag({ tone = 'neutral', children }: { tone?: Tone; children: Rea
 export function CopyButton({ text, label = '复制' }: { text: string; label?: string }) {
   const [result, setResult] = useState<'idle' | 'copied' | 'failed'>('idle');
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(text);
-      setResult('copied');
-    } catch {
-      setResult('failed');
-    }
+    setResult(await copyText(text) ? 'copied' : 'failed');
   }
   return (
     <button type="button" className="ct-icon-button" onClick={copy} onBlur={() => setResult('idle')}

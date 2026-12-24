@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { newKey, reason } from '../../ui/host.ts';
+import { copyText, newKey, reason } from '../../ui/host.ts';
 import type { Definition } from '../src/definition.ts';
 import type { NodeStatus, Run, RunRow } from '../src/types.ts';
 import type { Known, WorkflowApi } from './api.ts';
@@ -58,9 +58,9 @@ export function RunView({ api, id, changed }: { api: WorkflowApi; id: string; ch
 
 /** What a run was given, and what it came to. The reason to run a workflow is often one of these values. */
 function Values({ title, values, copy }: { title: string; values: Record<string, unknown>; copy?: boolean }) {
-  const [copied, setCopied] = useState('');
+  const [result, setResult] = useState({ of: '', text: '' });
   return <section className="values" aria-label={title}><h4>{title}</h4><dl>{Object.entries(values).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{shown(v)}</dd>
-    {copy && <button type="button" aria-label={'复制 ' + k} onClick={() => void navigator.clipboard?.writeText(shown(v)).then(() => setCopied(k), () => {})}>{copied === k ? '已复制' : '复制'}</button>}</div>)}</dl></section>;
+    {copy && <button type="button" aria-label={'复制 ' + k} onClick={() => void copyText(shown(v)).then(ok => setResult({ of: k, text: ok ? '已复制' : '复制失败，请手动选择' }))}>{result.of === k ? result.text : '复制'}</button>}</div>)}</dl></section>;
 }
 
 /** A person says what the platform could not. */

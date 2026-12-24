@@ -106,7 +106,15 @@ export class BotDesk {
   /** Goes on with what was written down before the last stop. */
   async start() {
     this.agent.start();
+    await this.renameOldGate();
     for (const { id } of await this.host.listInstalled()) { await this.sync(id); this.wake(id); }
+  }
+  /** v0.2.0 called the release template 小闸, which is now a built-in Bot. One made then and still as it came takes the template's new name and face. */
+  private async renameOldGate() {
+    const { id: template, name, face } = BOT_TEMPLATES.find(t => t.id === 'release-readiness')!, id = templateBot(template);
+    if (!await this.installed(id)) return;
+    const bot = await this.read(id), { c, s, e, w } = bot.face;
+    if (bot.name === '小闸' && [c, s, e, w].join() === '5,1,0,3') await this.save(id, { name, face });
   }
   /** Turns in progress are not waited for; the next start reports them as unknown. */
   async stop() { this.stopped = true; await this.agent.stop(); }

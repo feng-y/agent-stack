@@ -55,6 +55,14 @@ test('words of a Bot change nothing: its own change waits for the click, and an 
   await assert.rejects(d.save('chief', { name: '别的' }), { status: 400 }); await assert.rejects(d.say('workflow-bot', 'request-x', '在吗'), /所属的应用/);
 });
 
+test('a release Bot from v0.2.0 makes room for the built-in 小闸, and one its person changed is left alone', async t => {
+  const w = await desk(t), id = 'bot-release-readiness', was = { c: 5, s: 1, e: 0, w: 3, r: 0 }, now = async () => { const b = await w.desk.read(id); return [b.name, b.face.c, b.routines.length]; };
+  const again = async () => { await w.desk.stop(); await w.open(); await w.desk.start(); return now(); };
+  await w.desk.activate(id, { choice: 'native:codex', repo: 'o/r' });
+  await w.desk.save(id, { name: '小闸', face: was }); assert.deepEqual(await again(), ['阿发', 0, 1]);
+  await w.desk.save(id, { name: '小闸' }); assert.deepEqual(await again(), ['小闸', 0, 1]);
+});
+
 test('the Bots that come with the product sleep until a person binds a Runtime, and then exist once', async t => {
   const w = await desk(t), { desk: d } = w, find = async id => (await d.list()).filter(b => b.id === id);
   for (const x of BOT_TEMPLATES) assert.deepEqual(applyChange({ name: '', job: '', duty: '', face: { c: 0, s: 0, e: 0, w: 0, r: 0 }, routines: [], sources: [], choice: '', model: '' }, x).errors, [], x.id);
