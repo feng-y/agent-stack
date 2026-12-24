@@ -3,7 +3,7 @@
 // Never points at Multica: the preload maps only the rook-chat script's fixed origin to this loopback server.
 import { createServer, type Server } from 'node:http';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -19,8 +19,11 @@ const { createRookServer } = await load('src/server.ts');
 const { CompanySso } = await load('src/sso.ts');
 const { UserAdmission } = await load('src/user-admission.ts');
 
-const multica = 'https://multica.bilibili.co';
+// A stand-in for the real server; the preload points the script at it, so nothing here names a company.
+const multica = 'https://rook.example';
 const users = process.argv.slice(2);
+// The checkout's own rule for turning a username into an address.
+const domain = /'(@[^']+)'/.exec(readFileSync(join(rook, 'src/sso.ts'), 'utf8'))![1]!;
 const listen = (server: Server) => new Promise<string>(resolve => server.listen(0, '127.0.0.1', () => {
   const address = server.address();
   resolve('http://127.0.0.1:' + (address && typeof address === 'object' ? address.port : 0));
@@ -36,7 +39,7 @@ const verifier = createServer(async (request, response) => {
 });
 const verifyOrigin = await listen(verifier);
 const documents = new ConfigurationStore(pool, randomBytes(32).toString('base64'));
-const admission = new UserAdmission(documents, new Set(), users.map(user => user + '@bilibili.com'));
+const admission = new UserAdmission(documents, new Set(), users.map(user => user + domain));
 const views = new KanbanViews(documents, new ChatStore(pool));
 const project = await views.createProject('Chief Time 隔离 ' + randomBytes(3).toString('hex'));
 const kanban = new Kanban(pool, multica, undefined, undefined, false, views);
@@ -50,6 +53,7 @@ outer.on('request', (request, response) => server.emit('request', request, respo
 // CHIEF_ROOK_FAULT=dns | lose-before:METHOD | lose-after:METHOD affects the first matching request of one script process.
 const preload = join(mkdtempSync(join(tmpdir(), 'chief-rook-preload-')), 'preload.mjs');
 writeFileSync(preload, `
+process.env.ROOK_APP_ORIGIN = ${JSON.stringify(multica)};
 const real = globalThis.fetch;
 const fault = process.env.CHIEF_ROOK_FAULT || '';
 let used = false;

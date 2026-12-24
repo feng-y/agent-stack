@@ -12,6 +12,7 @@ SSO; no credential is read or printed here.
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -269,13 +270,29 @@ def version(r):
     return "%s@%s" % (r["spec_sha"], r["spec_rev"])
 
 
-def summary(r):
+ORIGIN = re.compile(r"ROOK_APP_ORIGIN\s*\|\|\s*['\"](https?://[A-Za-z0-9.:-]+)['\"]")
+
+
+def task_page(s, task_id):
+    """Where a person opens the Task. Only the installed rook-chat knows its server, so ask it; None when it cannot say."""
+    origin = os.environ.get("ROOK_APP_ORIGIN", "")
+    a = s.row("SELECT script,machine FROM rook_account WHERE slot=1")
+    if not origin and a and not a["machine"]:
+        try:
+            found = ORIGIN.search(Path(a["script"]).read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            found = None
+        origin = found[1] if found else ""
+    return "%s/chat?kanban=%s" % (origin.rstrip("/"), task_id) if origin else None
+
+
+def summary(s, r):
     """Link facts shown with a Todo; the full cache stays in rook-show."""
     if not r:
         return None
     return {"task": "RK-%s" % r["task_id"], "revision": r["revision"], "status": r["status"], "spec_sha": r["spec_sha"],
             "spec_version": version(r), "spec_confirmed": r["confirmed"] == version(r), "observed": r["observed"],
-            "error": r["error"], "link": "https://multica.bilibili.co/chat?kanban=%s" % r["task_id"]}
+            "error": r["error"], "link": task_page(s, r["task_id"])}
 
 
 def _interval(s):
@@ -459,7 +476,7 @@ def show(s, todo_id):
     spec = None
     if r["details"]:
         spec = {"title": r["task"].get("title"), "description": r["task"].get("description", ""), **r["details"]}
-    return {**summary(r), "todo": todo_id, "cursor": r["cursor"], "spec": spec, "task_cache": r["task"]}
+    return {**summary(s, r), "todo": todo_id, "cursor": r["cursor"], "spec": spec, "task_cache": r["task"]}
 
 
 def confirm_spec(s, generation, todo_id, spec_version):
@@ -500,7 +517,7 @@ def _new_todo(s, task, source, desired):
     authority = sorted(set(desired.get("authority") or []) | {"rook"})
     s._create_todo(todo_id, source, "Rook RK-%s acceptance criteria (Rook is the source)" % task["id"], authority,
                    desired.get("priority", 0), desired.get("auto", True), task.get("projectId") or "",
-                   "https://multica.bilibili.co/chat?kanban=%s" % task["id"], [])
+                   task_page(s, task["id"]) or "rook:RK-%s" % task["id"], [])
     _link_row(s, todo_id, task)
     return todo_id
 
