@@ -25,8 +25,8 @@ export function BotsPage({ host, extra = [], selected, onSelect }: { host: BotsH
   const { data, error, again } = useRead(host.api.list, 5000), { data: runtimes } = useRead(host.runtimes, 15_000), ready = runtimes?.some(r => r.ready), [starting, start] = useState(false), [toast, setToast] = useState<Toast | null>(null);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 4000); return () => clearTimeout(t); }, [toast]);
   const id = selected ?? 'chief', own = extra.find(b => b.id === id), go = (to: string | null) => { start(false); onSelect(to); };
-  // Nothing can think without a Runtime, so everyone is grey until there is one.
-  const asleep = <B extends { state: BotState; line: string; dormant?: true }>(b: B): B => ready === false ? { ...b, state: '', grey: true } : b.dormant ? { ...b, state: '', grey: true, line: '点开启用' } : b;
+  // Nothing can think without a Runtime, so everyone is grey until there is one. What waits for the person still says so.
+  const asleep = <B extends { state: BotState; line: string; dormant?: true }>(b: B): B => ready === false ? { ...b, state: b.state === 'need' ? 'need' : '', grey: true } : b.dormant ? { ...b, state: '', grey: true, line: '点开启用' } : b;
   const row = (b: { grey?: boolean; id: string; name: string; face: BotFace; state: BotState; line: string; at: number }) => <button type="button" key={b.id} className="bot-row" data-state={b.state} aria-current={id === b.id ? 'page' : undefined} onClick={() => go(b.id)}><Face face={b.face} size={44} state={b.state} grey={b.grey}/>
     <span><span className="bot-top"><b>{b.name}</b>{b.state === 'work' ? <span className="bot-turning" role="img" aria-label="正在工作"/> : <time>{when(b.at)}</time>}</span><small>{b.line}</small></span></button>;
   return <div className="bots" data-view={selected === null ? 'list' : 'talk'}>
