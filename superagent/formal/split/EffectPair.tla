@@ -1,0 +1,3 @@
+---- MODULE EffectPair ----
+EXTENDS Effect
+====

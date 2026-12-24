@@ -1,0 +1,21 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 7 and seed -1872812971454824777 with 4 workers on 4 cores with 27305MB heap and 64MB offheap memory [pid: 46059] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /tmp/superagent-formal-Jmf4iU/EffectPair/src/EffectPair.tla
+Parsing file /tmp/superagent-formal-Jmf4iU/EffectPair/src/Effect.tla
+Parsing file /tmp/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module Effect
+Semantic processing of module EffectPair
+Starting... (2026-12-24 02:58:27)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-24 02:58:28.
+Progress(15) at 2026-12-24 02:58:31: 86,231 states generated (86,231 s/min), 22,188 distinct states found (22,188 ds/min), 8,082 states left on queue.
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 1.2E-8
+  based on the actual fingerprints:  val = 1.2E-8
+1278813 states generated, 211440 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 31.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 8 and the 95th percentile is 3).
+Finished in 14s at (2026-12-24 02:58:41)

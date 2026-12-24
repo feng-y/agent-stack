@@ -1,0 +1,3 @@
+---- MODULE EffectIdempotent ----
+EXTENDS Effect
+====
