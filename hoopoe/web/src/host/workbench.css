@@ -133,9 +133,6 @@
 .peer-nav-dot:is([data-state=stop], [data-turn=error]) { background: var(--stop-dot); }
 .peer-nav-dot:is([data-state=run], [data-turn=working]) { background: var(--run-dot); }
 .peer-nav-dot:is([data-state=done], [data-turn=done]) { background: var(--ok-dot); }
-.peer-sidebar-settings { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; padding: 4px 0 8px; border: 0; }
-.peer-sidebar-setting { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--peer-muted); cursor: pointer; }
-.peer-sidebar-setting:hover { background: var(--peer-pick); color: var(--peer-text); }
 /* Which workspace, first in the column. The dot says connected; words appear only when something is wrong. */
 .peer-workspace-switch { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; height: 32px; box-sizing: border-box; padding-inline: 8px; border-radius: 8px; }
 .peer-workspace-switch:hover { background: var(--peer-soft); }

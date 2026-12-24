@@ -88,6 +88,7 @@
 .bots p.bot-opts { margin-top: 10px; }
 .bots .bot-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 4px 14px; border: 1px solid var(--b-line); border-radius: 8px; background: var(--b-bg); color: var(--b-text); font-size: 13px; font-weight: 500; line-height: 1.5; text-decoration: none; }
 .bots .bot-btn:hover:not(:disabled) { border-color: var(--b-text-3); }
+.bots .bot-more { flex: none; white-space: nowrap; }
 .bots .bot-main { border-color: var(--b-accent); background: var(--b-accent); color: #fff; }
 .bots .bot-btn small { color: inherit; font-weight: 400; opacity: .8; }
 .bot-busy { display: flex; align-items: center; gap: 10px; margin-bottom: 22px; color: var(--b-text-3); font-size: 13px; }
@@ -105,6 +106,14 @@
 .bot-plan mark:has(.bot-line) { display: block; margin-inline: -6px; padding: 2px 6px; }
 .bot-plan > .bot-opts { padding: 0 16px 16px; }
 .bot-line { display: block; }
+.bot-list h2 { margin: 14px 8px 4px; color: var(--b-text-3); font-size: 12px; font-weight: 500; }
+.bot-dormant { display: grid; gap: 14px; max-width: 600px; margin: 24px auto; padding: 0 24px 24px; }
+.bot-dormant .bot-plan-head { border-radius: 14px; }
+.bot-dormant dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 18px; padding-inline: 16px; font-size: 13px; }
+.bot-dormant dt { color: var(--b-text-3); white-space: nowrap; }
+.bot-dormant fieldset { display: grid; gap: 10px; margin: 0; padding: 14px 16px 16px; border: 1px solid var(--b-line); border-radius: 14px; }
+.bot-dormant legend { padding-inline: 6px; font-weight: 600; }
+.bot-dormant label { display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: center; gap: 10px; color: var(--b-text-2); font-size: 13px; }
 .bot-duty { color: var(--b-text-2); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .bot-plan .bot-duty { margin-top: 6px; }
 

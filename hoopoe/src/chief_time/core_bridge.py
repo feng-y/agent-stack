@@ -30,6 +30,11 @@ def run(*argv, body=None):
 
 
 ALIAS = r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}"
+TARGET = r"(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,31}@)?" + ALIAS  # an alias, or user@host
+
+
+def good_label(label):
+    return bool(label.strip()) and len(label) <= 80 and not re.search(r"[\x00-\x1f\x7f]", label)
 
 
 def local_only(handler):
@@ -46,11 +51,11 @@ def find_core(catalog, alias, add):
     """Report the Core one SSH host runs; on add, pin the identity that same connection returned."""
     from .core_peer import identity
     from .web_api import ApiError
-    if not re.fullmatch(ALIAS, alias) or alias == "local":
-        raise ApiError(400, "invalid", "SSH 别名格式不正确")
+    if not re.fullmatch(TARGET, alias) or alias == "local":
+        raise ApiError(400, "invalid", "请写 SSH 配置里的名字，或者 user@host")
     found, peers = run("probe", alias, *(["init"] if add else [])), run("list")
     if not isinstance(found, dict) or not isinstance(peers, list):
-        raise ApiError(503, "unavailable", "local hoopoe-core is not available")
+        raise ApiError(503, "unavailable", "本机的 hoopoe-core 没有响应，请重试")
     if found.get("state") != "found":
         return {"state": found.get("state")}
     try:
@@ -64,10 +69,11 @@ def find_core(catalog, alias, add):
         return {"state": "registered", "key": known["key"], "label": known["label"]}
     if not add:
         return {"state": "found"}
-    saved = run("add", alias, alias, alias, found["node"], found["cli"])
-    if not isinstance(saved, dict) or saved.get("key") != alias:
+    key = alias.replace("@", ".")[:64]
+    saved = run("add", key, alias, alias, found["node"], found["cli"])
+    if not isinstance(saved, dict) or saved.get("key") != key:
         raise ApiError(502, "unknown", "未确认新增。先刷新工作区列表；若未出现，再重新检测")
-    return {"state": "registered", "key": alias, "label": alias}
+    return {"state": "registered", "key": key, "label": alias}
 
 
 def route(handler, method, parts, query):
@@ -77,23 +83,32 @@ def route(handler, method, parts, query):
     if parts == ["machines"] and method == "GET":
         peers = run("list")
         if not isinstance(peers, list):
-            raise ApiError(503, "unavailable", "local hoopoe-core is not available")
+            raise ApiError(503, "unavailable", "本机的 hoopoe-core 没有响应，请重试")
         return handler.reply(200, [{"key": "local", "label": "本机", "local": True}, *peers])
     if parts == ["machines", "ssh-hosts"] and method == "GET":
         hosts = run("ssh-hosts")
         if not isinstance(hosts, list):
-            raise ApiError(503, "unavailable", "local hoopoe-core is not available")
+            raise ApiError(503, "unavailable", "本机的 hoopoe-core 没有响应，请重试")
         return handler.reply(200, hosts)
     if parts in (["machines", "ssh-probe"], ["machines", "ssh-add"]) and method == "POST":
         local_only(handler)
         return handler.reply(200, find_core(handler.server.catalog, handler.body({"ssh": str})["ssh"], parts[1] == "ssh-add"))
+    if parts in (["machines", "rename"], ["machines", "remove"]) and method == "POST":
+        local_only(handler)
+        body = handler.body({"key": str, "label": str} if parts[1] == "rename" else {"key": str})
+        if not re.fullmatch(ALIAS, body["key"]) or not good_label(body.get("label", "-")):
+            raise ApiError(400, "invalid", "名字最多 80 个字，只能一行")
+        done = run(parts[1], *body.values())
+        if not isinstance(done, dict) or done.get("key") != body["key"]:
+            raise ApiError(502, "unknown", "没有确认改动。刷新后再看")
+        return handler.reply(200, done)
     if parts == ["machines"] and method == "POST":
         local_only(handler)
         p = handler.body(dict.fromkeys(("key","label","ssh","node","cli"), str))
         if (p["key"] == "local" or not all(re.fullmatch(ALIAS,p[k])
                 for k in ("key","ssh")) or not re.fullmatch(r"[0-9a-f]{32}",p["node"])
                 or not re.fullmatch(r"/[a-zA-Z0-9_./-]+/hoopoe-core",p["cli"]) or len(p["cli"]) > 600
-                or not p["label"].strip() or len(p["label"]) > 80 or re.search(r"[\x00-\x1f\x7f]",p["label"])):
+                or not good_label(p["label"])):
             raise ApiError(400, "invalid", "工作区名称、SSH 别名、Core ID 或安装路径格式不正确")
         saved = run("add", *(p[k] for k in ("key","label","ssh","node","cli")))
         if not isinstance(saved,dict) or saved.get("key") != p["key"]:
@@ -168,11 +183,11 @@ def route(handler, method, parts, query):
     else:
         reply = run("call", key, op, body=args)
     if not isinstance(reply, dict) or reply.get("status") not in (200, 400, 403, 404, 409, 502, 503):
-        reply = {"status": 502 if op in MUTATIONS else 503, "error": "no Core receipt"}
+        reply = {"status": 502 if op in MUTATIONS else 503, "error": "那台机器没有回应"}
     status = reply["status"]
     if status == 200 and "data" in reply:
         return handler.reply(200, reply["data"])
     if status == 200:
         status = 502 if op in MUTATIONS else 503
     code = {400: "invalid", 403: "forbidden", 404: "not_found", 409: "conflict", 502: "unknown", 503: "unavailable"}[status]
-    raise ApiError(status, code, reply.get("error") or "peer request failed")
+    raise ApiError(status, code, reply.get("error") or "请求没有成功，请重试")

@@ -27,7 +27,7 @@ def call(path, body=None, cookie=""):
     with urllib.request.urlopen(request, timeout=40) as reply:
         return json.load(reply), (reply.headers.get("Set-Cookie") or "").split(";")[0]
 cookie = call("session", {"capability": capability})[1]
-print(",".join(b["id"] for b in call("apps/bots", cookie=cookie)[0]), len(call("apps/workflow/catalog", cookie=cookie)[0]["ops"]) > 0)
+print(",".join(b["id"] for b in call("apps/bots", cookie=cookie)[0] if not b.get("dormant")), len(call("apps/workflow/catalog", cookie=cookie)[0]["ops"]) > 0)
 PY
 }
 

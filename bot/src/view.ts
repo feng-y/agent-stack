@@ -25,13 +25,14 @@ export const sourceLabel = (s: BotSource) => s.kind === 'github' ? `${s.repo || 
 /** Everything about a Bot that a person agrees to. `choice` is a Runtime of this machine, '' the first one. */
 export type BotDraft = { name: string; job: string; duty: string; face: BotFace; routines: BotRoutine[]; sources: BotSource[]; choice: string; model: string };
 export type BotState = 'need' | 'work' | 'off' | '';
-export type BotSummary = { id: string; name: string; job: string; face: BotFace; agent: string; paused: boolean; builtin: boolean; state: BotState; line: string; at: number };
+export type BotSummary = { id: string; name: string; job: string; face: BotFace; agent: string; paused: boolean; builtin: boolean; state: BotState; line: string; at: number; dormant?: true };
 /** `everyone`: every Bot knows it. `from`: said in a conversation, or typed on the page. */
 export type BotNote = { id: string; text: string; createdAt: number; everyone: boolean; from: 'talk' | 'page' };
-/** `editable` false: its duty came from code or a package. `talks` false: it is talked to elsewhere. */
-export type BotView = BotDraft & { id: string; agent: string; paused: boolean; builtin: boolean; editable: boolean; talks: boolean; notes: BotNote[] };
+/** `dormant`: it comes with the product and does nothing until a person binds a Runtime to it.
+ * `editable` false: its duty came from code or a package. `talks` false: it is talked to elsewhere. */
+export type BotView = BotDraft & { id: string; agent: string; paused: boolean; builtin: boolean; editable: boolean; talks: boolean; notes: BotNote[]; dormant?: true };
 
-export type BotCard = { draft: BotDraft; /** '' makes a new Bot. */ bot: string; changed: (keyof BotDraft)[]; state: 'open' | 'made' | 'gone' | 'old'; made?: string };
+export type BotCard = { draft: BotDraft; /** '' makes a new Bot. */ bot: string; changed: (keyof BotDraft)[]; /** The built-in Bot it starts from. */ template?: string; state: 'open' | 'made' | 'gone' | 'old'; made?: string };
 export type BotStep = { text: string; ok: boolean };
 export type BotEntry = {
   id: string; at: number; from: 'me' | 'bot' | 'error'; text: string;

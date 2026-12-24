@@ -31,19 +31,19 @@ async function route(method: string, [app, ...path]: string[], b: any): Promise<
   if (app === 'bots') {
     const [id = '', verb] = path;
     if (method === 'POST') await bots.seen(runtimes, b.zone);
-    switch (`${method} ${id === 'templates' ? id : id && ':id'}${verb ? '/' + verb : ''}`) {
+    switch (`${method} ${id && ':id'}${verb ? '/' + verb : ''}`) {
       case 'GET ': return bots.list();
       case 'GET :id': return bots.read(id);
       case 'GET :id/talk': return bots.talk(id);
       case 'POST ': return bots.make(b);
       case 'POST :id': return bots.save(id, b);
+      case 'POST :id/activate': return bots.activate(id, b);
       case 'POST :id/say': return bots.say(id, String(b.request), b.text);
       case 'POST :id/run': return bots.run(id, String(b.request), String(b.routine));
       case 'POST :id/card': return bots.card(id, String(b.entry), b.act, b.repo);
       case 'POST :id/settle': return bots.settle(id, String(b.entry), b.keep);
       case 'POST :id/remember': return bots.remember(id, String(b.request), String(b.text ?? ''), b.everyone === true);
       case 'POST :id/forget': return bots.forget(id, String(b.note));
-      case 'POST templates/use': return bots.template(String(b.template));
     }
   }
   if (app === 'workflow') {

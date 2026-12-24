@@ -26,13 +26,14 @@ for p in python3.14 python3.13 python3.12 python3.11 python3.10 python3 /opt/hom
 done
 [ -n "$python" ] || fail "需要 Python 3.10 以上（含 venv）。macOS：brew install python@3.12；Ubuntu：apt install python3-venv"
 
+# 22.18 is the first that runs TypeScript files as they are; node:sqlite came earlier. 23 is no longer maintained.
 node=""
-for n in node /opt/homebrew/opt/node@22/bin/node /usr/local/opt/node@22/bin/node "$HOME"/.nvm/versions/node/v22.*/bin/node; do
-  if command -v "$n" >/dev/null 2>&1 && "$n" -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a===22&&b>=20?0:1)' >/dev/null 2>&1; then
+for n in node /opt/homebrew/bin/node /usr/local/bin/node /opt/homebrew/opt/node@2[24]/bin/node /usr/local/opt/node@2[24]/bin/node "$HOME"/.nvm/versions/node/v2[2-9].*/bin/node; do
+  if command -v "$n" >/dev/null 2>&1 && "$n" -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a===22&&b>=18||a>=24?0:1)' >/dev/null 2>&1; then
     node="$(command -v "$n")"; break
   fi
 done
-[ -n "$node" ] || fail "需要 Node 22（22.20 以上）。macOS：brew install node@22"
+[ -n "$node" ] || fail "需要 Node 22.18 以上的 22 版，或者 24 以上$(command -v node >/dev/null 2>&1 && echo "；现在是 $(node -v)")。macOS：brew install node；用 nvm 的话：nvm install 22"
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/hoopoe-install-XXXXXX")"
 trap 'for f in release.json hoopoe-workbench.tar.gz install-hoopoe-workbench.py log; do rm -f "$work/$f"; done; rmdir "$work"' EXIT

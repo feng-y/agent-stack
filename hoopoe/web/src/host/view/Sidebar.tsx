@@ -1,15 +1,15 @@
 import type { ReactNode, RefObject } from 'react';
-import { ChevronRight, FolderOpen, Inbox, Pin, Plus, Search, Settings } from 'lucide-react';
+import { ChevronRight, FolderOpen, Inbox, Pin, Plus, Search } from 'lucide-react';
 import { TASK_FILTERS, type SidebarModel, type TaskFilter } from '../model/sidebar.ts';
 
 const FILTER_LABEL = Object.fromEntries(TASK_FILTERS) as Record<TaskFilter, string>;
 
-export function Sidebar({ model, open, fresh, notice, projectNotice, filter, query, searchBox, canLink, canCreate, workspace, onQuery, onFilter, onCreate, onLink, onExpand, onPin, onProject, onThread, onSettings }: {
+export function Sidebar({ model, open, fresh, notice, projectNotice, filter, query, searchBox, canLink, canCreate, workspace, onQuery, onFilter, onCreate, onLink, onExpand, onPin, onProject, onThread }: {
   model: SidebarModel; open: boolean; fresh: boolean; notice: string; projectNotice: string; filter: TaskFilter | null; query: string;
   searchBox: RefObject<HTMLInputElement | null>; canLink: boolean; canCreate: boolean; workspace: ReactNode;
   onQuery: (value: string) => void; onFilter: (filter: TaskFilter) => void; onCreate: () => void; onLink: () => void;
   onExpand: (project: string, expanded: boolean) => void; onPin: (project: string, pinned: boolean) => void;
-  onProject: (project: string) => void; onThread: (id: string, channel: string | null) => void; onSettings: () => void;
+  onProject: (project: string) => void; onThread: (id: string, channel: string | null) => void;
 }) {
   const { projects, counts } = model;
   const figure = (value: number) => fresh ? value : '—';
@@ -52,8 +52,5 @@ export function Sidebar({ model, open, fresh, notice, projectNotice, filter, que
       {model.unmatched && <p className="peer-muted">没有匹配的任务</p>}
       {model.unreadable > 0 && <p className="peer-muted">{model.unreadable} 个任务暂不可读</p>}
     </div>
-    <footer className="peer-sidebar-settings" aria-label="设置入口">
-      <button type="button" className="peer-sidebar-setting" aria-label="设置" title="设置" onClick={onSettings}><Settings size={16} aria-hidden="true"/></button>
-    </footer>
   </nav>;
 }

@@ -56,7 +56,7 @@ class AppsTest(test_web_api.WebApiTest):
         ask = {"name": "写作", "job": "改稿", "duty": "帮我改稿", "choice": "native:codex", "zone": "Asia/Shanghai"}
         made = self.api("bots", ask)
         self.assertEqual((made[0], made[1]["agent"]), (200, "codex"))
-        self.assertEqual([b["name"] for b in self.api("bots")[1]], ["总管", "写作", "Workflow Bot"])
+        self.assertEqual([b["name"] for b in self.api("bots")[1] if not b.get("dormant")], ["总管", "写作", "Workflow Bot"])
         self.assertEqual(self.api("bots", {**ask, "choice": "native:claude-code", "runtimes": [{"id": "native:claude-code", "agent": "claude", "program": "/bin/true", "models": []}]})[0], 503)
         talk = "bots/%s/talk" % made[1]["id"]
         self.assertEqual(self.api("bots/%s/say" % made[1]["id"], {"request": "request-1", "text": "你好"})[1]["entries"][-1]["text"], "你好")

@@ -1153,7 +1153,7 @@ class Handler(BaseHTTPRequestHandler):
         if method == "POST" and parts == ["session"] and not url.query:
             return self.session(self.body({"capability": str}))
         if not self.authenticated():
-            raise ApiError(401, "unauthenticated", "open the local workbench with hoopoe-core open")
+            raise ApiError(401, "unauthenticated", "需要重新登录：在终端执行 hoopoe-core open")
         if parts[:1] == ["machines"]:
             from . import core_bridge
             return core_bridge.route(self, method, parts, url.query)
@@ -1340,7 +1340,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def session(self, b):
         if not secrets.compare_digest(b["capability"].encode(), self.server.capability.encode()):
-            raise ApiError(401, "unauthenticated", "launch link expired; run hoopoe-core open")
+            raise ApiError(401, "unauthenticated", "这个登录链接已经用过或过期：在终端执行 hoopoe-core open")
         key = self.server.session_key
         sid = web_session.issue(key, self.session_audience()) if key else secrets.token_urlsafe(32)
         if not key:

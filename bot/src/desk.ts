@@ -9,7 +9,7 @@ import { digest, versionOf, type BotBundle } from './orca.js';
 import { BotRuntimeRegistry } from './runtime.js';
 import { nextAt, sayWhen, validWhen, validZone } from './schedule.js';
 import { cut, gather, readFrom, readSource, type SourceReader } from './sources.js';
-import { BOT_TEMPLATES } from './templates.js';
+import { BOT_TEMPLATES, templateBot } from './templates.js';
 import { FACE, newFace, sourceLabel, type BotDraft, type BotEntry, type BotFace, type BotNote, type BotRoutine, type BotSource, type BotState, type BotSummary, type BotTalk, type BotView } from './view.js';
 
 /** A Runtime the host found on its machine. The desk never looks for one itself. */
@@ -177,7 +177,15 @@ export class BotDesk {
     const last = talk.entries.at(-1);
     return paused ? 'off' : talk.pending.length ? 'work' : last && (last.ask && !last.ask.done || last.clash && !last.clash.done || id !== CHIEF && last.card?.state === 'open') ? 'need' : '';
   }
+  private async dormant() {
+    const here = new Set((await this.host.listInstalled()).map(b => b.id));
+    return BOT_TEMPLATES.filter(t => !here.has(templateBot(t.id)));
+  }
+  /** Everyone there is, then the ones that come with the product and are not in use yet. */
   async list(): Promise<BotSummary[]> {
+    return [...await this.inUse(), ...(await this.dormant()).map(({ id, name, job, face }) => ({ id: templateBot(id), name, job, face, agent: '', paused: false, builtin: false, state: 'off' as const, line: job, at: 0, dormant: true as const }))];
+  }
+  private async inUse(): Promise<BotSummary[]> {
     return Promise.all((await this.ids()).map(async id => {
       const b = await this.read(id), talk = await this.talkOf(id), last = talk.entries.at(-1), state = this.state(id, b.paused, talk);
       const line = state === 'off' ? '已停用' : state === 'work' ? this.doing.get(id) ?? '正在想' : last?.ask && !last.ask.done ? last.ask.question : last?.clash && !last.clash.done ? '两条记忆不一致，以哪个为准？'
@@ -188,7 +196,11 @@ export class BotDesk {
 
   async read(id: string): Promise<BotView> {
     const saved = await this.installed(id), own = this.builtin(id);
-    if (!saved && !own) throw new BotRefused(404, '没有这个 Bot');
+    if (!saved && !own) {
+      const t = BOT_TEMPLATES.find(x => templateBot(x.id) === id);
+      if (!t) throw new BotRefused(404, '没有这个 Bot');
+      return { id, ...applyChange(blank(), t).draft, agent: '', paused: false, builtin: false, editable: false, talks: false, notes: [], dormant: true };
+    }
     const notes: BotNote[] = (saved ? await this.host.notes(id) : []).map(({ workRef, ...n }) => ({ ...n, from: workRef === 'page' ? 'page' : 'talk' }));
     const duty = own ? id === CHIEF ? CHIEF_DUTY : own.role : saved!.bundle.files['SOUL.md'] ?? '', profile = await this.profile(id, duty);
     // What runs the chief is said by name, so that the page and the next turn cannot mean different ones.
@@ -209,7 +221,7 @@ export class BotDesk {
   /** Changes the fields given and leaves the others. `paused` stops the conversation and the schedules. */
   async save(id: string, raw: Record<string, unknown>): Promise<BotView> {
     await this.alone(async () => {
-      const bot = await this.read(id), { draft, changed, errors } = applyChange(bot, raw), paused = typeof raw.paused === 'boolean' ? raw.paused : bot.paused, { runtimes } = await this.here();
+      const bot = await this.awake(id), { draft, changed, errors } = applyChange(bot, raw), paused = typeof raw.paused === 'boolean' ? raw.paused : bot.paused, { runtimes } = await this.here();
       if (errors.length) throw new BotRefused(400, errors.join('；'));
       const touches = (...keys: (keyof BotDraft)[]) => keys.some(k => changed.includes(k));
       if (bot.builtin && (paused || touches('name', 'job', 'duty', 'routines', 'sources'))) throw new BotRefused(400, '内置的 Bot 只能换样子、记忆和运行方式');
@@ -254,7 +266,7 @@ export class BotDesk {
     const own = this.builtin(id);
     if (!requestId.test(request)) throw new BotRefused(400, 'invalid request id');
     if (own) await this.alone(async () => { if (!await this.installed(id)) await this.host.install(this.bundle(id, own.name, own.role, 'claude', '')); });
-    await this.read(id);
+    await this.awake(id);
     await this.host.remember(id, 'page', request, text, everyone).catch(error => {
       const why = { bot_memory_full: '记忆已满，请先忘记一些', bot_note_too_long: '一条记忆最多 1000 字节', invalid_bot_text: '请写明要记住的内容' }[(error as Error).message];
       throw why ? new BotRefused(400, why) : error;
@@ -284,8 +296,13 @@ export class BotDesk {
     const hello: BotEntry[] = id === CHIEF && entries.length < MOST ? [{ id: 'hello', at: 0, from: 'bot', text: CHIEF_HELLO }] : [];
     return { entries: talks ? [...hello, ...entries] : [], busy: pending.length ? this.doing.get(id) ?? '正在想' : '' };
   }
-  private async open(id: string) {
+  private async awake(id: string) {
     const bot = await this.read(id);
+    if (bot.dormant) throw new BotRefused(400, `${bot.name}还没有启用，先给它绑定执行入口`);
+    return bot;
+  }
+  private async open(id: string) {
+    const bot = await this.awake(id);
     if (!bot.talks) throw new BotRefused(400, `请在 ${bot.name} 所属的应用里和它对话`);
     if (bot.paused) throw new BotRefused(400, '这个 Bot 已停用');
     return bot;
@@ -314,17 +331,16 @@ export class BotDesk {
     this.wake(id);
     return this.talk(id);
   }
-  /** A template is a card at once; no model is needed for it. */
-  async template(name: string): Promise<BotTalk> {
-    const t = BOT_TEMPLATES.find(x => x.id === name);
-    if (!t) throw new BotRefused(404, '没有这个模板');
-    const draft = applyChange(blank(), t).draft, chief = await this.read(CHIEF);
-    draft.choice = chief.choice; draft.model = chief.model;
-    await this.editTalk(CHIEF, talk => {
-      this.shut(talk, 'old');
-      talk.entries.push(this.entry('me', `帮我安排：${t.about}`), this.entry('bot', unfilled(draft) ? '可以安排这样一个。填上要看的仓库就能创建：' : '可以安排这样一个：', { card: { draft, bot: '', changed: [], state: 'open' } }));
-    });
-    return this.talk(CHIEF);
+  /** The person binds a Runtime to a Bot that came with the product. From then on it is a Bot like any other. */
+  async activate(id: string, ask: { choice?: unknown; model?: unknown; repo?: unknown }): Promise<BotView> {
+    const bot = await this.read(id), { runtimes } = await this.here(), choice = String(ask.choice ?? ''), model = String(ask.model ?? '');
+    if (!bot.dormant) return bot;
+    if (!choice) throw new BotRefused(400, '请选择执行入口');
+    this.choose(runtimes, choice, model);
+    const draft = { ...pickDraft(bot), sources: withRepo(bot.sources, ask.repo), choice, model };
+    if (unfilled(draft)) throw new BotRefused(400, '请填写 GitHub 仓库，例如 owner/name');
+    await this.create(id, draft);
+    return this.read(id);
   }
   private shut(talk: Talk, state: 'old' | 'gone') { for (const e of talk.entries) if (e.card?.state === 'open') e.card.state = state; }
 
@@ -334,10 +350,10 @@ export class BotDesk {
     if (card?.state !== 'open') throw new BotRefused(409, '这张卡片已经处理过');
     let made = card.bot;
     if (act === 'make') {
-      const filled = { ...card.draft, sources: card.draft.sources.map(s => s.kind === 'github' && !s.repo ? readSource({ ...s, repo: String(repo ?? '').trim().replace(/^https:\/\/github\.com\//, '').replace(/(\.git)?\/*$/, '') }) ?? s : s) };
+      const filled = { ...card.draft, sources: withRepo(card.draft.sources, repo) };
       if (unfilled(filled)) throw new BotRefused(400, '请填写 GitHub 仓库，例如 owner/name');
       if (card.bot) await this.save(card.bot, Object.fromEntries(card.changed.map(k => [k, filled[k]])));
-      else await this.create(made = 'bot-' + digest(entry).slice(0, 12), filled);
+      else await this.create(made = card.template && (await this.dormant()).some(t => t.id === card.template) ? templateBot(card.template) : 'bot-' + digest(entry).slice(0, 12), filled);
     } else if (act !== 'look' && act !== 'drop') throw new BotRefused(400, '没有这个操作');
     await this.editTalk(id, talk => {
       const c = talk.entries.find(e => e.id === entry)?.card;
@@ -442,12 +458,12 @@ export class BotDesk {
       else if (id === CHIEF && target && (!other || other.builtin)) errors = ['没有这个 Bot，或者它是内置的'];
       else {
         const fresh = from || raw.name && raw.job && raw.duty, goes = open && !fresh && (!target || target === open.bot);
-        const base = target ? pickDraft(other ?? bot) : { ...(from ? applyChange(blank(), from).draft : { ...blank(), face: newFace((await this.list()).map(b => b.face.c)) }), choice: bot.choice, model: bot.model };
+        const base = target ? pickDraft(other ?? bot) : { ...(from ? applyChange(blank(), from).draft : { ...blank(), face: newFace((await this.inUse()).map(b => b.face.c)) }), choice: bot.choice, model: bot.model };
         const { choice: _c, model: _m, face: _f, ...fields } = raw, r = applyChange(goes ? open.draft : base, fields), on = goes ? open.bot : target;
         errors = r.errors;
         // On an existing Bot every difference counts, not only the last sentence's.
         const changed = on ? applyChange(pickDraft(on === id ? bot : other ?? await this.read(on)), r.draft).changed : goes ? r.changed : [];
-        if (!errors.length && (changed.length || !on)) card = { draft: r.draft, bot: on, changed, state: 'open' };
+        if (!errors.length && (changed.length || !on)) card = { draft: r.draft, bot: on, changed, state: 'open', ...(from ? { template: from.id } : goes && open.template ? { template: open.template } : {}) };
       }
     };
     await propose();
@@ -461,7 +477,7 @@ export class BotDesk {
 
   /** What the chief knows of the others. */
   private async overview() {
-    const list = await this.list();
+    const list = await this.inUse();
     return { bots: await Promise.all(list.filter(b => b.id !== CHIEF).map(async b => { const v = await this.read(b.id); return { id: b.id, name: b.name, job: b.job, builtin: b.builtin, state: { need: 'waits for the person', work: 'working', off: 'disabled', '': 'idle' }[b.state], last: b.line, ...(b.builtin ? {} : { duty: cut(v.duty, 1500), routines: v.routines.map(({ title, when, prompt, on }) => ({ title, when, prompt, on, said: sayWhen(when) })), sources: v.sources }) }; })),
       templates: BOT_TEMPLATES.map(({ id, name, job, sources, routines }) => ({ id, name, job, reads: sources.map(sourceLabel), wakes: routines.map(r => sayWhen(r.when)) })) };
   }
@@ -499,5 +515,7 @@ export class BotDesk {
     return { message, remembered, clashes, value };
   }
 }
+/** `repo` fills in what is still missing, as typed or as copied from the address bar. */
+const withRepo = (sources: BotSource[], repo: unknown) => sources.map(s => s.kind === 'github' && !s.repo ? readSource({ ...s, repo: String(repo ?? '').trim().replace(/^https:\/\/github\.com\//, '').replace(/(\.git)?\/*$/, '') }) ?? s : s);
 const unfilled = (d: BotDraft) => d.sources.some(s => s.kind === 'github' && !s.repo);
 const pickDraft = ({ name, job, duty, face, routines, sources, choice, model }: BotDraft): BotDraft => ({ name, job, duty, face, routines, sources, choice, model });

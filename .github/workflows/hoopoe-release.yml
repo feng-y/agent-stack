@@ -64,16 +64,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Linux and Apple silicon decide a release. Intel is reported, but does not hold one back.
-        os: [ubuntu-latest, macos-latest, macos-15-intel]
+        os: [ubuntu-latest, macos-latest]
+        node: ['22.23.2']
+        include:
+          - os: ubuntu-latest
+            node: '22.18.0'
+          - os: ubuntu-latest
+            node: '24'
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.os == 'macos-15-intel' }}
     timeout-minutes: 15
-    steps:
+    steps: &install
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '22.23.2'
+          node-version: ${{ matrix.node }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -90,9 +94,52 @@ jobs:
           fi
           HOOPOE_SMOKE_AUTOSTART=1 bash scripts/smoke-hoopoe-install.sh files/hoopoe-release files/hoopoe-next
 
+  # Reported, but nothing waits for them: GitHub often has no such machine free, and a job without one counts as cancelled.
+  install-also:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15-intel
+            node: '22.23.2'
+          - os: macos-latest
+            node: '24'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps: *install
+
+  # The pages of the installed release, in a browser. Without these variables the tests skip themselves.
+  browser:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: hoopoe-release
+          path: release
+      - run: npm ci
+        working-directory: hoopoe/web
+      - name: Add a machine, change settings and open a task as a person does
+        run: |
+          HOOPOE_RELEASE_URL="file://$PWD/release" HOOPOE_NO_SERVICE=1 sh release/install.sh
+          bin="$HOME/.local/share/hoopoe-workbench/current/bin"
+          cd hoopoe/tests
+          HOOPOE_TEST_BROWSER=1 HOOPOE_TEST_CORE="$bin/hoopoe-core" HOOPOE_TEST_CLI="$bin/hoopoe-cli" PYTHONPATH=../src \
+            python3 -W ignore -m unittest test_workbench -v 2>&1 | tee "$RUNNER_TEMP/browser.log"
+          ! grep -q "skipped" "$RUNNER_TEMP/browser.log"
+
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: install
+    needs: [install, browser]
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -3,6 +3,14 @@ import type { Call } from '../../../../ui/host.ts';
 import { ChiefApiError } from './error.ts';
 import type { AgentDetailDto, AnswerDecisionInput, ApiErrorCode, ArtifactReadDto, ChiefApi, GoalActionInput, PostMessageInput, PostMessageResult, StateDto, CreatedThread, StateQuery, ThreadSummary } from './types.ts';
 
+/** Whether this browser is signed in, as the last answer said. Every request passes here, so no page has to ask by itself. */
+export const signIn = (() => {
+  let value = true;
+  const listeners = new Set<() => void>();
+  return { get: () => value, set(next: boolean) { if (next !== value) { value = next; listeners.forEach(f => f()); } },
+    subscribe: (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; } };
+})();
+
 const STATUS: Record<number, ApiErrorCode> = {
   400: 'invalid', 401: 'unauthenticated', 403: 'forbidden', 404: 'not_found', 409: 'conflict', 503: 'unavailable',
 };
@@ -29,7 +37,8 @@ function client(base: string) {
       if (signal?.aborted) throw error;
       throw new ChiefApiError(response.ok ? indefinite : STATUS[response.status] ?? indefinite, `HTTP ${response.status} without a readable body`);
     }
-    if (response.ok) return payload as T;
+    if (response.ok) { signIn.set(true); return payload as T; }
+    if (response.status === 401) signIn.set(false);
     const error = (payload as { error?: { code?: unknown; message?: unknown } } | null)?.error;
     const message = error?.message;
     // The native reader distinguishes ended/identity_changed inside 409; keep that precise state.
@@ -80,7 +89,7 @@ export function createHttpApi(base: string): ChiefApi {
 }
 
 export interface MachineDto { key: string; label: string; local?: boolean; ssh?: string; node?: string }
-export interface SshHostDto { ssh: string; host: string }
+export interface SshHostDto { ssh: string; host: string; user?: string }
 export type SshProbeDto = { state: 'registered'; key: string; label: string }
   | { state: 'found' | 'local' | 'uninitialized' | 'missing' | 'hostkey' | 'auth' | 'unreachable' | 'unreadable' };
 export interface DiscoveryDto {
@@ -134,6 +143,8 @@ export const peers = {
     machineCall<Pick<MachineDto, 'key'|'label'>>('machines', data),
   sshHosts: (signal?: AbortSignal) => machineCall<SshHostDto[]>('machines/ssh-hosts', undefined, signal),
   sshProbe: (ssh: string) => machineCall<SshProbeDto>('machines/ssh-probe', { ssh }),
+  renameMachine: (key: string, label: string) => machineCall<{ key: string }>('machines/rename', { key, label }),
+  removeMachine: (key: string) => machineCall<{ key: string }>('machines/remove', { key }),
   sshAdd: (ssh: string) => machineCall<SshProbeDto>('machines/ssh-add', { ssh }),
   discover: (key: string, signal?: AbortSignal) => machineCall<DiscoveryDto>(`${machinePath(key)}/discover`, undefined, signal),
 

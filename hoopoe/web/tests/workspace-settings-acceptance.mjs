@@ -40,14 +40,13 @@ try {
   await assertWorkspace('local');
   await workspace().selectOption('fixture-host');
   await assertWorkspace('fixture-host');
-  await button('设置').click();
-  await page.getByLabel('浏览器默认工作区').selectOption('fixture-host');
-  await button('设为默认工作区').click();
-  await page.getByText('已保存默认工作区。', { exact: true }).waitFor();
+  await page.getByRole('link', { name: '设置', exact: true }).click();
+  await page.getByLabel('打开网页时默认用哪台').selectOption('fixture-host');
+  await button('设为默认').click();
+  await page.getByText('已保存。', { exact: true }).waitFor();
   const binding = page.getByRole('region', { name: '已登记工作区' });
   assert.equal(await binding.getByLabel('Core ID').isVisible(), false);
-  await binding.getByText('连接详情', { exact: true }).click();
-  await binding.getByText('fixture-ssh', { exact: true }).waitFor();
+  await binding.getByRole('list', { name: '机器' }).getByText(/fixture-ssh · 已连接/).waitFor();
   await shot('settings-01-workspace');
 
   await button('返回工作台').click();
@@ -108,7 +107,7 @@ try {
   await progress().locator('.peer-task-strip-line').getByText('启动受阻', { exact: true }).waitFor();
   await progress().getByRole('status').filter({ hasText: started.reason }).waitFor();
 
-  await button('设置').click();
+  await page.getByRole('link', { name: '设置', exact: true }).click();
   await button('模型与默认执行').click();
   const executionUrl = page.url();
   await shot('settings-02-execution');
@@ -238,8 +237,8 @@ try {
   assert.equal(await sidebar().getByText('本机操作者', { exact: true }).count(),0);
   assert.equal(await sidebar().getByRole('button', { name: 'Bot 与记忆', exact: true }).count(), 0);
   assert.equal(await sidebar().getByRole('button', { name: /工作区设置|新增工作区/ }).count(), 0);
-  assert.equal(await sidebar().locator('footer button').count(), 1);
-  await sidebar().getByRole('button', { name: '设置', exact: true }).waitFor();
+  assert.equal(await sidebar().locator('footer').count(), 0);
+  await page.getByRole('link', { name: '设置', exact: true }).waitFor();
   const folder = name => sidebar().getByRole('button', { name, exact: true });
   await folder('other').click();
   await sidebar().getByRole('group', { name: 'other 的任务' }).getByText('暂无任务').waitFor();
@@ -274,13 +273,13 @@ try {
   const box = selector => page.locator(selector).boundingBox();
   const {navigation:navPanel,details:detailsPanel}=WORKBENCH_PANELS;
   for (const [width, height] of [[1512, 945], [2560, 1440]]) {
-    const left=navPanel.initial,right=detailsPanel.initial;
+    const left=navPanel.initial,right=detailsPanel.initial,rail=60;
     await page.setViewportSize({width, height});
     await twoFrames();
     const header = await box('header.peer-bar');
     const thread = await box('.peer-thread');
-    assert.deepEqual(header, {x: 0, y: 0, width, height: 48});
-    assert.deepEqual(thread, {x: left, y: 48, width: width - left - right, height: height - 48});
+    assert.deepEqual(header, {x: rail, y: 0, width: width - rail, height: 48});
+    assert.deepEqual(thread, {x: rail + left, y: 48, width: width - rail - left - right, height: height - 48});
     assert.equal((await box('.peer-tasks')).width, left);
     assert.equal((await box('.peer-agents')).width, right);
     // One centred column: the composer, what sits on it, and the messages above.
@@ -298,7 +297,7 @@ try {
   const draft = '未发送的任务反馈';
   const composer = page.getByRole('textbox', {name:'任务反馈'});
   await composer.fill(draft);
-  const sheet = { x: 0, y: 48, width: 390, height: 796 };
+  const sheet = { x: 48, y: 48, width: 342, height: 796 }; // beside the rail
   await button('展开任务详情').click();
   assert.deepEqual(await box('.peer-agents'), sheet);
   assert.equal(await page.locator('.peer-thread').getAttribute('inert'), '');
@@ -338,7 +337,7 @@ try {
 
   // Complete one real workspace template lifecycle without touching the existing task.
   await page.setViewportSize({width:1512,height:900});
-  await sidebar().getByRole('button',{name:'设置',exact:true}).click();
+  await page.getByRole('link', { name: '设置', exact: true }).click();
   await button('Pipeline').click();
   const defaultChoice = page.getByRole('button',{name:/rook-delivery@1/});
   assert.match(await defaultChoice.textContent(), /当前默认/);

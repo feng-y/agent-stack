@@ -83,7 +83,8 @@ def local_call(catalog, op, args):
                 from .execution_choices import discover
                 data=discover(catalog)
             else:
-                data = {"version": __version__} if op == "status" else web.list_threads(catalog)
+                from .service import version
+                data = {"version": version() or __version__} if op == "status" else web.list_threads(catalog)
         elif op=="runtime-default":
             from .execution_choices import ensure_choice
             from .runtime_catalog import DEFAULT_ROLES, set_default

@@ -114,9 +114,32 @@ class SshWorkspaceTests(HttpFixture):
         here = core_peer.identity(self.server.catalog, create=True)
         self.assertEqual(self.ssh("ssh-add", {**found, "node": here})[1], {"state": "local"})
 
+    def test_an_address_typed_by_hand_is_added_under_a_plain_key(self):
+        found = {"state": "found", "node": "a" * 32, "cli": "/x/hoopoe-core"}
+        calls = []
+        def run(*argv, body=None):
+            calls.append(argv)
+            return {"probe": found, "list": [], "add": {"key": "root.10.0.0.1"}}[argv[0]]
+        with patch.object(core_bridge, "run", run):
+            reply = self.request("machines/ssh-add", {"ssh": "root@10.0.0.1"})
+        self.assertEqual(reply[:2], (200, {"state": "registered", "key": "root.10.0.0.1", "label": "root@10.0.0.1"}))
+        self.assertEqual(calls[-1], ("add", "root.10.0.0.1", "root@10.0.0.1", "root@10.0.0.1", "a" * 32, "/x/hoopoe-core"))
+
+    def test_a_machine_is_renamed_and_removed_only_as_asked(self):
+        with patch.object(core_bridge, "run", return_value={"key": "dev"}) as run:
+            self.assertEqual(self.request("machines/rename", {"key": "dev", "label": "开发机"})[:2], (200, {"key": "dev"}))
+            self.assertEqual(self.request("machines/remove", {"key": "dev"})[0], 200)
+            self.assertEqual([c.args for c in run.call_args_list], [("rename", "dev", "开发机"), ("remove", "dev")])
+            run.reset_mock()
+            for path, body in (("rename", {"key": "dev", "label": " "}), ("rename", {"key": "dev", "label": "a\nb"}), ("remove", {"key": "-x"}), ("remove", {"key": "dev", "label": "x"})):
+                self.assertEqual(self.request("machines/" + path, body)[0], 400)
+            run.assert_not_called()
+        with patch.object(core_bridge, "run", return_value=None):
+            self.assertEqual(self.request("machines/remove", {"key": "dev"})[0], 502)
+
     def test_ssh_is_offered_only_to_the_local_workbench_and_plain_aliases(self):
         with patch.object(core_bridge, "run") as run:
-            for alias in ("-oProxyCommand=x", "a b", "local", ""):
+            for alias in ("-oProxyCommand=x", "a b", "local", "", "-x@host", "a@-host", "a@b@c", "a@b;id"):
                 self.assertEqual(self.request("machines/ssh-probe", {"ssh": alias})[0], 400)
             cookie, self.cookie = self.cookie, None
             self.assertEqual(self.request("machines/ssh-hosts")[0], 401)

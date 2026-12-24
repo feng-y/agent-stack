@@ -20,7 +20,7 @@ test('hosts are the concrete aliases of the SSH config and its includes', () => 
   ].join('\n'));
   await writeFile(join(dir, 'conf.d/a.conf'), 'Host included\n  User me\n');
   assert.deepEqual(sshHosts(join(dir, 'config')), [
-    { ssh: 'included', host: 'included' }, { ssh: 'dev', host: '10.0.0.1' }, { ssh: 'quoted', host: '10.0.0.1' }, { ssh: 'equals', host: 'equals' }]);
+    { ssh: 'included', host: 'included', user: 'me' }, { ssh: 'dev', host: '10.0.0.1' }, { ssh: 'quoted', host: '10.0.0.1' }, { ssh: 'equals', host: 'equals' }]);
   assert.deepEqual(sshHosts(join(dir, 'absent')), []);
 }));
 

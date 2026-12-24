@@ -312,6 +312,10 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
         raise Conflict("native Pipeline dispatch belongs to a different host or runtime epoch")
     turn = next((v for v in snap["turns"] if v["id"] == turn_id), None)
     if turn and not effect:
+        # SuperAgent records a dispatch before the host sees its turn. Read before that and it is only this step that is late.
+        if effects is None and OPERATION + turn_id in dispatched(s, todo):
+            seen.update(turn=turn_id, task=runtime_task, observation=observation)
+            return {"state": "dispatched", "stage": stage["id"], "turn": turn_id}
         raise Conflict("existing native turn has no matching authorized Pipeline dispatch")
     if not turn:
         if effect:

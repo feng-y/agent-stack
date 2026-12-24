@@ -27,7 +27,7 @@ async function desk(t) {
 }
 
 test('a wish becomes a card, a correction changes only that, and only the click makes the Bot', async t => {
-  const w = await desk(t), { desk: d } = w, names = async () => (await d.list()).map(b => b.name);
+  const w = await desk(t), { desk: d } = w, names = async () => (await d.list()).filter(b => !b.dormant).map(b => b.name);
   w.say = { message: '可以这样：', change: { name: '夜班', job: '说昨晚的事', duty: '看昨晚的失败', routines: [daily] } };
   const first = (await w.tell('chief', '每天早上告诉我昨晚怎么了')).card;
   assert.deepEqual([first.state, first.bot, first.draft.routines[0].on, await names()], ['open', '', true, ['总管', 'Workflow Bot']]);
@@ -55,13 +55,19 @@ test('words of a Bot change nothing: its own change waits for the click, and an 
   await assert.rejects(d.save('chief', { name: '别的' }), { status: 400 }); await assert.rejects(d.say('workflow-bot', 'request-x', '在吗'), /所属的应用/);
 });
 
-test('a template needs no model; its repository must be filled in', async t => {
-  const w = await desk(t), { desk: d } = w;
+test('the Bots that come with the product sleep until a person binds a Runtime, and then exist once', async t => {
+  const w = await desk(t), { desk: d } = w, find = async id => (await d.list()).filter(b => b.id === id);
   for (const x of BOT_TEMPLATES) assert.deepEqual(applyChange({ name: '', job: '', duty: '', face: { c: 0, s: 0, e: 0, w: 0, r: 0 }, routines: [], sources: [], choice: '', model: '' }, x).errors, [], x.id);
-  const { entries } = await d.template('pr-review'), { id } = entries.at(-1);
-  await assert.rejects(d.card('chief', id, 'make', ''), /仓库/); await assert.rejects(d.card('chief', id, 'make', '--repo=x'), /仓库/);
-  const { made } = (await d.card('chief', id, 'make', 'https://github.com/o/r.git')).entries.at(-1).card;
-  assert.deepEqual([(await d.read(made)).sources, w.seen.length], [[{ kind: 'github', repo: 'o/r', read: 'reviews' }], 0]);
+  assert.deepEqual([(await d.list()).filter(b => b.dormant).length, (await find('bot-pr-review'))[0].state], [BOT_TEMPLATES.length, 'off']);
+  for (const early of [d.say('bot-pr-review', 'request-1', '在吗'), d.save('bot-pr-review', { name: 'x' }), d.remember('bot-pr-review', 'request-1', 'x')]) await assert.rejects(early, /还没有启用/);
+  w.now += 7 * 864e5; await d.tick(); assert.equal(w.seen.length, 0, 'a sleeping Bot costs nothing');
+  await assert.rejects(d.activate('bot-pr-review', { repo: 'o/r' }), /执行入口/); await assert.rejects(d.activate('bot-pr-review', { choice: 'native:codex' }), /仓库/); await assert.rejects(d.activate('bot-pr-review', { choice: 'native:codex', repo: '--repo=x' }), /仓库/);
+  const bot = await d.activate('bot-pr-review', { choice: 'native:codex', repo: 'https://github.com/o/r.git' });
+  assert.deepEqual([bot.agent, bot.sources, bot.dormant, (await find('bot-pr-review')).length], ['codex', [{ kind: 'github', repo: 'o/r', read: 'reviews' }], undefined, 1]);
+  assert.equal((await w.tell('bot-pr-review', '在吗')).text, '好');
+  // The chief proposing the same one makes that one, not a second.
+  w.say = { message: '', change: { template: 'poteto', name: '波特' } }; const { id } = await w.tell('chief', '帮我追踪前沿');
+  assert.equal((await d.card('chief', id, 'make')).entries.at(-1).card.made, 'bot-poteto'); assert.deepEqual((await find('bot-poteto')).map(b => [b.name, b.dormant]), [['波特', undefined]]);
 });
 
 test('a schedule wakes the Bot once on the clock of the person, reads its sources, and stays quiet when nothing is new', async t => {
