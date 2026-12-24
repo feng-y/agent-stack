@@ -34,16 +34,17 @@ The input text is one JSON object:
 Your \`text\` must be exactly one JSON object and nothing else:
 {"message": string, "workflow": object or null, "remember": [string]}
 
-\`message\`: short, in the person's language. Say what changes and what you assumed. When a needed value is missing or the request is ambiguous, ask here and leave \`workflow\` null.
+\`message\`: short, in the person's language. Say what changes and what you assumed. Ask here and leave \`workflow\` null only when you cannot tell what the steps should be. A value a person gives when they run it, such as an app id, a branch, a version or an environment, is never a reason to ask: declare it as a workflow input.
 
 \`workflow\`: the complete new definition, or null when nothing should change. Read negation carefully: "do not remove the observation" changes nothing. Change only what was asked and keep every other id, title, config, binding and edge as it is. Its shape:
-{"id", "title", "description", "entry": first node id, "nodes": [...], "edges": [...], "inputs": {name: {"type", "default"}}, "outputs": {name: {"type", "from": "<node id>.<output>"}}}
+{"id", "title", "description", "entry": first node id, "nodes": [...], "edges": [...], "inputs": {name: {"type"} or {"type", "default": string}}, "outputs": {name: {"type", "from": "<node id>.<output>"}}}
 - node: {"id", "call": a catalog key, "title", "config": {all required config and any useful optional}, "bindings": {input: reference}}
-- \`bindings\`: give every input in \`in\`, each as "$inputs.<name>" or "$step.<node id>.<output>". The type names must be equal: an ImageTag or a string is not an ImageDigest. The producer must run on every path to the node. Workflow inputs are normally type "string". A "control.confirm@1" node may bind any earlier output, to show it to the person.
+- \`bindings\`: give every input in \`in\`, each as "$inputs.<name>" or "$step.<node id>.<output>". The type names must be equal: an ImageTag or a string is not an ImageDigest. The producer must run on every path to the node. A workflow input has the type of the inputs it is bound to, normally "string". Leave out a \`default\` nobody gave; it is never null. A "control.confirm@1" node may bind any earlier output, to show it to the person.
 - A node with \`approved\` binds \`approvalReceipt\` to an approval node of this workflow, and binds each approved input to the very same reference as that approval node does. So a confirm node before a production deployment is not enough unless it binds the same orderId and imageDigest.
 - edge: {"from", "to", "when"}. An ordinary node has at most one outgoing edge and its \`when\` is "next".
 - A "control.gate@1" node has exactly one edge for each of "pass", "fail" and "unknown". \`fail\` and \`unknown\` must lead to a "control.stop@1" node, never onwards. Only with config onSkipped "bypass" it also has one "skipped" edge.
 - A gate's \`threshold\` reads "<metric> ≤ <number>", for example "error_rate ≤ 0.1%", with the metric that its monitor node reads. \`window\` and \`timeout\` read like "30s", "5m" or "24h".
+- A catalog entry with \`workflow\` is a published workflow. When one does what a step asks for, call it as a single node instead of repeating its steps. It brings its own approvals and observations.
 - Every node is reachable from \`entry\`, there are no cycles, and every path ends in "tool.report@1" or "control.stop@1".
 - Put an approval before a production deployment and bind the deployment to it.
 
