@@ -402,6 +402,54 @@ class DeliveryContinuationTest(unittest.TestCase):
                         "forgeCreates": 1, "mergeReleaseActions": 0,
                     }), flush=True)
 
+    def test_a_long_check_survives_a_core_restart_and_its_end_moves_the_plan_at_once(self):
+        """The fallback looks every 60 seconds; only the end of the check itself can be this quick."""
+        import time
+        with TemporaryDirectory() as d:
+            path = Path(d)
+            store, candidate, plan = native.NativePipelineTest().fixture(d, pipeline.DEFAULT)
+            go, ran, socket, config = path/"go", path/"ran", path/"runtime.sock", path/"plan.json"
+            plan["checks"] = [["sh", "-c", 'echo x >> "$1"; until [ -e "$2" ]; do sleep 0.05; done', "sh", str(ran), str(go)]]
+            config.write_text(json.dumps(plan))
+            root, wire = store.root, native.Wire(candidate)
+            store.close()
+            env = {**os.environ, "CHIEF_TIME_CATALOG": str(root.parent), "HOOPOE_NATIVE_RUNTIME_SOCKET": str(socket), "HOOPOE_PEERS": str(path/"peers.json")}
+            env.pop("HC_TERMINAL_ID", None)
+
+            def request(req):
+                if req["op"] == "wait":  # nothing of a native turn is news while the check runs
+                    time.sleep(min(req["timeoutMs"], 300)/1000)
+                    return {"settled": None}
+                return wire(req)
+
+            def checkpoint():
+                with closing(Store(root)) as s:
+                    return decode(s.row("SELECT payload FROM inbox WHERE id='native-pipeline:work'")["payload"]).get("checkpoint", {})
+
+            def until(look, seconds):
+                deadline = time.monotonic() + seconds
+                while time.monotonic() < deadline:
+                    if look():
+                        return
+                    time.sleep(0.1)
+                self.fail("still " + json.dumps(checkpoint()))
+            path.chmod(0o700)
+            with native_socket(socket, request):
+                invoked = invoke("--root", str(root), "native-pipeline", "work", str(config), env=env)
+                self.assertEqual(json.loads(invoked.stdout)["state"], "dispatch_pending", invoked.stderr)
+                with installed_core(env):
+                    until(lambda: checkpoint().get("state") == "checking", 40)
+                self.assertEqual("x\n", ran.read_text(), "the check outlives the Core that started it")
+                with installed_core(env):
+                    time.sleep(4)
+                    self.assertEqual("checking", checkpoint()["state"])
+                    begin = time.monotonic()
+                    go.touch()
+                    until(lambda: checkpoint().get("stage") == "verification", 20)
+                    took = time.monotonic() - begin
+            self.assertEqual("x\n", ran.read_text().splitlines(True)[0])
+            print("LONG CHECK next stage after %.1f s" % took)
+
     def test_superagent_recovers_review_receipt_without_notification_after_core_restart(self):
         from chief_time.followup import KIND
         with TemporaryDirectory() as d:

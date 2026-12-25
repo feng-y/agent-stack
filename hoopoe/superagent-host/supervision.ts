@@ -99,7 +99,7 @@ export async function supervise({ root, profile, tasks, receipts = [] }: Profile
     const watched = new Set(tasks.map(task => task.todo));
     for (const receipt of receipts) {
       // The timer above is the fallback for a Todo that is not followed; its handler needs that timer.
-      if (!watched.has(receipt.todo) || !receipt.eventId.startsWith('native-turn:')) continue;
+      if (!watched.has(receipt.todo) || !/^(?:native-turn|check-job):/.test(receipt.eventId)) continue;
       await agent.submitControl(scopeFor(profile, receipt.todo), { eventId: receipt.eventId, source: 'native', kind: 'native.settled',
         occurredAt: now, workRef: receipt.todo, payload: {} }, 'delivery.reconcile');
     }

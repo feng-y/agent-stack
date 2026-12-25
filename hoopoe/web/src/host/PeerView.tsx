@@ -34,7 +34,7 @@ import { Rail } from './view/Rail.tsx';
 import { Sidebar } from './view/Sidebar.tsx';
 import { TabStrip } from './view/TabStrip.tsx';
 import { label } from '../components/ui.tsx';
-import { workStatusText } from '../components/coreText.ts';
+import { checkingText, workStatusText } from '../components/coreText.ts';
 import { deliver, draftKey, newMessageId, pendingKey, readPending } from '../module/send.ts';
 import type { DraftStore } from '../module/index.ts';
 
@@ -1067,6 +1067,7 @@ function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh, onCo
     </div>
     <section className="peer-tracking-pipeline" aria-label="任务流水线">
       <Supervision state={state}/>
+      {thread.pipeline?.checking && <p className="peer-task-waiting" role="status" title={thread.pipeline.checking.command}>{checkingText(thread.pipeline.checking)}：{excerpt(thread.pipeline.checking.command, 60)}</p>}
       {waiting && <p className="peer-task-waiting">等待原因：{waiting}</p>}
       {thread.pipeline?.localReview && currentCandidate === thread.pipeline.localReview.candidate && <p title={thread.pipeline.localReview.candidate}>
         本地独立复审通过 · {thread.pipeline.localReview.candidate.slice(0, 12)}

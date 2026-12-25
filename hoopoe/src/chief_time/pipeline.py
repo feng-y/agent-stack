@@ -256,6 +256,10 @@ def project(s, binding):
                    ("native-pipeline:"+owner,))
         checkpoint=decode(plan["checkpoint"]) if plan and plan["checkpoint"] else {}
         observation=checkpoint.get("observation") or {}
+        from . import check_jobs
+        checking=next((c for c in check_jobs.running(s.root) if c["todo"]==owner),None)
+        if checking:
+            result["checking"]={k:checking[k] for k in ("command","index","total","since")}
         if checkpoint.get("reason") and not (result.get("observed") or {}).get("blockedReason"):
             result["observed"]={**(result.get("observed") or {}),"blockedReason":checkpoint["reason"]}
         # An earlier stage or transferred Profile must not light up this stage's Worker.

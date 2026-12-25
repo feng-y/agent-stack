@@ -51,6 +51,7 @@ authority, prior actions and relevant memory. The global list is for the human.
 - Verify against the actual artifact or project authority. A Worker claim or
   an ended turn is not acceptance. `inspect` shows `criterion_evidence`, one row
   per criterion. Run `criterion-check` for each criterion that has a command.
+  One that answers `running` goes on without you: settle the wake; its result wakes you.
   Recording completion is a claim: unless the user's Pipeline lets the Chief
   accept, Core turns it into an acceptance question for the user. For a Goal with `retire` authority, record
   completion with concrete `--evidence` and `--delivery` (the accepted native

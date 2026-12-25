@@ -1,0 +1,219 @@
+"""Verification commands that may take hours, run by a process of their own.
+
+Whoever asks starts the job once and reads it later: nothing waits in a follow-up or in an Agent's turn. The process
+holds a lock for as long as it lives, so a job without a result and without a holder is known to have died. A check
+is made to be repeated, so such a job is run again, a few times.
+"""
+from contextlib import closing
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+
+from .store import Conflict, Store, encode, now
+
+HOURS = 2  # of one command: only a guard against one that hangs
+TRIES = 3
+ASK = 10  # seconds between looks at whether the Goal still wants it
+AT_ONCE = 5  # seconds a caller stays for a job that is quickly done
+DETACHED, RESULT, SPEC, STATUS, LOCK = "detached", "result.json", "job.json", "status.json", "lock"
+
+
+def _json(path):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def directory(root, *key):
+    return Path(root) / "checks" / hashlib.sha256(encode(list(key)).encode()).hexdigest()[:32]
+
+
+def alive(job):
+    try:
+        with (job / LOCK).open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return False
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
+
+
+def _start(job, spec):
+    from .handoff import atomic_json
+    job.mkdir(mode=0o700, parents=True, exist_ok=True)
+    atomic_json(job / SPEC, spec)
+    # The lock is taken here and handed over, so there is no moment in which a started job looks dead.
+    with (job / LOCK).open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        (job / RESULT).unlink(missing_ok=True)
+        (job / DETACHED).unlink(missing_ok=True)
+        atomic_json(job / STATUS, {"index": 1, "since": now()})
+        with (job / "runner.log").open("ab") as log:
+            subprocess.Popen([sys.executable, *(["-I"] if sys.flags.isolated else []), "-m", "chief_time.check_jobs", str(job), str(lock.fileno())],
+                             stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, pass_fds=(lock.fileno(),))
+
+
+def follow(root, todo, revision, key, commands, cwd, *, record=None, wait=AT_ONCE):
+    """The results of these commands in this place, or {"running": job} while they are not there yet.
+
+    A failed result is given once; asking again runs the commands again. A passed one stays."""
+    job = directory(root, key, commands, str(cwd), revision)
+    for _ in range(40):  # one whose result was already taken is about to leave
+        if (job / SPEC).exists() or not alive(job):
+            break
+        time.sleep(0.05)
+    dead, started = not alive(job), False  # asked first: a job that ends in between has left its result
+    if dead and _json(job / RESULT) is None:
+        spec = _json(job / SPEC) or {}
+        tries = spec.get("tries", 0) + 1
+        if tries > TRIES:
+            (job / SPEC).unlink(missing_ok=True)
+            return {"error": "its process ended %d times without a result" % TRIES, "command": commands[0], "results": []}
+        _start(job, {"root": str(root), "todo": todo, "revision": revision, "commands": commands, "cwd": str(cwd), "record": record, "tries": tries})
+        started = True
+    # A follow-up that finds the job still running has nothing to stay for; one who asks for a criterion does.
+    deadline = time.monotonic() + (wait if started or record else 0)
+    while (result := _json(job / RESULT)) is None:
+        if time.monotonic() >= deadline:
+            return {"running": job.name}
+        time.sleep(0.05)
+    if not result.get("passed"):
+        os.replace(job / RESULT, job / "last-result.json")
+        (job / SPEC).unlink(missing_ok=True)
+    return result
+
+
+def ended(root, name):
+    """Whether a job that was running has a result, or died and has to be looked at."""
+    job = Path(root) / "checks" / name
+    return (job / RESULT).is_file() or not alive(job)
+
+
+def running(root):
+    """What runs now, for a page: which command of how many, and since when."""
+    found = []
+    for spec in (Path(root) / "checks").glob("*/" + SPEC):
+        job, value = spec.parent, _json(spec)
+        status = _json(job / STATUS)
+        if value and status and not (job / RESULT).is_file() and alive(job):
+            found.append({"todo": value["todo"], "command": " ".join(value["commands"][status["index"] - 1])[:120],
+                          "index": status["index"], "total": len(value["commands"]), "since": status["since"]})
+    return found
+
+
+def _wanted(spec):
+    """The Goal these commands check is still the one in force. A paused Task keeps its check."""
+    try:
+        from .web_api import open_store
+        with closing(open_store(Path(spec["root"]))) as s:
+            t = s.todo(spec["todo"])
+            return t["status"] not in ("completed", "cancelled") and t["work_revision"] == spec["revision"]
+    except Conflict:
+        return False
+    except Exception:
+        return True  # a store that does not answer now says nothing about the Goal
+
+
+def _command(argv, cwd, log, spec):
+    """(exit code, None) or (None, why there is none)."""
+    try:
+        child = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    except OSError as e:
+        return None, "cannot run: " + str(e.strerror or e)
+    begin = asked = time.monotonic()
+    while True:
+        try:
+            return child.wait(1), None
+        except subprocess.TimeoutExpired:
+            at, why = time.monotonic(), None
+            if at - begin > HOURS * 3600:
+                why = "did not finish in %s hours" % HOURS
+            elif at - asked > ASK:
+                asked = at
+                why = None if _wanted(spec) else "stopped: the Goal it checks has ended or changed"
+            if why:
+                try:
+                    os.killpg(child.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                child.wait()
+                return None, why
+
+
+def _run(job, spec):
+    from .handoff import atomic_json
+    results = []
+    for index, argv in enumerate(spec["commands"], 1):
+        atomic_json(job / STATUS, {"index": index, "since": now()})
+        path = job / ("%d.log" % index)
+        with path.open("wb") as log:
+            code, why = _command(argv, spec["cwd"], log, spec)
+        with path.open("rb") as log:
+            log.seek(max(0, path.stat().st_size - 20000))
+            tail = log.read().decode(errors="replace")[-5000:]
+        if why:
+            return {"error": why, "command": argv, "output": tail, "results": results}
+        results.append({"argv": argv, "exit": code, "output": tail})
+        if code:
+            return {"passed": False, "results": results}
+    return {"passed": True, "results": results}
+
+
+def _criterion(job, spec):
+    """One criterion's command: the evidence is recorded here, and the Chief hears of it when it no longer waits."""
+    from . import acceptance
+    source = spec["record"]
+
+    def runner(argv, cwd):
+        done = _run(job, spec)
+        last = done["results"][-1] if done["results"] else {"exit": None, "output": done.get("output", "") + "\n" + done["error"]}
+        return {"exit": last["exit"], "tail": last["output"][-2000:].strip()}
+    with closing(Store(Path(spec["root"]))) as s:
+        receipt = acceptance.run_check(s, spec["todo"], spec["commands"][0], spec["cwd"], source, runner)
+    return {"passed": receipt["exit"] == 0 and not receipt.get("why"), "receipt": receipt, "results": []}
+
+
+def main(folder, lock):
+    from .handoff import atomic_json
+    job, spec = Path(folder), _json(Path(folder) / SPEC)
+    os.set_inheritable(int(lock), False)  # what a check leaves running must not look like the check
+    done = _criterion(job, spec) if spec["record"] else _run(job, spec)
+    atomic_json(job / RESULT, done)
+    if spec["record"] and (job / DETACHED).exists():
+        with closing(Store(Path(spec["root"]))) as s:
+            s.event("check-finished:" + spec["record"], spec["todo"], "criterion.check_finished",
+                    {"command": spec["commands"][0], "receipt": done["receipt"]})
+
+
+def criterion(s, todo, argv, cwd, *, wait=45):
+    """Runs a criterion's command. One that takes longer goes on by itself; Core records it and wakes the Chief."""
+    import uuid
+    from .lifecycle import _read
+    t, head = s.todo(todo), _read(cwd, "rev-parse", "HEAD")
+    job = directory(s.root, ["criterion", todo, head], [argv], str(cwd), t["work_revision"])
+    if (_json(job / RESULT) or {}).get("passed"):
+        os.replace(job / RESULT, job / "last-result.json")  # asked for by name, it is run anew
+        (job / SPEC).unlink(missing_ok=True)
+    got = follow(s.root, todo, t["work_revision"], ["criterion", todo, head], [argv], cwd, record=uuid.uuid4().hex, wait=wait)
+    if "running" in got:
+        (job / DETACHED).touch()
+        if _json(job / RESULT) is None:
+            return {"running": True, "evidence": "not yet: the command goes on in the background. Core records its result and wakes you with "
+                                                 "criterion.check_finished; settle this wake instead of waiting or asking again"}
+        got = _json(job / RESULT)
+    return got.get("receipt") or {"exit": None, "tail": got["error"], "evidence": "not recorded: " + got["error"]}
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])

@@ -8,7 +8,7 @@ import sqlite3
 from contextlib import closing
 import threading
 
-from . import acceptance, delivery, handoff, lifecycle, native_execution, pipeline, pipeline_proofs, rook, superagent_effects, task_feedback
+from . import acceptance, check_jobs, delivery, handoff, lifecycle, native_execution, pipeline, pipeline_proofs, rook, superagent_effects, task_feedback
 from .store import Conflict, REPAIR_MARKER, decode, encode, now
 
 
@@ -466,20 +466,17 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
                 return {"state": "review_again", "stage": stage["id"], "turn": turn_id, "candidate": candidate}
             return {"state": "blocked", "stage": stage["id"], "reason": "independent Review did not return a valid verdict for this candidate",
                     "turn": turn_id, "candidate": candidate}
-    results = []
-    for argv in checks:
-        try:
-            result = subprocess.run(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                    text=True, errors="replace", timeout=90, check=False)
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            why = ("did not finish in 90 seconds" if isinstance(exc, subprocess.TimeoutExpired) else "cannot run: " + str(exc.strerror or exc))
-            return {"state": "blocked", "stage": stage["id"], "turn": turn_id, **({"candidate": candidate} if stage is review else {}), "reason": "verification could not execute: `%s` %s%s" % (
-                " ".join(argv)[:80], why, ". After a Review Core reruns the checks in a clean checkout, so a check has to prepare what it needs"
-                if stage is review else "")}
-        results.append({"argv": argv, "exit": result.returncode, "output": result.stdout[-5000:]})
-        if result.returncode:
-            return {"state": "blocked", "stage": stage["id"], "reason": "verification failed", "checks": results,
-                    **({"candidate": candidate} if stage is review else {})}
+    ran = check_jobs.follow(s.root, todo, goal_revision, [turn_id, candidate], checks, cwd) if checks else {"passed": True, "results": []}
+    if "running" in ran:
+        return {"state": "checking", "stage": stage["id"], "turn": turn_id, "candidate": candidate, "job": ran["running"]}
+    results = ran["results"]
+    if "error" in ran:
+        return {"state": "blocked", "stage": stage["id"], "turn": turn_id, **({"candidate": candidate} if stage is review else {}), "reason": "verification could not execute: `%s` %s%s" % (
+            " ".join(ran["command"])[:80], ran["error"], ". After a Review Core reruns the checks in a clean checkout, so a check has to prepare what it needs"
+            if stage is review else "")}
+    if not ran["passed"]:
+        return {"state": "blocked", "stage": stage["id"], "reason": "verification failed", "checks": results,
+                **({"candidate": candidate} if stage is review else {})}
     if lifecycle._read(cwd, "rev-parse", "HEAD") != candidate or lifecycle._read(cwd, "status", "--porcelain") != "":
         raise Conflict("verification changed the candidate")
     evidence = {"goal_revision": goal_revision, "contract": contract, "workspace": root, "repository": lifecycle._common(root),
@@ -967,7 +964,7 @@ def _checkpoint(s, todo, result, seen):
     if not row:
         return
     plan = decode(row["payload"])
-    state = {k:result[k] for k in ("state","stage","turn","nativeTask","reason","verdict","candidate","round") if k in result}
+    state = {k:result[k] for k in ("state","stage","turn","nativeTask","reason","verdict","candidate","round","job") if k in result}
     if seen:
         prior = plan.get("checkpoint",{})
         was = prior.get("observation") or {}
@@ -1103,6 +1100,8 @@ class Runner:
     def _read(self, key):
         from . import followup
         root, todo, socket_path, task = key
+        if task.startswith(followup.CHECK):
+            return self._read_check(key)
         # From 0 the first wait returns the newest receipt at once, covering a turn that settled while Core was down.
         after = 0
         try:
@@ -1120,6 +1119,21 @@ class Runner:
                 with self.lock:
                     self.receipts.append({"root":root,"todo":todo,"eventId":followup.receipt_id(task,settled["turn"])})
                 self.wake.set()
+        finally:
+            with self.lock:
+                self.readers.pop(key,None)
+
+    def _read_check(self, key):
+        """A check is a process of this machine, so its end is seen by looking."""
+        from . import followup
+        root, todo, _socket, task = key
+        try:
+            while not self.stop_event.wait(1) and key in self.wanted:
+                if check_jobs.ended(root,task.removeprefix(followup.CHECK)):
+                    with self.lock:
+                        self.receipts.append({"root":root,"todo":todo,"eventId":followup.check_receipt(root,task)})
+                    self.wake.set()
+                    return
         finally:
             with self.lock:
                 self.readers.pop(key,None)
