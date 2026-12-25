@@ -9,14 +9,14 @@ import { ChiefModule, type ChiefTheme, type DraftStore, type ThreadRoute, type T
 import { draftKey, newMessageId, startKey } from '../module/send.ts';
 import { HerdrViewer } from '../features/agents/HerdrViewer.tsx';
 import { DEFAULT_WORKSPACE_KEY, localDraftStore } from './store/browser.ts';
+import { HoopoeBots } from './DevelopmentBots.tsx';
 import { MachineSettings, PeerView, WorkspacePick, settingsRoute, type SettingsRoute } from './PeerView.tsx';
 import { forWorkspace } from './workbench.ts';
 import { SignIn } from './SignIn.tsx';
 import { PushControl } from './PushControl.tsx';
 import { Rail as EntryRail } from '../../../../ui/rail.tsx';
-import { BotsPage } from '../../../../bot/web/bots-page.tsx';
 import { WorkflowPage } from '../../../../workflow/web/workflow-page.tsx';
-import { botsHost, developmentBot, RAIL, workflowHost } from './apps.tsx';
+import { botsHost, RAIL, workflowHost } from './apps.tsx';
 
 const catalog = goalCatalog();
 type Live = Extract<ThreadSummary, { unavailable?: false }>;
@@ -35,6 +35,7 @@ function readPage(draftStore: DraftStore): Page {
   const preferred = draftStore.get(DEFAULT_WORKSPACE_KEY) ?? 'local';
   if (q.get('view') === 'bots') return { view: 'bots', machine: machine ?? preferred, bot: q.get('bot') };
   if (q.get('view') === 'workflow') return { view: 'workflow', machine: machine ?? preferred, page: q.get('page'), run: q.get('run') };
+  if (machine && q.get('settings') === 'bot') return { view: 'bots', machine, bot: 'development' }; // once a page of Settings
   if (machine) return { view: 'peer', machine, channel: q.get('channel'), goal: thread, settings: settingsRoute(q.get('settings')) };
   if (q.get('view') === 'herdr') return { view: 'herdr' };
   if (q.get('view') === 'new') return { view: 'new', project: q.get('project') ?? '' };
@@ -126,7 +127,7 @@ export function StandaloneHost() {
   const apps = useMemo(() => {
     const go = (next: Page) => goRef.current(next), settings = () => go({ view: 'peer', machine, channel: null, goal: null, settings: 'execution' });
     const pick = (view: 'bots' | 'workflow') => <WorkspacePick machine={machine} onSelect={next => go(view === 'bots' ? { view, machine: next, bot: null } : { view, machine: next, page: null, run: null })}/>;
-    return { bots: botsHost(machine, pick('bots'), draftStore, () => go({ view: 'workflow', machine, page: null, run: null }), settings), workflow: workflowHost(machine, pick('workflow'), draftStore), own: [developmentBot(machine, settings)] };
+    return { bots: botsHost(machine, pick('bots'), draftStore, () => go({ view: 'workflow', machine, page: null, run: null }), settings), workflow: workflowHost(machine, pick('workflow'), draftStore) };
   }, [draftStore, machine]);
   const lastPages = useRef(new Map<string, Page>()); // an entry opens where the person left it
   const entry = page.view === 'peer' && page.settings ? 'settings' : page.view;
@@ -164,7 +165,7 @@ export function StandaloneHost() {
       onOpen={forWorkspace(page.machine, shown, (goal: string, channel: string | null) => go({ ...peer, goal, channel, settings: null }))}
       onChannel={forWorkspace(page.machine, shown, (channel: string | null) => go({ ...peer, channel, goal: null, settings: null }))} draftStore={draftStore} />;
   } else if (page.view === 'bots') {
-    content = <BotsPage key={machine} host={apps.bots} extra={apps.own} selected={page.bot} onSelect={bot => go({ view: 'bots', machine, bot })} />;
+    content = <HoopoeBots key={machine} machine={machine} host={apps.bots} selected={page.bot} onSelect={bot => go({ view: 'bots', machine, bot })} />;
   } else if (page.view === 'workflow') {
     content = <WorkflowPage key={machine} host={apps.workflow} page={page.page} run={page.run} onOpen={(next, run = null) => go({ view: 'workflow', machine, page: next, run })} />;
   } else if (page.view === 'herdr') {

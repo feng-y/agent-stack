@@ -16,7 +16,6 @@ import { ExecutionSettings, RUNTIME_GROUPS } from './ExecutionSettings.tsx';
 import { WorkbenchPanels } from './WorkbenchPanels.tsx';
 import { WORKBENCH_DRAWER_QUERY } from './workbenchLayout.ts';
 import { versionNumber } from './bot-files.ts';
-import { DevelopmentBots } from './DevelopmentBots.tsx';
 import { PipelineSettings, ProjectMemorySettings } from './WorkspaceTemplates.tsx';
 import './settings-workbench.css';
 import type { AgentDetailDto, ChannelDto, StateDto, ThreadSummary, TaskAct } from '../api/types.ts';
@@ -47,7 +46,7 @@ function PeerHealth({ id }: { id: string }) {
 
 /** What one workspace has. The page of all workspaces, `workspace`, is beside these and not among them. */
 const WORKSPACE_SETTINGS = [['projects','项目'], ['execution','模型与默认执行'],
-  ['pipeline','Pipeline'], ['bot','开发 Bot']] as const;
+  ['pipeline','Pipeline']] as const;
 export type SettingsRoute = typeof WORKSPACE_SETTINGS[number][0] | 'project' | 'workspace';
 export function settingsRoute(value: string | null): SettingsRoute | null {
   if (value === 'project' || value === 'workspace') return value;
@@ -143,10 +142,10 @@ function ManualMachine({onSaved,onOpen}: {onSaved:()=>void; onOpen:(id:string)=>
   </>;
 }
 
-function SettingsPage({ keep, machine, route, channel, info, projects, loading, down, preferred, onPrefer, onSelect, onLinked, onRetry, onExecutionSettings, onOpenWorkspace, onConfigure, onOpenProject }: {
+function SettingsPage({ keep, machine, route, channel, info, projects, loading, down, preferred, onPrefer, onSelect, onLinked, onRetry, onOpenWorkspace, onConfigure, onOpenProject }: {
   keep: DraftStore; machine: string; route: SettingsRoute; channel: string | null; info?: ChannelDto; projects?: ChannelDto[]; loading: boolean; down: boolean;
   preferred: string; onPrefer: (id: string) => boolean; onSelect: (route: SettingsRoute | null) => void;
-  onLinked: (entry: ChannelDto) => void; onRetry: () => void; onExecutionSettings: () => void; onOpenWorkspace: (id:string) => void; onConfigure: (id:string, route: SettingsRoute) => void; onOpenProject: (id:string) => void;
+  onLinked: (entry: ChannelDto) => void; onRetry: () => void; onOpenWorkspace: (id:string) => void; onConfigure: (id:string, route: SettingsRoute) => void; onOpenProject: (id:string) => void;
 }) {
   const [read] = useState(() => peers.list);
   const [check, recheck] = useState(0);
@@ -200,7 +199,6 @@ function SettingsPage({ keep, machine, route, channel, info, projects, loading, 
         </>}
         {route === 'execution' && <ExecutionSettings machine={machine} label={label}/>}
         {route === 'pipeline' && <PipelineSettings machine={machine}/>}
-        {route === 'bot' && <DevelopmentBots key={machine} machine={machine} projects={projects?.map(p => p.name)} onRuntimeSettings={onExecutionSettings}/>}
         {project && <>
           {down ? <p role="status">项目目录暂不可读。 <button type="button" className="ct-button" onClick={onRetry}>重试</button></p>
             : loading ? <p role="status">正在读取项目目录…</p> : !info && <p>这台 Core 没有登记此项目。</p>}
@@ -367,13 +365,13 @@ function TaskCreator({machine,channel,disabled,store,created,openImmediately,onC
           <option value="observe">仅登记，不授予执行权限</option>
           <option value="develop">允许独立 worktree、派发和交互，不含合入或上线</option>
         </select></label>
-        {supportsBot && (botVersions.length > 0 || selectedBot) ? <label>开发 Bot<select
+        {supportsBot && (botVersions.length > 0 || selectedBot) ? <label>由谁来做<select
           value={selectedBot} disabled={!!queued || down || !options} onChange={e=>setData({...data,bot:e.target.value})}>
-          <option value="">默认 Bot</option>
+          <option value="">开发 Bot</option>
           {botUnavailable && <option value={selectedBot}>{selectedBot} · 当前不可选</option>}
           {botVersions.map(bot=><option key={bot.id} value={bot.id}>{bot.name} · 版本 {versionNumber(bot.id)}</option>)}
-        </select></label> : supportsBot && !down && options?.developmentBot && <p className="peer-muted">由默认 Bot 开发。</p>}
-        {supportsBot && botUnavailable && !queued && <p role="status">该版本已不可选，请重新选择或改用默认 Bot。</p>}
+        </select></label> : supportsBot && !down && options?.developmentBot && <p className="peer-muted">由开发 Bot 做。</p>}
+        {supportsBot && botUnavailable && !queued && <p role="status">该版本已不可选，请重新选择或改用开发 Bot。</p>}
         {feedback && <p role="status">{feedback}</p>}
         <button type="submit" className="ct-button" disabled={!canSubmit}>{queued?'核对或用原编号重试':'创建任务（不启动）'}</button>
       </form>
@@ -392,7 +390,7 @@ function TaskCreator({machine,channel,disabled,store,created,openImmediately,onC
       reload(v=>v+1);
       setData(form => ({...form, pipeline: '', bot: ''}));
       setFeedback(botRetired
-        ? '该 Bot 版本已不可选。任务未创建，请重新选择或改用默认 Bot。'
+        ? '该 Bot 版本已不可选。任务未创建，请重新选择或改用开发 Bot。'
         : '该 Pipeline 版本已不可选。任务未创建，请重新选择或改用当前 Pipeline。');
     } else {
       setFeedback(e instanceof Error?e.message:'未确认创建结果，请用同一任务编号核对。');
@@ -648,7 +646,7 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
   }}>
     {settings ? <SettingsPage keep={draftStore} key={JSON.stringify([machine, settings === 'project' ? current : null])} machine={machine}
       route={settings} channel={current} info={info} projects={channels.data} down={channels.down} loading={channels.data === undefined}
-      preferred={preferred} onPrefer={preferMachine} onSelect={openSettings} onLinked={recordChannel} onOpenWorkspace={selectWorkspace} onConfigure={(id, route) => { closePanels(); onMachine(id, route); }} onOpenProject={pick} onExecutionSettings={() => openSettings('execution')} onRetry={retry}/> : <>
+      preferred={preferred} onPrefer={preferMachine} onSelect={openSettings} onLinked={recordChannel} onOpenWorkspace={selectWorkspace} onConfigure={(id, route) => { closePanels(); onMachine(id, route); }} onOpenProject={pick} onRetry={retry}/> : <>
     <header className="peer-bar">
       <button ref={sidebarToggle} type="button" className="peer-ctl peer-panel-toggle" aria-label={sidebarOpen ? '折叠侧栏' : '展开侧栏'}
         aria-expanded={sidebarOpen} aria-controls="peer-workspace-sidebar"
@@ -1150,7 +1148,7 @@ function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh, onCo
       <summary>Task Runtime 绑定</summary>
       <ul>{Object.entries(thread.runtimeBindings ?? {}).map(([role,b])=><li key={role}><small>{role}</small><code>{b.ref}{b.model ? ` · ${b.model}` : ''}</code></li>)}</ul>
     </details>}
-    {thread.developmentBot && <p>开发 Bot · {thread.developmentBot.name} <code>{thread.developmentBot.version}</code></p>}
+    {thread.developmentBot && <p>由谁来做 · {thread.developmentBot.id === 'hoopoe-development' ? '开发 Bot' : thread.developmentBot.name} <code>{thread.developmentBot.version}</code></p>}
     </dialog>
     <dialog ref={dialog} className="peer-progress-dialog" aria-labelledby="progress-details-title">
       <div className="peer-dialog-head"><h2 id="progress-details-title">任务进展详情</h2><button type="button" className="ct-icon-button" aria-label="关闭进展详情" onClick={()=>dialog.current?.close()}><X size={18}/></button></div>

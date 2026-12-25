@@ -147,7 +147,7 @@
 .peer-exec-own { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 [data-chief-time] .peer-settings-v4 .peer-exec-own .ct-button[aria-pressed=true] { border-color: #e8eefb; background: #e8eefb; color: var(--peer-accent); opacity: 1; }
 
-/* Development Bots: grouped rows, one Bot, and its files being written. */
+/* The Bots that do the work of a Task: the files of one, its versions, and its files being written. */
 .devbots { display: grid; gap: 12px; }
 [data-chief-time] .devbots h4 { margin: 16px 0 -4px; padding-inline: 16px; color: var(--peer-muted); font-size: 13px; font-weight: 400; }
 .devbot-rows { list-style: none; margin: 0 0 12px; padding: 0; border: 1px solid var(--peer-line); border-radius: 12px; background: var(--peer-bg); overflow: hidden; }
@@ -162,19 +162,13 @@ button.devbot-row { cursor: pointer; }
 .devbot-row small { overflow: hidden; color: var(--peer-muted); font-size: 12px; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
 .devbot-row > svg { flex: none; color: var(--peer-muted); transition: rotate .18s; }
 .devbot-row[aria-expanded=true] > svg:last-child { rotate: 180deg; }
-.devbot-tile { display: grid; flex: none; place-items: center; inline-size: 36px; block-size: 36px; border-radius: 26%; background: #e8eefb; color: var(--peer-accent); }
-.devbot-new b { color: var(--peer-accent); }
 [data-chief-time] .devbots pre.devbot-text { max-block-size: 420px; overflow: auto; margin: 0; padding: 4px 24px 20px 46px; color: var(--peer-sub); font: 13px/1.7 -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; overflow-wrap: anywhere; white-space: pre-wrap; }
-[data-chief-time] .devbots .devbot-back { display: inline-flex; align-items: center; gap: 2px; justify-self: start; margin-inline-start: -6px; padding: 4px 8px 4px 2px; border: 0; border-radius: 8px; background: none; color: var(--peer-accent); font: inherit; font-size: 13px; cursor: pointer; }
-.devbot-back:hover { background: var(--peer-side); }
 .devbot-head { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-block: 4px 12px; }
 .devbot-head > div { flex: 1 1 200px; min-inline-size: 0; }
-[data-chief-time] .peer-settings-v4 .devbot-head h3 { font-size: 20px; line-height: 28px; overflow-wrap: anywhere; }
-.peer-settings-v4 .devbot-head p { margin: 0; }
+.peer-settings-v4 .devbot-head p { flex: 1 1 200px; margin: 0; color: var(--peer-sub); font-size: 14px; line-height: 1.7; }
 .devbot-acts { display: flex; gap: 8px; }
 [data-chief-time] .peer-settings-v4 .ct-button.devbot-main { border-color: var(--peer-accent); background: var(--peer-accent); color: #fff; font-weight: 500; }
 [data-chief-time] .peer-settings-v4 .ct-button.devbot-main:hover:not(:disabled) { background: #274a91; }
-.peer-settings-v4 p.devbot-lead { margin: 0 0 4px; color: var(--peer-sub); font-size: 14px; line-height: 1.7; }
 [data-chief-time] .devbots .devbot-pick { display: flex; flex: 1; align-items: center; gap: 8px; align-self: stretch; margin: -11px -16px; padding: 11px 16px; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .devbot-pick::before { content: ""; inline-size: 16px; color: var(--peer-accent); font-weight: 600; }
 .devbot-pick[aria-pressed=true]::before { content: "✓"; }
@@ -215,10 +209,5 @@ button.devbot-row { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { .devbot-row > svg { transition: none; } }
 .devbot-row .ct-button.peer-quiet { margin-inline-end: -12px; }
 [data-chief-time] .peer-settings-v4 .devbot-row:has(.devbot-pick) small { margin-inline-start: 4px; }
-.devbots .peer-runtime-picker > h3 { display: none; }
-[data-chief-time] .peer-settings-v4 .devbots section.peer-runtime-picker { display: grid; gap: 12px; justify-items: start; margin: 0; }
-.devbots .peer-runtime-picker > form { inline-size: 100%; }
 .peer-settings-v4 > section.devbots { margin-block-start: 16px; }
-.peer-settings-v4 > h1:has(+ .devbots > :is(.devbot-back, .devbot-edit)) { display: none; }
-.peer-settings-v4 > h1 + .devbots:has(> :is(.devbot-back, .devbot-edit)) { margin-block-start: 0; }
 .peer-settings-v4 .devbot-edit > footer p:empty { flex-basis: 0; }

@@ -192,3 +192,6 @@
 @media (prefers-reduced-motion: reduce) { .bot-eyes, .bots .bot-look, .bot-turning { animation: none; } }
 .bots .bot-danger { border-color: var(--b-danger); color: var(--b-danger); }
 .bot-panel section .bot-quiet + .bot-opts { margin-top: 8px; }
+.bots .bot-load { display: flex; flex: none; align-items: center; gap: 8px; margin: 8px; padding: 9px 10px; border: 0; border-radius: 10px; background: none; color: var(--b-text-2); font: inherit; font-size: 13px; text-align: start; cursor: pointer; }
+.bots .bot-load:hover { background: var(--b-soft); }
+.bots .bot-load[aria-current] { background: var(--b-pick); color: var(--b-text); }
