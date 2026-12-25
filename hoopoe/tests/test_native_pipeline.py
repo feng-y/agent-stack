@@ -5,7 +5,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from chief_time import core_peer, handoff, native_pipeline, pipeline, superagent_effects
+from chief_time import acceptance, core_peer, handoff, native_pipeline, pipeline, superagent_effects
 from chief_time.store import Conflict, Store
 from test_pipeline import DeliveryPipelineTests as Fixtures
 
@@ -13,7 +13,7 @@ from test_pipeline import DeliveryPipelineTests as Fixtures
 class Wire:
     def __init__(self, sha):
         self.sessions, self.sends, self.sha, self.withdrawn = {}, [], sha, set()
-        self.settle = "succeeded"
+        self.settle, self.answer = "succeeded", ""
 
     instance = None  # the double's `state` names none, so a dispatch pins None
 
@@ -33,6 +33,8 @@ class Wire:
         s = self.sessions[k]
         if op == "state":
             return s
+        if op == "response":
+            return {"text": self.answer}
         if op == "withdraw":
             if any(turn["id"] == req["turn"] for turn in s["turns"]):
                 return {"withdrawn": False}
@@ -162,7 +164,7 @@ class NativePipelineTest(unittest.TestCase):
             self.assertEqual(save("draft",0,definition={"name":"Fixture","job":"Pinned v1 fixture role."})["status"],200)
             self.assertEqual(task(1)["status"],409)
             self.assertEqual(save("publish",1)["status"],200)
-            self.assertEqual(task(1,pipeline=pipeline.DEFAULT)["status"],409)
+            self.assertEqual(task(9,pipeline=pipeline.DEFAULT)["status"],200)
             self.assertEqual(task(1,scope="observe")["status"],409)
             self.assertEqual(save("draft",2,definition={"name":"Fixture","job":"Injected","argv":["bad"]})["status"],400)
             initial=task(1)
@@ -195,6 +197,82 @@ class NativePipelineTest(unittest.TestCase):
                 self.assertNotIn("Different v2 fixture role.",submits[0])
                 self.assertEqual(registrations[0]["runtime"],"codex")
                 self.assertEqual(store.todo("work")["authority"],["worktree","launch","send"])
+
+    def answer_fixture(self, d, pipeline_id=pipeline.DEFAULT):
+        """A worktree Development leaves as it found it."""
+        s, sha, plan = self.fixture(d, pipeline_id)
+        s.db.execute("UPDATE worktrees SET base=?", (sha,))
+        prompts, wire = [], Wire(sha)
+
+        def request(req):
+            if req["op"] == "submit":
+                prompts.append(req["text"])
+            return wire(req)
+        return s, sha, {**plan, "checks": []}, wire, request, prompts
+
+    def test_a_written_answer_is_delivered_reviewed_and_repaired_without_a_commit(self):
+        with TemporaryDirectory() as d:
+            s, sha, plan, wire, request, prompts = self.answer_fixture(d)
+            with closing(s):
+                plan["repair_rounds"] = 1
+                wire.answer = "x" * 5000 + "\r\nThe table is never cleaned."
+                step = lambda: native_pipeline.step(s, "work", plan, request)
+                step()
+                self.assertIn("If the goal needs no change to files", prompts[0])
+                delivered = step()
+                self.assertEqual(("stage_completed", sha), (delivered["state"], delivered["candidate"]))
+                evidence = delivered["pipeline"]["stages"][0]["evidence"]
+                self.assertEqual(2, len(evidence))
+                saved = s.row("SELECT a.title FROM artifact_versions v JOIN artifacts a ON a.id=v.artifact_id WHERE v.id=?",
+                              (evidence[1].removeprefix("artifact:"),))
+                self.assertEqual("交付的回答", saved["title"])
+                step()
+                self.assertIn("Development made no commit", prompts[1])
+                self.assertIn(wire.answer, prompts[1])
+                review = next(t for k, v in wire.sessions.items() if ":review:" in k for t in v["turns"])
+                review["response"] = "The cleanup job exists.\nREVIEW-FAIL " + sha
+                self.assertEqual("repair_queued", step()["state"])
+                judged = acceptance.read(s, s.todo("work"))[0]
+                self.assertEqual((None, None, True), (judged["result"], judged["reviewed"], judged["review_exists"]))
+                first, wire.answer = wire.answer, "A job cleans the table every night."
+                step()
+                self.assertIn(first, prompts[2])
+                self.assertIn("The cleanup job exists.", prompts[2])
+                self.assertEqual("stage_completed", step()["state"])
+                step()
+                self.assertIn(wire.answer, prompts[3])
+                self.assertNotIn(first, prompts[3])
+                self.assertEqual("stage_completed", step()["state"])
+                self.assertEqual("verified", step()["state"])
+                self.assertEqual("passed", acceptance.read(s, s.todo("work"))[0]["result"])
+
+    def test_an_answer_that_is_missing_changed_or_bound_for_a_merge_is_not_a_delivery(self):
+        with TemporaryDirectory() as d:
+            s, sha, plan, wire, request, prompts = self.answer_fixture(d)
+            with closing(s):
+                step = lambda: native_pipeline.step(s, "work", plan, request)
+                step()
+                self.assertEqual("the turn left neither a commit nor an answer", step()["reason"])
+                wire.answer = "Found it."
+                self.assertEqual("stage_completed", step()["state"])
+                next(s.root.glob("native-answer-*.md")).write_text("Something else.")
+                with self.assertRaisesRegex(Conflict, "changed after it was recorded"):
+                    step()
+        with TemporaryDirectory() as d:
+            s, sha, plan, wire, request, prompts = self.answer_fixture(d, pipeline.ROOK)
+            with closing(s):
+                wire.answer = "Found it."
+                native_pipeline.step(s, "work", plan, request)
+                self.assertNotIn("If the goal needs no change to files", prompts[0])
+                self.assertEqual("no clean committed candidate", native_pipeline.step(s, "work", plan, request)["reason"])
+
+    def test_a_commit_still_needs_a_check(self):
+        with TemporaryDirectory() as d:
+            s, sha, plan = self.fixture(d, pipeline.DEFAULT)
+            with closing(s):
+                wire, plan = Wire(sha), {**plan, "checks": []}
+                native_pipeline.step(s, "work", plan, wire)
+                self.assertEqual("a commit needs at least one verification command", native_pipeline.step(s, "work", plan, wire)["reason"])
 
     def test_new_claude_development_binds_auto_to_the_owned_worktree_only(self):
         with TemporaryDirectory() as d:

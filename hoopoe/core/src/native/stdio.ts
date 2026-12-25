@@ -50,6 +50,7 @@ async function call(host:NativeRuntimeHost,m:Record<string,unknown>) {
     case 'queue_cancel': return host.changeFollowup(task,str(m,'turn'),num(m,'revision'),'cancel');
     case 'queue_resume': return host.changeFollowup(task,str(m,'turn'),num(m,'revision'),'resume');
     case 'state': return host.inspect(task,num(m,'after',0));
+    case 'response': return host.response(task,str(m,'turn'));
     case 'wait': {
       const timeoutMs=num(m,'timeoutMs');
       if (timeoutMs>120_000) throw new Error('native_invalid_timeoutMs');

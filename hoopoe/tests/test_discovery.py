@@ -77,10 +77,14 @@ class DiscoveryTests(unittest.TestCase):
             for file, text in files.items():
                 (bots / name / file).write_text(text)
         (bots / "big/MEMORY.md").symlink_to(bots / "reviewer/SOUL.md")
+        (bots / "reviewer/memory").mkdir()
+        for file, text in {"style.md": "Short names.\n", "long.md": "x" * 200_000, "data.json": "{}", ".draft.md": "no"}.items():
+            (bots / "reviewer/memory" / file).write_text(text)
         self.assertEqual(self.discover()["bots"], [
-            {"name": "big", "soul": "x" * 5000, "memory": "", "problem": ""},
-            {"name": "huge", "soul": "", "memory": "m", "problem": "SOUL.md：一段职责或记忆最多 128 KB"},
-            {"name": "reviewer", "soul": "Review changes.", "memory": "", "problem": ""}])
+            {"name": "big", "soul": "x" * 5000, "memory": "", "notes": {}, "problem": ""},
+            {"name": "huge", "soul": "", "memory": "m", "notes": {}, "problem": "SOUL.md：一段职责或记忆最多 128 KB"},
+            {"name": "reviewer", "soul": "Review changes.", "memory": "", "notes": {"memory/style.md": "Short names."},
+             "problem": "memory/long.md：一段职责或记忆最多 128 KB"}])
         with patch.object(discovery, "magpie_models", return_value=[{"id": "a"}, {"id": "b"}]) as read:
             self.assertEqual(discovery.magpie(self.catalog), {"port": 3425, "modelCount": 2})
             execution_choices.configure_gateway(self.catalog, 4000)

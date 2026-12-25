@@ -11,6 +11,7 @@ from .execution_choices import gateway, magpie_models
 from .store import Conflict
 
 PROJECTS = 40
+NOTES = 2 * 1024 * 1024  # of all found Bots; a reply between machines holds 4 MB
 
 
 def _recorded_directories():
@@ -100,16 +101,33 @@ def _text(path):
         return "", path.name + " 读不了"
 
 
+def _notes(folder):
+    try:
+        return sorted(p for p in (folder / "memory").iterdir() if p.suffix == ".md" and not p.name.startswith("."))
+    except OSError:
+        return []
+
+
 def bots():
-    """Orca keeps each Bot in ~/.orca/bots/<folder>, with its role in SOUL.md and notes in MEMORY.md."""
+    """Orca keeps each Bot in ~/.orca/bots/<folder>: its role in SOUL.md, its notes in MEMORY.md and memory/<topic>.md."""
     try:
         folders = sorted(p for p in (Path.home() / ".orca/bots").iterdir() if p.is_dir())[:32]
     except OSError:
         return []
-    rows = []
+    rows, left = [], NOTES
     for f in folders:
         (soul, a), (memory, b) = _text(f / "SOUL.md"), _text(f / "MEMORY.md")
-        rows.append({"name": f.name, "soul": soul, "memory": memory, "problem": "；".join(filter(None, (a, b)))})
+        notes, problems = {}, [a, b]
+        for path in _notes(f):
+            text, why = _text(path)
+            left -= len(text.encode())
+            if left < 0:
+                problems.append("memory 里的文件太多，没有全部读进来")
+                break
+            problems.append(why and "memory/" + why)
+            if text:
+                notes["memory/" + path.name] = text
+        rows.append({"name": f.name, "soul": soul, "memory": memory, "notes": notes, "problem": "；".join(filter(None, problems))})
     return [row for row in rows if row["soul"] or row["memory"] or row["problem"]]
 
 

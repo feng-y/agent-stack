@@ -46,7 +46,7 @@ def _definition(program, port, start_file, log):
     def quote(text):  # systemd expands % everywhere and $ in ExecStart
         return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%") + '"'
     env = {**{k: os.environ[k] for k in KEPT if os.environ.get(k)}, "HOOPOE_MANAGER": "systemd"}
-    return "\n".join(["[Unit]", "Description=Hoopoe", "", "[Service]", "ExecStart=" + " ".join(quote(a).replace("$", "$$") for a in argv),
+    return "\n".join(["[Unit]", "Description=Hoopoe", "StartLimitIntervalSec=0", "", "[Service]", "ExecStart=" + " ".join(quote(a).replace("$", "$$") for a in argv),
                       *("Environment=" + quote(f"{k}={v}") for k, v in env.items()), "Restart=always", "RestartSec=2", "UMask=0077",
                       f"StandardOutput=append:{log}", f"StandardError=append:{log}", "", "[Install]", "WantedBy=default.target", ""]).encode()
 
@@ -67,6 +67,7 @@ def load():
         _run("launchctl", "bootstrap", domain, str(path()))
     else:
         _run("systemctl", "--user", "daemon-reload")
+        _run("systemctl", "--user", "reset-failed", UNIT, check=False)  # a person asked: earlier starts do not count against this one
         _run("systemctl", "--user", "enable", "--now", UNIT)
 
 

@@ -230,6 +230,8 @@ test('many short native deltas are carried over, and unconfirmed success cannot 
     emit({kind:'settled',turnId:'first',outcome:'succeeded'});
     await new Promise(resolve=>setImmediate(resolve));
     assert.match(host.inspect('work').turns[0].response,/subtotal_cents > 5000/);
+    assert.equal(host.response('work','first').text,'if subtotal_cents > 5000:\n'+'This condition fixes the boundary test. '.repeat(5));
+    assert.throws(()=>host.response('work','other'),/native_turn_not_settled/);
     await host.submit('work','second','Continue with the fix',2);
     assert.match(calls.at(-1).turn.text,/subtotal_cents > 5000/);
   } finally {await host.close();rmSync(root,{recursive:true,force:true});}

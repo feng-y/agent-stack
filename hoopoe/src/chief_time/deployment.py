@@ -90,7 +90,7 @@ def _task_snapshot(value):
             raise Conflict("snapshot does not match its pinned Pipeline version")
     if "developmentBot" in value:
         from .development_bot import _validated
-        if not binding or binding["id"] != pipeline.ROOK or _validated(value["developmentBot"]).get("origin") != "workspace":
+        if not binding or _validated(value["developmentBot"]).get("origin") != "workspace":
             raise Conflict("invalid Workspace development Bot in task snapshot")
     assets=value.get("artifacts",[])
     if not isinstance(assets,list) or not all(isinstance(x,dict) and isinstance(x.get("title",""),str) for x in assets):

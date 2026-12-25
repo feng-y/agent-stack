@@ -370,6 +370,12 @@ export class NativeRuntimeHost {
     }
     return chunks.reverse().join('');
   }
+  /** The whole answer of a settled turn; `inspect` returns only its end. */
+  response(id: string, turn: string) {
+    this.task(id);
+    if (!this.db.prepare("SELECT 1 FROM runtime_turn WHERE task=? AND id=? AND state='settled'").get(id,turn)) throw new Error('native_turn_not_settled');
+    return {text:this.responseTail(id,turn,1024*1024)};
+  }
   private context(task: Task, input: string): string {
     if (!task.handoff) return input;
     const turns = this.db.prepare("SELECT id,body FROM runtime_turn WHERE task=? AND state='settled' AND outcome='succeeded' ORDER BY rowid DESC LIMIT 6").all(task.id);
