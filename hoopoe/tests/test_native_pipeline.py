@@ -246,6 +246,24 @@ class NativePipelineTest(unittest.TestCase):
                 self.assertEqual("verified", step()["state"])
                 self.assertEqual("passed", acceptance.read(s, s.todo("work"))[0]["result"])
 
+    def test_the_reviewer_of_an_answer_learns_where_the_bot_keeps_its_notes(self):
+        with TemporaryDirectory() as d:
+            s, sha, plan, wire, request, prompts = self.answer_fixture(d)
+            with closing(s):
+                from chief_time import development_bot, workspace_bots
+                catalog = s.root.parent
+                for body in ({"action": "draft", "expect": 0, "definition": {"name": "N", "job": "Private role.", "files": {"memory/a.md": "A note."}}},
+                             {"action": "publish", "expect": 1}):
+                    workspace_bots.update(catalog, {"slug": "n", **body})
+                bot = workspace_bots.pin(catalog, "workspace-bot-n@1")
+                handoff.atomic_json(s.root / handoff.META, {**handoff.meta(s.root), "developmentBot": bot})
+                wire.answer = "Found it."
+                for _ in range(3):
+                    native_pipeline.step(s, "work", plan, request)
+                self.assertIn(str(development_bot.home(s.root, bot)), prompts[1])
+                self.assertTrue((development_bot.home(s.root, bot) / "memory/a.md").is_file())
+                self.assertNotIn("Private role.", prompts[1])
+
     def test_an_answer_that_is_missing_changed_or_bound_for_a_merge_is_not_a_delivery(self):
         with TemporaryDirectory() as d:
             s, sha, plan, wire, request, prompts = self.answer_fixture(d)

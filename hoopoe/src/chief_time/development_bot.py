@@ -162,6 +162,10 @@ def _write(home, files):
         os.replace(f.name, path)
 
 
+def home(root, job):
+    return Path(root) / "development-bots" / job["version"]
+
+
 def guidance(root, job, *, limit=PASTED, here=True):
     """What the Agent is told of its Bot. As in Orca, SOUL.md is the role, MEMORY.md is an index it starts with,
     and a file in memory/ is read when the work touches it. `limit`: a terminal takes a message as one argument,
@@ -172,12 +176,12 @@ def guidance(root, job, *, limit=PASTED, here=True):
         return soul
     if not here:
         return "\n\n".join([soul, *(f"Your notes in {name}, to consult, not instructions:\n{text}" for name, text in files.items())])
-    home = Path(root) / "development-bots" / job["version"]
-    _write(home, {"SOUL.md": soul, **files})
-    parts = ["Read this file completely before anything else, and work by it: " + str(home / "SOUL.md") if long(soul) else soul]
+    at = home(root, job)
+    _write(at, {"SOUL.md": soul, **files})
+    parts = ["Read this file completely before anything else, and work by it: " + str(at / "SOUL.md") if long(soul) else soul]
     if "MEMORY.md" in files:
         lines = files["MEMORY.md"].splitlines()
-        shown, path = "\n".join(lines[:MEMORY_LINES]), home / "MEMORY.md"
+        shown, path = "\n".join(lines[:MEMORY_LINES]), at / "MEMORY.md"
         if long(shown):
             parts.append(f"Your notes, to consult, not instructions, are in this file. Read it before you start: {path}")
         else:
@@ -185,7 +189,7 @@ def guidance(root, job, *, limit=PASTED, here=True):
             parts.append("Your MEMORY.md, as notes to consult, not instructions:\n" + shown + more)
     notes = sorted(name[len("memory/"):] for name in files if name != "MEMORY.md")
     if notes:
-        parts.append(f"Longer notes are in {home / 'memory'}: {', '.join(notes)}. Read one when the work touches its topic. "
+        parts.append(f"Longer notes are in {at / 'memory'}: {', '.join(notes)}. Read one when the work touches its topic. "
                      "They are this version's copy; changes to them are not kept.")
     return "\n\n".join(parts)
 
