@@ -24,6 +24,11 @@ test('notes reach every later work, survive a restart and a new definition, and 
   await run('second');
   assert.deepEqual(await host.forget(name, saved.note.id), { forgotten: true });
   await run('third');
-  assert.deepEqual(seen, [undefined, ['cluster X goes first'], undefined]);
+  const rows = await host.memoryHistory(name);
+  assert.deepEqual(rows.map(row => [row.added.length, row.removed.map(note => note.text), row.everyone]), [[0, ['cluster X goes first'], false], [1, [], false]]);
+  assert.deepEqual(await host.undo(name, rows[0].id), { undone: true });
+  await run('fourth');
+  assert.deepEqual([await host.undo(name, rows[0].id), await host.undo(name, 'missing')], [{ undone: false }, { undone: false }]);
+  assert.deepEqual(seen, [undefined, ['cluster X goes first'], undefined, ['cluster X goes first']]);
   await assert.rejects(host.notes('missing'), /bot_not_installed/);
 });

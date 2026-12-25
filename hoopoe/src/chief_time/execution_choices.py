@@ -18,7 +18,7 @@ from .store import Conflict
 GATEWAY_FILE = ".magpie-gateway.json"
 NATIVE = {"codex": "codex", "claude-code": "claude"}
 LABELS = {"codex": "Codex", "claude-code": "Claude Code"}
-MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+\-]{0,159}\Z")
+MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+\-\[\]]{0,159}\Z")  # Claude Code names a context window as model[1m]
 # Only directives with no executable content are accepted from a picker.
 MAX_MODELS = 8000
 MAX_RESPONSE = 2 * 1024 * 1024
@@ -63,9 +63,41 @@ def executable(kind, *, inventory=None):
     return None
 
 
+def claude_models(settings=None):
+    """The models this machine's Claude Code offers: its three names, and what its own settings add to the picker.
+
+    A machine may point a name at another model (ANTHROPIC_DEFAULT_SONNET_MODEL), so the label says where it goes."""
+    if settings is None:
+        settings = Path(os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home()/".claude")))/"settings.json"
+    try:
+        with Path(settings).open("rb") as f:
+            raw = f.read(MAX_RESPONSE+1)
+        value = json.loads(raw) if len(raw) <= MAX_RESPONSE else {}
+    except (OSError, ValueError):
+        value = {}
+    value = value if isinstance(value, dict) else {}
+    env = value.get("env") if isinstance(value.get("env"), dict) else {}
+    result, seen = [], set()
+    for name, label in (("sonnet","Sonnet"),("opus","Opus"),("haiku","Haiku")):
+        key = "ANTHROPIC_DEFAULT_%s_MODEL" % name.upper()
+        target = env.get(key) or os.environ.get(key)
+        result.append({"id": name, "label": label + (" → " + target[:120] if isinstance(target, str) and target.strip() else "")})
+        seen.add(name)
+    picker = value.get("modelPicker")
+    options = picker.get("options") if isinstance(picker, dict) else None
+    for option in (options if isinstance(options, list) else [])[:2000]:
+        model = option.get("model") if isinstance(option, dict) else None
+        if not model_id(model) or model in seen:
+            continue
+        seen.add(model)
+        label = option.get("label")
+        result.append({"id": model, "label": label[:120] if isinstance(label, str) and label.strip() else model})
+    return result
+
+
 def native_models(kind, cache=None):
     if kind == "claude-code":
-        return [{"id": k, "label": v} for k, v in (("sonnet","Sonnet"),("opus","Opus"),("haiku","Haiku"))]
+        return claude_models(cache)
     if kind != "codex":
         return []
     if cache is None:

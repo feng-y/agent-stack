@@ -241,3 +241,19 @@ class ExecutionChoiceTests(unittest.TestCase):
             ec.configure_gateway(self.catalog,port+1,str(self.key))
             with self.assertRaisesRegex(Conflict,"pinned Magpie gateway changed"):
                 rt.select(self.task,"development")
+
+
+class ClaudeModelsTest(unittest.TestCase):
+    def test_the_models_are_the_ones_this_machines_claude_code_offers(self):
+        import tempfile
+        from chief_time import execution_choices as choices
+        with tempfile.TemporaryDirectory() as d:
+            settings = Path(d) / "settings.json"
+            settings.write_text(json.dumps({"env": {"ANTHROPIC_DEFAULT_SONNET_MODEL": "gate/other[1m]"}, "modelPicker": {"options": [
+                {"model": "gate/opus-x[1m]", "label": "Opus X"}, {"model": "sonnet", "label": "again"}, {"model": "bad model"}, "junk"]}}))
+            with patch.dict(os.environ, {"ANTHROPIC_DEFAULT_OPUS_MODEL": "", "ANTHROPIC_DEFAULT_HAIKU_MODEL": ""}):
+                self.assertEqual(choices.native_models("claude-code", settings), [
+                    {"id": "sonnet", "label": "Sonnet → gate/other[1m]"}, {"id": "opus", "label": "Opus"}, {"id": "haiku", "label": "Haiku"},
+                    {"id": "gate/opus-x[1m]", "label": "Opus X"}])
+                settings.write_text("not json")
+                self.assertEqual([m["id"] for m in choices.native_models("claude-code", settings)], ["sonnet", "opus", "haiku"])

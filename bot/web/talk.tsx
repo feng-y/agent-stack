@@ -3,7 +3,7 @@ import { ArrowUp, Bookmark, Clock } from 'lucide-react';
 import { reason } from '../../ui/host.ts';
 import { sayWhen } from '../src/schedule.ts';
 import { BOT_TEMPLATES, templateBot } from '../src/templates.ts';
-import { sourceLabel, type BotCard, type BotEntry, type BotSummary, type BotTalk, type BotView } from '../src/view.ts';
+import { sourceLabel, type BotCard, type BotEntry, type BotTaskCard, type BotSummary, type BotTalk, type BotView } from '../src/view.ts';
 import type { BotsHost } from './bots-page.tsx';
 import { Face } from './face.tsx';
 
@@ -14,7 +14,7 @@ export type TalkProps = { bot: BotView; bots: BotSummary[]; talk: BotTalk | unde
 /** One Bot's conversation. It has no beginning to choose and no end: there is only this one. */
 export function Talk({ bot, bots, talk, host, how, model, starting, act, go, retry, error }: TalkProps) {
   const log = useRef<HTMLDivElement>(null), stay = useRef(true), entries = talk?.entries ?? [], last = entries.at(-1), chief = bot.id === 'chief';
-  useLayoutEffect(() => { if (stay.current && log.current) log.current.scrollTop = log.current.scrollHeight; }, [last?.id, last?.card?.state, last?.card?.draft.face, talk?.busy, starting]);
+  useLayoutEffect(() => { if (stay.current && log.current) log.current.scrollTop = log.current.scrollHeight; }, [last?.id, last?.card?.state, last?.card?.draft.face, last?.task?.state, talk?.busy, starting]);
   const waiting = chief ? bots.filter(b => b.state === 'need' && b.id !== 'chief') : [];
   const templates = BOT_TEMPLATES.filter(t => !t.main && !bots.some(b => b.id === templateBot(t.id)));
   const kits = chief && !talk?.busy && (starting || entries.length <= 1);
@@ -39,9 +39,11 @@ function Entry({ entry: e, last, bot, bots, host, how, busy, act, go }: EntryPro
   if (e.from === 'me') return <div className="bot-msg bot-me">{e.text}</div>;
   return <article className="bot-msg" data-from={e.from}>
     {e.why && <p className="bot-why"><Clock size={13} aria-hidden="true"/>{e.why}</p>}
+    {e.from === 'task' && <p className="bot-why">{e.report?.state === 'not_started' ? '派出的 Task 没有启动' : '派出的 Task 结束了，这是它留下的结论'}</p>}
     {e.from === 'error' ? <p role="alert">{e.text}</p> : e.text && host.message(e.text)}
     {e.steps && <details className="bot-steps"><summary>看了 {e.steps.length} 处资料{e.steps.some(s => !s.ok) && `，${e.steps.filter(s => !s.ok).length} 处没有读到`}</summary><ul>{e.steps.map((s, i) => <li key={i} data-ok={s.ok}>{s.text}</li>)}</ul></details>}
     {e.hello && last && bot.routines.length > 0 && !busy && <p className="bot-opts"><button type="button" className="bot-btn" onClick={() => void act(() => api.run(bot.id, bot.routines[0]!.id))}>现在先做一次：{bot.routines[0]!.title}</button></p>}
+    {e.task && <TaskCard task={e.task} press={what => void act(() => api.task(bot.id, e.id, what))}/>}
     {e.card && <Card entry={e.id} card={e.card} how={how} bots={bots} api={api} here={bot.id} act={act} go={go}/>}
     {e.kept?.map(n => <p key={n.id}><span className="bot-kept"><Bookmark size={13} aria-hidden="true"/>记住了：{n.text}{n.everyone && '（所有 Bot 都知道）'}<button type="button" onClick={() => void act(async () => { await api.forget(bot.id, n.id); return api.talk(bot.id); })}>撤销</button></span></p>)}
     {e.ask && (e.ask.done ? <><p className="bot-asked">{e.ask.question}</p>{!e.ask.options.some(o => o.label === e.ask!.done) ? null : <p className="bot-quiet">你选了「{e.ask.done}」</p>}</> : <Ask question={e.ask.question}>{e.ask.options.map((o, i) => <button type="button" className={'bot-btn' + (i ? '' : ' bot-main')} key={i} disabled={busy} onClick={() => say(o.label)}>{o.label}{o.hint && <small>{o.hint}</small>}</button>)}</Ask>)}
@@ -66,6 +68,17 @@ function Card({ entry, card: { draft, bot, changed, state, made }, how, bots, ap
       {unfilled && <><dt><label htmlFor={'repo-' + entry}>仓库</label></dt><dd><input id={'repo-' + entry} required value={repo} onChange={e => setRepo(e.target.value)} placeholder="owner/name" autoComplete="off" spellCheck={false}/></dd></>}
       {!bot && <><dt>运行方式</dt><dd>{how}，只读资料和回答，不能替你操作</dd></>}</dl>
     <div className="bot-opts"><button className="bot-btn bot-main" disabled={unfilled && !repo.trim()}>{bot ? '确认修改' : '创建'}</button>{!bot && <button type="button" className="bot-btn" onClick={() => press('look')}>换个样子</button>}<button type="button" className="bot-btn" onClick={() => press('drop')}>不用了</button></div>
+  </form>;
+}
+
+/** A Task the Bot wants to hand down. Nothing exists until the person agrees. */
+function TaskCard({ task, press }: { task: BotTaskCard; press: (what: 'send' | 'drop') => void }) {
+  if (task.state !== 'open') return <p className="bot-quiet">{{ sent: `已确认，正在「${task.channel}」里建 Task…`, made: `Task「${task.title}」已建好。它结束后，结论会回到这里；验收在任务里做。`, failed: `没有派出：${task.error ?? ''}`, gone: '没有派出', old: '已被后面的卡片代替' }[task.state]}</p>;
+  return <form className="bot-plan" aria-label={`派出 Task：${task.title}`} onSubmit={e => { e.preventDefault(); press('send'); }}>
+    <div className="bot-plan-head"><span><b>{task.title}</b><small>还没派出，要改哪里直接说</small></span></div>
+    <dl><dt>项目</dt><dd>{task.channel}</dd><dt>目标</dt><dd>{task.goal}</dd><dt>验收</dt><dd>{task.acceptance}</dd>
+      <dt>会发生什么</dt><dd>在这个项目里建一个工作副本，启动一个 Agent。它可以读和改那里的代码。它拿不到这个 Bot 的记忆。验收仍由你在任务里做。</dd></dl>
+    <div className="bot-opts"><button className="bot-btn bot-main">派出去</button><button type="button" className="bot-btn" onClick={() => press('drop')}>不用了</button></div>
   </form>;
 }
 

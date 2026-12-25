@@ -386,8 +386,12 @@ Skill 会先读 `hoopoe-cli bot guide`，只使用所安装版本支持的命令
 Bot 的执行 runtime 由它的配置决定，不由调用它的 TUI 决定。
 
 Bot Registry 位于本机 Hoopoe 用户状态目录的 `bots/`，不是当前
-Goal 的状态库。这里只接 Bot 对话，暂不将 Bot 回复当作 Todo 验收，
-也不派发 Rook 或 Hoopoe 外部工作。旧版直接通过底层 CLI 安装的记录，
+Goal 的状态库。Bot 的回复不算 Todo 验收，Bot 也不派发 Rook 的工作。
+Bot 可以在回答里提出一个 Task，页面把它显示成卡片。你点「派出去」后，
+Core 在卡片写明的项目里建这个 Task 并启动它，和页面新建 Task 走同一条路径。
+Task 结束时，Core 把结论作为一条条目写回这个 Bot 的对话，只写一次。
+Task 拿不到 Bot 的记忆；验收仍在 Task 里做。没有默认主控执行入口时，
+Task 只登记不启动，对话里会写明原因。旧版直接通过底层 CLI 安装的记录，
 需要在其原有状态目录重新确认后才纳入对应目录的 Bot 列表。
 
 ## Worker inbox receipts (SuperAgent profiles)

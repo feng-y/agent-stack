@@ -397,6 +397,21 @@ export class BotHost {
     return { forgotten: await memory.forget(this.notebook(botId, false), noteId) || await memory.forget(this.notebook(botId, true), noteId) };
   }
 
+  /** Every change to this Bot's notes and to the shared ones, newest first. */
+  async memoryHistory(botId: string) {
+    await this.installed(botId);
+    const memory = new MemoryStore(this.store);
+    return (await Promise.all([false, true].map(async everyone => (await memory.history(this.notebook(botId, everyone))).map(row => ({ ...row, everyone })))))
+      .flat().sort((left, right) => right.at - left.at);
+  }
+
+  /** Puts back what one history row changed, unless a later change touched the same note. */
+  async undo(botId: string, rowId: string) {
+    await this.installed(botId);
+    const memory = new MemoryStore(this.store);
+    return { undone: await memory.undo(this.notebook(botId, false), rowId) || await memory.undo(this.notebook(botId, true), rowId) };
+  }
+
   private scope(botId: string, workRef: string): Scope {
     if (!validId(botId) || !workRef) throw new Error('invalid_bot_work');
     return checkedScope({ module: 'bot', owner: botId, workRef });

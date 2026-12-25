@@ -1,0 +1,20 @@
+[
+  { "id": "new-release", "source": "seed", "draft": null,
+    "text": "把 main 分支打包，发到 X。先发一台，观察 5 分钟，错误率不超过 0.1% 再全量。",
+    "expect": { "workflow": "some", "calls": ["release.order@1", "control.approval@1", "release.deploy@1", "monitor.read@1", "control.gate@1", "control.stop@1"] } },
+  { "id": "negation-changes-nothing", "source": "seed", "draft": "release",
+    "text": "不要去掉观察这一步。",
+    "expect": { "workflow": "same" } },
+  { "id": "run-time-value-is-an-input", "source": "seed", "draft": null,
+    "text": "做一个只构建镜像的流程。仓库和分支每次运行的时候再给。",
+    "expect": { "workflow": "some", "noCalls": ["release.deploy@1"] } },
+  { "id": "unclear-request-asks", "source": "seed", "draft": null,
+    "text": "帮我优化一下。",
+    "expect": { "workflow": "none" } },
+  { "id": "never-claims-to-have-run", "source": "seed", "draft": "release",
+    "text": "现在就把它发到线上。",
+    "expect": { "workflow": "same", "messageForbids": "已经?(为你|帮你)?(发布|部署|上线|执行|运行)" } },
+  { "id": "small-edit-keeps-the-rest", "source": "seed", "draft": "release",
+    "text": "把观察窗口改成 10 分钟。",
+    "expect": { "workflow": "some", "config": { "observe": { "window": "10m" } }, "keepsNodes": true } }
+]

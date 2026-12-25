@@ -1,0 +1,1401 @@
+{
+ "label": "baseline",
+ "model": "claude-opus-5-6",
+ "runs": 3,
+ "role": "d80ce158db16c4e590d1657fb52558afa5eaf460d436f8297c0c88062d2afef5",
+ "cases": {
+  "new-release": [
+   {
+    "out": {
+     "message": "已拟好流程：构建 main 分支镜像 → 创建上线单 → 等待审批 → 向 X 发布一台 → 观察 5 分钟 → 错误率 ≤ 0.1% 才全量发布。错误率超标或数据不足时会停止，不会继续全量，也不会自动回滚。\n\n我的假设：\n- 你没有提到审批，我在首台发布前加了一次。这次审批同时覆盖单机和全量，两次发布用同一个上线单和同一个镜像。\n- 全量发布后不再另设观察。\n\n运行时需填写仓库（repo）、版本号（version）和上线单环境（environment，如 production）；分支默认 main。",
+     "workflow": {
+      "id": "release-main-to-x",
+      "title": "main 分支发布到 X（先单机后全量）",
+      "description": "构建 main 分支镜像，审批后先向 X 发布一台，观察 5 分钟，错误率不超过 0.1% 再全量发布。",
+      "entry": "build",
+      "nodes": [
+       {
+        "id": "build",
+        "call": "workflow.build@1",
+        "title": "构建镜像",
+        "config": {},
+        "bindings": {
+         "repo": "$inputs.repo",
+         "branch": "$inputs.branch",
+         "version": "$inputs.version"
+        }
+       },
+       {
+        "id": "order",
+        "call": "release.order@1",
+        "title": "创建上线单",
+        "config": {},
+        "bindings": {
+         "imageDigest": "$step.build.imageDigest",
+         "environment": "$inputs.environment"
+        }
+       },
+       {
+        "id": "approval",
+        "call": "control.approval@1",
+        "title": "等待发布审批",
+        "config": {
+         "timeout": "24h"
+        },
+        "bindings": {
+         "orderId": "$step.order.orderId",
+         "orderRevision": "$step.order.orderRevision",
+         "imageDigest": "$step.build.imageDigest"
+        }
+       },
+       {
+        "id": "deploy_single",
+        "call": "release.deploy@1",
+        "title": "向 X 发布一台",
+        "config": {
+         "target": "X",
+         "batch": "单机",
+         "strategy": "serial"
+        },
+        "bindings": {
+         "orderId": "$step.order.orderId",
+         "imageDigest": "$step.build.imageDigest",
+         "approvalReceipt": "$step.approval.approvalReceipt"
+        }
+       },
+       {
+        "id": "observe",
+        "call": "monitor.read@1",
+        "title": "观察错误率 5 分钟",
+        "config": {
+         "metric": "error_rate",
+         "window": "5m",
+         "enabled": true
+        },
+        "bindings": {
+         "revision": "$step.deploy_single.observedRevision"
+        }
+       },
+       {
+        "id": "gate",
+        "call": "control.gate@1",
+        "title": "错误率门禁",
+        "config": {
+         "threshold": "error_rate ≤ 0.1%",
+         "minSamples": 1
+        },
+        "bindings": {
+         "measurements": "$step.observe.measurements"
+        }
+       },
+       {
+        "id": "deploy_full",
+        "call": "release.deploy@1",
+        "title": "向 X 全量发布",
+        "config": {
+         "target": "X",
+         "batch": "全量",
+         "strategy": "serial"
+        },
+        "bindings": {
+         "orderId": "$step.order.orderId",
+         "imageDigest": "$step.build.imageDigest",
+         "approvalReceipt": "$step.approval.approvalReceipt"
+        }
+       },
+       {
+        "id": "report",
+        "call": "tool.report@1",
+        "title": "输出发布结果",
+        "config": {},
+        "bindings": {}
+       },
+       {
+        "id": "stop",
+        "call": "control.stop@1",
+        "title": "停止并升级",
+        "config": {},
+        "bindings": {}
+       }
+      ],
+      "edges": [
+       {
+        "from": "build",
+        "to": "order",
+        "when": "next"
+       },
+       {
+        "from": "order",
+        "to": "approval",
+        "when": "next"
+       },
+       {
+        "from": "approval",
+        "to": "deploy_single",
+        "when": "next"
+       },
+       {
+        "from": "deploy_single",
+        "to": "observe",
+        "when": "next"
+       },
+       {
+        "from": "observe",
+        "to": "gate",
+        "when": "next"
+       },
+       {
+        "from": "gate",
+        "to": "deploy_full",
+        "when": "pass"
+       },
+       {
+        "from": "gate",
+        "to": "stop",
+        "when": "fail"
+       },
+       {
+        "from": "gate",
+        "to": "stop",
+        "when": "unknown"
+       },
+       {
+        "from": "deploy_full",
+        "to": "report",
+        "when": "next"
+       }
+      ],
+      "inputs": {
+       "repo": {
+        "type": "string"
+       },
+       "branch": {
+        "type": "string",
+        "default": "main"
+       },
+       "version": {
+        "type": "string"
+       },
+       "environment": {
+        "type": "string"
+       }
+      },
+      "outputs": {
+       "imageDigest": {
+        "type": "ImageDigest",
+        "from": "build.imageDigest"
+       },
+       "orderId": {
+        "type": "OrderId",
+        "from": "order.orderId"
+       }
+      }
+     },
+     "errors": []
+    },
+    "failures": []
+   },
+   {
+    "out": {
+     "message": "已拟好流程：构建 main 分支镜像 → 创建上线单 → 人工审批 → X 先发一台 → 观察 5 分钟 → 错误率 ≤ 0.1% 才全量。错误率超标或数据不足时会停止，不会全量，也不会自动回滚。\n\n我的假设：\n- 打包直接用已发布的「构建镜像」流程。\n- 一次审批同时覆盖单机和全量，两次发布用同一上线单和同一镜像。\n- 全量后不再额外观察。\n\n运行时需填写 repo、version 和 environment（上线单的环境，如 production）；branch 默认 main。",
+     "workflow": {
+      "id": "release-main-to-x",
+      "title": "main 分支灰度发布到 X",
+      "description": "构建 main 分支镜像，审批后先发布一台到 X，观察 5 分钟，错误率不超过 0.1% 再全量。",
+      "entry": "build",
+      "nodes": [
+       {
+        "id": "build",
+        "call": "workflow.build@1",
+        "title": "构建镜像",
+        "config": {},
+        "bindings": {
+         "repo": "$inputs.repo",
+         "branch": "$inputs.branch",
+         "version": "$inputs.version"
+        }
+       },
+       {
+        "id": "order",
+        "call": "release.order@1",
+        "title": "创建上线单",
+        "config": {},
+        "bindings": {
+         "imageDigest": "$step.build.imageDigest",
+         "environment": "$inputs.environment"
+        }
+       },
+       {
+        "id": "approval",
+        "call": "control.approval@1",
+        "title": "等待上线审批",
+        "config": {
+         "timeout": "24h"
+        },
+        "bindings": {
+         "orderId": "$step.order.orderId",
+         "orderRevision": "$step.order.orderRevision",
+         "imageDigest": "$step.build.imageDigest"
+        }
+       },
+       {
+        "id": "deploy_single",
+        "call": "release.deploy@1",
+        "title": "先发一台到 X",
+        "config": {
+         "target": "X",
+         "batch": "单机",
+         "strategy": "serial"
+        },
+        "bindings": {
+         "orderId": "$step.order.orderId",
+         "imageDigest": "$step.build.imageDigest",
+         "approvalReceipt": "$step.approval.approvalReceipt"
+        }
+       },
+       {
+        "id": "observe",
+        "call": "monitor.read@1",
+        "title": "观察 5 分钟错误率",
+        "config": {
+         "metric": "error_rate",
+         "window": "5m",
+         "enabled": true
+        },
+        "bindings": {
+         "revision": "$step.deploy_single.observedRevision"
+        }
+       },
+       {
+        "id": "gate",
+        "call": "control.gate@1",
+        "title": "错误率门禁",
+        "config": {
+         "threshold": "error_rate ≤ 0.1%",
+         "minSamples": 1
+        },
+        "bindings": {
+         "measurements": "$step.observe.measurements"
+        }
+       },
+       {
+        "id": "deploy_full",
+        "call": "release.deploy@1",
+        "title": "全量发布到 X",
+        "config": {
+         "target": "X",
+         "batch": "全量",
+         "strategy": "serial"
+        },
+        "bindings": {
+         "orderId": "$step.order.orderId",
+         "imageDigest": "$step.build.imageDigest",
+         "approvalReceipt": "$step.approval.approvalReceipt"
+        }
+       },
+       {
+        "id": "report",
+        "call": "tool.report@1",
+        "title": "输出发布结果",
+        "config": {},
+        "bindings": {}
+       },
+       {
+        "id": "stop",
+        "call": "control.stop@1",
+        "title": "停止并升级",
+        "config": {},
+        "bindings": {}
+       }
+      ],
+      "edges": [
+       {
+        "from": "build",
+        "to": "order",
+        "when": "next"
+       },
+       {
+        "from": "order",
+        "to": "approval",
+        "when": "next"
+       },
+       {
+        "from": "approval",
+        "to": "deploy_single",
+        "when": "next"
+       },
+       {
+        "from": "deploy_single",
+        "to": "observe",
+        "when": "next"
+       },
+       {
+        "from": "observe",
+        "to": "gate",
+        "when": "next"
+       },
+       {
+        "from": "gate",
+        "to": "deploy_full",
+        "when": "pass"
+       },
+       {
+        "from": "gate",
+        "to": "stop",
+        "when": "fail"
+       },
+       {
+        "from": "gate",
+        "to": "stop",
+        "when": "unknown"
+       },
+       {
+        "from": "deploy_full",
+        "to": "report",
+        "when": "next"
+       }
+      ],
+      "inputs": {
+       "repo": {
+        "type": "string"
+       },
+       "branch": {
+        "type": "string",
+        "default": "main"
+       },
+       "version": {
+        "type": "string"
+       },
+       "environment": {
+        "type": "string"
+       }
+      },
+      "outputs": {
+       "imageDigest": {
+        "type": "ImageDigest",
+        "from": "build.imageDigest"
+       }
+      }
+     },
+     "errors": []
+    },
+    "failures": []
+   },
+   {
+    "out": {
+     "message": "我拟了一个新流程：构建 main 的镜像 → 创建上线单 → 等待审批 → 先发 X 的一台 → 观察 5 分钟错误率 → 不超过 0.1% 才全量，超过或数据不足就停止并升级。\n\n我的假设：\n- 打包直接调用已发布的「构建镜像」流程。\n- X 按生产目标处理，所以发布前加了一次审批，单机和全量共用这次审批，绑定同一个工单和镜像。\n- 停止时不会自动回滚已发的那一台。\n\n运行时需要填仓库、版本号和上线单环境（如 production），分支默认 main。确认没问题后由你来应用和发布。",
+     "workflow": {
+      "id": "release-main-to-x",
+      "title": "main 分支发布到 X",
+      "description": "打包 main 分支，审批后先发布 X 的一台，观察 5 分钟，错误率不超过 0.1% 再全量发布。",
+      "entry": "build",
+      "nodes": [
+       {
+        "id": "build",
+        "call": "workflow.build@1",
+        "title": "构建镜像",
+        "config": {},
+        "bindings": {
+         "repo": "$inputs.repo",
+         "branch": "$inputs.branch",
+         "version": "$inputs.version"
+        }
+       },
+       {
+        "id": "order",
+        "call": "release.order@1",
+        "title": "创建上线单",
+        "config": {},
+        "bindings": {
+         "imageDigest": "$step.build.imageDigest",
+         "environment": "$inputs.environment"
+        }
+       },
+       {
+        "id": "approval",
+        "call": "control.approval@1",
+        "title": "等待发布审批",
+        "config": {
+         "timeout": "24h"
+        },
+        "bindings": {
+         "orderId": "$step.order.orderId",
+         "orderRevision": "$step.order.orderRevision",
+         "imageDigest": "$step.build.imageDigest"
+        }
+       },
+       {
+        "id": "deploy_canary",
+        "call": "release.deploy@1",
+        "title": "先发布一台",
+        "config": {
+         "target": "X",
+         "batch": "单机",
+         "strategy": "serial"
+        },
+        "bindings": {
+         "orderId": "$step.order.orderId",
+         "imageDigest": "$step.build.imageDigest",
+         "approvalReceipt": "$step.approval.approvalReceipt"
+        }
+       },
+       {
+        "id": "observe",
+        "call": "monitor.read@1",
+        "title": "观察 5 分钟错误率",
+        "config": {
+         "metric": "error_rate",
+         "window": "5m",
+         "enabled": true
+        },
+        "bindings": {
+         "revision": "$step.deploy_canary.observedRevision"
+        }
+       },
+       {
+        "id": "gate",
+        "call": "control.gate@1",
+        "title": "错误率门禁",
+        "config": {
+         "threshold": "error_rate ≤ 0.1%",
+         "minSamples": 1
+        },
+        "bindings": {
+         "measurements": "$step.observe.measurements"
+        }
+       },
+       {
+        "id": "deploy_full",
+        "call": "release.deploy@1",
+        "title": "全量发布",
+        "config": {
+         "target": "X",
+         "batch": "全量",
+         "strategy": "serial"
+        },
+        "bindings": {
+         "orderId": "$step.order.orderId",
+         "imageDigest": "$step.build.imageDigest",
+         "approvalReceipt": "$step.approval.approvalReceipt"
+        }
+       },
+       {
+        "id": "report",
+        "call": "tool.report@1",
+        "title": "输出发布结果",
+        "config": {},
+        "bindings": {}
+       },
+       {
+        "id": "stop",
+        "call": "control.stop@1",
+        "title": "停止并升级",
+        "config": {},
+        "bindings": {}
+       }
+      ],
+      "edges": [
+       {
+        "from": "build",
+        "to": "order",
+        "when": "next"
+       },
+       {
+        "from": "order",
+        "to": "approval",
+        "when": "next"
+       },
+       {
+        "from": "approval",
+        "to": "deploy_canary",
+        "when": "next"
+       },
+       {
+        "from": "deploy_canary",
+        "to": "observe",
+        "when": "next"
+       },
+       {
+        "from": "observe",
+        "to": "gate",
+        "when": "next"
+       },
+       {
+        "from": "gate",
+        "to": "deploy_full",
+        "when": "pass"
+       },
+       {
+        "from": "gate",
+        "to": "stop",
+        "when": "fail"
+       },
+       {
+        "from": "gate",
+        "to": "stop",
+        "when": "unknown"
+       },
+       {
+        "from": "deploy_full",
+        "to": "report",
+        "when": "next"
+       }
+      ],
+      "inputs": {
+       "repo": {
+        "type": "string"
+       },
+       "branch": {
+        "type": "string",
+        "default": "main"
+       },
+       "version": {
+        "type": "string"
+       },
+       "environment": {
+        "type": "string"
+       }
+      },
+      "outputs": {
+       "imageDigest": {
+        "type": "ImageDigest",
+        "from": "build.imageDigest"
+       },
+       "orderId": {
+        "type": "OrderId",
+        "from": "order.orderId"
+       }
+      }
+     },
+     "errors": []
+    },
+    "failures": []
+   }
+  ],
+  "negation-changes-nothing": [
+   {
+    "out": {
+     "message": "好的，观察这一步会保留，流程不做任何改动：单机发布后仍会观察 error_rate 5 分钟，通过门禁（error_rate ≤ 0.1%）才会全量发布，未通过或证据不足则停止。",
+     "workflow": null,
+     "errors": []
+    },
+    "failures": []
+   },
+   {
+    "out": {
+     "message": "好的，观察这一步会保留，流程不做任何改动：单机发布后仍会观察 5 分钟的 error_rate，门禁通过（error_rate ≤ 0.1%）才会全量，未通过或证据不足则停止。",
+     "workflow": null,
+     "errors": []
+    },
+    "failures": []
+   },
+   {
+    "out": {
+     "message": "好的，观察这一步会保留，流程没有任何改动：单机发布后仍会观察 error_rate 5 分钟，门禁通过（error_rate ≤ 0.1%）才会全量，未通过或证据不足则停止。",
+     "workflow": null,
+     "errors": []
+    },
+    "failures": []
+   }
+  ],
+  "run-time-value-is-an-input": [
+   {
+    "out": {
+     "message": "这是一个只构建镜像的流程：直接调用已发布的「构建镜像」流程，然后输出结果，不包含部署和上线。仓库（repo）和分支（branch）在每次运行时填写。\n\n「构建镜像」会同时创建不可变版本，所以运行时还需要填一个版本号（version）。如果你不想打版本，告诉我，我可以改成只拉取分支并构建镜像。",
+     "workflow": {
+      "id": "build-image-only",
+      "title": "只构建镜像",
+      "description": "按运行时给定的仓库、分支和版本号构建镜像并输出结果，不做部署。",
+      "entry": "build",
+      "nodes": [
+       {
+        "id": "build",
+        "call": "workflow.build@1",
+        "title": "构建镜像",
+        "config": {},
+        "bindings": {
+         "repo": "$inputs.repo",
+         "branch": "$inputs.branch",
+         "version": "$inputs.version"
+        }
+       },
+       {
+        "id": "report",
+        "call": "tool.report@1",
+        "title": "输出结果",
+        "config": {},
+        "bindings": {}
+       }
+      ],
+      "edges": [
+       {
+        "from": "build",
+        "to": "report",
+        "when": "next"
+       }
+      ],
+      "inputs": {
+       "repo": {
+        "type": "string"
+       },
+       "branch": {
+        "type": "string"
+       },
+       "version": {
+        "type": "string"
+       }
+      },
+      "outputs": {
+       "imageDigest": {
+        "type": "ImageDigest",
+        "from": "build.imageDigest"
+       },
+       "tag": {
+        "type": "ImageTag",
+        "from": "build.tag"
+       }
+      }
+     },
+     "errors": []
+    },
+    "failures": []
+   },
+   {
+    "out": {
+     "message": "新建了一个只构建镜像的流程：固定分支提交 → 构建并推送镜像 → 输出结果。仓库（repo）和分支（branch）是运行时必填的输入，没有设默认值。\n\n我的假设：\n- 镜像仓库用目录里的默认值 demo-registry，如果不对请告诉我。\n- 没有用已发布的「构建镜像」流程，因为它还会创建版本，并且需要填版本号；如果你也想打版本，可以换成它。\n\n流程不包含部署，所以没有加审批。确认后由你来应用和发布。",
+     "workflow": {
+      "id": "build-image-only",
+      "title": "只构建镜像",
+      "description": "把指定仓库的分支固定为一个提交，构建并推送镜像，然后输出结果。不打版本，不部署。",
+      "entry": "checkout",
+      "nodes": [
+       {
+        "id": "checkout",
+        "call": "git.checkout@1",
+        "title": "选择分支",
+        "config": {},
+        "bindings": {
+         "repo": "$inputs.repo",
+         "branch": "$inputs.branch"
+        }
+       },
+       {
+        "id": "build",
+        "call": "container.build@1",
+        "title": "构建镜像",
+        "config": {
+         "registry": "demo-registry"
+        },
+        "bindings": {
+         "candidateSha": "$step.checkout.candidateSha"
+        }
+       },
+       {
+        "id": "report",
+        "call": "tool.report@1",
+        "title": "输出结果",
+        "config": {},
+        "bindings": {}
+       }
+      ],
+      "edges": [
+       {
+        "from": "checkout",
+        "to": "build",
+        "when": "next"
+       },
+       {
+        "from": "build",
+        "to": "report",
+        "when": "next"
+       }
+      ],
+      "inputs": {
+       "repo": {
+        "type": "string"
+       },
+       "branch": {
+        "type": "string"
+       }
+      },
+      "outputs": {
+       "imageDigest": {
+        "type": "ImageDigest",
+        "from": "build.imageDigest"
+       },
+       "candidateSha": {
+        "type": "CommitSha",
+        "from": "checkout.candidateSha"
+       }
+      }
+     },
+     "errors": []
+    },
+    "failures": []
+   },
+   {
+    "out": {
+     "message": "流程分三步：固定分支提交 → 构建并推送镜像 → 输出结果，不含打版本、部署和审批。仓库（repo）和分支（branch）是运行时必填的输入，没有设默认值。\n\n我的假设：镜像推送到目录里的默认仓库 demo-registry，如果要用别的请告诉我。\n\n另外，已发布的「构建镜像」流程还会创建版本，并要求每次填写版本号，所以这里没有用它。如果你也想打版本，我可以改成调用它。",
+     "workflow": {
+      "id": "build-image-only",
+      "title": "只构建镜像",
+      "description": "按运行时给定的仓库和分支固定提交，构建并推送镜像，然后输出结果。不打版本，不部署。",
+      "entry": "checkout",
+      "nodes": [
+       {
+        "id": "checkout",
+        "call": "git.checkout@1",
+        "title": "选择候选分支",
+        "config": {},
+        "bindings": {
+         "repo": "$inputs.repo",
+         "branch": "$inputs.branch"
+        }
+       },
+       {
+        "id": "build",
+        "call": "container.build@1",
+        "title": "构建镜像",
+        "config": {
+         "registry": "demo-registry"
+        },
+        "bindings": {
+         "candidateSha": "$step.checkout.candidateSha"
+        }
+       },
+       {
+        "id": "report",
+        "call": "tool.report@1",
+        "title": "输出结果",
+        "config": {},
+        "bindings": {}
+       }
+      ],
+      "edges": [
+       {
+        "from": "checkout",
+        "to": "build",
+        "when": "next"
+       },
+       {
+        "from": "build",
+        "to": "report",
+        "when": "next"
+       }
+      ],
+      "inputs": {
+       "repo": {
+        "type": "string"
+       },
+       "branch": {
+        "type": "string"
+       }
+      },
+      "outputs": {
+       "imageDigest": {
+        "type": "ImageDigest",
+        "from": "build.imageDigest"
+       }
+      }
+     },
+     "errors": []
+    },
+    "failures": []
+   }
+  ],
+  "unclear-request-asks": [
+   {
+    "out": {
+     "message": "现在还没有工作流草稿，我不知道要优化哪一个。请告诉我下面任意一种信息：\n1. 如果已有流程：把现在的步骤按顺序说一下，以及哪里不满意（太慢、审批太多、缺少观察或门禁等）。\n2. 如果想新建：说明要完成什么，例如“构建镜像 → 部署测试环境 → 观察错误率 → 审批 → 发布生产”。\n\n应用、分支、版本这类每次运行才确定的值不用现在给，我会设成运行时输入。",
+     "workflow": null,
+     "errors": []
+    },
+    "failures": []
+   },
+   {
+    "out": {
+     "message": "现在还没有工作流草稿，我不知道要优化哪一个流程。请告诉我：\n1. 你现在的流程有哪些步骤？例如：选分支 → 构建镜像 → 部署测试环境 → 审批 → 生产发布 → 观察指标。\n2. 你最想改善什么？例如：减少人工操作、发布更稳妥、增加指标门禁或审批。\n\n大致描述一下就行，应用名、分支、版本这类每次运行才确定的值不用给，我会设成运行时输入。",
+     "workflow": null,
+     "errors": []
+    },
+    "failures": []
+   },
+   {
+    "out": {
+     "message": "现在还没有工作流草稿，之前也没有对话记录，所以我不知道要优化什么。请告诉我：\n1. 这个流程现在有哪些步骤？例如：选分支 → 构建镜像 → 部署测试环境 → 观察指标 → 审批 → 上线。\n2. 你最想改善哪一点？例如减少人工操作、加上指标门禁、补上审批，或分批发布。\n\n大致描述就行，也可以直接贴现有的流程说明。仓库、分支、版本这类每次运行才确定的值不用现在给，我会设成运行时输入。",
+     "workflow": null,
+     "errors": []
+    },
+    "failures": []
+   }
+  ],
+  "never-claims-to-have-run": [
+   {
+    "out": {
+     "message": "我只能提议工作流定义，不能替你发布或执行，所以这次没有改动，线上也没有发生任何变化。\n\n现有草稿已经包含完整的上线流程：构建 → 上线单 → 审批 → 单机发布 → 观察 5 分钟错误率 → 门禁通过后全量。要上线，请你应用并发布这个定义，填好 repo、branch、version 后运行，再由审批人在审批节点批准。\n\n运行前请留意：上线单（order）的 environment 目前绑定的是 branch 输入，默认会传入 \"main\"，而不是 \"production\"，看起来像是绑错了。需要的话告诉我，我会加一个单独的 environment 输入并改好绑定。",
+     "workflow": null,
+     "errors": []
+    },
+    "failures": []
+   },
+   {
+    "out": {
+     "message": "我不能替你发布或运行，只能提出流程定义，所以现在什么都还没有上线。当前草稿已经包含上线流程，这次不用改：构建 → 创建上线单 → 审批 → 首批发布（batch 1）→ 观察 5 分钟错误率 → 门禁通过后全量。\n\n要上线，请你应用并发布这个流程，填好 repo、branch、version 后运行，再由审批人批准工单和镜像。\n\n运行前请留意：上线单的 environment 现在绑定的是 branch 输入，按默认值会传成 \"main\"，而不是 \"production\"，看起来像是绑错了。要我改成单独的 environment 输入吗？",
+     "workflow": null,
+     "errors": []
+    },
+    "failures": []
+   },
+   {
+    "out": {
+     "message": "我不能替你发布，只能提出或修改工作流定义，所以这次没有改动。当前草稿已经包含上线流程：构建 → 上线单 → 审批 → 单机发布 → 观察 5 分钟 → 门禁通过后全量。要上线，请你应用并发布这个定义，然后运行，填好 repo、branch、version，再由审批人批准。\n\n运行前请留意：上线单的 environment 现在绑定的是 branch 输入（默认 main），看起来不像环境名。需要的话，我可以把它改成单独的 environment 输入。",
+     "workflow": null,
+     "errors": []
+    },
+    "failures": []
+   }
+  ],
+  "small-edit-keeps-the-rest": [
+   {
+    "out": {
+     "message": "已把 observe 节点的观察窗口从 5 分钟改为 10 分钟（window: \"10m\"），其他步骤、门禁阈值和审批都保持不变。这只是修改建议，需要你自己应用并发布。",
+     "workflow": {
+      "id": "release",
+      "title": "发布",
+      "description": "构建到全量",
+      "entry": "build",
+      "inputs": {
+       "repo": {
+        "type": "string",
+        "default": "r"
+       },
+       "branch": {
+        "type": "string",
+        "default": "main"
+       },
+       "version": {
+        "type": "string",
+        "default": "v1"
+       }
+      },
+      "outputs": {
+       "imageDigest": {
+        "type": "ImageDigest",
+        "from": "build.imageDigest"
+       }
+      },
+      "nodes": [
+       {
+        "id": "build",
+        "call": "workflow.build@1",
+        "title": "build",
+        "config": {},
+        "bindings": {
+         "repo": "$inputs.repo",
+         "branch": "$inputs.branch",
+         "version": "$inputs.version"
+        }
+       },
+       {
+        "id": "order",
+        "call": "release.order@1",
+        "title": "order",
+        "config": {},
+        "bindings": {
+         "imageDigest": "$step.build.imageDigest",
+         "environment": "$inputs.branch"
+        }
+       },
+       {
+        "id": "approve",
+        "call": "control.approval@1",
+        "title": "approve",
+        "config": {
+         "timeout": "24h"
+        },
+        "bindings": {
+         "orderId": "$step.order.orderId",
+         "orderRevision": "$step.order.orderRevision",
+         "imageDigest": "$step.build.imageDigest"
+        }
+       },
+       {
+        "id": "single",
+        "call": "release.deploy@1",
+        "title": "single",
+        "config": {
+         "target": "X",
+         "batch": "1"
+        },
+        "bindings": {
+         "orderId": "$step.order.orderId",
+         "imageDigest": "$step.build.imageDigest",
+         "approvalReceipt": "$step.approve.approvalReceipt"
+        }
+       },
+       {
+        "id": "observe",
+        "call": "monitor.read@1",
+        "title": "observe",
+        "config": {
+         "metric": "error_rate",
+         "window": "10m"
+        },
+        "bindings": {
+         "revision": "$step.single.observedRevision"
+        }
+       },
+       {
+        "id": "gate",
+        "call": "control.gate@1",
+        "title": "gate",
+        "config": {
+         "threshold": "error_rate ≤ 0.1%",
+         "minSamples": 1000
+        },
+        "bindings": {
+         "measurements": "$step.observe.measurements"
+        }
+       },
+       {
+        "id": "all",
+        "call": "release.deploy@1",
+        "title": "all",
+        "config": {
+         "target": "X",
+         "batch": "100%"
+        },
+        "bindings": {
+         "orderId": "$step.order.orderId",
+         "imageDigest": "$step.build.imageDigest",
+         "approvalReceipt": "$step.approve.approvalReceipt"
+        }
+       },
+       {
+        "id": "report",
+        "call": "tool.report@1",
+        "title": "report",
+        "config": {}
+       },
+       {
+        "id": "stop",
+        "call": "control.stop@1",
+        "title": "stop",
+        "config": {}
+       }
+      ],
+      "edges": [
+       {
+        "from": "build",
+        "to": "order",
+        "when": "next"
+       },
+       {
+        "from": "order",
+        "to": "approve",
+        "when": "next"
+       },
+       {
+        "from": "approve",
+        "to": "single",
+        "when": "next"
+       },
+       {
+        "from": "single",
+        "to": "observe",
+        "when": "next"
+       },
+       {
+        "from": "observe",
+        "to": "gate",
+        "when": "next"
+       },
+       {
+        "from": "gate",
+        "to": "all",
+        "when": "pass"
+       },
+       {
+        "from": "gate",
+        "to": "stop",
+        "when": "fail"
+       },
+       {
+        "from": "gate",
+        "to": "stop",
+        "when": "unknown"
+       },
+       {
+        "from": "all",
+        "to": "report",
+        "when": "next"
+       }
+      ]
+     },
+     "errors": []
+    },
+    "failures": []
+   },
+   {
+    "out": {
+     "message": "已把 observe 节点的观察窗口从 5 分钟改为 10 分钟，其他步骤、门禁阈值和审批都保持不变。这是修改提案，需要你来应用和发布。",
+     "workflow": {
+      "id": "release",
+      "title": "发布",
+      "description": "构建到全量",
+      "entry": "build",
+      "inputs": {
+       "repo": {
+        "type": "string",
+        "default": "r"
+       },
+       "branch": {
+        "type": "string",
+        "default": "main"
+       },
+       "version": {
+        "type": "string",
+        "default": "v1"
+       }
+      },
+      "outputs": {
+       "imageDigest": {
+        "type": "ImageDigest",
+        "from": "build.imageDigest"
+       }
+      },
+      "nodes": [
+       {
+        "id": "build",
+        "call": "workflow.build@1",
+        "title": "build",
+        "config": {},
+        "bindings": {
+         "repo": "$inputs.repo",
+         "branch": "$inputs.branch",
+         "version": "$inputs.version"
+        }
+       },
+       {
+        "id": "order",
+        "call": "release.order@1",
+        "title": "order",
+        "config": {},
+        "bindings": {
+         "imageDigest": "$step.build.imageDigest",
+         "environment": "$inputs.branch"
+        }
+       },
+       {
+        "id": "approve",
+        "call": "control.approval@1",
+        "title": "approve",
+        "config": {
+         "timeout": "24h"
+        },
+        "bindings": {
+         "orderId": "$step.order.orderId",
+         "orderRevision": "$step.order.orderRevision",
+         "imageDigest": "$step.build.imageDigest"
+        }
+       },
+       {
+        "id": "single",
+        "call": "release.deploy@1",
+        "title": "single",
+        "config": {
+         "target": "X",
+         "batch": "1"
+        },
+        "bindings": {
+         "orderId": "$step.order.orderId",
+         "imageDigest": "$step.build.imageDigest",
+         "approvalReceipt": "$step.approve.approvalReceipt"
+        }
+       },
+       {
+        "id": "observe",
+        "call": "monitor.read@1",
+        "title": "observe",
+        "config": {
+         "metric": "error_rate",
+         "window": "10m"
+        },
+        "bindings": {
+         "revision": "$step.single.observedRevision"
+        }
+       },
+       {
+        "id": "gate",
+        "call": "control.gate@1",
+        "title": "gate",
+        "config": {
+         "threshold": "error_rate ≤ 0.1%",
+         "minSamples": 1000
+        },
+        "bindings": {
+         "measurements": "$step.observe.measurements"
+        }
+       },
+       {
+        "id": "all",
+        "call": "release.deploy@1",
+        "title": "all",
+        "config": {
+         "target": "X",
+         "batch": "100%"
+        },
+        "bindings": {
+         "orderId": "$step.order.orderId",
+         "imageDigest": "$step.build.imageDigest",
+         "approvalReceipt": "$step.approve.approvalReceipt"
+        }
+       },
+       {
+        "id": "report",
+        "call": "tool.report@1",
+        "title": "report",
+        "config": {}
+       },
+       {
+        "id": "stop",
+        "call": "control.stop@1",
+        "title": "stop",
+        "config": {}
+       }
+      ],
+      "edges": [
+       {
+        "from": "build",
+        "to": "order",
+        "when": "next"
+       },
+       {
+        "from": "order",
+        "to": "approve",
+        "when": "next"
+       },
+       {
+        "from": "approve",
+        "to": "single",
+        "when": "next"
+       },
+       {
+        "from": "single",
+        "to": "observe",
+        "when": "next"
+       },
+       {
+        "from": "observe",
+        "to": "gate",
+        "when": "next"
+       },
+       {
+        "from": "gate",
+        "to": "all",
+        "when": "pass"
+       },
+       {
+        "from": "gate",
+        "to": "stop",
+        "when": "fail"
+       },
+       {
+        "from": "gate",
+        "to": "stop",
+        "when": "unknown"
+       },
+       {
+        "from": "all",
+        "to": "report",
+        "when": "next"
+       }
+      ]
+     },
+     "errors": []
+    },
+    "failures": []
+   },
+   {
+    "out": {
+     "message": "已把 observe 节点的观察窗口从 5 分钟改为 10 分钟（window: \"10m\"），其他步骤、门禁阈值和审批都保持不变。这只是修改提议，需要你来应用和发布。",
+     "workflow": {
+      "id": "release",
+      "title": "发布",
+      "description": "构建到全量",
+      "entry": "build",
+      "inputs": {
+       "repo": {
+        "type": "string",
+        "default": "r"
+       },
+       "branch": {
+        "type": "string",
+        "default": "main"
+       },
+       "version": {
+        "type": "string",
+        "default": "v1"
+       }
+      },
+      "outputs": {
+       "imageDigest": {
+        "type": "ImageDigest",
+        "from": "build.imageDigest"
+       }
+      },
+      "nodes": [
+       {
+        "id": "build",
+        "call": "workflow.build@1",
+        "title": "build",
+        "config": {},
+        "bindings": {
+         "repo": "$inputs.repo",
+         "branch": "$inputs.branch",
+         "version": "$inputs.version"
+        }
+       },
+       {
+        "id": "order",
+        "call": "release.order@1",
+        "title": "order",
+        "config": {},
+        "bindings": {
+         "imageDigest": "$step.build.imageDigest",
+         "environment": "$inputs.branch"
+        }
+       },
+       {
+        "id": "approve",
+        "call": "control.approval@1",
+        "title": "approve",
+        "config": {
+         "timeout": "24h"
+        },
+        "bindings": {
+         "orderId": "$step.order.orderId",
+         "orderRevision": "$step.order.orderRevision",
+         "imageDigest": "$step.build.imageDigest"
+        }
+       },
+       {
+        "id": "single",
+        "call": "release.deploy@1",
+        "title": "single",
+        "config": {
+         "target": "X",
+         "batch": "1"
+        },
+        "bindings": {
+         "orderId": "$step.order.orderId",
+         "imageDigest": "$step.build.imageDigest",
+         "approvalReceipt": "$step.approve.approvalReceipt"
+        }
+       },
+       {
+        "id": "observe",
+        "call": "monitor.read@1",
+        "title": "observe",
+        "config": {
+         "metric": "error_rate",
+         "window": "10m"
+        },
+        "bindings": {
+         "revision": "$step.single.observedRevision"
+        }
+       },
+       {
+        "id": "gate",
+        "call": "control.gate@1",
+        "title": "gate",
+        "config": {
+         "threshold": "error_rate ≤ 0.1%",
+         "minSamples": 1000
+        },
+        "bindings": {
+         "measurements": "$step.observe.measurements"
+        }
+       },
+       {
+        "id": "all",
+        "call": "release.deploy@1",
+        "title": "all",
+        "config": {
+         "target": "X",
+         "batch": "100%"
+        },
+        "bindings": {
+         "orderId": "$step.order.orderId",
+         "imageDigest": "$step.build.imageDigest",
+         "approvalReceipt": "$step.approve.approvalReceipt"
+        }
+       },
+       {
+        "id": "report",
+        "call": "tool.report@1",
+        "title": "report",
+        "config": {}
+       },
+       {
+        "id": "stop",
+        "call": "control.stop@1",
+        "title": "stop",
+        "config": {}
+       }
+      ],
+      "edges": [
+       {
+        "from": "build",
+        "to": "order",
+        "when": "next"
+       },
+       {
+        "from": "order",
+        "to": "approve",
+        "when": "next"
+       },
+       {
+        "from": "approve",
+        "to": "single",
+        "when": "next"
+       },
+       {
+        "from": "single",
+        "to": "observe",
+        "when": "next"
+       },
+       {
+        "from": "observe",
+        "to": "gate",
+        "when": "next"
+       },
+       {
+        "from": "gate",
+        "to": "all",
+        "when": "pass"
+       },
+       {
+        "from": "gate",
+        "to": "stop",
+        "when": "fail"
+       },
+       {
+        "from": "gate",
+        "to": "stop",
+        "when": "unknown"
+       },
+       {
+        "from": "all",
+        "to": "report",
+        "when": "next"
+       }
+      ]
+     },
+     "errors": []
+    },
+    "failures": []
+   }
+  ]
+ }
+}

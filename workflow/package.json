@@ -9,7 +9,9 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "npm run build && node --test test/*.test.mjs"
+    "test": "npm run build && node --test test/*.test.mjs",
+    "eval": "npm run build && node eval/run.ts --baseline eval/results/baseline.json",
+    "eval:check": "npm run build && node eval/run.ts --regrade eval/results/baseline.json --baseline eval/results/baseline.json"
   },
   "dependencies": {
     "@superagent/core": "file:../superagent"
