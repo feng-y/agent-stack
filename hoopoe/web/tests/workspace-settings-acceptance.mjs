@@ -116,16 +116,16 @@ try {
   const pipeline = await read('pipeline-default', () => button('保存默认 Pipeline').click());
   assert.equal(pipeline.defaultPipeline, 'rook-delivery@1');
 
-  await button('Bot 与记忆').click();
-  assert.equal(await page.getByLabel('载入 Orca Markdown').count(), 0);
-  await button('修改职责').click();
-  await page.getByLabel('载入 Orca Markdown').setInputFiles({ name: 'SOUL.md', mimeType: 'text/markdown', buffer: Buffer.from(role) });
-  const soul = await read('bot-settings', () => button('保存职责').click());
-  assert.equal(soul.text, role);
-  await button('共用记忆').click();
-  await button('修改共用记忆').click();
-  await page.getByRole('textbox', { name: '共用记忆', exact: true }).fill(common);
-  assert.equal((await read('bot-settings', () => button('保存共用记忆').click())).text, common);
+  await button('开发 Bot').click();
+  await button('默认 Bot').click();
+  await button('编辑').click();
+  const files = page.getByRole('navigation', { name: '文件' });
+  await page.getByRole('textbox', { name: '职责', exact: true }).fill(role);
+  assert.equal((await read('bot-settings', () => button('保存').click())).text, role);
+  await button('编辑').click();
+  await files.getByRole('button', { name: /^记忆/ }).click();
+  await page.getByRole('textbox', { name: '记忆', exact: true }).fill(common);
+  assert.equal((await read('bot-settings', () => button('保存').click())).text, common);
 
   await button('返回工作台').click();
   await button('打开 fixture 项目').click();
@@ -180,7 +180,7 @@ try {
   await shot('settings-04-pipeline-readback');
   for (const width of [1512, 2560, 390]) {
     await page.setViewportSize({width, height: 900});
-    for (const section of ['工作区', '项目', '模型与默认执行', 'Pipeline', 'Bot 与记忆']) {
+    for (const section of ['工作区', '项目', '模型与默认执行', 'Pipeline', '开发 Bot']) {
       if (section === '项目') await page.getByRole('navigation', { name: '设置', exact: true }).getByRole('button', { name: 'Fixture Core', exact: true }).click();
       await button(section).click();
       const panel = page.locator('.peer-settings-v4');
@@ -189,14 +189,12 @@ try {
     }
   }
   await page.setViewportSize({width:1440, height:900});
-  await button('Bot 与记忆').click();
-  await button('修改职责').click();
-  await page.getByRole('textbox', { name: '职责', exact: true }).waitFor();
+  await button('开发 Bot').click();
+  await button('默认 Bot').click();
+  await button('编辑').click();
   assert.equal(await page.getByRole('textbox', { name: '职责', exact: true }).inputValue(), role);
-  await button('共用记忆').click();
-  await button('修改共用记忆').click();
-  await page.getByRole('textbox', { name: '共用记忆', exact: true }).waitFor();
-  assert.equal(await page.getByRole('textbox', { name: '共用记忆', exact: true }).inputValue(), common);
+  await page.getByRole('navigation', { name: '文件' }).getByRole('button', { name: /^记忆/ }).click();
+  assert.equal(await page.getByRole('textbox', { name: '记忆', exact: true }).inputValue(), common);
   await button('返回工作台').click();
 
   await button('打开 fixture 项目').click();
@@ -235,7 +233,7 @@ try {
     }
   });
   assert.equal(await sidebar().getByText('本机操作者', { exact: true }).count(),0);
-  assert.equal(await sidebar().getByRole('button', { name: 'Bot 与记忆', exact: true }).count(), 0);
+  assert.equal(await sidebar().getByRole('button', { name: '开发 Bot', exact: true }).count(), 0);
   assert.equal(await sidebar().getByRole('button', { name: /工作区设置|新增工作区/ }).count(), 0);
   assert.equal(await sidebar().locator('footer').count(), 0);
   await page.getByRole('link', { name: '设置', exact: true }).waitFor();
@@ -287,7 +285,8 @@ try {
     const chips = await box('.peer-chips');
     const messages = await box('.peer-conversation');
     for (const part of [composer, chips, messages]) assert.equal(part.x + part.width / 2, thread.x + thread.width / 2);
-    assert.deepEqual([composer.width, chips.width, messages.width], [752, 752, 720]);
+    const column = width >= 2000 ? 960 : 720; // ui/controls.css
+    assert.deepEqual([composer.width, chips.width, messages.width], [column + 32, column + 32, column]);
     assert.equal(composer.y + composer.height, height - 24);
     await shot(`workflow-task-${width}`);
   }

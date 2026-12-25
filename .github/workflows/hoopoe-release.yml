@@ -140,6 +140,7 @@ jobs:
         working-directory: hoopoe/web
       - name: Add a machine, change settings and open a task as a person does
         run: |
+          set -o pipefail  # a failed test must not hide behind tee
           HOOPOE_RELEASE_URL="file://$PWD/release" HOOPOE_NO_SERVICE=1 sh release/install.sh
           bin="$HOME/.local/share/hoopoe-workbench/current/bin"
           cd hoopoe/tests
