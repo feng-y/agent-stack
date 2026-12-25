@@ -11,7 +11,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
 from . import group, pipeline
-from .bridge import HCError
+from .bridge import HCError, terminal_ended
 from .deployment import atomic_json, sha, start, start_driver
 from .store import AUTHORITY, Conflict, Store, decode, now
 from .views import goal_roots, valid_goal_name
@@ -266,14 +266,14 @@ def herdr_target(root, override=None):
     return space, tab
 
 
-def ensure_chief(s, h, attempts=4, herdr=None):
+def ensure_chief(s, h, attempts=4, herdr=None, replace_ended=False):
     """Start or resume the native Chief and show it in Herdr (keep + labels) as soon as its terminal exists, so a
     Chief waiting on a native dialog can be opened there; report a real blocker instead of claiming success."""
-    r = start_chief(s, h, attempts)
+    r = start_chief(s, h, attempts, replace_ended)
     if r.get("address") and r["state"] in ("started", "running", "waiting_for_native_readiness"):
         r["herdr"] = show_in_herdr(h, r["address"], *herdr_target(s.root, herdr))
     record_chief_start(s.root, r)
-    if r.get("state") not in ("started", "running"):
+    if r.get("state") not in ("started", "running") or replace_ended:
         # The authorized start is unfinished. Keep the observation loop alive so a later
         # retry reads the same hc terminal instead of waiting for another handoff.
         try:
@@ -347,8 +347,12 @@ def ready_state(h, binding, mode="auto"):
     return {"state": "started", "address": address, "mode": mode}
 
 
-def start_chief(s, h, attempts):
+def start_chief(s, h, attempts, replace_ended=False):
     p = s.profile()
+    # Only the user's own request puts a new Chief in the place of one whose terminal is over.
+    replace = bool(replace_ended and p["binding"] and terminal_ended(h, p["binding"]))
+    if replace and p["mode"] != "stopped":
+        p = s.set_mode("stopped")
     if p["binding"] and p["mode"] != "stopped":
         r = ready_state(h, p["binding"], p["mode"])
         if r["state"] == "started":
@@ -359,7 +363,7 @@ def start_chief(s, h, attempts):
             # start reuses the bound or chief-labelled controller and launches from the profile only when none exists.
             from .runtime_catalog import bindings
             selected = "runtime:chief" if "chief" in bindings(s.root) else CHIEF_PROFILE
-            r = start(s, h, None, selected, None, True, False)
+            r = start(s, h, None, selected, None, True, replace)
         except (Conflict, HCError) as e:
             return {"state": "blocked", "reason": str(e)[:300]}
         if r.get("state") == "started":
@@ -367,6 +371,21 @@ def start_chief(s, h, attempts):
         time.sleep(1)
     return {"state": r.get("state", "blocked"), "address": r.get("address"), "prompt": native_prompt(h, r.get("address")),
             "reason": "native Chief not ready; inspect the hc terminal, then repeat the same handoff"}
+
+
+RETRYING = re.compile(r"^\s*\S\s+(\S.*?) \S retrying in \S+ \S attempt \d+/\d+", re.M)
+
+
+def native_retry(h, address):
+    """Claude Code waits out a model that does not answer and reports no error; only its status line says so.
+
+    Returns the health to show, or None when it is not waiting."""
+    try:
+        screen = h.call("read", address, "--json").get("text", "")
+    except HCError:
+        return None
+    found = RETRYING.findall("\n".join(screen.splitlines()[-40:]))
+    return None if not found else "chief runtime rate limited" if "rate limit" in found[-1].lower() else "chief runtime retrying"
 
 
 def native_prompt(h, address):
