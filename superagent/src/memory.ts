@@ -37,7 +37,14 @@ export type MemoryBrief = {
   reported: MemoryReport[];
 };
 
-const memoryScope = 'superagent-memory';
+/** Who changed a fact: the Run that learned it, an Undo of row `undo`, or nobody named when the host itself did. */
+export type MemoryAuthor = MemorySource | { undo: string };
+/** One change to the facts of a scope. Rows live in their own document, which no Runtime outcome writes. */
+export type MemoryHistoryRow = { id: string; at: number; by?: MemoryAuthor; added: MemoryRecord[]; removed: MemoryRecord[] };
+
+const memoryScope = 'superagent-memory', historyScope = 'superagent-memory-history';
+// Same bounds as Orca's Bot memory history.
+const historyRows = 1_000, historyMs = 90 * 24 * 60 * 60 * 1000;
 const sensitive = /[\uD800-\uDFFF\x00-\x1f\x7f]/u;
 
 function sourceKey(source: MemorySource) {
@@ -64,6 +71,40 @@ export class MemoryStore {
     return lock
       ? this.documents.readForUpdate<MemoryState>(memoryScope, scopeId(scope), scope.owner, initial, db!)
       : this.documents.read<MemoryState>(memoryScope, scopeId(scope), scope.owner, initial, db);
+  }
+
+  private async record(scope: Scope, db: TransactionContext, by: MemoryAuthor | undefined, added: MemoryRecord[], removed: MemoryRecord[]) {
+    const { revision, value } = await this.documents.readForUpdate<{ rows: MemoryHistoryRow[] }>(historyScope, scopeId(scope), scope.owner, () => ({ rows: [] }), db);
+    const at = this.clock(), rows = [...value.rows, { id: randomUUID(), at, ...(by ? { by } : {}), added, removed }].filter(row => row.at > at - historyMs).slice(-historyRows);
+    await this.documents.write(historyScope, scopeId(scope), scope.owner, revision, { rows }, db, { clearPrevious: true });
+  }
+
+  /** Every change to the facts of this scope, newest first. */
+  async history(scope: Scope): Promise<MemoryHistoryRow[]> {
+    checkedScope(scope);
+    const { value } = await this.documents.transaction(db => this.documents.read<{ rows: MemoryHistoryRow[] }>(historyScope, scopeId(scope), scope.owner, () => ({ rows: [] }), db));
+    return value.rows.toReversed();
+  }
+
+  /** Puts back what history row `rowId` changed, leaving alone any fact a later change touched. False when nothing was left to undo. */
+  async undo(scope: Scope, rowId: string): Promise<boolean> {
+    checkedScope(scope);
+    return this.documents.transaction(async db => {
+      const { revision, value } = await this.read(scope, db, true);
+      const { value: { rows } } = await this.documents.readForUpdate<{ rows: MemoryHistoryRow[] }>(historyScope, scopeId(scope), scope.owner, () => ({ rows: [] }), db);
+      const index = rows.findIndex(row => row.id === rowId);
+      if (index < 0) return false;
+      const later = new Set(rows.slice(index + 1).flatMap(row => [...row.added, ...row.removed]).map(entry => entry.id));
+      const present = new Set(value.entries.map(entry => entry.id));
+      const gone = rows[index]!.added.filter(entry => present.has(entry.id) && !later.has(entry.id));
+      const back = rows[index]!.removed.filter(entry => !present.has(entry.id) && !later.has(entry.id));
+      if (!gone.length && !back.length) return false;
+      const drop = new Set(gone.map(entry => entry.id));
+      const entries = [...value.entries.filter(entry => !drop.has(entry.id)), ...back].sort((left, right) => left.createdAt - right.createdAt);
+      await this.documents.write(memoryScope, scopeId(scope), scope.owner, revision, { ...value, entries }, db, { clearPrevious: true });
+      await this.record(scope, db, { undo: rowId }, back, gone);
+      return true;
+    });
   }
 
   async context(scope: Scope): Promise<MemoryContext> {
@@ -138,18 +179,20 @@ export class MemoryStore {
       value.processed[key] = [...seen, digest];
       value.entries = [...value.entries, record];
       await this.documents.write(memoryScope, scopeId(scope), scope.owner, revision, value, db, { clearPrevious: true });
+      await this.record(scope, db, source, [record], []);
       return { duplicate: false, record };
     }, connection);
   }
 
   /** Removes one fact. Its source stays processed, so a replay of the same event does not bring it back. */
-  async forget(scope: Scope, id: string): Promise<boolean> {
+  async forget(scope: Scope, id: string, by?: MemorySource): Promise<boolean> {
     checkedScope(scope);
     return this.documents.transaction(async db => {
       const { revision, value } = await this.read(scope, db, true);
       const entries = value.entries.filter(entry => entry.id !== id);
       if (entries.length === value.entries.length) return false;
       await this.documents.write(memoryScope, scopeId(scope), scope.owner, revision, { ...value, entries }, db, { clearPrevious: true });
+      await this.record(scope, db, by, [], value.entries.filter(entry => entry.id === id));
       return true;
     });
   }
