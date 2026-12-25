@@ -152,11 +152,11 @@
 [data-chief-time] .devbots h4 { margin: 16px 0 -4px; padding-inline: 16px; color: var(--peer-muted); font-size: 13px; font-weight: 400; }
 .devbot-rows { list-style: none; margin: 0 0 12px; padding: 0; border: 1px solid var(--peer-line); border-radius: 12px; background: var(--peer-bg); overflow: hidden; }
 .devbot-rows > li + li { border-block-start: 1px solid var(--peer-line); }
-.devbot-row { display: flex; align-items: center; gap: 12px; box-sizing: border-box; inline-size: 100%; min-block-size: 60px; padding: 11px 16px; border: 0; background: none; color: var(--peer-text); font: inherit; text-align: start; }
+[data-chief-time] .devbots .devbot-row { display: flex; align-items: center; gap: 12px; box-sizing: border-box; inline-size: 100%; min-block-size: 60px; padding: 11px 16px; border: 0; background: none; color: var(--peer-text); font: inherit; text-align: start; }
 button.devbot-row { cursor: pointer; }
-button.devbot-row:hover:not(:disabled) { background: var(--peer-side); }
+[data-chief-time] .devbots button.devbot-row:hover:not(:disabled) { background: var(--peer-side); }
 .peer-apple .devbots button:is(.devbot-row, .devbot-pick):focus-visible { outline-offset: -3px; border-radius: 12px; }
-button.devbot-row:disabled { opacity: .5; cursor: default; }
+[data-chief-time] .devbots button.devbot-row:disabled { opacity: .5; cursor: default; }
 .devbot-row > span:not([class]) { display: grid; flex: 1; min-inline-size: 0; }
 .devbot-row b { overflow: hidden; font-size: 14px; font-weight: 500; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
 .devbot-row small { overflow: hidden; color: var(--peer-muted); font-size: 12px; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
@@ -175,11 +175,11 @@ button.devbot-row:disabled { opacity: .5; cursor: default; }
 [data-chief-time] .peer-settings-v4 .ct-button.devbot-main { border-color: var(--peer-accent); background: var(--peer-accent); color: #fff; font-weight: 500; }
 [data-chief-time] .peer-settings-v4 .ct-button.devbot-main:hover:not(:disabled) { background: #274a91; }
 .peer-settings-v4 p.devbot-lead { margin: 0 0 4px; color: var(--peer-sub); font-size: 14px; line-height: 1.7; }
-.devbot-pick { display: flex; flex: 1; align-items: center; gap: 8px; align-self: stretch; margin: -11px -16px; padding: 11px 16px; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+[data-chief-time] .devbots .devbot-pick { display: flex; flex: 1; align-items: center; gap: 8px; align-self: stretch; margin: -11px -16px; padding: 11px 16px; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .devbot-pick::before { content: ""; inline-size: 16px; color: var(--peer-accent); font-weight: 600; }
 .devbot-pick[aria-pressed=true]::before { content: "✓"; }
-.devbot-row:has(.devbot-pick) { min-block-size: 48px; padding-block: 7px; }
-.devbot-row:has(.devbot-pick):hover { background: var(--peer-side); }
+[data-chief-time] .devbots .devbot-row:has(.devbot-pick) { min-block-size: 48px; padding-block: 7px; }
+[data-chief-time] .devbots .devbot-row:has(.devbot-pick):hover { background: var(--peer-side); }
 .devbot-foot { margin: 0; }
 .peer-settings-v4 .devbot-said { margin: 0; }
 .peer-settings-v4 form.devbot-edit { gap: 16px; }
@@ -191,25 +191,25 @@ button.devbot-row:disabled { opacity: .5; cursor: default; }
 .devbot-files { display: grid; grid-template-columns: 208px minmax(0, 1fr); min-block-size: min(520px, 60vh); border: 1px solid var(--peer-line-2); border-radius: 12px; overflow: hidden; }
 .devbot-files:focus-within { border-color: #a9bbde; }
 .devbot-files > nav { display: flex; flex-direction: column; gap: 2px; padding: 8px; border-inline-end: 1px solid var(--peer-line); background: var(--peer-side); }
-.devbot-files > nav > button { display: grid; padding: 7px 10px; border: 0; border-radius: 8px; background: none; color: var(--peer-text); font: inherit; text-align: start; cursor: pointer; }
-.devbot-files > nav > button:hover { background: var(--peer-soft); }
-.devbot-files > nav > [aria-current] { background: var(--peer-pick); }
+[data-chief-time] .devbots .devbot-files > nav > button { display: grid; padding: 7px 10px; border: 0; border-radius: 8px; background: none; color: var(--peer-text); font: inherit; text-align: start; cursor: pointer; }
+[data-chief-time] .devbots .devbot-files > nav > button:hover { background: var(--peer-soft); }
+[data-chief-time] .devbots .devbot-files > nav > [aria-current] { background: var(--peer-pick); }
 .devbot-files > nav :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .devbot-files > nav b { font-size: 13px; font-weight: 500; line-height: 18px; }
 .devbot-files > nav small { color: var(--peer-muted); font-size: 11px; line-height: 16px; }
-.devbot-files > nav > .devbot-add { display: flex; align-items: center; gap: 6px; color: var(--peer-accent); font-size: 13px; }
+[data-chief-time] .devbots .devbot-files > nav > .devbot-add { display: flex; align-items: center; gap: 6px; color: var(--peer-accent); font-size: 13px; }
 .devbot-files > div { display: flex; flex-direction: column; min-inline-size: 0; }
 [data-chief-time] .peer-settings-v4 .devbot-files textarea { flex: 1; min-block-size: 320px; padding: 16px 20px; border: 0; border-radius: 0; font-size: 14px; line-height: 1.7; resize: none; }
 .devbot-topic { display: flex; align-items: center; gap: 8px; padding: 8px 12px 8px 20px; border-block-end: 1px solid var(--peer-line); }
 .peer-settings-v4 .devbot-topic input { flex: 1; max-inline-size: none; padding: 0; border: 0; font-size: 14px; font-weight: 500; }
-.devbot-icon { display: grid; place-items: center; inline-size: 32px; block-size: 32px; border: 0; border-radius: 8px; background: none; color: var(--peer-muted); cursor: pointer; }
-.devbot-icon:hover { background: var(--peer-soft); color: var(--stop); }
+[data-chief-time] .devbots .devbot-icon { display: grid; place-items: center; inline-size: 32px; block-size: 32px; border: 0; border-radius: 8px; background: none; color: var(--peer-muted); cursor: pointer; }
+[data-chief-time] .devbots .devbot-icon:hover { background: var(--peer-soft); color: var(--stop); }
 .devbot-edit > footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; font-size: 13px; }
 .peer-settings-v4 .devbot-edit > footer p { flex: 1 1 160px; margin: 0; }
 @media (max-width: 720px) {
-  .devbot-files { grid-template-columns: minmax(0, 1fr); }
+  .devbot-files { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .devbot-files > nav { flex-flow: row nowrap; overflow-x: auto; border-inline-end: 0; border-block-end: 1px solid var(--peer-line); }
-  .devbot-files > nav > button { flex: none; max-inline-size: 160px; }
+  [data-chief-time] .devbots .devbot-files > nav > button { flex: none; max-inline-size: 160px; }
   .devbot-text { padding-inline: 16px; }
 }
 @media (prefers-reduced-motion: reduce) { .devbot-row > svg { transition: none; } }
@@ -221,3 +221,4 @@ button.devbot-row:disabled { opacity: .5; cursor: default; }
 .peer-settings-v4 > section.devbots { margin-block-start: 16px; }
 .peer-settings-v4 > h1:has(+ .devbots > :is(.devbot-back, .devbot-edit)) { display: none; }
 .peer-settings-v4 > h1 + .devbots:has(> :is(.devbot-back, .devbot-edit)) { margin-block-start: 0; }
+.peer-settings-v4 .devbot-edit > footer p:empty { flex-basis: 0; }

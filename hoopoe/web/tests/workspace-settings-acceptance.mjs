@@ -285,7 +285,8 @@ try {
     const chips = await box('.peer-chips');
     const messages = await box('.peer-conversation');
     for (const part of [composer, chips, messages]) assert.equal(part.x + part.width / 2, thread.x + thread.width / 2);
-    assert.deepEqual([composer.width, chips.width, messages.width], [752, 752, 720]);
+    const column = width >= 2000 ? 960 : 720; // ui/controls.css
+    assert.deepEqual([composer.width, chips.width, messages.width], [column + 32, column + 32, column]);
     assert.equal(composer.y + composer.height, height - 24);
     await shot(`workflow-task-${width}`);
   }
