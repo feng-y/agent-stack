@@ -552,7 +552,7 @@ export class BotHost {
         } });
       if (!validId(result.thread) || (reserved.thread && result.thread !== reserved.thread)) throw new Error('native_session_mismatch');
       if (result.kind !== 'reply' && result.kind !== 'ask') throw new Error('invalid_native_result');
-      inputText(result.text);
+      inputText(result.text, maxMessage);
       if (work.bundle.skillSnapshot?.names.some(name => !result?.discoveredSkills?.includes(name))) {
         throw new Error('native_skill_discovery_unconfirmed');
       }

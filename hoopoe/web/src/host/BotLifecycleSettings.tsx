@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { errorCode } from '../api/error.ts';
-import { peers, type BotTemplateMutation, type BotTemplateDto } from '../api/http.ts';
+import { fitsBot, peers, type BotTemplateMutation, type BotTemplateDto } from '../api/http.ts';
 import { useRead } from './useRead.ts';
 
 type Editor = NonNullable<BotTemplateDto['draft']> & { slug: string; expect: number; fresh: boolean };
@@ -29,7 +29,7 @@ export function BotLifecycleSettings({ machine }: {machine: string}) {
   const isDuplicate = Boolean(editor?.fresh && data?.templates.some(t => t.slug === slug));
   const isStale = Boolean(editor && !editor.fresh && record?.revision !== editor.expect);
   const inputValid = /^[a-z][a-z0-9-]{0,31}$/.test(slug) && name.length > 0 && Array.from(name).length <= 100
-    && !/[\x00-\x1f\x7f]/.test(name) && job.length > 0 && new TextEncoder().encode(job).length <= 4096;
+    && !/[\x00-\x1f\x7f]/.test(name) && job.length > 0 && fitsBot(job);
 
   async function write(request: BotTemplateMutation) {
     if (!writable || pending.current) return;
@@ -120,7 +120,7 @@ export function BotLifecycleSettings({ machine }: {machine: string}) {
         pattern="[a-z][a-z0-9\-]*" disabled={busy} onChange={e=>setEditor({...editor,slug:e.target.value})}/></label>
       <label>Bot 名称<input required value={editor.name} maxLength={100} disabled={busy} onChange={e=>setEditor({...editor,name:e.target.value})}/></label>
       <label>开发职责<textarea required rows={5} value={editor.job} disabled={busy} onChange={e=>setEditor({...editor,job:e.target.value})}/></label>
-      <p className="peer-muted">标识以小写字母开头，可含数字和短横线；职责不能为空，最多 4096 字节。</p>
+      <p className="peer-muted">标识以小写字母开头，可含数字和短横线；职责不能为空。</p>
       {isDuplicate && <p role="status">该模板标识已存在。</p>}
       {isStale && <p role="status">草稿已有其他更新，请保留需要的文字，取消后查看最新草稿。</p>}
       <div className="peer-provider-actions">

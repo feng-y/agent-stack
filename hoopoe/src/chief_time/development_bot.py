@@ -7,11 +7,15 @@ from .store import Conflict, decode, encode
 from pathlib import Path
 import os
 import stat
+import tempfile
 
 _ID = "hoopoe-development"
 _NAME = "Hoopoe Development"
 CONFIG = ".development-bot.json"
-MAX_TEXT_BYTES = 4096
+# Only a guard against a mistaken file: three such texts still fit in one native turn. No Bot should come near it.
+MAX_TEXT_BYTES = 128 * 1024
+PASTED = 32 * 1024
+TOO_LONG = "一段职责或记忆最多 128 KB"
 READY_PROMPT = "Reply READY and wait for Hoopoe to send the development goal. Do not inspect files or take action yet."
 
 
@@ -27,8 +31,10 @@ def snapshot(catalog=None):
         try:
             with os.fdopen(os.open(override, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "r", encoding="utf-8") as f:
                 info = os.fstat(f.fileno())
-                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_size > MAX_TEXT_BYTES:
+                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
                     raise Conflict("invalid private development Bot behavior file")
+                if info.st_size > MAX_TEXT_BYTES:
+                    raise Conflict(TOO_LONG + "：development-bot.md")
                 extra = f.read().strip()
         except FileNotFoundError:
             pass
@@ -52,6 +58,10 @@ def _config(catalog):
             or not all(_valid_text(data[k]) for k in ("soul", "memory"))):
         raise Conflict("development Bot configuration unreadable")
     return data
+
+
+def too_long(text):
+    return isinstance(text, str) and len(text.encode("utf-8", "replace")) > MAX_TEXT_BYTES
 
 
 def _valid_text(text):
@@ -108,8 +118,10 @@ def save_setting(catalog, field, channel, text, expected):
     from .channels import find
     from .deployment import atomic_json
     from .handoff import catalog_lock
+    if too_long(text):
+        raise ValueError(TOO_LONG)
     if field not in ("soul", "memory", "project") or (field == "project") != bool(channel) or not _valid_text(text):
-        raise ValueError("Bot role and Memory accept up to 4096 bytes of Markdown in the selected scope")
+        raise ValueError("Bot role and Memory accept Markdown in the selected scope")
     text = text.strip()
     with catalog_lock(catalog):
         if channel and not find(catalog, channel):
@@ -140,6 +152,19 @@ def bootstrap(runtime):
     return runtime["argv"]
 
 
+def _responsibility(s, worker_id, job):
+    """A long role is a file the Agent reads: a terminal takes a message as one argument, which the system limits to 128 KB."""
+    worker = s.row("SELECT address FROM workers WHERE worker_id=? ORDER BY joined_at DESC LIMIT 1", (worker_id,))
+    if len(job["job"].encode()) <= PASTED or (worker and "/" in worker["address"]):  # another machine has no such file
+        return job["job"]
+    path = s.root / "development-bots" / (job["version"] + ".md")
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as f:
+        f.write(job["job"])
+    os.replace(f.name, path)
+    return "Read this file completely before anything else, and work by it: " + str(path)
+
+
 def instruction(s, todo_id, worker_id, text):
     if not worker_id:
         return text
@@ -167,7 +192,7 @@ def instruction(s, todo_id, worker_id, text):
     )
     return (
         f"Role: {job['name']} ({job['id']}@{job['version']})\n"
-        f"Responsibility: {job['job']}\n\n"
+        f"Responsibility: {_responsibility(s, worker_id, job)}\n\n"
         f"Goal: {todo['goal']}\nAcceptance: {todo['acceptance']}\n\n"
         f"Current instruction: {text}{report}"
     )

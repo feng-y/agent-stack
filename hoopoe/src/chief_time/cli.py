@@ -405,9 +405,13 @@ def driver(s,h,interval,handoff_fd=None):
             raise Conflict("Driver handoff lock does not match this Profile")
         os.set_inheritable(handoff_fd,False)
     with (path.open("a") if handoff_fd is None else os.fdopen(handoff_fd,"a")) as lock:
-        try:
-            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        except BlockingIOError:
+        for _ in range(20):  # whoever asks whether a driver runs holds this lock for an instant
+            try:
+                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                time.sleep(.05)
+        else:
             raise Conflict("driver already running")
         from . import deployment
         if deployment.engine(s.root)=="superagent":

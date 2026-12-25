@@ -56,11 +56,12 @@ export function FoundBots({ machine, field, disabled, onPick }: {
   machine: string; field: 'soul' | 'memory'; disabled: boolean; onPick: (text: string) => void;
 }) {
   const { data } = useDiscovery(machine);
-  const found = data?.bots.filter(bot => bot[field]) ?? [];
-  if (!found.length) return null;
+  const found = data?.bots.filter(bot => bot[field]) ?? [], problems = data?.bots.filter(bot => bot.problem) ?? [];
+  if (!found.length && !problems.length) return null;
   return <div role="group" aria-label="发现的 Orca Bot" className="peer-provider-actions">
     <span>这台机器上的 Orca Bot：</span>
     {found.map(bot => <button type="button" key={bot.name} className="ct-button" disabled={disabled}
       onClick={() => onPick(bot[field])}>载入 {bot.name}</button>)}
+    {problems.map(bot => <span role="note" key={bot.name}>{bot.name} 没有全部读到：{bot.problem}</span>)}
   </div>;
 }

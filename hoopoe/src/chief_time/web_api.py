@@ -1307,8 +1307,8 @@ class Handler(BaseHTTPRequestHandler):
             value = handler(s, body)
         self.reply(200, value)
 
-    def body(self, fields, *, optional=None):
-        b = self.json_object(MAX_BODY)
+    def body(self, fields, *, optional=None, longest=MAX_TEXT):
+        b = self.json_object(max(MAX_BODY, 3 * longest))
         allowed = {**fields, **(optional or {})}
         if not set(fields) <= set(b) <= set(allowed):
             raise ApiError(400, "invalid", "body must have exactly: " + ", ".join(fields))
@@ -1316,7 +1316,7 @@ class Handler(BaseHTTPRequestHandler):
             if k not in b:
                 continue
             # bool is an int subclass; a revision must be a real integer.
-            if not isinstance(b[k], kind) or isinstance(b[k], bool) or (kind is str and len(b[k]) > MAX_TEXT):
+            if not isinstance(b[k], kind) or isinstance(b[k], bool) or (kind is str and len(b[k]) > longest):
                 raise ApiError(400, "invalid", "invalid " + k)
         return b
 

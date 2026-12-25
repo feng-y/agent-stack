@@ -6,7 +6,7 @@ import re
 import tempfile
 
 from .channels import default_worktree_root, list_channels
-from .development_bot import MAX_TEXT_BYTES
+from .development_bot import MAX_TEXT_BYTES, TOO_LONG
 from .execution_choices import gateway, magpie_models
 from .store import Conflict
 
@@ -89,12 +89,15 @@ def magpie(catalog):
 
 
 def _text(path):
+    """(text, problem): a file that is there but cannot be used is named, never left out in silence."""
     try:
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_TEXT_BYTES:
-            return ""
-        return path.read_text(encoding="utf-8").strip()
+        if path.is_symlink() or not path.is_file():
+            return "", ""
+        if path.stat().st_size > MAX_TEXT_BYTES:
+            return "", path.name + "：" + TOO_LONG
+        return path.read_text(encoding="utf-8").strip(), ""
     except (OSError, UnicodeError):
-        return ""
+        return "", path.name + " 读不了"
 
 
 def bots():
@@ -103,8 +106,11 @@ def bots():
         folders = sorted(p for p in (Path.home() / ".orca/bots").iterdir() if p.is_dir())[:32]
     except OSError:
         return []
-    rows = [{"name": f.name, "soul": _text(f / "SOUL.md"), "memory": _text(f / "MEMORY.md")} for f in folders]
-    return [row for row in rows if row["soul"] or row["memory"]]
+    rows = []
+    for f in folders:
+        (soul, a), (memory, b) = _text(f / "SOUL.md"), _text(f / "MEMORY.md")
+        rows.append({"name": f.name, "soul": soul, "memory": memory, "problem": "；".join(filter(None, (a, b)))})
+    return [row for row in rows if row["soul"] or row["memory"] or row["problem"]]
 
 
 def discover(catalog):

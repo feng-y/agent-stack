@@ -32,6 +32,16 @@ class DriverTest(unittest.TestCase):
             "state": "blocked", "reason": "native runtime not installed",
             "at": now(), "nextCheck": next_check, "attempts": 1}})
 
+    def test_a_driver_that_starts_while_someone_asks_for_it_still_starts(self):
+        with patch.object(deployment, "engine", return_value="superagent"), patch.object(deployment, "supervise_superagent", return_value="runs"), \
+                (self.s.root / "driver.lock").open("a") as asking:
+            fcntl.flock(asking, fcntl.LOCK_EX)
+            threading.Timer(.2, fcntl.flock, (asking, fcntl.LOCK_UN)).start()
+            self.assertEqual("runs", cli.driver(self.s, self.h, 1))
+            fcntl.flock(asking, fcntl.LOCK_EX)
+            with self.assertRaisesRegex(Conflict, "already running"):
+                cli.driver(self.s, self.h, 1)
+
     def test_driver_observes_a_bound_worker_before_the_chief_is_ready(self):
         result = cli.reconcile_once(self.s, self.h)
         self.assertEqual("inactive", result["state"])
