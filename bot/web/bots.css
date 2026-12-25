@@ -199,3 +199,10 @@
 .bots .bot-tabs button { padding: 4px 12px; border: 0; border-radius: 7px; background: none; color: var(--b-text-2); font: inherit; font-size: 13px; cursor: pointer; }
 .bots .bot-tabs [aria-pressed=true] { background: var(--b-bg); box-shadow: 0 1px 2px #1c223024; color: var(--b-text); font-weight: 500; }
 .bots .bot-tabs + .bot-more { margin-inline-start: 0; }
+@media (max-width: 760px) {
+  .bot-talk > header:has(> .bot-tabs) { flex-wrap: wrap; }
+  .bot-talk > header:has(> .bot-tabs) > .bot-who { flex: 1 1 0; }
+  .bots .bot-tabs { order: 1; flex: 1 0 100%; margin-inline: 0; }
+  .bots .bot-tabs button { flex: 1; justify-content: center; text-align: center; }
+  .bot-talk > header:has(> .bot-tabs) > .bot-more > span { display: none; }
+}

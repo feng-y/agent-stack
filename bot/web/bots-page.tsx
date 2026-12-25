@@ -27,7 +27,7 @@ const when = (t: number) => { if (!t) return ''; const d = new Date(t), now = ne
 export function BotsPage({ host, extra = [], foot, selected, onSelect }: { host: BotsHost; extra?: HostBot[]; /** What the host adds under the list. */ foot?: ReactNode; selected: string | null; onSelect: (id: string | null) => void }) {
   const { data, error, again } = useRead(host.api.list, 5000), { data: runtimes } = useRead(host.runtimes, 15_000), ready = runtimes?.some(r => r.ready), [starting, start] = useState(false), [toast, setToast] = useState<Toast | null>(null);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 4000); return () => clearTimeout(t); }, [toast]);
-  const id = selected ?? 'chief', own = extra.find(b => b.id === id), talked = data?.some(b => b.id === id), [about, setAbout] = useState<string | null>(null), go = (to: string | null) => { start(false); setAbout(null); onSelect(to); };
+  const id = selected ?? 'chief', own = extra.find(b => b.id === id), talked = data?.find(b => b.id === id), [about, setAbout] = useState<string | null>(null), go = (to: string | null) => { start(false); setAbout(null); onSelect(to); };
   // A Bot that can be talked to a moment after it was published does not take the page from under the person who is on it.
   const files = own && (about === id || !talked && (data || error)); useEffect(() => { if (files) setAbout(id); }, [files, id]);
   const tabs = own && talked && <div className="bot-tabs" role="group" aria-label="看什么"><button type="button" aria-pressed={!files} onClick={() => setAbout(null)}>对话</button><button type="button" aria-pressed={!!files} onClick={() => setAbout(id)}>职责与版本</button></div>
@@ -40,7 +40,7 @@ export function BotsPage({ host, extra = [], foot, selected, onSelect }: { host:
       <nav aria-label="Bot 列表">{ready === false && <p className="bot-setup">还没有可用的执行入口。<a href={host.configure.href} onClick={plainClick(host.configure.open)}>去配置</a>，配好就能激活它们。</p>}
         {data?.map(b => row(asleep(b)))}{extra.filter(b => !b.unlisted && !data?.some(d => d.id === b.id)).map(b => row(asleep({ ...b, state: '', line: b.job, at: 0 })))}
         {error && <p className="bot-quiet" role="status">{error.message}{data && '（显示上次读取的结果）'} <button type="button" className="bot-btn" onClick={again}>重试</button></p>}</nav>{foot}</aside>
-    {files ? <main className="bot-talk bot-own" aria-label={own.name}><header><Back go={() => go(null)}/><span className="bot-who"><Face face={own.face} size={38}/><span><h2>{own.name}</h2><small>{own.job}</small></span></span>{tabs}</header><div className="bot-page">{own.page}</div></main>
+    {files ? <main className="bot-talk bot-own" aria-label={own.name}><header><Back go={() => go(null)}/><span className="bot-who"><Face face={talked?.face ?? own.face} size={38}/><span><h2>{own.name}</h2><small>{own.job}</small></span></span>{tabs}</header><div className="bot-page">{own.page}</div></main>
       : <One key={id} id={id} host={host} bots={data ?? []} runtimes={runtimes} starting={starting && id === 'chief'} started={() => start(false)} go={go} changed={again} toast={setToast} tabs={tabs}/>}
     {toast && <div className="bot-toast" role="status">{toast.text}{toast.undo && <button type="button" onClick={() => { toast.undo!(); setToast(null); }}>撤销</button>}</div>}
   </div>;
@@ -73,7 +73,7 @@ function One({ id, host, bots, runtimes, starting, started, go, changed, toast, 
   return <>
     <main className="bot-talk" aria-label={bot.name}><header><Back go={() => go(null)}/><button type="button" className="bot-who" aria-label={`查看 ${bot.name} 的资料`} onClick={toggle}><Face face={bot.face} size={38} state={state} grey={lacking}/><span><h2>{bot.name}</h2><small>{bot.talks ? STATE[state] + ' · ' : ''}{bot.job}</small></span></button>
       {tabs}
-      <button type="button" className="bot-btn bot-more" onClick={toggle}><PanelRight size={16} aria-hidden="true"/>记忆与设置</button></header>
+      <button type="button" className="bot-btn bot-more" aria-label="记忆与设置" onClick={toggle}><PanelRight size={16} aria-hidden="true"/><span>记忆与设置</span></button></header>
       {lacking && <div className="bot-ask bot-lacking"><b>还差一步：配置执行入口</b><p>我要用 Claude Code 或 Codex 来思考。配好以后回到这里，就能开始。</p><p className="bot-opts"><a className="bot-btn bot-main" href={host.configure.href} onClick={plainClick(host.configure.open)}>去配置</a></p></div>}
       {bot.talks ? <Talk bot={bot} bots={bots} talk={talk.data} host={host} how={how} model={bot.editable || bot.builtin || bot.given ? <ModelPick bot={bot} agent={agent} runtimes={runtimes} save={async patch => { try { setBot(await api.save(bot.id, patch)); changed(); } catch (e) { toast({ text: reason(e) }); } }}/> : how} starting={starting} act={act} go={go} retry={talk.again} error={talk.error?.message ?? ''}/>
         : <div className="bot-log"><article className="bot-msg"><p>它在{home ? ` ${home.label} ` : '所属的应用'}里和你对话。它记住的事在右边的资料里。</p>{home && <p className="bot-opts"><a className="bot-btn" href={home.href} onClick={plainClick(home.open)}>打开 {home.label}</a></p>}</article></div>}
