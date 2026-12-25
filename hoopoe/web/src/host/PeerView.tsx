@@ -15,7 +15,9 @@ import { Machines } from './Machines.tsx';
 import { ExecutionSettings, RUNTIME_GROUPS } from './ExecutionSettings.tsx';
 import { WorkbenchPanels } from './WorkbenchPanels.tsx';
 import { WORKBENCH_DRAWER_QUERY } from './workbenchLayout.ts';
-import { BotSettings, PipelineSettings, ProjectMemorySettings } from './WorkspaceTemplates.tsx';
+import { versionNumber } from './bot-files.ts';
+import { DevelopmentBots } from './DevelopmentBots.tsx';
+import { PipelineSettings, ProjectMemorySettings } from './WorkspaceTemplates.tsx';
 import './settings-workbench.css';
 import type { AgentDetailDto, ChannelDto, StateDto, ThreadSummary, TaskAct } from '../api/types.ts';
 import { Markdown } from '../components/Markdown.tsx';
@@ -45,7 +47,7 @@ function PeerHealth({ id }: { id: string }) {
 
 /** What one workspace has. The page of all workspaces, `workspace`, is beside these and not among them. */
 const WORKSPACE_SETTINGS = [['projects','项目'], ['execution','模型与默认执行'],
-  ['pipeline','Pipeline'], ['bot','Bot 与记忆']] as const;
+  ['pipeline','Pipeline'], ['bot','开发 Bot']] as const;
 export type SettingsRoute = typeof WORKSPACE_SETTINGS[number][0] | 'project' | 'workspace';
 export function settingsRoute(value: string | null): SettingsRoute | null {
   if (value === 'project' || value === 'workspace') return value;
@@ -150,7 +152,6 @@ function SettingsPage({ keep, machine, route, channel, info, projects, loading, 
   const [check, recheck] = useState(0);
   const { data: machines, down: machinesDown } = useRead(read, check, 15000);
   const [editing, edit] = useState<ChannelDto>();
-  const [selectedProject,selectProject]=useState('');
   const editor = useRef<HTMLDialogElement>(null);
   const addProject = useRef<HTMLDialogElement>(null);
   const owner = machines?.find(m => m.key === machine);
@@ -199,19 +200,7 @@ function SettingsPage({ keep, machine, route, channel, info, projects, loading, 
         </>}
         {route === 'execution' && <ExecutionSettings machine={machine} label={label}/>}
         {route === 'pipeline' && <PipelineSettings machine={machine}/>}
-        {route === 'bot' && <>
-          <BotSettings machine={machine} onRuntimeSettings={onExecutionSettings}/>
-          <section className="peer-settings-card" aria-label="选择项目记忆">
-            <h2>项目记忆</h2><p>只查看并编辑所属项目的记忆，不会混到工作区共用记忆。</p>
-            {down ? <p role="status">项目暂不可读。</p> : !projects?.length ? <p>没有可选择的项目。</p> :
-              <label>选择项目<select value={projects.some(entry=>entry.name===selectedProject)?selectedProject:''}
-                onChange={e=>selectProject(e.target.value)}>
-                <option value="">选择项目…</option>{projects.map(entry=><option key={entry.name} value={entry.name}>{entry.name}</option>)}
-              </select></label>}
-            {!down && selectedProject && projects?.some(entry=>entry.name===selectedProject) &&
-              <ProjectMemorySettings key={selectedProject} machine={machine} channel={selectedProject}/>}
-          </section>
-        </>}
+        {route === 'bot' && <DevelopmentBots key={machine} machine={machine} projects={projects?.map(p => p.name)} onRuntimeSettings={onExecutionSettings}/>}
         {project && <>
           {down ? <p role="status">项目目录暂不可读。 <button type="button" className="ct-button" onClick={onRetry}>重试</button></p>
             : loading ? <p role="status">正在读取项目目录…</p> : !info && <p>这台 Core 没有登记此项目。</p>}
@@ -378,12 +367,12 @@ function TaskCreator({machine,channel,disabled,store,created,openImmediately,onC
           <option value="observe">仅登记，不授予执行权限</option>
           <option value="develop">允许独立 worktree、派发和交互，不含合入或上线</option>
         </select></label>
-        {supportsBot && (botVersions.length > 0 || selectedBot) ? <label>开发 Bot 版本<select
+        {supportsBot && (botVersions.length > 0 || selectedBot) ? <label>开发 Bot<select
           value={selectedBot} disabled={!!queued || down || !options} onChange={e=>setData({...data,bot:e.target.value})}>
-          <option value="">工作区默认{options?.developmentBot ? ' · '+options.developmentBot.name : ''}</option>
+          <option value="">默认 Bot</option>
           {botUnavailable && <option value={selectedBot}>{selectedBot} · 当前不可选</option>}
-          {botVersions.map(bot=><option key={bot.id} value={bot.id}>{bot.name} · {bot.id}</option>)}
-        </select></label> : supportsBot && !down && options?.developmentBot && <p className="peer-muted">开发 Bot · {options.developmentBot.name}（工作区默认）</p>}
+          {botVersions.map(bot=><option key={bot.id} value={bot.id}>{bot.name} · 版本 {versionNumber(bot.id)}</option>)}
+        </select></label> : supportsBot && !down && options?.developmentBot && <p className="peer-muted">由默认 Bot 开发。</p>}
         {supportsBot && botUnavailable && !queued && <p role="status">该版本已不可选，请重新选择或改用默认 Bot。</p>}
         {feedback && <p role="status">{feedback}</p>}
         <button type="submit" className="ct-button" disabled={!canSubmit}>{queued?'核对或用原编号重试':'创建任务（不启动）'}</button>

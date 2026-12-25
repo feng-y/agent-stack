@@ -73,7 +73,7 @@
 .peer-settings-v4 .peer-exec-tag { margin-inline-start: 8px; padding: 0 8px; border-radius: 6px; background: var(--peer-soft); color: var(--peer-sub); font-size: 12px; line-height: 20px; white-space: nowrap; display: inline-block; }
 .peer-settings-v4 .peer-exec-models ul { list-style: none; max-block-size: 160px; overflow: auto; margin: 0; padding: 0; color: var(--peer-muted); font-size: 12px; }
 
-/* Pipeline and Bot */
+/* Pipeline and project memory */
 .peer-settings-v4 .peer-settings-template-layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 24px; margin-block-start: 8px; }
 .peer-settings-v4 .peer-settings-template-list { list-style: none; margin: 0; padding: 0; }
 [data-chief-time] .peer-settings-v4 .peer-settings-template-list .ct-button { display: grid; justify-items: start; gap: 0; inline-size: 100%; margin-block-end: 2px; padding: 8px 12px; border-color: transparent; text-align: start; }
@@ -81,10 +81,6 @@
 .peer-settings-v4 .peer-settings-template-list small { color: var(--peer-muted); font-size: 12px; }
 .peer-settings-v4 .peer-settings-preview ol { margin: 8px 0; padding-inline-start: 20px; }
 .peer-settings-v4 .peer-settings-preview li + li { margin-block-start: 8px; }
-.peer-settings-v4 [aria-labelledby="bot-versions-title"] { display: grid; gap: 12px; margin-block-start: 32px; }
-.peer-settings-v4 .peer-bot-notes { display: grid; gap: 12px; min-inline-size: 0; margin: 0; padding: 0; border: 0; justify-items: start; }
-.peer-settings-v4 .peer-bot-note { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; inline-size: 100%; }
-.peer-settings-v4 .peer-bot-note > label:last-child { grid-column: 1 / -1; }
 .peer-settings-v4 .peer-bot-text { max-block-size: 14rem; overflow: auto; margin: 4px 0; padding: 12px; border-radius: 8px; background: var(--peer-side); font-size: 12px; white-space: pre-wrap; }
 
 .peer-apple .peer-settings-v4 dialog.peer-runtime-picker { inline-size: min(720px, calc(100vw - 32px)); margin: auto; }
@@ -150,3 +146,78 @@
 .peer-confirm > [role=alert] { flex-basis: 100%; color: var(--stop); }
 .peer-exec-own { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 [data-chief-time] .peer-settings-v4 .peer-exec-own .ct-button[aria-pressed=true] { border-color: #e8eefb; background: #e8eefb; color: var(--peer-accent); opacity: 1; }
+
+/* Development Bots: grouped rows, one Bot, and its files being written. */
+.devbots { display: grid; gap: 12px; }
+[data-chief-time] .devbots h4 { margin: 16px 0 -4px; padding-inline: 16px; color: var(--peer-muted); font-size: 13px; font-weight: 400; }
+.devbot-rows { list-style: none; margin: 0 0 12px; padding: 0; border: 1px solid var(--peer-line); border-radius: 12px; background: var(--peer-bg); overflow: hidden; }
+.devbot-rows > li + li { border-block-start: 1px solid var(--peer-line); }
+.devbot-row { display: flex; align-items: center; gap: 12px; box-sizing: border-box; inline-size: 100%; min-block-size: 60px; padding: 11px 16px; border: 0; background: none; color: var(--peer-text); font: inherit; text-align: start; }
+button.devbot-row { cursor: pointer; }
+button.devbot-row:hover:not(:disabled) { background: var(--peer-side); }
+.peer-apple .devbots button:is(.devbot-row, .devbot-pick):focus-visible { outline-offset: -3px; border-radius: 12px; }
+button.devbot-row:disabled { opacity: .5; cursor: default; }
+.devbot-row > span:not([class]) { display: grid; flex: 1; min-inline-size: 0; }
+.devbot-row b { overflow: hidden; font-size: 14px; font-weight: 500; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+.devbot-row small { overflow: hidden; color: var(--peer-muted); font-size: 12px; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
+.devbot-row > svg { flex: none; color: var(--peer-muted); transition: rotate .18s; }
+.devbot-row[aria-expanded=true] > svg:last-child { rotate: 180deg; }
+.devbot-tile { display: grid; flex: none; place-items: center; inline-size: 36px; block-size: 36px; border-radius: 26%; background: #e8eefb; color: var(--peer-accent); }
+.devbot-new b { color: var(--peer-accent); }
+[data-chief-time] .devbots pre.devbot-text { max-block-size: 420px; overflow: auto; margin: 0; padding: 4px 24px 20px 46px; color: var(--peer-sub); font: 13px/1.7 -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; overflow-wrap: anywhere; white-space: pre-wrap; }
+[data-chief-time] .devbots .devbot-back { display: inline-flex; align-items: center; gap: 2px; justify-self: start; margin-inline-start: -6px; padding: 4px 8px 4px 2px; border: 0; border-radius: 8px; background: none; color: var(--peer-accent); font: inherit; font-size: 13px; cursor: pointer; }
+.devbot-back:hover { background: var(--peer-side); }
+.devbot-head { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-block: 4px 12px; }
+.devbot-head > div { flex: 1 1 200px; min-inline-size: 0; }
+[data-chief-time] .peer-settings-v4 .devbot-head h3 { font-size: 20px; line-height: 28px; overflow-wrap: anywhere; }
+.peer-settings-v4 .devbot-head p { margin: 0; }
+.devbot-acts { display: flex; gap: 8px; }
+[data-chief-time] .peer-settings-v4 .ct-button.devbot-main { border-color: var(--peer-accent); background: var(--peer-accent); color: #fff; font-weight: 500; }
+[data-chief-time] .peer-settings-v4 .ct-button.devbot-main:hover:not(:disabled) { background: #274a91; }
+.peer-settings-v4 p.devbot-lead { margin: 0 0 4px; color: var(--peer-sub); font-size: 14px; line-height: 1.7; }
+.devbot-pick { display: flex; flex: 1; align-items: center; gap: 8px; align-self: stretch; margin: -11px -16px; padding: 11px 16px; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.devbot-pick::before { content: ""; inline-size: 16px; color: var(--peer-accent); font-weight: 600; }
+.devbot-pick[aria-pressed=true]::before { content: "✓"; }
+.devbot-row:has(.devbot-pick) { min-block-size: 48px; padding-block: 7px; }
+.devbot-row:has(.devbot-pick):hover { background: var(--peer-side); }
+.devbot-foot { margin: 0; }
+.peer-settings-v4 .devbot-said { margin: 0; }
+.peer-settings-v4 form.devbot-edit { gap: 16px; }
+.devbot-edit > header { display: flex; align-items: center; gap: 12px; }
+[data-chief-time] .peer-settings-v4 .devbot-edit h3 { flex: 1; font-size: 20px; line-height: 36px; }
+.peer-settings-v4 .devbot-edit input.devbot-name { flex: 1; max-inline-size: none; block-size: 40px; padding: 0; border: 0; border-radius: 0; font-size: 20px; font-weight: 600; }
+.peer-apple .devbot-edit :is(.devbot-name, textarea, .devbot-topic input):focus-visible { outline: 0; }
+.devbot-edit .ct-button { display: inline-flex; align-items: center; gap: 6px; }
+.devbot-files { display: grid; grid-template-columns: 208px minmax(0, 1fr); min-block-size: min(520px, 60vh); border: 1px solid var(--peer-line-2); border-radius: 12px; overflow: hidden; }
+.devbot-files:focus-within { border-color: #a9bbde; }
+.devbot-files > nav { display: flex; flex-direction: column; gap: 2px; padding: 8px; border-inline-end: 1px solid var(--peer-line); background: var(--peer-side); }
+.devbot-files > nav > button { display: grid; padding: 7px 10px; border: 0; border-radius: 8px; background: none; color: var(--peer-text); font: inherit; text-align: start; cursor: pointer; }
+.devbot-files > nav > button:hover { background: var(--peer-soft); }
+.devbot-files > nav > [aria-current] { background: var(--peer-pick); }
+.devbot-files > nav :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.devbot-files > nav b { font-size: 13px; font-weight: 500; line-height: 18px; }
+.devbot-files > nav small { color: var(--peer-muted); font-size: 11px; line-height: 16px; }
+.devbot-files > nav > .devbot-add { display: flex; align-items: center; gap: 6px; color: var(--peer-accent); font-size: 13px; }
+.devbot-files > div { display: flex; flex-direction: column; min-inline-size: 0; }
+[data-chief-time] .peer-settings-v4 .devbot-files textarea { flex: 1; min-block-size: 320px; padding: 16px 20px; border: 0; border-radius: 0; font-size: 14px; line-height: 1.7; resize: none; }
+.devbot-topic { display: flex; align-items: center; gap: 8px; padding: 8px 12px 8px 20px; border-block-end: 1px solid var(--peer-line); }
+.peer-settings-v4 .devbot-topic input { flex: 1; max-inline-size: none; padding: 0; border: 0; font-size: 14px; font-weight: 500; }
+.devbot-icon { display: grid; place-items: center; inline-size: 32px; block-size: 32px; border: 0; border-radius: 8px; background: none; color: var(--peer-muted); cursor: pointer; }
+.devbot-icon:hover { background: var(--peer-soft); color: var(--stop); }
+.devbot-edit > footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; font-size: 13px; }
+.peer-settings-v4 .devbot-edit > footer p { flex: 1 1 160px; margin: 0; }
+@media (max-width: 720px) {
+  .devbot-files { grid-template-columns: minmax(0, 1fr); }
+  .devbot-files > nav { flex-flow: row nowrap; overflow-x: auto; border-inline-end: 0; border-block-end: 1px solid var(--peer-line); }
+  .devbot-files > nav > button { flex: none; max-inline-size: 160px; }
+  .devbot-text { padding-inline: 16px; }
+}
+@media (prefers-reduced-motion: reduce) { .devbot-row > svg { transition: none; } }
+.devbot-row .ct-button.peer-quiet { margin-inline-end: -12px; }
+[data-chief-time] .peer-settings-v4 .devbot-row:has(.devbot-pick) small { margin-inline-start: 4px; }
+.devbots .peer-runtime-picker > h3 { display: none; }
+[data-chief-time] .peer-settings-v4 .devbots section.peer-runtime-picker { display: grid; gap: 12px; justify-items: start; margin: 0; }
+.devbots .peer-runtime-picker > form { inline-size: 100%; }
+.peer-settings-v4 > section.devbots { margin-block-start: 16px; }
+.peer-settings-v4 > h1:has(+ .devbots > :is(.devbot-back, .devbot-edit)) { display: none; }
+.peer-settings-v4 > h1 + .devbots:has(> :is(.devbot-back, .devbot-edit)) { margin-block-start: 0; }

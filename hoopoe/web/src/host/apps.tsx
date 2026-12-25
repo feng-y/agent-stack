@@ -9,7 +9,7 @@ import type { WorkflowHost } from '../../../../workflow/web/workflow-page.tsx';
 import { appsCall, appsPrefix, peers } from '../api/http.ts';
 import { Markdown } from '../components/Markdown.tsx';
 import type { DraftStore } from '../module/index.ts';
-import { BotSettings } from './WorkspaceTemplates.tsx';
+import { DevelopmentBots } from './DevelopmentBots.tsx';
 
 /** How Hoopoe hosts the pages of Bots and Workflow. The pages themselves know nothing of Hoopoe. */
 export const RAIL: RailEntry[] = [
@@ -31,4 +31,4 @@ export const workflowHost = (machine: string, top: ReactNode, keep: DraftStore):
 
 /** Hoopoe's own Bot, configured with its Tasks. */
 export const developmentBot = (machine: string, onRuntimeSettings: () => void): HostBot => ({ id: 'development', name: '开发 Bot', job: 'Hoopoe 的开发任务由它执行', face: { c: 4, s: 0, e: 0, w: 3, r: 0 }, page:
-  <div data-chief-time="" className="ct-root peer-root peer-v3 peer-apple hosted-settings"><div className="peer-settings-v4"><BotSettings machine={machine} titled={false} onRuntimeSettings={onRuntimeSettings}/></div></div> });
+  <div data-chief-time="" className="ct-root peer-root peer-v3 peer-apple hosted-settings"><div className="peer-settings-v4"><DevelopmentBots key={machine} machine={machine} onRuntimeSettings={onRuntimeSettings}/></div></div> });

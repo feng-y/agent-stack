@@ -53,59 +53,84 @@ try {
   };
   await page.goto(launch);
   await page.getByRole('navigation',{name:'项目与任务'}).getByText('已连接').waitFor();
-  const openBot=async ()=>{
+  const shot=async name=>{ if (process.env.SHOTS) { await page.waitForTimeout(250); await page.screenshot({path:join(process.env.SHOTS,name+'.png')}); } };
+  const openBots=async ()=>{
     await page.getByRole('link', { name: '设置', exact: true }).click();
     await page.getByRole('navigation', { name: '设置', exact: true }).getByRole('button', { name: '本机', exact: true }).click();
-    await button('Bot 与记忆').click();
-    await page.getByRole('region',{name:'Bot 模板与版本'}).waitFor();
+    await button('开发 Bot').click();
+    await page.getByRole('region',{name:'开发 Bot',exact:true}).waitFor();
   };
-  await openBot();
+  const field=name=>page.getByRole('textbox',{name,exact:true});
+  await openBots();
+  // A name is enough; nobody is asked for an identifier.
   await button('新建 Bot').click();
-  await page.getByLabel('模板标识').fill('fixture-bot');
-  await page.getByLabel('Bot 名称').fill('Fixture developer');
-  assert.equal(await button('校验并保存 Bot 草稿').isDisabled(),true);
+  await field('名字').fill('Fixture developer');
+  await page.getByText('写下它的职责。').waitFor();
+  assert.equal(await button('发布').isDisabled(),true);
   const job='Inspect the isolated repository and report the focused test result.';
-  await page.getByLabel('SOUL.md · 职责').fill(job);
-  const draft=(await action('bot-templates','校验并保存 Bot 草稿')).json;
-  assert.deepEqual(draft.draft,{name:'Fixture developer',job});
-  await page.getByText('草稿已保存并通过 Core 校验，可发布。').waitFor();
-  const published=(await action('bot-templates','发布 Bot 草稿')).json;
-  const id=published.versions[0].id;
-  assert.equal(id,'workspace-bot-fixture-bot@1');
-  await page.getByText('版本已发布，可在支持的任务中选用。').waitFor();
-  await page.locator('summary').filter({hasText:id}).click();
+  await field('职责').fill(job);
+  assert.deepEqual((await action('bot-templates','存草稿')).json.draft,{name:'Fixture developer',job});
+  await page.getByText('草稿已保存，还没有发布。').waitFor();
+  const id=(await action('bot-templates','发布')).json.versions[0].id;
+  assert.equal(id,'workspace-bot-fixture-developer@1');
+  await page.getByText('已发布，新建任务时可以选它。').waitFor();
   await button('复制为新 Bot').click();
-  assert.equal(await page.getByLabel('SOUL.md · 职责').inputValue(),job);
-  await page.getByLabel('模板标识').fill('fixture-copy');
-  await action('bot-templates','校验并保存 Bot 草稿');
+  assert.equal(await field('职责').inputValue(),job);
+  await button('取消').click();
+  await button('全部 Bot').click();
+  await shot('1-list');
+
+  // A whole folder, one more note, and a publish that saves first.
   await button('新建 Bot').click();
-  await page.getByLabel(/^载入 Bot 文件夹/).setInputFiles(orcaBot);
-  await page.getByText('已载入。没有用到：bot.json。').waitFor();
-  assert.equal(await page.getByLabel('MEMORY.md · 记忆索引（可选）').inputValue(),'- Orders: see memory/orders.md');
-  await page.getByLabel('模板标识').fill('keeper');
-  await page.getByLabel('Bot 名称').fill('Keeper');
+  await page.getByLabel('Bot 文件夹').setInputFiles(orcaBot);
+  await page.getByText('没有用到：bot.json').waitFor();
+  assert.equal(await field('名字').inputValue(),'keeper');
+  await page.getByRole('navigation',{name:'文件'}).getByRole('button',{name:/^记忆/}).click();
+  assert.equal(await field('记忆').inputValue(),'- Orders: see memory/orders.md');
   await button('添加笔记').click();
-  await page.getByLabel('内容').last().fill('Only a text');
+  await field('笔记内容').fill('Only a text');
   await page.getByText('每条笔记都需要主题和内容。').waitFor();
-  assert.equal(await button('校验并保存 Bot 草稿').isDisabled(),true);
-  await page.getByLabel('主题').last().fill('风格');
-  if (process.env.SHOTS) await page.getByRole('form',{name:'Bot 草稿'}).screenshot({path:join(process.env.SHOTS,'bot-files-edit.png')});
-  const withFiles=(await action('bot-templates','校验并保存 Bot 草稿')).json;
-  assert.deepEqual(withFiles.draft,{name:'Keeper',job:'Keep the storage layer simple.',
-    files:{'MEMORY.md':'- Orders: see memory/orders.md','memory/orders.md':'Split by month.','memory/风格.md':'Only a text'}});
-  await action('bot-templates','发布 Bot 草稿');
-  await page.locator('summary').filter({hasText:'workspace-bot-keeper@1'}).click();
+  assert.equal(await button('发布').isDisabled(),true);
+  await field('笔记主题').fill('风格');
+  await shot('2-edit');
+  await button('取消').click();
+  await page.getByText('放弃没保存的改动？').waitFor();
+  await button('继续编辑').click();
+  await button('存草稿').waitFor(); // it goes on, and publishes nothing
+  await button('发布').click();
+  await page.getByText('已发布，新建任务时可以选它。').waitFor();
+  const get=endpoint=>page.evaluate(async path=>(await fetch('/api/chief/v1/machines/local/'+path)).json(),endpoint);
+  const keeper=(await get('bot-templates')).templates.find(t=>t.slug==='keeper').versions[0];
+  assert.deepEqual([keeper.job,keeper.files],['Keep the storage layer simple.',
+    {'MEMORY.md':'- Orders: see memory/orders.md','memory/orders.md':'Split by month.','memory/风格.md':'Only a text'}]);
+  await page.getByRole('button',{name:/memory\/orders\.md/}).click();
   await page.getByText('Split by month.').waitFor();
-  if (process.env.SHOTS) await page.screenshot({path:join(process.env.SHOTS,'bot-files-page.png'),fullPage:true});
-  await page.getByRole('combobox',{name:'Bot 模板',exact:true}).selectOption('fixture-bot');
+  await shot('3-bot');
+
+  // Leaving the built-in role as it is keeps it the built-in one.
+  await button('全部 Bot').click();
+  await button('默认 Bot').click();
+  await shot('4-default');
+  await button('编辑').click();
+  await page.getByRole('navigation',{name:'文件'}).getByRole('button',{name:/^记忆/}).click();
+  await field('记忆').fill('Report the exact command.');
+  await button('保存').click();
+  await page.getByText('已保存，之后新建的任务会用到。').waitFor();
+  const own=(await get('bot-settings')).fields;
+  assert.deepEqual([own.soul.text,own.memory.text],['','Report the exact command.']);
+  await button('全部 Bot').click();
+  await button('导入 keeper').click();
+  assert.equal(await field('职责').inputValue(),'Keep the storage layer simple.');
+  await button('取消').click();
+
   await button('返回工作台').click();
   await button('打开 fixture 项目').click();
   await button('交办任务').click();
   const task=page.getByRole('dialog',{name:'交办任务 · fixture'});
   await task.getByLabel('交付 Pipeline').selectOption('standard-delivery@1');
-  assert.equal(await task.getByLabel('开发 Bot 版本').count(),0);
+  assert.equal(await task.getByLabel('开发 Bot').count(),0);
   await task.getByLabel('范围').selectOption('develop');
-  await task.getByLabel('开发 Bot 版本').selectOption(id);
+  await task.getByLabel('开发 Bot').selectOption(id);
   await task.getByLabel('任务名').fill('Pinned bot fixture');
   await task.getByLabel('交付目标').fill('Run the work in an isolated worktree');
   await task.getByLabel('验收条件').fill('Keep this exact Bot version');
@@ -113,10 +138,9 @@ try {
   assert.equal(created.body.bot,id);
   assert.equal(created.json.started,false);
   await page.getByRole('heading',{name:'Pinned bot fixture'}).waitFor();
-  await openBot();
-  await page.getByRole('combobox',{name:'Bot 模板',exact:true}).selectOption('fixture-bot');
-  await page.locator('summary').filter({hasText:id}).click();
-  await button('停用版本…').click();
+
+  await openBots();
+  await button('Fixture developer').click();
   // A second browser loads choices before the first retires the version.
   const stale=await browser.newPage({viewport:{width:1512,height:900}});
   await stale.goto(launch.split('#')[0]);
@@ -125,10 +149,11 @@ try {
   await stale.getByRole('button',{name:'打开 fixture 项目',exact:true}).click();
   await stale.getByRole('button',{name:'交办任务',exact:true}).click();
   const late=stale.getByRole('dialog',{name:'交办任务 · fixture'});
-  await late.getByLabel('交付 Pipeline').selectOption('rook-delivery@1');
   await late.getByLabel('范围').selectOption('develop');
-  await late.getByLabel('开发 Bot 版本').selectOption(id);
-  const retired=(await action('bot-templates','确认停用版本')).json;
+  await late.getByLabel('开发 Bot').selectOption(id);
+  await button('停用').click();
+  const retired=(await action('bot-templates','确认停用')).json;
+  assert.equal(retired.versions[0].state,'retired');
   await late.getByLabel('任务名').fill('Retired Bot race');
   await late.getByLabel('交付目标').fill('Check a stale selector does not send the wrong Bot');
   await late.getByLabel('验收条件').fill('Core rejects retired versions');
@@ -136,18 +161,10 @@ try {
   await late.getByRole('button',{name:'创建任务（不启动）'}).click();
   assert.equal((await wasRejected).status(),409);
   await late.getByText('该 Bot 版本已不可选。任务未创建，请重新选择或改用默认 Bot。').waitFor();
-  assert.equal(await late.getByLabel('任务名').isEnabled(),true);
   await stale.close();
-  assert.equal(retired.versions[0].state,'retired');
-  const get=endpoint=>page.evaluate(async path=>(await fetch('/api/chief/v1/machines/local/'+path)).json(),endpoint);
-  const options=await get('task-options');
-  assert.ok(!options.developmentBotVersions.some(v=>v.id===id));
-  const pinned=await get('goals/'+created.json.thread+'/state');
-  assert.equal(pinned.thread.developmentBot.id,id);
-  await page.getByRole('button',{name:'共用记忆',exact:true}).click();
-  await page.getByRole('button',{name:'修改共用记忆',exact:true}).click();
-  await page.getByRole('textbox',{name:'共用记忆',exact:true}).waitFor();
-  console.log(JSON.stringify({realCore:true, draft:true, publish:true, clone:true, taskPinned:id, retire:true, rejectedStaleSelection:true, sharedMemory:true}));
+  assert.ok(!(await get('task-options')).developmentBotVersions.some(v=>v.id===id));
+  assert.equal((await get('goals/'+created.json.thread+'/state')).thread.developmentBot.id,id);
+  console.log(JSON.stringify({realCore:true, publish:true, folder:true, orca:true, default:true, taskPinned:id, retire:true, rejectedStaleSelection:true}));
 } finally {
   await browser?.close();
   core.kill();
