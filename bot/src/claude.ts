@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { spawn } from 'node:child_process';
@@ -15,8 +16,17 @@ const schema = JSON.stringify({
   type: 'object', additionalProperties: false, required: ['kind', 'text'],
   properties: { kind: { type: 'string', enum: ['reply', 'ask'] }, text: { type: 'string' } },
 });
-const childEnv = () => {
-  const env = { ...process.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', DISABLE_AUTOUPDATER: '1' };
+/** How this machine's Claude Code reaches its model, and which one it takes by itself. A Bot runs without the person's
+ *  settings, for their hooks, plugins and rules are not its own, and these would be lost with them. */
+export async function machineModel(directory = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')): Promise<{ env: Record<string, string>; model: string }> {
+  try {
+    const { env, model } = JSON.parse(await readFile(join(directory, 'settings.json'), 'utf8')) as { env?: Record<string, unknown>; model?: unknown };
+    return { model: typeof model === 'string' ? model : '',
+      env: Object.fromEntries(Object.entries(env ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string' && /^(?:ANTHROPIC_|CLAUDE_CODE_USE_|AWS_|CLOUD_ML_REGION$)/.test(e[0]))) };
+  } catch { return { env: {}, model: '' }; }
+}
+const childEnv = (connection: Record<string, string> = {}) => {
+  const env = { ...process.env, ...connection, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', DISABLE_AUTOUPDATER: '1' };
   const result: NodeJS.ProcessEnv = env;
   delete result.BOT_SLACK_READ_TOKEN;
   delete result.BOT_GITHUB_READ_TOKEN;
@@ -68,7 +78,8 @@ export class ClaudeBotRuntime implements BotRuntime {
     const args = ['-p', '--restricted', '--safe-mode', '--setting-sources', '', '--strict-mcp-config',
       '--tools', '', '--output-format', 'stream-json', '--verbose', '--json-schema', schema,
       input.thread ? '--resume' : '--session-id', thread];
-    if (input.bot.launch?.model) args.push('--model', input.bot.launch.model);
+    const machine = await machineModel(), model = input.bot.launch?.model || machine.model;
+    if (model) args.push('--model', model);
     if (input.bot.launch?.options?.effort) args.push('--effort', input.bot.launch.options.effort);
     const prompt = [
       'You are a Bot for this work. Choose ask if a required value is missing; otherwise choose reply.',
@@ -79,7 +90,7 @@ export class ClaudeBotRuntime implements BotRuntime {
     const signal = AbortSignal.any([input.signal, AbortSignal.timeout(this.turnMs)]);
     const completed = await new Promise<BotTurnResult>((ok, reject) => {
       const fail = () => reject(new Error('claude_turn_unconfirmed'));
-      const child = spawn(this.command, args, { cwd: workspace, env: childEnv(), signal, killSignal: 'SIGKILL',
+      const child = spawn(this.command, args, { cwd: workspace, env: childEnv(machine.env), signal, killSignal: 'SIGKILL',
         stdio: ['pipe', 'pipe', 'ignore'] });
       child.on('error', fail);
       child.stdin.on('error', fail);

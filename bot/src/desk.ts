@@ -30,6 +30,8 @@ type Talk = { entries: BotEntry[]; pending: Pending[] };
 type Here = { runtimes: BotRuntimeChoice[]; zone: string; channels?: string[] };
 /** Tasks the person agreed to hand down. `open` waits for the host that owns Tasks; `threads` says whose Task each one is and what was already reported. */
 type Handed = { open: Record<string, { bot: string; entry: string; task: BotTask }>; threads: Record<string, { bot: string; entry: string; seen: string[] }> };
+/** Bots whose files the host keeps, by id here. False: the host no longer offers it, and it comes back with its conversation. */
+type Given = Record<string, boolean>;
 const noTasks = (): Handed => ({ open: {}, threads: {} });
 
 const requestId = /^[a-z0-9][a-z0-9-]{7,63}$/, control = /[\x00-\x1f\x7f]/, LANE = 'bot-routine', OWNER = 'bot-desk', MOST = 300, AT_ONCE = 3, READING = 400_000;
@@ -37,6 +39,11 @@ const blank = (): BotDraft => ({ name: '', job: '', duty: '', face: newFace(), r
 const words = (markdown: string) => markdown.replace(/```[\s\S]*?```/g, ' ').replace(/^\s*[-*]\s+/gm, ' ').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[#*_`>|]+/g, '').replace(/\s+/g, ' ').trim();
 const short = (text: string, most: number) => text.length > most ? text.slice(0, most - 1) + '…' : text;
 const errorText = (error: unknown) => error instanceof BotRefused ? error.message : 'Bot 没有给出可用的结果。可以重新发送。';
+
+/** What the notes of a given Bot may take of one turn, which has them all: a Bot here has no tools to read a file with. */
+const NOTES = 200 * 1024;
+/** The first plain sentence under the title of a role. */
+const jobOf = (duty: string) => { const lines = duty.split('\n').map(l => l.trim()), title = lines.findIndex(l => /^# /.test(l)); return short((lines.slice(title + 1).find(l => l && !/^[#>*`|-]/.test(l)) ?? lines.find(Boolean) ?? '').replace(/^你(?=负责|是)/, ''), 60); };
 
 /** A proposed Bot travels whole in one turn, so its duty has to leave room there. */
 const DUTY = 64 * 1024;
@@ -188,11 +195,12 @@ export class BotDesk {
   private async installed(id: string) { return this.host.installed(id).catch(() => null); }
   private async profile(id: string, duty: string): Promise<Profile> {
     const own = this.builtin(id), seed = parseInt(digest(id).slice(0, 8), 16);
-    return (await this.profileOf(id)).value ?? { job: own?.job ?? short(duty.split('\n')[0]!, 60), face: own?.face ?? { c: seed % FACE.c, s: (seed >> 4) % FACE.s, e: (seed >> 8) % FACE.e, w: (seed >> 12) % FACE.w, r: 0 }, routines: [], sources: [], choice: '', model: '' };
+    return (await this.profileOf(id)).value ?? { job: own?.job ?? jobOf(duty), face: own?.face ?? { c: seed % FACE.c, s: (seed >> 4) % FACE.s, e: (seed >> 8) % FACE.e, w: (seed >> 12) % FACE.w, r: 0 }, routines: [], sources: [], choice: '', model: '' };
   }
+  private async givenBots(db?: TransactionContext) { return (await this.store.read<Given>('bot-desk', 'given', OWNER, () => ({}), db)).value; }
   /** Chief first, then the person's Bots, then the ones applications bring. */
   private async ids() {
-    const others = Object.keys(this.builtins).filter(id => id !== CHIEF), made = (await this.host.listInstalled()).map(b => b.id).filter(id => !this.builtin(id));
+    const others = Object.keys(this.builtins).filter(id => id !== CHIEF), given = await this.givenBots(), made = (await this.host.listInstalled()).map(b => b.id).filter(id => !this.builtin(id) && given[id] !== false);
     return [CHIEF, ...made, ...others];
   }
 
@@ -231,7 +239,7 @@ export class BotDesk {
     if (id === CHIEF && !profile.choice) profile.choice = (await this.here()).runtimes[0]?.id ?? '';
     if (own) return { id, ...profile, name: own.name, duty, agent: '', paused: false, builtin: true, editable: false, talks: id === CHIEF, notes };
     const { bundle } = saved!, { bot, files } = bundle;
-    return { id, ...profile, name: bot.name, duty, agent: bot.agent, model: bot.launch?.model ?? '', paused: bot.paused, builtin: false, talks: true, notes,
+    return { id, ...((await this.givenBots())[id] ? { given: true as const } : {}), ...profile, name: bot.name, duty, agent: bot.agent, model: bot.launch?.model ?? '', paused: bot.paused, builtin: false, talks: true, notes,
       // A Bot that came with more than a role is changed where it came from, or the rest would be lost.
       editable: ['claude', 'codex'].includes(bot.agent) && Object.keys(files).every(f => f === 'SOUL.md') && !Object.keys(bot.launch?.options ?? {}).length &&
         !(bundle.skillSnapshot || bundle.mcpBindings?.length || bundle.toolkits?.length || bundle.routes?.length || bundle.profile || bundle.share || bundle.dependencies?.required.length) };
@@ -252,9 +260,10 @@ export class BotDesk {
       if (touches('choice', 'model')) this.choose(runtimes, draft.choice, draft.model);
       if (!bot.builtin && (touches('name', 'duty', 'choice', 'model') || paused !== bot.paused)) {
         const saved = (await this.installed(id))!;
-        if (!bot.editable && touches('name', 'duty', 'choice', 'model')) throw new BotRefused(400, '这个 Bot 带有其他设置，请在安装它的地方修改');
+        if (bot.given && touches('name', 'duty')) throw new BotRefused(400, GIVEN);
+        if (!bot.editable && !bot.given && touches('name', 'duty', 'choice', 'model')) throw new BotRefused(400, '这个 Bot 带有其他设置，请在安装它的地方修改');
         const agent = touches('choice') ? this.choose(runtimes, draft.choice, '').agent : bot.agent;
-        await this.host.install(bot.editable ? this.bundle(id, draft.name, draft.duty, agent, draft.model, paused) : { ...saved.bundle, bot: { ...saved.bundle.bot, paused } }, saved.version);
+        await this.host.install(bot.editable ? this.bundle(id, draft.name, draft.duty, agent, draft.model, paused) : { ...saved.bundle, bot: bot.given ? { ...this.bundle(id, bot.name, '', agent, draft.model, paused).bot } : { ...saved.bundle.bot, paused } }, saved.version);
       }
       await this.keep(id, draft);
     });
@@ -265,6 +274,39 @@ export class BotDesk {
     return this.store.transaction(async db => {
       const row = await this.store.readForUpdate<Profile | null>('bot-profile', digest(id), OWNER, () => null, db);
       await this.store.write('bot-profile', digest(id), OWNER, row.revision, { job, face, routines, sources, choice, model }, db);
+    });
+  }
+
+  /** A Bot whose files the host keeps, as they are now. What it was told, remembers, wakes for and runs on stays through every version. */
+  async given(raw: { id?: unknown; name?: unknown; files?: unknown }) {
+    const { name, files } = raw as { name: string; files: Record<string, string> }, slug = String(raw.id), id = 'own-' + slug;
+    if (!/^[a-z][a-z0-9-]{0,31}$/.test(slug) || typeof name !== 'string' || !name.trim() || !files || typeof files !== 'object' || !Object.values(files).every(f => typeof f === 'string') || !files['SOUL.md']?.trim()) throw new BotRefused(400, '这个 Bot 的文件不完整');
+    let left = NOTES;
+    const kept = Object.fromEntries(Object.entries(files).sort(([a], [b]) => Number(b === 'MEMORY.md') - Number(a === 'MEMORY.md')).map(([file, text]) => file === 'SOUL.md' || (left -= Buffer.byteLength(text)) >= 0 ? [file, text] : [file, '(This note is too long to be given here. Say so when you would need it.)']));
+    await this.alone(async () => {
+      const old = await this.installed(id), was = old?.bundle.bot, { runtimes } = await this.here(), here = (await this.givenBots())[id];
+      const next: BotBundle = { ...this.bundle(id, name, '', was?.agent ?? runtimes[0]?.agent ?? 'claude', was?.launch?.model ?? '', here === true && was?.paused === true), files: kept };
+      if (old?.version !== versionOf(next)) await this.host.install(next, old?.version);
+      await this.markGiven({ [id]: true });
+    });
+    await this.editTalk(id, talk => { if (!talk.entries.length) talk.entries.push(this.entry('bot', `我是${name}。把需求告诉我就行。要动代码的事，我会先提议一个任务，你同意才开工，做完我会告诉你。`, { hello: true })); });
+    await this.sync(id);
+    return { id };
+  }
+  /** Every Bot the host offers now. One that is missing goes from the list and stops waking; nothing of it is deleted. */
+  async givenAre(slugs: unknown) {
+    if (!Array.isArray(slugs)) throw new BotRefused(400, '需要 Bot 的列表');
+    const gone = Object.entries(await this.givenBots()).filter(([id, here]) => here && !slugs.includes(id.slice('own-'.length))).map(([id]) => id);
+    for (const id of gone) {
+      await this.alone(async () => { const { version, bundle } = (await this.installed(id))!; await this.host.install({ ...bundle, bot: { ...bundle.bot, paused: true } }, version); await this.markGiven({ [id]: false }); });
+      await this.sync(id);
+    }
+    return { gone: gone.length };
+  }
+  private markGiven(change: Given) {
+    return this.store.transaction(async db => {
+      const row = await this.store.readForUpdate<Given>('bot-desk', 'given', OWNER, () => ({}), db), next = { ...row.value, ...change };
+      if (JSON.stringify(next) !== JSON.stringify(row.value)) await this.store.write('bot-desk', 'given', OWNER, row.revision, next, db);
     });
   }
 
@@ -288,6 +330,7 @@ export class BotDesk {
   async remove(id: string): Promise<{ removed: true }> {
     await this.alone(async () => {
       if (this.builtin(id)) throw new BotRefused(400, '内置的 Bot 不能删除');
+      if ((await this.givenBots())[id] !== undefined) throw new BotRefused(400, '在它的「职责与版本」里停用所有版本，它就不再出现');
       if (!await this.installed(id)) return;
       if ((await this.talkOf(id)).pending.length || this.active.has(id)) throw new BotRefused(409, '它正在工作，等它做完再删除');
       for (const note of await this.host.notes(id)) if (!note.everyone) await this.host.forget(id, note.id);
@@ -564,7 +607,9 @@ export class BotDesk {
       if (!raw || typeof raw !== 'object') return;
       const target = id === CHIEF ? String(raw.bot ?? '') : id, from = id === CHIEF && raw.template ? BOT_TEMPLATES.find(t => t.id === raw.template) : undefined;
       const other = target && target !== id ? await this.read(target).catch(() => null) : null;
-      if (id === CHIEF && raw.template && !from) errors = ['没有这个模板'];
+      const to = other ?? (target ? bot : null);
+      if (to?.given && (raw.name !== undefined || raw.duty !== undefined)) errors = [GIVEN];
+      else if (id === CHIEF && raw.template && !from) errors = ['没有这个模板'];
       else if (id === CHIEF && target && (!other || other.builtin)) errors = ['没有这个 Bot，或者它是内置的'];
       else {
         const fresh = from || raw.name && raw.job && raw.duty, goes = open && !fresh && (!target || target === open.bot);
@@ -630,4 +675,5 @@ export class BotDesk {
 /** `repo` fills in what is still missing, as typed or as copied from the address bar. */
 const withRepo = (sources: BotSource[], repo: unknown) => sources.map(s => s.kind === 'github' && !s.repo ? readSource({ ...s, repo: String(repo ?? '').trim().replace(/^https:\/\/github\.com\//, '').replace(/(\.git)?\/*$/, '') }) ?? s : s);
 const unfilled = (d: BotDraft) => d.sources.some(s => s.kind === 'github' && !s.repo);
+const GIVEN = '它的名字和职责在「职责与版本」里修改';
 const pickDraft = ({ name, job, duty, face, routines, sources, choice, model }: BotDraft): BotDraft => ({ name, job, duty, face, routines, sources, choice, model });

@@ -10,7 +10,7 @@ import { useRead } from './useRead.ts';
 const why = (e: unknown) => e instanceof Error ? e.message : '没有收到结果，请刷新后核对。';
 const faceOf = (slug: string) => { let n = 7; for (const c of slug) n = (n * 31 + c.charCodeAt(0)) >>> 0; return { c: n % 8, s: (n >>> 3) % 6, e: (n >>> 6) % 4, w: (n >>> 9) % 5, r: (n >>> 12) % 60 / 10 }; };
 /** A Bot of the Tasks beside the ones a person talks to; its id cannot meet one of theirs. */
-const OWN = 'development', idOf = (slug: string) => 'task:' + slug, LOAD = 'load';
+const OWN = 'development', idOf = (slug: string) => 'own-' + slug /* the id the Bots process gives it too, so both are one Bot */, LOAD = 'load';
 const OWN_ROLE = '按目标和验收条件工作，做最小的正确改动，跑约定的检查，如实交付证据和缺口。不合入、不发布。';
 
 /** The Bots page of a workspace. Every Bot stands on its own in the one list: those a person talks to, and those that do the work of a Task. */
@@ -73,7 +73,7 @@ function One({ bot, machine, off, put, say, reload, save, copy }: { bot: BotTemp
   const version = bot.versions.find(v => v.id === picked) ?? now ?? bot.versions.at(-1), shown = picked ? version! : bot.draft ?? version!, isDraft = shown === bot.draft;
   if (editing) return <Editor from={editing.from} fresh={editing.copy} cancel={() => edit(null)} save={async (draft, publish) => { await (editing.copy ? copy : save)(draft, publish); pick(null); edit(null); }}/>;
   const publish = async () => { setBusy(true); try { put(await peers.mutateBotTemplate(machine, { action: 'publish', slug: bot.slug, expect: bot.revision })); pick(null); say('已发布，新建任务时可以选它。'); } catch (e) { say(why(e)); reload(); } finally { setBusy(false); } };
-  return <><Acts line={isDraft ? '这是草稿，还没有发布。' : version!.state === 'retired' ? `版本 ${versionNumber(version!.id)} 已停用。` : `新建任务时可以选它。它按下面的文件工作，还不能直接对话。`}>
+  return <><Acts line={isDraft ? '这是草稿，还没有发布。' : version!.state === 'retired' ? `版本 ${versionNumber(version!.id)} 已停用。` : `对话和任务都按下面的文件来。改动发布后生效。`}>
       <button type="button" className={'ct-button' + (isDraft ? '' : ' devbot-main')} disabled={off || busy} onClick={() => edit({ from: draftOf(bot.draft ?? shown) })}>{bot.draft ? '继续编辑' : '编辑'}</button>
       {isDraft && <button type="button" className="ct-button devbot-main" disabled={off || busy} onClick={() => void publish()}>发布</button>}</Acts>
     <Files key={isDraft ? 'draft' : version!.id} of={draftOf(shown)}/>

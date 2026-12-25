@@ -1,4 +1,4 @@
-"""Tasks a Bot hands down, and what comes back to it.
+"""Tasks a Bot hands down, what comes back to it, and the workspace's own Bots, which a person can talk to as well.
 
 A Bot only proposes. The person's click on its card is what the Bots process writes down; this Core takes it from there,
 makes the Task the way the page would, starts it, and tells the Bot once when it has ended. The Core calls the Bots
@@ -21,6 +21,7 @@ class BotTasks:
     def __init__(self, catalog, apps_host):
         self.catalog, self.apps = Path(catalog), apps_host
         self.stop_event, self.thread = threading.Event(), None
+        self.given = None  # what the running Bots process was last given
 
     def _own(self, method, path, body=None):
         answer = self.apps.own(method, path, body)
@@ -92,10 +93,23 @@ class BotTasks:
             told.add(root.name)
             atomic_json(self.catalog / STATE, sorted(told))
 
+    def _give(self):
+        """The published version of each workspace Bot, whenever one changed or the Bots process is another one."""
+        from . import workspace_bots
+        now = [(row["slug"], next((v for v in reversed(row["versions"]) if v["state"] == "published"), None)) for row in workspace_bots.rows(self.catalog)]
+        bots, process = [(slug, v) for slug, v in now if v], self.apps.child and self.apps.child.pid
+        if self.given == (process, bots):
+            return
+        for slug, v in bots:
+            self._own("POST", "bot-tasks/bot", {"id": slug, "name": v["name"], "files": {"SOUL.md": v["job"], **v.get("files", {})}})
+        self._own("POST", "bot-tasks/bots", {"ids": [slug for slug, _ in bots]})
+        self.given = (process, bots)
+
     def tick(self):
         for wanted in self._own("GET", "bot-tasks"):
             self._make(wanted)
         self._report()
+        self._give()
 
     def start(self):
         if self.thread is not None:

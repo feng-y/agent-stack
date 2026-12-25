@@ -210,3 +210,28 @@ test('a long duty is kept whole, talked with and proposed', async t => {
   w.say = { message: '可以', change: { name: '长', job: '长', duty } }; assert.equal((await w.tell('chief', '建一个')).card.draft.duty, duty);
   w.say = { message: '好', change: { name: '更长' } }; const again = (await w.tell('chief', '改名')).card; assert.deepEqual([again.draft.name, again.draft.duty], ['更长', duty]);
 });
+
+test('a Bot whose files the host keeps is talked to by its present version, proposes Tasks, and is changed only where it is kept', async t => {
+  const w = await desk(t), { desk: d } = w, id = 'own-hermes', names = async () => (await d.list()).filter(b => !b.dormant).map(b => b.name);
+  await d.seen(runtimes, 'Asia/Shanghai', ['shop']);
+  const files = { 'SOUL.md': '# hermes\n\n负责特征需求。\n\n## 目标', 'MEMORY.md': '- 表：见 memory/表.md', 'memory/表.md': '按月分表', 'memory/长.md': 'x'.repeat(300_000) };
+  await d.given({ id: 'hermes', name: 'hermes', files }); await d.givenAre(['hermes']);
+  const bot = await d.read(id);
+  assert.deepEqual([await names(), bot.job, bot.talks, bot.editable, bot.given], [['总管', 'hermes', 'Workflow Bot'], '负责特征需求。', true, false, true]);
+  let memory; w.say = (input, seen) => { memory = seen; return { message: '我提议一个任务', task: { channel: 'shop', title: '加字段', goal: '加上', acceptance: '看得到' }, remember: [{ text: '先看现状', everyone: false }] }; };
+  const said = await w.tell(id, '给订单加个字段');
+  assert.deepEqual([said.task.state, memory.role.startsWith('# hermes'), (await d.taskRequests()).length], ['open', true, 0], 'only the click hands it down');
+  await d.task(id, said.id, 'send'); assert.deepEqual((await d.taskRequests()).map(r => [r.bot, r.title]), [[id, '加字段']]);
+  // Its own words cannot change what it is, and neither can the page of the conversation.
+  w.say = { message: '好', change: { duty: '随便' } }; const no = await w.tell(id, '改职责'); assert.equal(no.card, undefined); assert.match(no.text, /职责与版本/);
+  await assert.rejects(d.save(id, { duty: 'x' }), { status: 400 }); await assert.rejects(d.remove(id), { status: 400 });
+  assert.equal((await d.save(id, { choice: 'native:codex' })).agent, 'codex');
+  // A new version keeps the conversation, the memory and the Runtime.
+  await d.given({ id: 'hermes', name: 'hermes', files: { 'SOUL.md': '# hermes\n\n第二版。' } });
+  w.say = { message: '好' }; await w.tell(id, '在吗');
+  const last = w.seen.at(-1); assert.deepEqual([last.role, last.program, JSON.stringify(last.notes).includes('先看现状'), last.input.history.length > 4], ['# hermes\n\n第二版。', '/x', true, true]);
+  // Withdrawn, it is off the list; offered again, it is as it was.
+  await d.givenAre([]); assert.deepEqual(await names(), ['总管', 'Workflow Bot']); await assert.rejects(d.say(id, 'request-off', '在吗'), { status: 400 });
+  await d.given({ id: 'hermes', name: 'hermes', files: { 'SOUL.md': '# hermes\n\n第三版。' } });
+  assert.deepEqual([await names(), (await d.read(id)).paused, (await d.read(id)).notes.length, (await d.talk(id)).entries.length > 4], [['总管', 'hermes', 'Workflow Bot'], false, 1, true]);
+});

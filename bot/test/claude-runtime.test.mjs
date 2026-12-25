@@ -57,3 +57,23 @@ test('Claude adapter selects by Bot agent and resumes the exact native session; 
     await assert.rejects(fresh.check({...bot,launch:{options:{permissionMode:'bypass'}}}),/bot_launch_option_unsupported/);
   } finally { store.close(); await rm(root,{recursive:true,force:true}); }
 });
+
+test('a Bot reaches the model the way this machine does, and gets nothing else of the person\'s settings', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'claude-bot-machine-')), before = process.env.CLAUDE_CONFIG_DIR;
+  t.after(async () => { if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = before; await rm(root, { recursive: true, force: true }); });
+  process.env.CLAUDE_CONFIG_DIR = root;
+  const cli = join(root, 'mock-claude.mjs');
+  await writeFile(cli, `#!/usr/bin/env node
+import { readFileSync } from 'node:fs';
+const args = process.argv.slice(2), arg = k => args[args.indexOf(k) + 1];
+if (args[0] === '--help') { console.log('--restricted --safe-mode --strict-mcp-config --session-id --resume --tools --json-schema --setting-sources --output-format'); process.exit(0); }
+readFileSync(0);
+const emit = row => console.log(JSON.stringify({ session_id: arg('--session-id'), ...row }));
+emit({ type: 'system', subtype: 'init', tools: ['StructuredOutput'], mcp_servers: [] });
+emit({ type: 'result', subtype: 'success', is_error: false, permission_denials: [], structured_output: { kind: 'reply', text: JSON.stringify([process.env.ANTHROPIC_BASE_URL ?? '', process.env.MY_SETTING ?? '', args.includes('--model') ? arg('--model') : '', arg('--setting-sources')]) } });
+`, { mode: 0o700 });
+  const say = async (key, launch) => JSON.parse((await new ClaudeBotRuntime(root, cli).turn({ bot: { ...bot, launch }, key: key.repeat(64), signal: new AbortController().signal, instructions: 'x', data: 'x' })).text);
+  await writeFile(join(root, 'settings.json'), JSON.stringify({ model: 'opus', env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:1', MY_SETTING: 'x' }, hooks: { Stop: [] } }));
+  assert.deepEqual(await say('a', {}), ['http://127.0.0.1:1', '', 'opus', '']);
+  assert.equal((await say('b', { model: 'haiku' }))[2], 'haiku');
+});

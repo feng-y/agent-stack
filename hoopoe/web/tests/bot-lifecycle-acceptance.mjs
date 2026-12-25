@@ -29,6 +29,7 @@ catalog = base / "goals"
 channels.link(catalog, "fixture", str(repo), str(worktrees))
 web_api.Handler.log_message = lambda *args: None
 server = web_api.make_server(catalog, port=0)
+server.bot_tasks.start()
 print("http://127.0.0.1:%d/#cap=%s" % (server.server_address[1], server.capability), flush=True)
 server.serve_forever()
 `, base, repo, worktrees], {env, stdio: ['ignore','pipe','inherit']});
@@ -101,6 +102,16 @@ try {
   await page.getByRole('button',{name:/memory\/orders\.md/}).click();
   await page.getByText('Split by month.').waitFor();
   await shot('3-bot');
+  // Published, it can be talked to; the page stays where the person is until they turn to it.
+  const turn=name=>page.getByRole('group',{name:'看什么'}).getByRole('button',{name,exact:true});
+  await turn('对话').waitFor({timeout:20000});
+  assert.equal(await turn('职责与版本').getAttribute('aria-pressed'),'true');
+  await page.getByText('Split by month.').waitFor();
+  await turn('对话').click();
+  await page.getByText(/我是keeper/).waitFor();
+  await page.getByRole('main',{name:'keeper'}).getByRole('button',{name:'记忆与设置',exact:true}).waitFor();
+  await turn('职责与版本').click();
+  await page.getByRole('button',{name:/memory\/orders\.md/}).waitFor();
   // Every Bot has its own row, and none is inside another.
   for (const name of ['总管','开发 Bot','keeper','Fixture developer']) assert.equal(await row(name).count(),1,name);
 
@@ -141,6 +152,7 @@ try {
 
   await openBots();
   await row('Fixture developer').click();
+  await turn('职责与版本').click();
   // A second browser loads choices before the first retires the version.
   const stale=await browser.newPage({viewport:{width:1512,height:900}});
   await stale.goto(launch.split('#')[0]);
