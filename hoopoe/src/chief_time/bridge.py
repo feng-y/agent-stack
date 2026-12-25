@@ -31,6 +31,15 @@ def same_identity(expected,actual):
         expected.get("session") is None or expected.get("session")==actual.get("session"))
 
 
+def terminal_ended(h,binding):
+    """Whether this very terminal is over. Not being able to ask is no evidence of that."""
+    try:
+        t=h.read(binding["address"])
+    except HCError as e:
+        return e.kind=="not_found"
+    return t.get("state")=="finished"
+
+
 class HC:
     def __init__(self, executable=None):
         self.executable=executable or os.environ.get("CHIEF_HC") or shutil.which("hc") or str(Path.home()/".local/bin/hc")

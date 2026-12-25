@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
-import { peers, type BotField } from '../api/http.ts';
+import { BOT_TEXT_BYTES, fitsBot, peers, type BotField } from '../api/http.ts';
 import { PipelineCatalog } from './PipelineCatalog.tsx';
+import { BotLifecycleSettings } from './BotLifecycleSettings.tsx';
 import { FoundBots } from './Discovery.tsx';
 import { useRead } from './useRead.ts';
 
@@ -59,7 +60,7 @@ export function BotSettings({ machine, titled = true, onRuntimeSettings }: { mac
   const [scope, pick] = useState<'soul' | 'memory'>('soul');
   return <section className="peer-runtime-picker" aria-label="开发 Bot 和 Memory">
     <div className="peer-settings-section-head">
-      <div>{titled && <h3>开发 Bot</h3>}<p>开发任务都按这里的职责和记忆工作。改动只影响之后新建的任务。</p></div>
+      <div>{titled && <h3>开发 Bot</h3>}<p>没有另选 Bot 的开发任务，都按这里的职责和记忆工作。改动只影响之后新建的任务。</p></div>
       <button type="button" className="ct-button" onClick={onRuntimeSettings}>选择程序与模型</button>
     </div>
     <div className="peer-settings-toggle" role="group" aria-label="Bot 设置范围">
@@ -67,6 +68,7 @@ export function BotSettings({ machine, titled = true, onRuntimeSettings }: { mac
       <button type="button" className="ct-button" aria-pressed={scope === 'memory'} onClick={() => pick('memory')}>共用记忆</button>
     </div>
     <BotEditor key={scope} machine={machine} field={scope} channel=""/>
+    <BotLifecycleSettings machine={machine}/>
   </section>;
 }
 
@@ -91,7 +93,7 @@ function BotEditor({ machine, field, channel }: { machine: string; field: BotFie
   const current = data?.fields[field];
   const label = BOT_LABEL[field];
   const canSave = !down && !saving && Boolean(edit && current && edit.text.trim() !== current.text
-    && new TextEncoder().encode(edit.text).length <= 4096);
+    && fitsBot(edit.text));
   function change(text: string) {
     if (current) setEdit({ text, expect: edit?.expect ?? current.version });
     setFeedback('');
@@ -124,13 +126,13 @@ function BotEditor({ machine, field, channel }: { machine: string; field: BotFie
       {field === 'soul' && <p>留空就用自带的职责。</p>}
       <label>{label}<textarea rows={5} value={edit?.text ?? current.text} disabled={down || saving}
         onChange={e => change(e.target.value)}/></label>
-      {field !== 'project' && <FoundBots machine={machine} field={field} disabled={down || saving} onPick={change}/>}
+      {field !== 'project' && <FoundBots machine={machine} field={field} disabled={down || saving} onPick={bot => change(bot[field])}/>}
       {field !== 'project' && <label>载入 Orca Markdown<input type="file" accept=".md,text/markdown,text/plain"
         disabled={down || saving} onChange={async e => {
           const file = e.target.files?.[0];
           e.target.value = '';
           if (!file) return;
-          if (file.size > 4096) { setFeedback('Markdown 文件最多 4096 字节。'); return; }
+          if (file.size > BOT_TEXT_BYTES) { setFeedback('文件太大，最多 128 KB。'); return; }
           try { change(await file.text()); }
           catch { setFeedback('无法读取 Markdown 文件。'); }
         }}/></label>}

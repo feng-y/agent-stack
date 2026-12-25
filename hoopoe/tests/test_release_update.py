@@ -138,6 +138,7 @@ class AutostartTests(unittest.TestCase):
         self.assertEqual(mac["ProgramArguments"], ["/home/me/my apps/hoopoe-core", "serve", "--port", "8765", "--start-file", "/s/start.url"])
         self.assertEqual(mac["EnvironmentVariables"], {"PATH": "/usr/bin", "CHIEF_TIME_CATALOG": env["CHIEF_TIME_CATALOG"], "HOOPOE_MANAGER": "launchd"})
         self.assertEqual((mac["KeepAlive"], mac["RunAtLoad"], mac["Umask"]), (True, True, 0o077))
+        self.assertIn("[Unit]\nDescription=Hoopoe\nStartLimitIntervalSec=0\n", unit)
         self.assertIn('ExecStart="/home/me/my apps/hoopoe-core" "serve"', unit)
         self.assertIn('Environment="CHIEF_TIME_CATALOG=/data/a \\"b\\" 100%%/$x"', unit)
         self.assertNotIn("SECRET", unit + str(mac))

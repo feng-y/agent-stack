@@ -1,5 +1,5 @@
 """Local loopback HTTP surface for the Chief Web: allowlisted DTOs over the existing core."""
-from . import acceptance, apps, bot_tasks, pipeline, runtime_catalog, web_session
+from . import acceptance, apps, bot_tasks, deployment, pipeline, runtime_catalog, web_session
 from contextlib import closing
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -311,7 +311,7 @@ def work_state(s, todos, asks, now_ts=None):
         status = "completed"
     elif unfinished and all(t["mode"] == "paused" for t in unfinished):
         status = "paused"
-    elif unfinished and s.profile()["mode"] == "auto" and s.profile()["health"] in ("chief runtime rate limited", "chief runtime error", "chief native dialog pending", "chief approval pending"):
+    elif unfinished and s.profile()["mode"] == "auto" and s.profile()["health"] in ("chief runtime rate limited", "chief runtime error", "chief native dialog pending", "chief approval pending", "chief terminal ended", "chief runtime retrying"):
         status = "blocked"
     elif progressing:
         status = "active"
@@ -446,7 +446,7 @@ def review_dto(s, t, r):
 
 INBOX_ASK = {"accept": "accept", "merge": "decide", "scope": "decide", "retire": "decide"}
 INBOX_HEALTH = {"chief native dialog pending": "fix", "chief approval pending": "fix",
-                "chief runtime rate limited": "resume", "chief runtime error": "resume"}
+                "chief runtime rate limited": "resume", "chief runtime error": "resume", "chief terminal ended": "resume"}
 
 
 def inbox(s, m, health, todos, asks):
@@ -497,7 +497,7 @@ def thread_summary(root):
             "decision": {"firstId": asks[0]["id"] if asks else "",
                          "firstQuestion": asks[0]["question"] if asks else "",
                          "threadAsks": v["counts"]["threadAsks"]},
-            "conclusion": v["conclusion"], "chiefConclusion": v["chiefConclusion"], "updated": v["updated"], "ended": ended,
+            "conclusion": v["conclusion"], "chiefConclusion": v["chiefConclusion"], "updated": v["updated"], "ended": ended, "closed": bool(statuses) and all(x in TERMINAL for x in statuses),
             "workStatus": work["status"], "stalled": work["stalled"], "stage": stage, **({"delivery": delivery} if delivery else {})}
 
 
@@ -566,10 +566,8 @@ def register_workbench_task(catalog, b, source=None):
                 raise ApiError(400,"invalid","Channel is not linked on this Core")
             bot,notes=None,[]
             if bot_id:
-                # Only the typed Rook development paths consume this pinned
-                # role on both native Runtime and HC; don't advertise a silent no-op.
-                if b["pipeline"] != pipeline.ROOK or b["scope"] != "develop":
-                    raise Conflict("custom development Bots currently require Rook development scope")
+                if b["scope"] != "develop":  # nothing would ever read it
+                    raise Conflict("a development Bot requires development scope")
                 bot=workspace_bots.pin(catalog,bot_id)
             else:
                 try:
@@ -609,7 +607,10 @@ def workbench_start(s, metadata, profile, bindings):
     if "launch" not in todo["authority"]:
         return "observe", None
     if profile["binding"] and profile["mode"] != "stopped":
-        return "running", None
+        if profile["health"] == "chief terminal ended":
+            return "lost", None
+        # Without its loop nothing is noticed and nobody is woken, whatever the last health says; a reboot ends both.
+        return "resume" if profile["mode"] == "auto" and deployment.driver_gone(s.root) else "running", None
     if not s.ready(todo):
         return "waiting", None
     if profile["binding"]:
@@ -639,7 +640,7 @@ def ensure_task_chief(s, *, require_binding=False):
     if default_ref:
         # Older unbound Tasks can use a newly saved default at first start.
         runtime_catalog.pin(s.root, "chief", default_ref, enforce_expected=True)
-    return handoff.ensure_chief(s, HC(), attempts=1)
+    return handoff.ensure_chief(s, HC(), attempts=1, replace_ended=True)
 
 
 def start_chief(catalog, name):
@@ -1304,8 +1305,8 @@ class Handler(BaseHTTPRequestHandler):
             value = handler(s, body)
         self.reply(200, value)
 
-    def body(self, fields, *, optional=None):
-        b = self.json_object(MAX_BODY)
+    def body(self, fields, *, optional=None, longest=MAX_TEXT):
+        b = self.json_object(max(MAX_BODY, 3 * longest))
         allowed = {**fields, **(optional or {})}
         if not set(fields) <= set(b) <= set(allowed):
             raise ApiError(400, "invalid", "body must have exactly: " + ", ".join(fields))
@@ -1313,7 +1314,7 @@ class Handler(BaseHTTPRequestHandler):
             if k not in b:
                 continue
             # bool is an int subclass; a revision must be a real integer.
-            if not isinstance(b[k], kind) or isinstance(b[k], bool) or (kind is str and len(b[k]) > MAX_TEXT):
+            if not isinstance(b[k], kind) or isinstance(b[k], bool) or (kind is str and len(b[k]) > longest):
                 raise ApiError(400, "invalid", "invalid " + k)
         return b
 

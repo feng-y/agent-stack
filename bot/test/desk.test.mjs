@@ -182,7 +182,7 @@ test('a built-in Bot keeps its role and memory whatever runs it; its model is ch
 
 test('bad input is refused, a missing Runtime is not replaced, and old history gives way', async t => {
   const w = await desk(t), { desk: d } = w;
-  for (const bad of [{ name: ' ' }, { duty: '' }, { duty: '长'.repeat(3000) }, { routines: [{}] }]) await assert.rejects(d.make({ ...mine, ...bad }), { status: 400 });
+  for (const bad of [{ name: ' ' }, { duty: '' }, { duty: '长'.repeat(30_000) }, { routines: [{}] }]) await assert.rejects(d.make({ ...mine, ...bad }), { status: 400 });
   assert.throws(() => d.choose(runtimes, 'native:pi', ''), /已不可用/); assert.throws(() => d.choose(runtimes, 'native:claude-code', 'gone'), /已不可用/);
   await assert.rejects(d.read('constructor'), { status: 404 }); await assert.rejects(d.remember('none', 'request-1', 'x'), { status: 404 });
   const { id } = await d.make(mine); await d.seen([runtimes[0]]); assert.match((await w.tell(id, 'x')).text, /没有可用的 codex/); assert.equal(w.seen.length, 0);
@@ -201,4 +201,12 @@ test('a deleted Bot leaves nothing that wakes, a template can be made again, and
   const other = await d.make(mine); assert.deepEqual(other.notes.map(n => n.text), ['大家都知道']);
   w.say = { message: '好' }; await d.activate('bot-poteto', { choice: 'native:codex' }); await d.remove('bot-poteto'); assert.equal((await d.read('bot-poteto')).dormant, true);
   assert.equal((await d.activate('bot-poteto', { choice: 'native:codex' })).dormant, undefined);
+});
+
+test('a long duty is kept whole, talked with and proposed', async t => {
+  const w = await desk(t), { desk: d } = w, duty = '先读完再动手。\n'.repeat(2500).trim(), { id } = await d.make({ ...mine, duty });
+  assert.ok(Buffer.byteLength(duty) > 50_000); assert.equal((await d.read(id)).duty, duty);
+  assert.equal((await w.tell(id, '你好')).text, '好'); assert.ok(w.seen.at(-1).role.includes(duty));
+  w.say = { message: '可以', change: { name: '长', job: '长', duty } }; assert.equal((await w.tell('chief', '建一个')).card.draft.duty, duty);
+  w.say = { message: '好', change: { name: '更长' } }; const again = (await w.tell('chief', '改名')).card; assert.deepEqual([again.draft.name, again.draft.duty], ['更长', duty]);
 });

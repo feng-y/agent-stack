@@ -88,8 +88,10 @@ def read(s, t):
     """One row per criterion of the Goal in force: its evidence for the current commit, or none.
 
     `basis` names the commits the rows were judged on and `reviewed` the one an independent Review passed.
-    Reopening a Goal starts its evidence anew."""
-    since = t["reopened"] or 0
+    Reopening a Goal starts its evidence anew. So does a repair of a written answer: the commit stays the same, the delivery does not."""
+    repaired = s.row("SELECT MAX(created) AS at FROM inbox WHERE todo_id=? AND kind='pipeline.native_repair_requested'"
+                     " AND json_extract(payload,'$.answer') IS NOT NULL", (t["id"],))
+    since = max(t["reopened"] or 0, repaired["at"] or 0)
     rows = [r for r in s.rows("SELECT * FROM criterion_evidence WHERE todo_id=? AND goal_revision=? ORDER BY created,rowid",
                               (t["id"], t["work_revision"])) if r["created"] > since]
     reviews = _reviews(s, t)

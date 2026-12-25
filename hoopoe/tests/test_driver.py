@@ -8,7 +8,8 @@ import sys
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from chief_time import cli, deployment, handoff
+from chief_time import cli, deployment, handoff, web_api
+from chief_time.bridge import HCError
 from chief_time.store import Conflict, Store, now
 from test_lifecycle import FakeHC, binding
 
@@ -31,6 +32,16 @@ class DriverTest(unittest.TestCase):
             "state": "blocked", "reason": "native runtime not installed",
             "at": now(), "nextCheck": next_check, "attempts": 1}})
 
+    def test_a_driver_that_starts_while_someone_asks_for_it_still_starts(self):
+        with patch.object(deployment, "engine", return_value="superagent"), patch.object(deployment, "supervise_superagent", return_value="runs"), \
+                (self.s.root / "driver.lock").open("a") as asking:
+            fcntl.flock(asking, fcntl.LOCK_EX)
+            threading.Timer(.2, fcntl.flock, (asking, fcntl.LOCK_UN)).start()
+            self.assertEqual("runs", cli.driver(self.s, self.h, 1))
+            fcntl.flock(asking, fcntl.LOCK_EX)
+            with self.assertRaisesRegex(Conflict, "already running"):
+                cli.driver(self.s, self.h, 1)
+
     def test_driver_observes_a_bound_worker_before_the_chief_is_ready(self):
         result = cli.reconcile_once(self.s, self.h)
         self.assertEqual("inactive", result["state"])
@@ -45,6 +56,70 @@ class DriverTest(unittest.TestCase):
         self.assertEqual("start_pending", result["state"])
         self.assertIsNone(self.s.open_wake())
         self.assertEqual("working", self.s.workers()[0]["observed"]["status"])
+
+    def controller(self, address, number):
+        b, owner = binding(address, number), self.s.profile()["id"]
+        self.h.add(b, "/chief", {"chief.profile": owner, "chief.member": owner, "chief.role": "controller"})
+        return b
+
+    def test_only_a_terminal_that_is_over_counts_as_a_lost_chief_and_only_the_user_replaces_it(self):
+        self.s.activate(self.controller("t1", 1), auto=True)
+        self.s.event("incoming", "t", "human.message", {})
+        self.s.prepare_wake(1)
+        read = self.h.read
+        def silent(address):
+            if address == "t1":
+                raise HCError("no answer", "unavailable")
+            return read(address)
+        with patch.object(self.h, "read", silent), patch.object(handoff, "start") as start:
+            self.assertEqual("unavailable", cli.tick(self.s, self.h)["state"])
+            self.assertNotEqual("chief terminal ended", self.s.profile()["health"], "no answer is no proof")
+            self.assertEqual("unavailable", handoff.start_chief(self.s, self.h, 1, True)["state"])
+            start.assert_not_called()
+        self.h.terminals["t1"]["state"] = "finished"
+        self.intent(now() + 900)  # an unfinished start must not hide it either
+        self.assertEqual("unavailable", cli.tick(self.s, self.h)["state"])
+        self.assertEqual(("chief terminal ended", None), (self.s.profile()["health"], deployment.start_intent(self.s.root)))
+        self.s.create_todo("own", "ship", "proof", ["launch"], auto=True)
+        task = {"creationFingerprint": "x", "pipeline": {"ownerTodoId": "own"}}
+        self.assertEqual("lost", web_api.workbench_start(self.s, task, self.s.profile(), {})[0])
+        state = lambda health: (self.s.set_health(health), web_api.workbench_start(self.s, task, self.s.profile(), {})[0])[1]
+        self.assertEqual("running", state("ready"))
+        deployment.atomic_json(self.s.root / "driver.heartbeat", {"pid": 2**31 - 1})
+        self.assertEqual(["resume", "lost"], [state("ready"), state("chief terminal ended")], "after a reboot nobody is left to notice")
+        deployment.heartbeat(self.s.root, 60)
+        self.assertEqual("running", state("ready"))
+        self.s.set_health("chief terminal ended")
+        self.assertEqual("unavailable", handoff.start_chief(self.s, self.h, 1)["state"], "nothing replaces it by itself")
+        def launch(*args, **kwargs):
+            self.assertEqual("run", args[0])
+            self.controller("t9", 9)
+            self.h.terminals["t9"]["status"] = {"state": "idle", "app": "codex"}
+            return {"address": "t9"}
+        call = self.h.call
+        with patch.object(self.h, "call", lambda *a, **k: launch(*a, **k) if a[0] == "run" else {"text": ""} if a[0] == "read" else call(*a)), \
+                patch.object(self.s, "launch_profile", return_value=["codex"]), patch.object(deployment, "start_driver"):
+            self.assertEqual("started", handoff.start_chief(self.s, self.h, 1, True)["state"])
+        p = self.s.profile()
+        self.assertEqual(("t9", "auto", 2, "ready"), (p["binding"]["address"], p["mode"], p["generation"], p["health"]))
+        self.assertEqual(0, self.s.row("SELECT settled FROM inbox WHERE id='incoming'")["settled"], "the message waits for the new Chief")
+
+    def test_a_chief_waiting_out_a_rate_limit_is_named_and_not_woken_again(self):
+        self.s.activate(self.controller("t1", 1), auto=True)
+        self.s.event("incoming", "t", "human.message", {})
+        wake = self.s.prepare_wake(1)
+        self.s.db.execute("UPDATE wakes SET updated=?", (now() - 60,))
+        screen = {"text": "said: Rate limited, retrying in a minute, attempt 1/2\n\u273b Rate limited \u00b7 retrying in 57s \u00b7 attempt 8/10\n\u276f \n"}
+        with patch.object(self.h, "call", lambda *a: screen):
+            self.assertEqual({"state": "runtime_blocked", "reason": "rate_limit", "wake": wake}, cli.tick(self.s, self.h))
+            self.assertEqual("chief runtime rate limited", self.s.profile()["health"])
+            screen["text"] = "\u273b API error \u00b7 retrying in 25s \u00b7 attempt 1/10\n"
+            self.assertEqual("retrying", cli.tick(self.s, self.h)["reason"])
+            self.assertEqual("chief runtime retrying", self.s.profile()["health"])
+            screen["text"] = "said: Rate limited, retrying in a minute, attempt 1/2\n\u276f \n"
+            self.assertIsNone(handoff.native_retry(self.h, "t1"))
+            cli.tick(self.s, self.h)
+        self.assertNotIn("chief runtime", self.s.profile()["health"])
 
     def test_controller_permission_is_not_reported_as_running_or_resent(self):
         chief = binding("t1", 1)

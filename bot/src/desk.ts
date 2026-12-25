@@ -38,6 +38,9 @@ const words = (markdown: string) => markdown.replace(/```[\s\S]*?```/g, ' ').rep
 const short = (text: string, most: number) => text.length > most ? text.slice(0, most - 1) + '…' : text;
 const errorText = (error: unknown) => error instanceof BotRefused ? error.message : 'Bot 没有给出可用的结果。可以重新发送。';
 
+/** A proposed Bot travels whole in one turn, so its duty has to leave room there. */
+const DUTY = 64 * 1024;
+
 /** The input as JSON, giving up the oldest messages when it is too long. */
 export function fitInput(parts: Record<string, unknown>, history: unknown[], most = 32_000): string {
   for (let from = 0; ; from++) {
@@ -61,7 +64,7 @@ export function applyChange(base: BotDraft, raw: any): { draft: BotDraft; change
   const draft: BotDraft = structuredClone(base), errors: string[] = [], has = (k: string) => raw?.[k] !== undefined;
   const line = (k: 'name' | 'job', most: number, title: string) => { if (!has(k)) return; const v = typeof raw[k] === 'string' ? raw[k].trim() : ''; if (!v || v.length > most || control.test(v)) errors.push(`${title}需要 1 到 ${most} 个字，只能一行`); else draft[k] = v; };
   line('name', 40, '名称'); line('job', 120, '一句话介绍');
-  if (has('duty')) { const v = typeof raw.duty === 'string' ? raw.duty.trim() : ''; if (!v || Buffer.byteLength(v) > 8000) errors.push('职责不能为空，最多 8000 字节'); else draft.duty = v; }
+  if (has('duty')) { const v = typeof raw.duty === 'string' ? raw.duty.trim() : ''; if (!v || Buffer.byteLength(v) > DUTY) errors.push('职责不能为空，最多 64 KB'); else draft.duty = v; }
   if (has('face')) { const f = raw.face; if (f && (Object.keys(FACE) as (keyof typeof FACE)[]).every(k => Number.isInteger(f[k]) && f[k] >= 0 && f[k] < FACE[k]) && Number.isFinite(f.r) && Math.abs(f.r) < 7) draft.face = { c: f.c, s: f.s, e: f.e, w: f.w, r: f.r }; else errors.push('没有这个样子'); }
   if (has('routines')) {
     const ids = new Set<string>();

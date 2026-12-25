@@ -2,7 +2,7 @@
 
 The server is the Rook checkout's own code (rook_real_api.mts) on a disposable rook_test_ MySQL
 database. It is not the production Multica host. The real rook-chat script reaches it through a
-Node preload that maps only https://multica.bilibili.co to the loopback server.
+Node preload that points it at a stand-in address and maps only that to the loopback server.
 
   python3 rook_isolated.py start --checkout /code/b/rook-chief-kanban-20261209 --user chief1 --user worker1
   python3 rook_isolated.py status

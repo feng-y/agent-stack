@@ -105,7 +105,7 @@ def _tasks(catalog):
     from .web_api import list_threads
     rows = list_threads(Path(catalog))
     readable = [r for r in rows if not r.get("unavailable")]
-    return {"open": sum(not r.get("ended") for r in readable), "total": len(rows), "unreadable": len(rows) - len(readable)}
+    return {"open": sum(not r["closed"] for r in readable), "total": len(rows), "unreadable": len(rows) - len(readable)}
 
 
 def _execution(catalog):

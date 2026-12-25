@@ -90,7 +90,7 @@ def _task_snapshot(value):
             raise Conflict("snapshot does not match its pinned Pipeline version")
     if "developmentBot" in value:
         from .development_bot import _validated
-        if not binding or binding["id"] != pipeline.ROOK or _validated(value["developmentBot"]).get("origin") != "workspace":
+        if not binding or _validated(value["developmentBot"]).get("origin") != "workspace":
             raise Conflict("invalid Workspace development Bot in task snapshot")
     assets=value.get("artifacts",[])
     if not isinstance(assets,list) or not all(isinstance(x,dict) and isinstance(x.get("title",""),str) for x in assets):
@@ -276,6 +276,14 @@ def _driver_pid_live(hb):
     try:os.kill(pid,0)
     except OSError:return False
     return True
+
+
+def driver_gone(root):
+    """The loop that last wrote here has ended. Trying its lock instead could take it from one that is just starting.
+
+    shortcut: a new process with the same number hides it, until that one ends or the Task is started again."""
+    hb=_driver_record(root,"driver.heartbeat")
+    return bool(hb) and not _driver_pid_live(hb)
 
 
 def driver_health(s):

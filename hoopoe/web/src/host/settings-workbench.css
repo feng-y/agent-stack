@@ -81,6 +81,10 @@
 .peer-settings-v4 .peer-settings-template-list small { color: var(--peer-muted); font-size: 12px; }
 .peer-settings-v4 .peer-settings-preview ol { margin: 8px 0; padding-inline-start: 20px; }
 .peer-settings-v4 .peer-settings-preview li + li { margin-block-start: 8px; }
+.peer-settings-v4 [aria-labelledby="bot-versions-title"] { display: grid; gap: 12px; margin-block-start: 32px; }
+.peer-settings-v4 .peer-bot-notes { display: grid; gap: 12px; min-inline-size: 0; margin: 0; padding: 0; border: 0; justify-items: start; }
+.peer-settings-v4 .peer-bot-note { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; inline-size: 100%; }
+.peer-settings-v4 .peer-bot-note > label:last-child { grid-column: 1 / -1; }
 .peer-settings-v4 .peer-bot-text { max-block-size: 14rem; overflow: auto; margin: 4px 0; padding: 12px; border-radius: 8px; background: var(--peer-side); font-size: 12px; white-space: pre-wrap; }
 
 .peer-apple .peer-settings-v4 dialog.peer-runtime-picker { inline-size: min(720px, calc(100vw - 32px)); margin: auto; }

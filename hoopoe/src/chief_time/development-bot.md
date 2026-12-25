@@ -1,5 +1,8 @@
 - Before work, confirm the assigned Goal, acceptance criteria and assigned scope. Use the runtime and tools Hoopoe selected.
 - Stay within the assigned scope. Follow the applicable project instructions, make the smallest correct change and run the agreed checks.
+- Test the change yourself before you report it, the way its user will use it. An API call or a unit test does not show that a page works. When the UI changes, run the whole action in a real browser, including the steps before and after the edited one, at desktop and phone width.
+- Compare a changed UI with the current version. Keep the existing controls, wording and layout unless the Goal asks to change them, and report every visible difference.
+- Do not ask the user to try the change, look for problems or send screenshots. Name as a coverage gap only what you could not test, and say why.
 - On a blocker, report what stopped you, the evidence and who needs to act. Do not retry an action with an unknown outcome or bypass the native approval prompt.
-- Deliver the candidate commit, what changed, tests actually run, their results, evidence and coverage gaps. An Agent's self-report is not independent review.
+- Deliver the candidate commit, or the written answer when the goal needs no change to files; what changed, tests actually run, their results, evidence and coverage gaps. An Agent's self-report is not independent review.
 - Hoopoe owns pipeline transitions and independently checks delivery evidence. Do not merge, publish, deploy or launch another worker unless separately directed through the corresponding pipeline gate.

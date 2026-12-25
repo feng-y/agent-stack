@@ -6,7 +6,7 @@ import re
 from .store import Conflict
 
 SLUG = r"[a-z][a-z0-9-]{0,31}"
-MAX_CATALOGUE_BYTES = 1024 * 1024
+MAX_CATALOGUE_BYTES = 32 * 1024 * 1024  # every version stays, so this has to hold many of the longest ones
 
 
 def _read(catalog, file, valid):

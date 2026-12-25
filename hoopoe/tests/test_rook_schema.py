@@ -1,9 +1,11 @@
 """The current schema fences the RC6 Chief: an older binary refuses the profile instead of bypassing the Rook gate."""
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from chief_time.store import Store, Conflict
@@ -74,6 +76,12 @@ class RookSchema(unittest.TestCase):
             s.db.execute("INSERT INTO timers(id,todo_id,due,payload) VALUES('rook.poll',NULL,0,'{}')")
             with s.tx():
                 todo = rook._new_todo(s, task, "goal", {})
+            self.assertEqual("rook:RK-7", s.todo(todo)["spec_ref"], "a client that names no server gives no address")
+            self.assertIsNone(s.todo(todo)["rook"]["link"])
+            script.write_text("# process.env.ROOK_APP_ORIGIN || 'https://rook.example'\n" + script.read_text())
+            self.assertEqual("https://rook.example/chat?kanban=7", s.todo(todo)["rook"]["link"])
+            with patch.dict(os.environ, {"ROOK_APP_ORIGIN": "https://other.example/"}):
+                self.assertEqual("https://other.example/chat?kanban=7", s.todo(todo)["rook"]["link"])
             self.assertNotIn("error", rook.poll(s, force=True)[0])
             self.assertEqual((5, None), (rook.link(s, todo)["revision"], rook.link(s, todo)["error"]))
         finally:
