@@ -60,6 +60,17 @@ class BotTasks:
         except (OSError, ValueError, TypeError):
             return set()
 
+    @staticmethod
+    def _closed(root, summary):
+        """Every Todo is completed or cancelled and nothing is asked, whatever its Chief is doing."""
+        from contextlib import closing
+        from . import web_api
+        if (summary.get("counts") or {}).get("asks"):
+            return False
+        with closing(web_api.open_store(root)) as s:
+            statuses = [r["status"] for r in s.rows("SELECT status FROM todos")]
+        return bool(statuses) and all(x in web_api.TERMINAL for x in statuses)
+
     def _report(self):
         """Only Tasks a Bot made, and only their end. What waits for the person is already in Hoopoe's own inbox."""
         from . import handoff, web_api
@@ -70,13 +81,13 @@ class BotTasks:
             if root.name in told or not str(handoff.meta(root).get("source") or "").startswith("bot:"):
                 continue
             summary = web_api.thread_summary(root)
-            # A Chief stays on after its work is accepted until the person stops it; the page lists the Task as history by then.
-            if not (summary["ended"] or summary.get("workStatus") == "completed"):
+            # A Chief stays on after its work is accepted or cancelled until the person stops it.
+            done = summary.get("workStatus") == "completed"
+            if not (summary["ended"] or done or self._closed(root, summary)):
                 continue
             # What the Chief last wrote was written before the person accepted, so the outcome is said first, by this Core.
-            done = summary.get("workStatus") == "completed"
-            text = "\n".join(x for x in ("Task 已完成，验收已通过。" if done else "Task 已结束，没有完成（被取消或停掉了）。",
-                                         summary["chiefConclusion"] or summary["conclusion"]) if x)
+            last = summary["chiefConclusion"] or summary["conclusion"]
+            text = ("Task 已完成，验收已通过。" if done else "Task 已结束，没有完成（被取消或停掉了）。") + ("\n主控在这之前写下的结论：" + last if last else "")
             self._own("POST", "bot-tasks/report", {"thread": root.name, "state": "ended", "text": text, "wake": True})
             told.add(root.name)
             atomic_json(self.catalog / STATE, sorted(told))
