@@ -278,6 +278,14 @@ def _driver_pid_live(hb):
     return True
 
 
+def driver_gone(root):
+    """The loop that last wrote here has ended. Trying its lock instead could take it from one that is just starting.
+
+    shortcut: a new process with the same number hides it, until that one ends or the Task is started again."""
+    hb=_driver_record(root,"driver.heartbeat")
+    return bool(hb) and not _driver_pid_live(hb)
+
+
 def driver_health(s):
     """A live PID is not observation: judge the last completed reconcile instead."""
     running=driver_locked(s)

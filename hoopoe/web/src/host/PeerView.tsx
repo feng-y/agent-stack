@@ -528,7 +528,7 @@ function StartTask({machine,goal,state,disabled,refresh}:{machine:string;goal:st
   const [feedback,setFeedback]=useState('');
   const [sending,setSending]=useState(false);
   const locked=useRef(false);
-  if (state.profile.frozen || (state.profile.bindingPresent && state.profile.mode!=='stopped') || state.thread.workStatus==='completed') return null;
+  if (state.profile.frozen || (state.profile.bindingPresent && state.profile.mode!=='stopped' && state.thread.workbenchStart!=='lost' && state.thread.workbenchStart!=='resume') || state.thread.workStatus==='completed') return null;
   const reason = feedback || (state.thread.workbenchStart && state.thread.chiefStart?.reason);
   return <div className="peer-start-task">
     <button type="button" className="peer-runtime-open" disabled={disabled || sending} onClick={async()=>{
@@ -539,7 +539,7 @@ function StartTask({machine,goal,state,disabled,refresh}:{machine:string;goal:st
         setFeedback(r?.state==='started' || r?.state==='running' ? '已读到主控启动回执。' : r?.reason || '启动尚未确认。请先查当前状态。');
       } catch(e){setFeedback(e instanceof Error?e.message:'启动结果未确认，先核对，勿重复派发。');}
       finally {locked.current=false;setSending(false);refresh();}
-    }}>{state.profile.bindingPresent ? '恢复 Hoopoe' : state.thread.workbenchStart && state.thread.chiefStart ? '核对启动' : '启动 Hoopoe'}</button>
+    }}>{state.thread.workbenchStart === 'lost' ? '重新启动主控' : state.profile.bindingPresent ? '恢复 Hoopoe' : state.thread.workbenchStart && state.thread.chiefStart ? '核对启动' : '启动 Hoopoe'}</button>
     {disabled && !state.thread.workbenchStart && <small>先为主控选入口</small>}
     {reason && <p role="status">{reason}</p>}
   </div>;
@@ -997,7 +997,7 @@ function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh, onCo
     && thread.workStatus === 'waiting' && !thread.chiefStart;
   const start = thread.workbenchStart;
   const legacyNotStarted = !start && initial;
-  const canStart = start === 'start' || start === 'resume';
+  const canStart = start === 'start' || start === 'resume' || start === 'lost';
   const needsChiefRuntime = !thread.runtimeBindings?.chief && !state.profile.bindingPresent;
   const evidence = candidateEvidence(state);
   const openStageArtifact: OpenArtifact = (id, version) => { stagesDialog.current?.close(); openArtifact(id, version); };
@@ -1010,6 +1010,8 @@ function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh, onCo
     'chief runtime error': '阻塞：运行环境报错',
     'chief native dialog pending': '阻塞：主控有待处理弹窗',
     'chief approval pending': '主控等待审批',
+    'chief terminal ended': '阻塞：主控已退出',
+    'chief runtime retrying': '模型没有回应，正在重试',
   } as Record<string, string>)[state.profile.health] ?? '已阻塞' : null;
   const initialStatus = start === 'observe' ? '已登记，未启动' : '未启动';
   const startIssue = canStart && thread.chiefStart
@@ -1033,7 +1035,7 @@ function FixedTaskProgress({ state, goal, deepLink, machine, down, refresh, onCo
     : start === 'observe' ? '还没有授权，Hoopoe 不会开始。'
     : start === 'configure' ? '所属工作区未配置默认主控执行入口。'
     : start === 'waiting' && initial ? '当前 Todo 暂不具备自动推进条件。'
-    : canStart ? (start === 'resume' ? '恢复 Hoopoe' : startIssue ? '核对启动' : '启动 Hoopoe')
+    : canStart ? (start === 'lost' ? '重新启动主控' : start === 'resume' ? '恢复 Hoopoe' : startIssue ? '核对启动' : '启动 Hoopoe')
     : legacyNotStarted ? (needsChiefRuntime ? '选择主控执行入口' : '启动 Hoopoe')
     : active?.id==='review' && ['active','reviewing'].includes(active.status) && !active.receipt
       ? '等待当前阶段的独立 Review 回执' : brief.action;

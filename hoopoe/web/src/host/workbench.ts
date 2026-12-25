@@ -32,7 +32,7 @@ export const INBOX_LABEL: Record<InboxItemDto['kind'], string> = {
 };
 const INBOX_TITLE: Record<string, string> = {
   'chief native dialog pending': 'Hoopoe 停在一个需要你处理的弹窗', 'chief approval pending': 'Hoopoe 等你批准一个操作',
-  'chief runtime rate limited': '模型限额用完', 'chief runtime error': '运行环境报错',
+  'chief runtime rate limited': '模型限额用完', 'chief runtime error': '运行环境报错', 'chief terminal ended': 'Hoopoe 的主控已经退出', 'chief runtime retrying': '模型没有回应，主控在重试',
   hooks_review: '确认 Hook', update: '处理更新提示', directory_trust: '确认是否信任目录',
 };
 
@@ -263,6 +263,8 @@ export function taskBrief(state: StateDto) {
   const action = decision ? decisionSummary(decision.question)
     : waiting ? (goalForUser(waiting) === 'confirm' ? '确认 Chief 提出的目标' : '验收目标')
     : state.profile?.health === 'chief approval pending' ? 'Hoopoe 主控被 Runtime 审批阻塞，任务和消息仍保留。'
+    : state.profile?.health === 'chief runtime rate limited' ? '模型被限流，主控会自己重试。任务和消息都保留。'
+    : state.profile?.health === 'chief runtime retrying' ? '模型没有回应，主控会自己重试。任务和消息都保留。'
     : awaitingDevelopmentReview ? '开发 Agent 已完成本轮，待主控核对候选和测试证据。'
     : (current?.nextAction && nextActionText(current.nextAction)) || (thread.workStatus === 'completed' ? '没有待推进事项' : '未记录下一步');
   const focus = decision ? current?.goal || '待决定事项'

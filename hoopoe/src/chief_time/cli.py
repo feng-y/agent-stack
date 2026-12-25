@@ -18,7 +18,7 @@ import time
 import uuid
 
 from .store import Store, Conflict, now, decode, encode
-from .bridge import HC, HCError, action_key
+from .bridge import HC, HCError, action_key, terminal_ended
 from .views import brief, goal_roots, goal_summary, inspect_todo, history, valid_goal_name
 from . import group as group_chat
 from . import identity
@@ -170,7 +170,7 @@ def tick(s,h):
         page(s)
         return {"state":"inactive"}
     from . import deployment, handoff
-    if deployment.start_intent(s.root):
+    if deployment.start_intent(s.root) and not terminal_ended(h,p["binding"]):
         s.set_health("chief start awaiting native readiness")
         page(s)
         return {"state":"start_pending"}
@@ -179,7 +179,9 @@ def tick(s,h):
         if hasattr(h,"session_directory") and not identity.labels_match(t.get("labels") or {},p["id"],{"role":"controller","member_id":p["id"],"todo_id":None}):
             raise Conflict("Chief ownership is not verified")
     except (Conflict,HCError) as e:
-        s.set_health("chief unavailable: "+str(e))
+        over=terminal_ended(h,p["binding"])
+        if over:handoff.clear_start(s.root)
+        s.set_health("chief terminal ended" if over else "chief unavailable: "+str(e))
         page(s)
         return {"state":"unavailable"}
     observed=t.get("status") or {}
@@ -208,6 +210,12 @@ def tick(s,h):
         s.set_health("chief native dialog pending")
         page(s)
         return {"state":"native_dialog","wake":w["id"] if w else None}
+    # While it waits for its model, sending the wake again would only add to the queue.
+    retry=handoff.native_retry(h,p["binding"]["address"]) if w and now()-w["updated"]>20 else None
+    if retry:
+        s.set_health(retry)
+        page(s)
+        return {"state":"runtime_blocked","reason":"rate_limit" if "limited" in retry else "retrying","wake":w["id"]}
     # Check the live screen when a notification was not actually claimed.
     # Do not treat idle in a native modal as permission to send again.
     if status in ("idle","done") and w and not w["claimed"]:

@@ -1,5 +1,5 @@
 """Local loopback HTTP surface for the Chief Web: allowlisted DTOs over the existing core."""
-from . import acceptance, apps, pipeline, runtime_catalog, web_session
+from . import acceptance, apps, deployment, pipeline, runtime_catalog, web_session
 from contextlib import closing
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -311,7 +311,7 @@ def work_state(s, todos, asks, now_ts=None):
         status = "completed"
     elif unfinished and all(t["mode"] == "paused" for t in unfinished):
         status = "paused"
-    elif unfinished and s.profile()["mode"] == "auto" and s.profile()["health"] in ("chief runtime rate limited", "chief runtime error", "chief native dialog pending", "chief approval pending"):
+    elif unfinished and s.profile()["mode"] == "auto" and s.profile()["health"] in ("chief runtime rate limited", "chief runtime error", "chief native dialog pending", "chief approval pending", "chief terminal ended", "chief runtime retrying"):
         status = "blocked"
     elif progressing:
         status = "active"
@@ -446,7 +446,7 @@ def review_dto(s, t, r):
 
 INBOX_ASK = {"accept": "accept", "merge": "decide", "scope": "decide", "retire": "decide"}
 INBOX_HEALTH = {"chief native dialog pending": "fix", "chief approval pending": "fix",
-                "chief runtime rate limited": "resume", "chief runtime error": "resume"}
+                "chief runtime rate limited": "resume", "chief runtime error": "resume", "chief terminal ended": "resume"}
 
 
 def inbox(s, m, health, todos, asks):
@@ -609,7 +609,10 @@ def workbench_start(s, metadata, profile, bindings):
     if "launch" not in todo["authority"]:
         return "observe", None
     if profile["binding"] and profile["mode"] != "stopped":
-        return "running", None
+        if profile["health"] == "chief terminal ended":
+            return "lost", None
+        # Without its loop nothing is noticed and nobody is woken, whatever the last health says; a reboot ends both.
+        return "resume" if profile["mode"] == "auto" and deployment.driver_gone(s.root) else "running", None
     if not s.ready(todo):
         return "waiting", None
     if profile["binding"]:
@@ -639,7 +642,7 @@ def ensure_task_chief(s, *, require_binding=False):
     if default_ref:
         # Older unbound Tasks can use a newly saved default at first start.
         runtime_catalog.pin(s.root, "chief", default_ref, enforce_expected=True)
-    return handoff.ensure_chief(s, HC(), attempts=1)
+    return handoff.ensure_chief(s, HC(), attempts=1, replace_ended=True)
 
 
 def start_chief(catalog, name):
