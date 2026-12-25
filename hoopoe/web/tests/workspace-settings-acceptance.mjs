@@ -116,8 +116,8 @@ try {
   const pipeline = await read('pipeline-default', () => button('保存默认 Pipeline').click());
   assert.equal(pipeline.defaultPipeline, 'rook-delivery@1');
 
-  await button('开发 Bot').click();
-  await button('默认 Bot').click();
+  await page.getByRole('link', { name: 'Bots', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Bot 列表' }).getByRole('button', { name: /^开发 Bot/ }).click();
   await button('编辑').click();
   const files = page.getByRole('navigation', { name: '文件' });
   await page.getByRole('textbox', { name: '职责', exact: true }).fill(role);
@@ -127,7 +127,8 @@ try {
   await page.getByRole('textbox', { name: '记忆', exact: true }).fill(common);
   assert.equal((await read('bot-settings', () => button('保存').click())).text, common);
 
-  await button('返回工作台').click();
+  await page.getByRole('link', { name: '任务', exact: true }).click();
+  if (await button('返回工作台').count()) await button('返回工作台').click();
   await button('打开 fixture 项目').click();
   await button('项目设置').click();
   await button('编辑 fixture 目录').click();
@@ -180,7 +181,7 @@ try {
   await shot('settings-04-pipeline-readback');
   for (const width of [1512, 2560, 390]) {
     await page.setViewportSize({width, height: 900});
-    for (const section of ['工作区', '项目', '模型与默认执行', 'Pipeline', '开发 Bot']) {
+    for (const section of ['工作区', '项目', '模型与默认执行', 'Pipeline']) {
       if (section === '项目') await page.getByRole('navigation', { name: '设置', exact: true }).getByRole('button', { name: 'Fixture Core', exact: true }).click();
       await button(section).click();
       const panel = page.locator('.peer-settings-v4');
@@ -189,13 +190,14 @@ try {
     }
   }
   await page.setViewportSize({width:1440, height:900});
-  await button('开发 Bot').click();
-  await button('默认 Bot').click();
+  await page.getByRole('link', { name: 'Bots', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Bot 列表' }).getByRole('button', { name: /^开发 Bot/ }).click();
   await button('编辑').click();
   assert.equal(await page.getByRole('textbox', { name: '职责', exact: true }).inputValue(), role);
   await page.getByRole('navigation', { name: '文件' }).getByRole('button', { name: /^记忆/ }).click();
   assert.equal(await page.getByRole('textbox', { name: '记忆', exact: true }).inputValue(), common);
-  await button('返回工作台').click();
+  await page.getByRole('link', { name: '任务', exact: true }).click();
+  if (await button('返回工作台').count()) await button('返回工作台').click();
 
   await button('打开 fixture 项目').click();
   await button('交办任务').click();

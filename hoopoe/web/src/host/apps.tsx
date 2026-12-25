@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Bot, ListChecks, Settings, Workflow } from 'lucide-react';
 import { botsApi } from '../../../../bot/web/api.ts';
-import type { BotsHost, HostBot } from '../../../../bot/web/bots-page.tsx';
+import type { BotsHost } from '../../../../bot/web/bots-page.tsx';
 import type { Keep, RuntimeOption } from '../../../../ui/host.ts';
 import type { RailEntry } from '../../../../ui/rail.tsx';
 import { workflowApi } from '../../../../workflow/web/api.ts';
@@ -9,7 +9,6 @@ import type { WorkflowHost } from '../../../../workflow/web/workflow-page.tsx';
 import { appsCall, appsPrefix, peers } from '../api/http.ts';
 import { Markdown } from '../components/Markdown.tsx';
 import type { DraftStore } from '../module/index.ts';
-import { DevelopmentBots } from './DevelopmentBots.tsx';
 
 /** How Hoopoe hosts the pages of Bots and Workflow. The pages themselves know nothing of Hoopoe. */
 export const RAIL: RailEntry[] = [
@@ -28,7 +27,3 @@ export const botsHost = (machine: string, top: ReactNode, keep: DraftStore, open
   homes: { 'workflow-bot': { label: 'Workflow', href: './?view=workflow&machine=' + encodeURIComponent(machine), open: openWorkflow } },
   configure: { label: '模型与默认执行', href: './?machine=' + encodeURIComponent(machine) + '&settings=execution', open: openRuntimes } });
 export const workflowHost = (machine: string, top: ReactNode, keep: DraftStore): WorkflowHost => ({ top, api: workflowApi(appsCall(machine)), keep: keepOf(keep, machine), runtimes: runtimes(machine), apiPrefix: appsPrefix(machine) + 'workflow/' });
-
-/** Hoopoe's own Bot, configured with its Tasks. */
-export const developmentBot = (machine: string, onRuntimeSettings: () => void): HostBot => ({ id: 'development', name: '开发 Bot', job: 'Hoopoe 的开发任务由它执行', face: { c: 4, s: 0, e: 0, w: 3, r: 0 }, page:
-  <div data-chief-time="" className="ct-root peer-root peer-v3 peer-apple hosted-settings"><div className="peer-settings-v4"><DevelopmentBots key={machine} machine={machine} onRuntimeSettings={onRuntimeSettings}/></div></div> });

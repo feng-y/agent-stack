@@ -54,16 +54,13 @@ try {
   await page.goto(launch);
   await page.getByRole('navigation',{name:'项目与任务'}).getByText('已连接').waitFor();
   const shot=async name=>{ if (process.env.SHOTS) { await page.waitForTimeout(250); await page.screenshot({path:join(process.env.SHOTS,name+'.png')}); } };
-  const openBots=async ()=>{
-    await page.getByRole('link', { name: '设置', exact: true }).click();
-    await page.getByRole('navigation', { name: '设置', exact: true }).getByRole('button', { name: '本机', exact: true }).click();
-    await button('开发 Bot').click();
-    await page.getByRole('region',{name:'开发 Bot',exact:true}).waitFor();
-  };
   const field=name=>page.getByRole('textbox',{name,exact:true});
+  const bots=page.getByRole('navigation',{name:'Bot 列表'}), row=name=>bots.getByRole('button',{name:new RegExp('^'+name)});
+  const openBots=async ()=>{ await page.getByRole('link',{name:'Bots',exact:true}).click(); await row('开发 Bot').waitFor(); };
   await openBots();
   // A name is enough; nobody is asked for an identifier.
-  await button('新建 Bot').click();
+  await button('载入已有的 Bot').click();
+  await shot('1-load');
   await field('名字').fill('Fixture developer');
   await page.getByText('写下它的职责。').waitFor();
   assert.equal(await button('发布').isDisabled(),true);
@@ -77,11 +74,9 @@ try {
   await button('复制为新 Bot').click();
   assert.equal(await field('职责').inputValue(),job);
   await button('取消').click();
-  await button('全部 Bot').click();
-  await shot('1-list');
 
   // A whole folder, one more note, and a publish that saves first.
-  await button('新建 Bot').click();
+  await button('载入已有的 Bot').click();
   await page.getByLabel('Bot 文件夹').setInputFiles(orcaBot);
   await page.getByText('没有用到：bot.json').waitFor();
   assert.equal(await field('名字').inputValue(),'keeper');
@@ -106,11 +101,13 @@ try {
   await page.getByRole('button',{name:/memory\/orders\.md/}).click();
   await page.getByText('Split by month.').waitFor();
   await shot('3-bot');
+  // Every Bot has its own row, and none is inside another.
+  for (const name of ['总管','开发 Bot','keeper','Fixture developer']) assert.equal(await row(name).count(),1,name);
 
   // Leaving the built-in role as it is keeps it the built-in one.
-  await button('全部 Bot').click();
-  await button('默认 Bot').click();
+  await row('开发 Bot').click();
   await shot('4-default');
+  assert.equal(await page.getByRole('main').getByText('keeper').count(),0);
   await button('编辑').click();
   await page.getByRole('navigation',{name:'文件'}).getByRole('button',{name:/^记忆/}).click();
   await field('记忆').fill('Report the exact command.');
@@ -118,19 +115,22 @@ try {
   await page.getByText('已保存，之后新建的任务会用到。').waitFor();
   const own=(await get('bot-settings')).fields;
   assert.deepEqual([own.soul.text,own.memory.text],['','Report the exact command.']);
-  await button('全部 Bot').click();
-  await button('导入 keeper').click();
+  await button('载入已有的 Bot').click();
+  await button('载入 keeper').click();
   assert.equal(await field('职责').inputValue(),'Keep the storage layer simple.');
   await button('取消').click();
+  // The address it had in Settings still finds it.
+  await page.goto(new URL('/?machine=local&settings=bot',launch).href);
+  await page.getByRole('main',{name:'开发 Bot'}).waitFor();
 
-  await button('返回工作台').click();
+  await page.getByRole('link',{name:'任务',exact:true}).click();
   await button('打开 fixture 项目').click();
   await button('交办任务').click();
   const task=page.getByRole('dialog',{name:'交办任务 · fixture'});
   await task.getByLabel('交付 Pipeline').selectOption('standard-delivery@1');
-  assert.equal(await task.getByLabel('开发 Bot').count(),0);
+  assert.equal(await task.getByLabel('由谁来做').count(),0);
   await task.getByLabel('范围').selectOption('develop');
-  await task.getByLabel('开发 Bot').selectOption(id);
+  await task.getByLabel('由谁来做').selectOption(id);
   await task.getByLabel('任务名').fill('Pinned bot fixture');
   await task.getByLabel('交付目标').fill('Run the work in an isolated worktree');
   await task.getByLabel('验收条件').fill('Keep this exact Bot version');
@@ -140,7 +140,7 @@ try {
   await page.getByRole('heading',{name:'Pinned bot fixture'}).waitFor();
 
   await openBots();
-  await button('Fixture developer').click();
+  await row('Fixture developer').click();
   // A second browser loads choices before the first retires the version.
   const stale=await browser.newPage({viewport:{width:1512,height:900}});
   await stale.goto(launch.split('#')[0]);
@@ -150,7 +150,7 @@ try {
   await stale.getByRole('button',{name:'交办任务',exact:true}).click();
   const late=stale.getByRole('dialog',{name:'交办任务 · fixture'});
   await late.getByLabel('范围').selectOption('develop');
-  await late.getByLabel('开发 Bot').selectOption(id);
+  await late.getByLabel('由谁来做').selectOption(id);
   await button('停用').click();
   const retired=(await action('bot-templates','确认停用')).json;
   assert.equal(retired.versions[0].state,'retired');
@@ -160,7 +160,7 @@ try {
   const wasRejected=stale.waitForResponse(r=>r.request().method()==='POST' && r.url().endsWith('/machines/local/tasks'));
   await late.getByRole('button',{name:'创建任务（不启动）'}).click();
   assert.equal((await wasRejected).status(),409);
-  await late.getByText('该 Bot 版本已不可选。任务未创建，请重新选择或改用默认 Bot。').waitFor();
+  await late.getByText('该 Bot 版本已不可选。任务未创建，请重新选择或改用开发 Bot。').waitFor();
   await stale.close();
   assert.ok(!(await get('task-options')).developmentBotVersions.some(v=>v.id===id));
   assert.equal((await get('goals/'+created.json.thread+'/state')).thread.developmentBot.id,id);

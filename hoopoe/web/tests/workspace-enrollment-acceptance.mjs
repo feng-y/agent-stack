@@ -41,8 +41,6 @@ try {
   await page.getByRole('button',{name:'关联已有项目',exact:true}).waitFor();
   await page.getByRole('link',{name:'设置',exact:true}).click();
   await page.getByRole('navigation', { name: '设置', exact: true }).getByRole('button', { name: 'Fixture Core', exact: true }).click();
-  await page.getByRole('button',{name:'开发 Bot',exact:true}).click();
-  await page.getByRole('button',{name:'程序与模型',exact:true}).waitFor();
   await page.getByRole('button',{name:'项目',exact:true}).click();
   await page.getByRole('region',{name:'工作区设置入口'}).getByRole('button',{name:'关联已有项目',exact:true}).click();
   await page.getByRole('button',{name:'关联 repo',exact:true}).waitFor();

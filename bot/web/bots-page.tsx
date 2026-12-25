@@ -12,7 +12,7 @@ import { Talk } from './talk.tsx';
 import './bots.css';
 
 /** An entry the host adds, such as a Bot it configures elsewhere. */
-export type HostBot = { id: string; name: string; job: string; face: BotFace; page: ReactNode };
+export type HostBot = { id: string; name: string; job: string; face: BotFace; page: ReactNode; /** Reached from somewhere else than the list. */ unlisted?: true };
 /** Where a built-in Bot is talked to. */
 export type BotHome = { label: string; href: string; open: () => void };
 export type BotsHost = { api: BotsApi; keep: Keep; runtimes: (signal: AbortSignal) => Promise<RuntimeOption[]>; message: (text: string) => ReactNode; homes: Record<string, BotHome>;
@@ -23,7 +23,7 @@ const AGENT: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', p
 const when = (t: number) => { if (!t) return ''; const d = new Date(t), now = new Date(); return d.toDateString() === now.toDateString() ? d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' }); };
 
 /** Bots as an application of its own: who there is, one conversation with one of them, and what that one carries. The host owns the address. */
-export function BotsPage({ host, extra = [], selected, onSelect }: { host: BotsHost; extra?: HostBot[]; selected: string | null; onSelect: (id: string | null) => void }) {
+export function BotsPage({ host, extra = [], foot, selected, onSelect }: { host: BotsHost; extra?: HostBot[]; /** What the host adds under the list. */ foot?: ReactNode; selected: string | null; onSelect: (id: string | null) => void }) {
   const { data, error, again } = useRead(host.api.list, 5000), { data: runtimes } = useRead(host.runtimes, 15_000), ready = runtimes?.some(r => r.ready), [starting, start] = useState(false), [toast, setToast] = useState<Toast | null>(null);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 4000); return () => clearTimeout(t); }, [toast]);
   const id = selected ?? 'chief', own = extra.find(b => b.id === id), go = (to: string | null) => { start(false); onSelect(to); };
@@ -34,8 +34,8 @@ export function BotsPage({ host, extra = [], selected, onSelect }: { host: BotsH
   return <div className="bots" data-view={selected === null ? 'list' : 'talk'}>
     <aside className="bot-list"><SideHandle keep={host.keep}/>{host.top}<header><h1>Bots</h1><button type="button" className="bot-icon" aria-label="新建 Bot" title="新建 Bot" onClick={() => { onSelect('chief'); start(true); }}><Plus size={18} aria-hidden="true"/></button></header>
       <nav aria-label="Bot 列表">{ready === false && <p className="bot-setup">还没有可用的执行入口。<a href={host.configure.href} onClick={plainClick(host.configure.open)}>去配置</a>，配好就能激活它们。</p>}
-        {data?.map(b => row(asleep(b)))}{extra.map(b => row(asleep({ ...b, state: '', line: b.job, at: 0 })))}
-        {error && <p className="bot-quiet" role="status">{error.message}{data && '（显示上次读取的结果）'} <button type="button" className="bot-btn" onClick={again}>重试</button></p>}</nav></aside>
+        {data?.map(b => row(asleep(b)))}{extra.filter(b => !b.unlisted).map(b => row(asleep({ ...b, state: '', line: b.job, at: 0 })))}
+        {error && <p className="bot-quiet" role="status">{error.message}{data && '（显示上次读取的结果）'} <button type="button" className="bot-btn" onClick={again}>重试</button></p>}</nav>{foot}</aside>
     {own ? <main className="bot-talk bot-own" aria-label={own.name}><header><Back go={() => go(null)}/><span className="bot-who"><Face face={own.face} size={38}/><span><h2>{own.name}</h2><small>{own.job}</small></span></span></header><div className="bot-page">{own.page}</div></main>
       : <One key={id} id={id} host={host} bots={data ?? []} runtimes={runtimes} starting={starting && id === 'chief'} started={() => start(false)} go={go} changed={again} toast={setToast}/>}
     {toast && <div className="bot-toast" role="status">{toast.text}{toast.undo && <button type="button" onClick={() => { toast.undo!(); setToast(null); }}>撤销</button>}</div>}
