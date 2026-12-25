@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { peers } from '../api/http.ts';
+import type { FoundBotDto } from '../api/http.ts';
 import type { ChannelDto } from '../api/types.ts';
 import { useRead } from './useRead.ts';
 
@@ -53,7 +54,7 @@ export function FoundMagpie({ machine, onConnected }: { machine: string; onConne
 }
 
 export function FoundBots({ machine, field, disabled, onPick }: {
-  machine: string; field: 'soul' | 'memory'; disabled: boolean; onPick: (text: string) => void;
+  machine: string; field: 'soul' | 'memory'; disabled: boolean; onPick: (bot: FoundBotDto) => void;
 }) {
   const { data } = useDiscovery(machine);
   const found = data?.bots.filter(bot => bot[field]) ?? [], problems = data?.bots.filter(bot => bot.problem) ?? [];
@@ -61,7 +62,7 @@ export function FoundBots({ machine, field, disabled, onPick }: {
   return <div role="group" aria-label="发现的 Orca Bot" className="peer-provider-actions">
     <span>这台机器上的 Orca Bot：</span>
     {found.map(bot => <button type="button" key={bot.name} className="ct-button" disabled={disabled}
-      onClick={() => onPick(bot[field])}>载入 {bot.name}</button>)}
+      onClick={() => onPick(bot)}>载入 {bot.name}</button>)}
     {problems.map(bot => <span role="note" key={bot.name}>{bot.name} 没有全部读到：{bot.problem}</span>)}
   </div>;
 }

@@ -124,9 +124,9 @@ def local_call(catalog, op, args):
                         return fail(400,"invalid Workspace template request")
                     body = json.loads(args["payload"])
                     if assets is workspace_bots and isinstance(body,dict) and isinstance(body.get("definition"),dict):
-                        from .development_bot import TOO_LONG, too_long
-                        if too_long(body["definition"].get("job")):
-                            return fail(400,TOO_LONG)
+                        why = workspace_bots.problem(body["definition"])
+                        if why:
+                            return fail(400,why)
                     data = assets.update(catalog,body)
                 except ValueError as exc:
                     return fail(400,str(exc))

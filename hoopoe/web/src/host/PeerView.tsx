@@ -339,7 +339,7 @@ function TaskCreator({machine,channel,disabled,store,created,openImmediately,onC
   const fields=[['title','任务名'],['goal','交付目标'],['acceptance','验收条件']] as const;
   const pipeline = queued?.form.pipeline || data.pipeline || options?.defaultPipeline || '';
   const botVersions = options?.developmentBotVersions ?? [];
-  const supportsBot = pipeline === 'rook-delivery@1' && data.scope === 'develop';
+  const supportsBot = data.scope === 'develop';
   const selectedBot = supportsBot ? data.bot ?? '' : '';
   const botUnavailable = Boolean(selectedBot && !botVersions.some(bot => bot.id === selectedBot));
   const canSubmit = !disabled && !sending && (queued || (!down && !botUnavailable && options?.pipelines.some(p=>p.id===pipeline)));
@@ -370,7 +370,7 @@ function TaskCreator({machine,channel,disabled,store,created,openImmediately,onC
             onChange={e=>setData({...data,[name]:e.target.value})}/></label>)}
         {down ? <p role="status">当前 Core 的任务模板暂不可读。 <button type="button" className="ct-button" onClick={()=>reload(v=>v+1)}>重试</button></p>
           : !options && <p role="status">正在读取任务模板…</p>}
-        <label>交付 Pipeline<select disabled={!!queued || down || !options} value={pipeline} onChange={e=>setData({...data,pipeline:e.target.value,bot:''})}>
+        <label>交付 Pipeline<select disabled={!!queued || down || !options} value={pipeline} onChange={e=>setData({...data,pipeline:e.target.value})}>
           {pipeline && !options?.pipelines.some(p=>p.id===pipeline) && <option value={pipeline}>{pipeline}</option>}
           {options?.pipelines.map(p=><option key={p.id} value={p.id}>{p.name} · {p.id}</option>)}
         </select></label>

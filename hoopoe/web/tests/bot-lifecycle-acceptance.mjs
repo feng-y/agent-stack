@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -14,6 +14,10 @@ const repo = join(base, 'fixture-repo');
 const worktrees = join(base, 'worktrees');
 const src = fileURLToPath(new URL('../../src', import.meta.url));
 await Promise.all([home, repo, worktrees].map(dir => mkdir(dir)));
+const orcaBot = join(home, '.orca/bots/keeper');
+await mkdir(join(orcaBot, 'memory'), {recursive:true});
+await Promise.all([['SOUL.md','Keep the storage layer simple.'],['MEMORY.md','- Orders: see memory/orders.md'],['memory/orders.md','Split by month.'],['bot.json','{}']]
+  .map(([file, text]) => writeFile(join(orcaBot, file), text)));
 execFileSync('git', ['init', '-q', repo]);
 const env = { PATH: process.env.PATH, HOME: home, PYTHONPATH: src, XDG_STATE_HOME: join(home,'state'), XDG_CONFIG_HOME: join(home,'config') };
 const core = spawn('python3', ['-u', '-c', `
@@ -61,7 +65,7 @@ try {
   await page.getByLabel('Bot 名称').fill('Fixture developer');
   assert.equal(await button('校验并保存 Bot 草稿').isDisabled(),true);
   const job='Inspect the isolated repository and report the focused test result.';
-  await page.getByLabel('开发职责').fill(job);
+  await page.getByLabel('SOUL.md · 职责').fill(job);
   const draft=(await action('bot-templates','校验并保存 Bot 草稿')).json;
   assert.deepEqual(draft.draft,{name:'Fixture developer',job});
   await page.getByText('草稿已保存并通过 Core 校验，可发布。').waitFor();
@@ -71,15 +75,34 @@ try {
   await page.getByText('版本已发布，可在支持的任务中选用。').waitFor();
   await page.locator('summary').filter({hasText:id}).click();
   await button('复制为新 Bot').click();
-  assert.equal(await page.getByLabel('开发职责').inputValue(),job);
+  assert.equal(await page.getByLabel('SOUL.md · 职责').inputValue(),job);
   await page.getByLabel('模板标识').fill('fixture-copy');
   await action('bot-templates','校验并保存 Bot 草稿');
+  await button('新建 Bot').click();
+  await page.getByLabel(/^载入 Bot 文件夹/).setInputFiles(orcaBot);
+  await page.getByText('已载入。没有用到：bot.json。').waitFor();
+  assert.equal(await page.getByLabel('MEMORY.md · 记忆索引（可选）').inputValue(),'- Orders: see memory/orders.md');
+  await page.getByLabel('模板标识').fill('keeper');
+  await page.getByLabel('Bot 名称').fill('Keeper');
+  await button('添加笔记').click();
+  await page.getByLabel('内容').last().fill('Only a text');
+  await page.getByText('每条笔记都需要主题和内容。').waitFor();
+  assert.equal(await button('校验并保存 Bot 草稿').isDisabled(),true);
+  await page.getByLabel('主题').last().fill('风格');
+  if (process.env.SHOTS) await page.getByRole('form',{name:'Bot 草稿'}).screenshot({path:join(process.env.SHOTS,'bot-files-edit.png')});
+  const withFiles=(await action('bot-templates','校验并保存 Bot 草稿')).json;
+  assert.deepEqual(withFiles.draft,{name:'Keeper',job:'Keep the storage layer simple.',
+    files:{'MEMORY.md':'- Orders: see memory/orders.md','memory/orders.md':'Split by month.','memory/风格.md':'Only a text'}});
+  await action('bot-templates','发布 Bot 草稿');
+  await page.locator('summary').filter({hasText:'workspace-bot-keeper@1'}).click();
+  await page.getByText('Split by month.').waitFor();
+  if (process.env.SHOTS) await page.screenshot({path:join(process.env.SHOTS,'bot-files-page.png'),fullPage:true});
   await page.getByRole('combobox',{name:'Bot 模板',exact:true}).selectOption('fixture-bot');
   await button('返回工作台').click();
   await button('打开 fixture 项目').click();
   await button('交办任务').click();
   const task=page.getByRole('dialog',{name:'交办任务 · fixture'});
-  await task.getByLabel('交付 Pipeline').selectOption('rook-delivery@1');
+  await task.getByLabel('交付 Pipeline').selectOption('standard-delivery@1');
   assert.equal(await task.getByLabel('开发 Bot 版本').count(),0);
   await task.getByLabel('范围').selectOption('develop');
   await task.getByLabel('开发 Bot 版本').selectOption(id);
@@ -114,7 +137,6 @@ try {
   assert.equal((await wasRejected).status(),409);
   await late.getByText('该 Bot 版本已不可选。任务未创建，请重新选择或改用默认 Bot。').waitFor();
   assert.equal(await late.getByLabel('任务名').isEnabled(),true);
-  await late.getByLabel('开发 Bot 版本').selectOption('');
   await stale.close();
   assert.equal(retired.versions[0].state,'retired');
   const get=endpoint=>page.evaluate(async path=>(await fetch('/api/chief/v1/machines/local/'+path)).json(),endpoint);

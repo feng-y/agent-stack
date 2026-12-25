@@ -497,7 +497,7 @@ def thread_summary(root):
             "decision": {"firstId": asks[0]["id"] if asks else "",
                          "firstQuestion": asks[0]["question"] if asks else "",
                          "threadAsks": v["counts"]["threadAsks"]},
-            "conclusion": v["conclusion"], "chiefConclusion": v["chiefConclusion"], "updated": v["updated"], "ended": ended,
+            "conclusion": v["conclusion"], "chiefConclusion": v["chiefConclusion"], "updated": v["updated"], "ended": ended, "closed": bool(statuses) and all(x in TERMINAL for x in statuses),
             "workStatus": work["status"], "stalled": work["stalled"], "stage": stage, **({"delivery": delivery} if delivery else {})}
 
 
@@ -566,10 +566,8 @@ def register_workbench_task(catalog, b):
                 raise ApiError(400,"invalid","Channel is not linked on this Core")
             bot,notes=None,[]
             if bot_id:
-                # Only the typed Rook development paths consume this pinned
-                # role on both native Runtime and HC; don't advertise a silent no-op.
-                if b["pipeline"] != pipeline.ROOK or b["scope"] != "develop":
-                    raise Conflict("custom development Bots currently require Rook development scope")
+                if b["scope"] != "develop":  # nothing would ever read it
+                    raise Conflict("a development Bot requires development scope")
                 bot=workspace_bots.pin(catalog,bot_id)
             else:
                 try:

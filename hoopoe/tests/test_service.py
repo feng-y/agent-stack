@@ -57,6 +57,17 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.run_core("restart", "--port", "0").returncode, 0)
         self.assertEqual((self.run_core("stop").returncode, self.status()[0]), (0, 3))
 
+    def test_a_cancelled_task_is_not_unfinished(self):
+        from contextlib import closing
+        from chief_time import handoff
+        from chief_time.store import Store
+        for name, status in (("over", "cancelled"), ("open", "pending")):
+            root = handoff.create(self.catalog, name, "sample", name, owner_todo_id="work",
+                                  initial_todo={"goal": "x", "acceptance": "y", "authority": []})
+            with closing(Store(root)) as s:
+                s.db.execute("UPDATE todos SET status=?", (status,))
+        self.assertEqual({"open": 1, "total": 2, "unreadable": 0}, service._tasks(self.catalog))
+
     def test_a_service_that_something_else_manages_is_not_stopped(self):
         child = subprocess.Popen([sys.executable, "-m", "chief_time", "serve", "--port", "0", "--start-file", self.env["HOOPOE_START_FILE"]],
                                  env={**self.env, "SUPERVISOR_ENABLED": "1"}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
