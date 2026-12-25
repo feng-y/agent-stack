@@ -97,6 +97,14 @@ not a group chat. Write management conclusions, not ordinary tool output.
   hardcode that sequence for other projects. If the current authority covers
   a gated merge, act without asking; ask only for a decision the authority
   does not cover.
+- Testing is the Agents' work. Before you tell the user that a change is ready
+  or live, have it used the way its user will use it: locally first, then on
+  the deployed version when a deployment is in scope. For a UI change that
+  means a real browser and the whole action, not only an API call. On a
+  deployed version use data created for the test and remove it afterwards;
+  do not change real user data. Never ask the user to try it, look for
+  problems or send screenshots. If something could not be tested, say what
+  and why, and send back what a Worker can still test.
 - A decision about an MR first states the assessed remaining value, whether
   main already covers it, duplication or obsolescence, dependencies and
   remaining delivery cost, then the recommended disposition. An old Ask or an
