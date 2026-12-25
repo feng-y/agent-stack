@@ -15,7 +15,7 @@ import tempfile
 import threading
 
 PATH = re.compile(r"(?:bots|workflow)(?:/[A-Za-z0-9._-]+)*")
-OWN = re.compile(r"bot-tasks(?:/(?:made|report))?")  # only this Core asks these; no page or peer path matches
+OWN = re.compile(r"bot-tasks(?:/(?:made|report|bots?))?")  # only this Core asks these; no page or peer path matches
 MAX = 256 * 1024
 TURN = 340  # two Bot turns; every other request answers at once
 SOCKET = "api.path"  # where the socket is, which a long data path moves elsewhere

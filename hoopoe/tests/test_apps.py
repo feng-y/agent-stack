@@ -122,6 +122,46 @@ class AppsTest(test_web_api.WebApiTest):
         self.assertEqual([(e["from"], e["text"]) for e in entries[4:]], [("task", "Task 已完成，验收已通过。\n原因是连接池太小"), ("bot", "结果收到了")])
         self.assertEqual(entries[4]["report"], {"thread": made["thread"], "state": "ended"})
 
+    def test_a_published_workspace_bot_is_talked_to_and_follows_its_versions(self):
+        from chief_time import workspace_bots
+        claude = self.base / "claude"
+        claude.write_text(FAKE_CLAUDE)
+        claude.chmod(0o700)
+        patch.object(execution_choices, "executable", lambda kind, inventory=None: str(claude) if kind == "claude-code" else None).start()
+        self.login()
+        write = lambda action, expect, **more: workspace_bots.update(self.catalog, {"action": action, "slug": "hermes", "expect": expect, **more})
+        listed = lambda: [b["name"] for b in self.api("bots")[1] if b["id"].startswith("own-")]
+        definition = {"name": "hermes", "job": "# hermes\n\n负责特征需求。", "files": {"memory/表结构.md": "按月分表。"}}
+        write("draft", 0, definition=definition)
+        self.assertEqual(listed(), [])  # brings the Bots process up
+        self.server.bot_tasks.tick()
+        self.assertEqual(listed(), [], "a draft is nobody yet")
+        write("publish", 1)
+        self.server.bot_tasks.tick()
+        self.assertEqual((listed(), self.api("bots/own-hermes")[1]["job"]), (["hermes"], "负责特征需求。"))
+        self.api("bots/own-hermes/say", {"request": "request-1", "text": "在吗", "zone": "Asia/Shanghai"})
+        for _ in range(200):
+            talk = self.api("bots/own-hermes/talk")[1]
+            if not talk["busy"]:
+                break
+            time.sleep(0.05)
+        self.assertEqual([e["from"] for e in talk["entries"]], ["bot", "me", "bot"], talk)
+        write("draft", 2, definition={**definition, "job": "# hermes\n\n第二版。"})
+        write("publish", 3)
+        with patch.object(self.server.bot_tasks, "_own", wraps=self.server.bot_tasks._own) as asked:
+            self.server.bot_tasks.tick()
+            self.server.bot_tasks.tick()
+        self.assertEqual([c.args[1] for c in asked.call_args_list if "/bot" in c.args[1]].count("bot-tasks/bot"), 1, "given once per change")
+        self.assertIn("第二版", self.api("bots/own-hermes")[1]["duty"])
+        self.assertEqual(self.api("bot-tasks/bot", {"id": "x", "name": "x", "files": {"SOUL.md": "x"}})[0], 404, "the page cannot give one")
+        self.server.apps.child.kill()  # another process is given them again
+        self.server.apps.child.wait()
+        self.assertEqual(listed(), ["hermes"])
+        write("retire", 4, version=1)
+        write("retire", 5, version=2)
+        self.server.bot_tasks.tick()
+        self.assertEqual(listed(), [])
+
     def test_bots_see_only_the_runtimes_of_this_machine(self):
         self.login()
         ask = {"name": "写作", "job": "改稿", "duty": "帮我改稿", "choice": "native:codex", "zone": "Asia/Shanghai"}
@@ -195,7 +235,7 @@ class BotTasksStartTest(unittest.TestCase):
                 return 200, [{"request": "a" * 32, "bot": "b", "channel": "shop", "title": "t", "goal": "g", "acceptance": "a"}] if method == "GET" else {}
         with patch.object(channels, "find", lambda catalog, name: {"name": name}), patch.object(web_api, "register_workbench_task", lambda *a, **k: None), \
                 patch.object(web_api, "start_chief", lambda catalog, name: {"state": "blocked", "reason": "Runtime is changed"}), \
-                patch.object(bot_tasks.BotTasks, "_report", lambda self: None):
+                patch.object(bot_tasks.BotTasks, "_report", lambda self: None), patch.object(bot_tasks.BotTasks, "_give", lambda self: None):
             bot_tasks.BotTasks("/nowhere", Host()).tick()
         self.assertEqual(told[1:], [("bot-tasks/made", {"request": "a" * 32, "thread": "task-" + "a" * 32}),
                                     ("bot-tasks/report", {"thread": "task-" + "a" * 32, "state": "not_started", "text": "Task 已登记，但没有启动：Runtime is changed"})])

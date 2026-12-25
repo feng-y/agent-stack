@@ -21,7 +21,7 @@ class NotFound extends Error { readonly status = 404; }
 class Invalid extends Error { readonly status = 400; }
 async function body(request: IncomingMessage): Promise<any> {
   const chunks: Buffer[] = []; let size = 0;
-  for await (const chunk of request) { size += chunk.length; if (size > 300 * 1024) throw new Invalid('请求太大'); chunks.push(chunk); }
+  for await (const chunk of request) { size += chunk.length; if (size > 1024 * 1024) throw new Invalid('请求太大'); chunks.push(chunk); }
   try { const v = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); if (v && typeof v === 'object' && !Array.isArray(v)) return v; } catch { /* below */ }
   throw new Invalid('请求不是 JSON 对象');
 }
@@ -53,6 +53,8 @@ async function route(method: string, [app, ...path]: string[], b: any): Promise<
   // Only the Core that owns Tasks asks these; it does not pass a page's request here.
   if (app === 'bot-tasks') switch (`${method} ${path.join('/')}`) {
     case 'GET ': return bots.taskRequests();
+    case 'POST bot': return bots.given(b);
+    case 'POST bots': return bots.givenAre(b.ids);
     case 'POST made': return bots.taskMade(String(b.request), b);
     case 'POST report': return bots.taskReport(String(b.thread), b);
   }

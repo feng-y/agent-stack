@@ -339,3 +339,5 @@ Implementation reference: Orca
 [public package client](https://github.com/stablyai/orca/blob/a0c84769445ea94dba25ab6df93c8810029fc131/src/main/bots/sharing/bot-share-client.ts)
 and
 [transport manifest](https://github.com/stablyai/orca/blob/a0c84769445ea94dba25ab6df93c8810029fc131/src/main/bots/sharing/bot-package-transport.ts).
+
+The host can also keep a Bot itself: `given()` takes its present name and files, `givenAre()` says which ones there are. Such a Bot is talked to like any other, and is changed only where the host keeps it. On Claude Code a Bot gets the machine's model connection and default model from its settings, and nothing else of them.

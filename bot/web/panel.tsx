@@ -37,12 +37,12 @@ export function Panel({ bot, state, host, update, act, gone, toast }: Props) {
           <button type="button" className="bot-x" disabled={busy} aria-label={'撤销这次修改'} onClick={() => void undo(c.id)}>撤销</button></div>)}
         {changes && !changes.length && <p className="bot-quiet">还没有修改过。</p>}</details></section>
     <section><h3>职责{bot.editable && duty === null && <button type="button" onClick={() => setDuty(bot.duty)}>修改</button>}</h3>
-      {duty === null ? bot.builtin && bot.id !== 'chief' ? <p className="bot-quiet">随产品一起更新，不能在这里修改。</p> : <div className="bot-duty">{bot.duty}</div>
+      {duty === null ? bot.builtin && bot.id !== 'chief' ? <p className="bot-quiet">随产品一起更新，不能在这里修改。</p> : bot.given ? <p className="bot-quiet">在「职责与版本」里查看和修改。发布新版本后，下一句话就按新的来。</p> : <div className="bot-duty">{bot.duty}</div>
         : <form onSubmit={e => { e.preventDefault(); void change(() => api.save(bot.id, { duty }), { text: '职责已更新，下一句话开始生效' }).then(ok => { if (ok) setDuty(null); }); }}>
           <textarea rows={10} aria-label="职责" value={duty} onChange={e => setDuty(e.target.value)}/><div className="bot-opts"><button className="bot-btn bot-main" disabled={busy || !duty.trim()}>保存</button><button type="button" className="bot-btn" onClick={() => setDuty(null)}>取消</button></div></form>}</section>
     <section><h3>权限</h3><p className="bot-quiet">只读资料和回答，不能替你操作。</p>
       {!bot.builtin && <div className="bot-item"><div>{bot.paused ? '已停用，不会定时醒来' : '启用中'}</div><Switch on={!bot.paused} label="启用" disabled={busy} flip={() => void change(() => api.save(bot.id, { paused: !bot.paused }))}/></div>}</section>
-    {!bot.builtin && <section><h3>删除</h3>{leaving ? <><p className="bot-quiet">它的对话、定时和自己的记忆会一起删掉，找不回来。它让所有 Bot 都知道的事会保留。</p>
+    {!bot.builtin && !bot.given && <section><h3>删除</h3>{leaving ? <><p className="bot-quiet">它的对话、定时和自己的记忆会一起删掉，找不回来。它让所有 Bot 都知道的事会保留。</p>
       <div className="bot-opts"><button type="button" className="bot-btn bot-danger" disabled={busy} onClick={() => { setBusy(true); api.remove(bot.id).then(() => { toast({ text: `已删除 ${bot.name}` }); gone(); }, error => { toast({ text: reason(error) }); setBusy(false); leave(false); }); }}>确认删除</button><button type="button" className="bot-btn" disabled={busy} onClick={() => leave(false)}>不了</button></div></>
       : <button type="button" className="bot-btn" onClick={() => leave(true)}>删除 {bot.name}</button>}</section>}
   </>;

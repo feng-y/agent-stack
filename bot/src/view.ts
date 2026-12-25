@@ -32,7 +32,8 @@ export type BotNote = { id: string; text: string; createdAt: number; everyone: b
 export type BotMemoryChange = { id: string; at: number; everyone: boolean; by: 'talk' | 'page' | 'undo'; added: string[]; removed: string[] };
 /** `dormant`: not in use. Built in, it waits for a Runtime; otherwise it is a template to create a Bot from.
  * `editable` false: its duty came from code or a package. `talks` false: it is talked to elsewhere. */
-export type BotView = BotDraft & { id: string; agent: string; paused: boolean; builtin: boolean; editable: boolean; talks: boolean; notes: BotNote[]; dormant?: true };
+export type BotView = BotDraft & { id: string; agent: string; paused: boolean; builtin: boolean; editable: boolean; talks: boolean; notes: BotNote[]; dormant?: true;
+  /** The host keeps its name, role and files, in versions of its own. */ given?: true };
 
 export type BotCard = { draft: BotDraft; /** '' makes a new Bot. */ bot: string; changed: (keyof BotDraft)[]; /** The built-in Bot it starts from. */ template?: string; state: 'open' | 'made' | 'gone' | 'old'; made?: string };
 /** Work a Bot proposes to hand down as a Task in one project of the host. Agreeing starts it: it gets a working copy and an Agent that may change code there. */

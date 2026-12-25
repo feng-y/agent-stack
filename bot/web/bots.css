@@ -195,3 +195,7 @@
 .bots .bot-load { display: flex; flex: none; align-items: center; gap: 8px; margin: 8px; padding: 9px 10px; border: 0; border-radius: 10px; background: none; color: var(--b-text-2); font: inherit; font-size: 13px; text-align: start; cursor: pointer; }
 .bots .bot-load:hover { background: var(--b-soft); }
 .bots .bot-load[aria-current] { background: var(--b-pick); color: var(--b-text); }
+.bots .bot-tabs { display: flex; flex: none; gap: 2px; margin-inline-start: auto; padding: 2px; border-radius: 9px; background: var(--b-soft); }
+.bots .bot-tabs button { padding: 4px 12px; border: 0; border-radius: 7px; background: none; color: var(--b-text-2); font: inherit; font-size: 13px; cursor: pointer; }
+.bots .bot-tabs [aria-pressed=true] { background: var(--b-bg); box-shadow: 0 1px 2px #1c223024; color: var(--b-text); font-weight: 500; }
+.bots .bot-tabs + .bot-more { margin-inline-start: 0; }
