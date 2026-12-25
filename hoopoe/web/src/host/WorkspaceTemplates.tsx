@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { peers, type BotField } from '../api/http.ts';
+import { BOT_TEXT_BYTES, fitsBot, peers, type BotField } from '../api/http.ts';
 import { PipelineCatalog } from './PipelineCatalog.tsx';
 import { FoundBots } from './Discovery.tsx';
 import { useRead } from './useRead.ts';
@@ -91,7 +91,7 @@ function BotEditor({ machine, field, channel }: { machine: string; field: BotFie
   const current = data?.fields[field];
   const label = BOT_LABEL[field];
   const canSave = !down && !saving && Boolean(edit && current && edit.text.trim() !== current.text
-    && new TextEncoder().encode(edit.text).length <= 4096);
+    && fitsBot(edit.text));
   function change(text: string) {
     if (current) setEdit({ text, expect: edit?.expect ?? current.version });
     setFeedback('');
@@ -130,7 +130,7 @@ function BotEditor({ machine, field, channel }: { machine: string; field: BotFie
           const file = e.target.files?.[0];
           e.target.value = '';
           if (!file) return;
-          if (file.size > 4096) { setFeedback('Markdown 文件最多 4096 字节。'); return; }
+          if (file.size > BOT_TEXT_BYTES) { setFeedback('文件太大，最多 128 KB。'); return; }
           try { change(await file.text()); }
           catch { setFeedback('无法读取 Markdown 文件。'); }
         }}/></label>}

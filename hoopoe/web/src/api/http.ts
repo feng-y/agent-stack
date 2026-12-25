@@ -95,7 +95,7 @@ export type SshProbeDto = { state: 'registered'; key: string; label: string }
 export interface DiscoveryDto {
   projects: ChannelDto[];
   magpie: { port: number; modelCount: number } | null;
-  bots: { name: string; soul: string; memory: string }[];
+  /** `problem`: a file that is there but cannot be used. */ bots: { name: string; soul: string; memory: string; problem?: string }[];
 }
 export interface TaskOptionsDto {
   pipelines: { id: string; name: string; chiefAccepts?: boolean; stages: { id: string; title: string; acceptance: string }[] }[];
@@ -125,6 +125,9 @@ const machineCall = client(API_BASE);
 /** The routes of the Bots and Workflow components, for the pages that come with them. */
 /** `latest` is null when it could not be read. The rest is the last update of this machine that a page started. */
 export interface UpdatesDto { latest: string | null; running: boolean; text: string; failed: boolean }
+/** What the Core takes for one role or memory; far more than any Bot should need. */
+export const BOT_TEXT_BYTES = 128 * 1024;
+export const fitsBot = (text: string) => new TextEncoder().encode(text).length <= BOT_TEXT_BYTES;
 const appsPath = (key: string) => key === 'local' ? 'apps/' : `machines/${encodeURIComponent(key)}/apps/`;
 export const appsPrefix = (key: string) => `${API_BASE}/${appsPath(key)}`;
 export const appsCall = (key: string): Call => (path, body, signal) => machineCall(appsPath(key) + path, body, signal);

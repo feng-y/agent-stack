@@ -120,9 +120,14 @@ def local_call(catalog, op, args):
                     from .group import human_only_in
                     human_only_in(catalog)
                 try:
-                    if set(args)!={"payload"} or not isinstance(args["payload"],str) or len(args["payload"].encode())>16000:
+                    if set(args)!={"payload"} or not isinstance(args["payload"],str):
                         return fail(400,"invalid Workspace template request")
-                    data = assets.update(catalog,json.loads(args["payload"]))
+                    body = json.loads(args["payload"])
+                    if assets is workspace_bots and isinstance(body,dict) and isinstance(body.get("definition"),dict):
+                        from .development_bot import TOO_LONG, too_long
+                        if too_long(body["definition"].get("job")):
+                            return fail(400,TOO_LONG)
+                    data = assets.update(catalog,body)
                 except ValueError as exc:
                     return fail(400,str(exc))
         elif op == "pipeline-default":

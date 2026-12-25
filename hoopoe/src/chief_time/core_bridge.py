@@ -29,6 +29,7 @@ def run(*argv, body=None, timeout=16):
         return None
 
 
+LONGEST = 160 * 1024  # characters of a Bot's role or memory a page may send; the Core says what is too long
 ALIAS = r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}"
 TARGET = r"(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,31}@)?" + ALIAS  # an alias, or user@host
 
@@ -156,7 +157,7 @@ def route(handler, method, parts, query):
     elif method == "POST" and tail == ["runtimes","remove"]:
         op,args="runtime-remove",handler.body({"ref":str})
     elif method == "POST" and tail in (["pipeline-templates"],["bot-templates"]):
-        body=handler.body({"action":str,"slug":str,"expect":int},optional={"definition":dict,"version":int})
+        body=handler.body({"action":str,"slug":str,"expect":int},optional={"definition":dict,"version":int},longest=LONGEST)
         op,args=tail[0].removesuffix("s")+"-write",{"payload":json.dumps(body,ensure_ascii=False)}
     elif method == "POST" and tail == ["pipeline-default"]:
         op,args="pipeline-default",handler.body({"template":str,"expect":str})
@@ -166,7 +167,7 @@ def route(handler, method, parts, query):
             op = "bot-settings"
         elif method == "POST":
             op = "bot-save"
-            args.update(handler.body({"field":str,"text":str,"expect":str}))
+            args.update(handler.body({"field":str,"text":str,"expect":str},longest=LONGEST))
     elif method == "POST" and tail == ["magpie"]:
         op,args="magpie-connect",handler.body({})
     elif method=="POST" and tail==["magpie-config"]:
