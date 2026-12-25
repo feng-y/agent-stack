@@ -257,6 +257,6 @@ class BotTasksStartTest(unittest.TestCase):
                 return 200, [] if method == "GET" else {}
         with patch.object(views, "goal_roots", lambda catalog: [Path("/nowhere/task-x")]), patch.object(handoff, "meta", lambda root: {"source": "bot:b:x"}), \
                 patch.object(web_api, "thread_summary", lambda root: {"ended": False, "workStatus": "completed", "conclusion": "", "chiefConclusion": "原因是连接池太小"}), \
-                patch.object(bot_tasks, "atomic_json", lambda *a: None, create=True), patch("chief_time.deployment.atomic_json", lambda *a: None):
+                patch.object(bot_tasks.BotTasks, "_give", lambda self: None), patch.object(bot_tasks, "atomic_json", lambda *a: None, create=True), patch("chief_time.deployment.atomic_json", lambda *a: None):
             bot_tasks.BotTasks("/nowhere", Host()).tick()
         self.assertEqual(told[1:], [("bot-tasks/report", {"thread": "task-x", "state": "ended", "text": "Task 已完成，验收已通过。\n主控在这之前写下的结论：原因是连接池太小", "wake": True})])
