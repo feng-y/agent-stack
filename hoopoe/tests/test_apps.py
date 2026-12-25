@@ -1,3 +1,4 @@
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ from unittest.mock import patch
 
 from chief_time import execution_choices
 import test_web_api
+from chief_time.store import Store
 
 ENTRY = Path(__file__).resolve().parents[1] / "superagent-host/apps.ts"
 FLOW = {"id": "demo", "title": "演示", "description": "确认后结束", "entry": "ok", "inputs": {}, "outputs": {},
@@ -111,15 +113,21 @@ class AppsTest(test_web_api.WebApiTest):
         with patch.object(web_api, "thread_summary", lambda root: {"ended": False}):
             self.server.bot_tasks.tick()
         self.assertEqual([e["from"] for e in settled()], ["bot", "me", "bot", "task"])
-        # Accepted work is the end, also while its Chief is still there.
-        with patch.object(web_api, "thread_summary", lambda root: {"ended": False, "workStatus": "completed", "conclusion": "原因是连接池太小", "chiefConclusion": ""}):
-            self.server.bot_tasks.tick()
+        self.server.bot_tasks.tick()
+        self.assertEqual(len(settled()), 4, "work that is still open is no end")
+        # Cancelled work is the end, also while its Chief was never stopped.
+        with closing(Store(self.catalog / made["thread"])) as s:
+            s.set_mode("manual")
+            s.change_todo("work", s.todo("work")["revision"], status="cancelled")
+        now = web_api.thread_summary(self.catalog / made["thread"])
+        self.assertEqual((now["ended"], now["workStatus"] == "completed"), (False, False))
+        self.server.bot_tasks.tick()
         with patch.object(web_api, "thread_summary", ended):
             self.server.bot_tasks.tick()
             (self.catalog / ".bot-tasks.json").unlink()  # the Core forgot what it told; the Bots process still takes it once
             self.server.bot_tasks.tick()
         entries = settled()
-        self.assertEqual([(e["from"], e["text"]) for e in entries[4:]], [("task", "Task 已完成，验收已通过。\n原因是连接池太小"), ("bot", "结果收到了")])
+        self.assertEqual([(e["from"], e["text"]) for e in entries[4:]], [("task", "Task 已结束，没有完成（被取消或停掉了）。"), ("bot", "结果收到了")])
         self.assertEqual(entries[4]["report"], {"thread": made["thread"], "state": "ended"})
 
     def test_a_published_workspace_bot_is_talked_to_and_follows_its_versions(self):
@@ -239,3 +247,16 @@ class BotTasksStartTest(unittest.TestCase):
             bot_tasks.BotTasks("/nowhere", Host()).tick()
         self.assertEqual(told[1:], [("bot-tasks/made", {"request": "a" * 32, "thread": "task-" + "a" * 32}),
                                     ("bot-tasks/report", {"thread": "task-" + "a" * 32, "state": "not_started", "text": "Task 已登记，但没有启动：Runtime is changed"})])
+
+    def test_accepted_work_is_told_while_its_chief_is_still_there(self):
+        from chief_time import bot_tasks, handoff, views, web_api
+        told = []
+        class Host:
+            def own(self, method, path, body=None):
+                told.append((path, body))
+                return 200, [] if method == "GET" else {}
+        with patch.object(views, "goal_roots", lambda catalog: [Path("/nowhere/task-x")]), patch.object(handoff, "meta", lambda root: {"source": "bot:b:x"}), \
+                patch.object(web_api, "thread_summary", lambda root: {"ended": False, "workStatus": "completed", "conclusion": "", "chiefConclusion": "原因是连接池太小"}), \
+                patch.object(bot_tasks, "atomic_json", lambda *a: None, create=True), patch("chief_time.deployment.atomic_json", lambda *a: None):
+            bot_tasks.BotTasks("/nowhere", Host()).tick()
+        self.assertEqual(told[1:], [("bot-tasks/report", {"thread": "task-x", "state": "ended", "text": "Task 已完成，验收已通过。\n主控在这之前写下的结论：原因是连接池太小", "wake": True})])
