@@ -28,14 +28,22 @@ export type BotState = 'need' | 'work' | 'off' | '';
 export type BotSummary = { id: string; name: string; job: string; face: BotFace; agent: string; paused: boolean; builtin: boolean; state: BotState; line: string; at: number; dormant?: true };
 /** `everyone`: every Bot knows it. `from`: said in a conversation, or typed on the page. */
 export type BotNote = { id: string; text: string; createdAt: number; everyone: boolean; from: 'talk' | 'page' };
+/** One change to what a Bot remembers. `by` is where it came from: the page, a talk, or an undo of an earlier change. */
+export type BotMemoryChange = { id: string; at: number; everyone: boolean; by: 'talk' | 'page' | 'undo'; added: string[]; removed: string[] };
 /** `dormant`: not in use. Built in, it waits for a Runtime; otherwise it is a template to create a Bot from.
  * `editable` false: its duty came from code or a package. `talks` false: it is talked to elsewhere. */
 export type BotView = BotDraft & { id: string; agent: string; paused: boolean; builtin: boolean; editable: boolean; talks: boolean; notes: BotNote[]; dormant?: true };
 
 export type BotCard = { draft: BotDraft; /** '' makes a new Bot. */ bot: string; changed: (keyof BotDraft)[]; /** The built-in Bot it starts from. */ template?: string; state: 'open' | 'made' | 'gone' | 'old'; made?: string };
+/** Work a Bot proposes to hand down as a Task in one project of the host. Agreeing starts it: it gets a working copy and an Agent that may change code there. */
+export type BotTask = { channel: string; title: string; goal: string; acceptance: string };
+/** `sent`: the person agreed and the host has not made it yet. `made` names the Task; `failed` says why there is none. */
+export type BotTaskCard = BotTask & { state: 'open' | 'sent' | 'made' | 'failed' | 'gone' | 'old'; thread?: string; error?: string };
 export type BotStep = { text: string; ok: boolean };
 export type BotEntry = {
-  id: string; at: number; from: 'me' | 'bot' | 'error'; text: string;
+  /** `task`: what the host reports of a Task this Bot handed down. It is data, never the person speaking. */
+  id: string; at: number; from: 'me' | 'bot' | 'error' | 'task'; text: string;
+  task?: BotTaskCard; report?: { thread: string; state: string };
   why?: string; steps?: BotStep[]; kept?: BotNote[]; card?: BotCard; hello?: true;
   ask?: { question: string; options: { label: string; hint: string }[]; done?: string };
   /** A new fact against an old one. Nothing changes until the person says which holds. */

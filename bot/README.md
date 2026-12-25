@@ -88,7 +88,12 @@ searches for one.
   files, and gives the text to the turn. The Bot itself has no tools, so text from outside cannot make it do anything.
   Addresses inside the network are refused. What could not be read, or was cut, is said.
 - **Memory**: facts from a conversation are kept with an undo. One that contradicts a note waits for the person's choice.
-  Nothing is remembered from a scheduled turn.
+  Nothing is remembered from a scheduled turn. Every change is kept in a history (1,000 rows, 90 days) and can be taken
+  back, unless the same note was changed again since.
+- **Tasks**: when the host passes `channels`, a Bot may propose a Task (`task` in its answer). It becomes a card; only
+  the person's click writes the request down. The host that owns Tasks takes it from `taskRequests`, answers with
+  `taskMade`, and tells the end once with `taskReport`. The report enters the conversation as data: the Bot speaks about
+  it, and nothing is remembered from it. The Task gets the goal and the acceptance, never the Bot's notes.
 - **Built in** (`templates.ts`, `main`): Poteto Bot and 小闸 are listed from the start, asleep until a person binds a Runtime. The other ten are
   templates to create a Bot from, adapted from Orca (MIT, Copyright (c) 2026 Lovecast Inc.).
 

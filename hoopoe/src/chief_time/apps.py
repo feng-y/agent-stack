@@ -15,6 +15,7 @@ import tempfile
 import threading
 
 PATH = re.compile(r"(?:bots|workflow)(?:/[A-Za-z0-9._-]+)*")
+OWN = re.compile(r"bot-tasks(?:/(?:made|report))?")  # only this Core asks these; no page or peer path matches
 MAX = 256 * 1024
 TURN = 340  # two Bot turns; every other request answers at once
 SOCKET = "api.path"  # where the socket is, which a long data path moves elsewhere
@@ -44,10 +45,11 @@ def runtimes():
             for kind, agent, program in found if program]
 
 
-def _request(sock, method, path, body):
+def _request(sock, method, path, body, catalog=None):
     talks = path.endswith("/chat")
     if method == "POST":
-        body = {**body, "by": PERSON, **({"runtimes": runtimes()} if talks or path.startswith("bots") else {})}
+        body = {**body, "by": PERSON, **({"runtimes": runtimes()} if talks or path.startswith("bots") else {}),
+                **({"channels": _channels(catalog)} if catalog is not None and path.startswith("bots") else {})}
     connection = _Connection(sock, TURN if talks else 30)
     try:
         connection.request(method, "/" + path, None if method == "GET" else json.dumps(body))
@@ -57,6 +59,15 @@ def _request(sock, method, path, body):
         raise Unavailable("组件没有回应，结果未知，请重新读取") from e
     finally:
         connection.close()
+
+
+def _channels(catalog):
+    """The projects a Bot may propose a Task in. A Bot only ever sees their names."""
+    from . import channels
+    try:
+        return [c["name"] for c in channels.list_channels(catalog)]
+    except Exception:
+        return []
 
 
 def call_running(catalog, method, path, body=None):
@@ -69,12 +80,12 @@ def call_running(catalog, method, path, body=None):
             probe.connect(sock)
     except OSError as e:
         raise Unavailable("那台机器上的 Hoopoe 没有在运行。在上面执行 hoopoe-core start") from e
-    return _request(sock, method, path, body)
+    return _request(sock, method, path, body, catalog)
 
 
 class Apps:
     def __init__(self, catalog):
-        self.workflow, self.bots = Path(catalog) / ".workflow", Path(catalog).parent / "bots"
+        self.catalog, self.workflow, self.bots = Path(catalog), Path(catalog) / ".workflow", Path(catalog).parent / "bots"
         self.socket, self.short = str(self.workflow / "api.sock"), None
         self.child, self.lock, self.closed = None, threading.Lock(), False
 
@@ -131,7 +142,16 @@ class Apps:
         if not PATH.fullmatch(path) or ".." in path:
             return None
         self._ensure()
-        return _request(self.socket, method, path, body)
+        return _request(self.socket, method, path, body, self.catalog)
+
+    def own(self, method, path, body=None):
+        """What the Core itself asks of the Bots process. It never starts one: a poll must not bring it up."""
+        if not OWN.fullmatch(path):
+            return None
+        with self.lock:
+            if self.closed or not self.child or self.child.poll() is not None:
+                raise Unavailable("Bot 和 Workflow 组件没有在运行")
+        return _request(self.socket, method, path, body or {})
 
     def close(self):
         with self.lock:

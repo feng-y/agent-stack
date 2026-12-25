@@ -1,5 +1,5 @@
 """Local loopback HTTP surface for the Chief Web: allowlisted DTOs over the existing core."""
-from . import acceptance, apps, pipeline, runtime_catalog, web_session
+from . import acceptance, apps, bot_tasks, pipeline, runtime_catalog, web_session
 from contextlib import closing
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -535,7 +535,7 @@ def list_threads(catalog):
     return result
 
 
-def register_workbench_task(catalog, b):
+def register_workbench_task(catalog, b, source=None):
     # Intent, initial Todo and its Pipeline become visible atomically. No native
     # process starts here; retries with the same client ID cannot create two tasks.
     from .store import encode
@@ -577,7 +577,7 @@ def register_workbench_task(catalog, b):
                 except (Conflict,OSError,UnicodeError):
                     if b["scope"]=="develop":
                         raise Conflict("development Bot configuration unavailable")
-            root=handoff.create(catalog,name,values["project"],values["title"],pipeline_id=b["pipeline"],owner_todo_id="work",
+            root=handoff.create(catalog,name,values["project"],values["title"],source=source,pipeline_id=b["pipeline"],owner_todo_id="work",
                 initial_todo={"goal":values["goal"],"acceptance":values["acceptance"],
                               "authority":["worktree","launch","send"] if b["scope"]=="develop" else [],"notes":notes},
                 metadata={"summary":values["goal"],"creationFingerprint":fingerprint,
@@ -1454,6 +1454,7 @@ def make_server(catalog, host="127.0.0.1", port=8765):
     try:
         server.public_origin = push_bridge.public_origin(os.environ.get("CHIEF_WEB_ORIGIN", ""))
         server.push = push_bridge.PushBridge(catalog, lambda: push_snapshot(catalog))
+        server.bot_tasks = bot_tasks.BotTasks(catalog, server.apps)
     except (ValueError, push_bridge.PushUnavailable) as e:
         server.server_close()
         raise StartupError(str(e)) from e
@@ -1509,6 +1510,7 @@ def serve(catalog, host, port, *, start_file=None):
         handoff.record_web_url(server.catalog, origin)
         server.apps.resume()
         server.push.start()
+        server.bot_tasks.start()
         native_runner = Runner(server.catalog)
         native_runner.start()
         with recorded(server.catalog, "http://127.0.0.1:%d" % server.server_address[1]):
@@ -1519,6 +1521,7 @@ def serve(catalog, host, port, *, start_file=None):
         if native_runner:
             native_runner.stop()
         server.push.stop()
+        server.bot_tasks.stop()
         server.server_close()
         if previous_term is not None:
             signal.signal(signal.SIGTERM,previous_term)

@@ -30,7 +30,7 @@ async function route(method: string, [app, ...path]: string[], b: any): Promise<
   const by = typeof b.by === 'string' && b.by ? b.by : 'unknown', runtimes = Array.isArray(b.runtimes) ? b.runtimes : [];
   if (app === 'bots') {
     const [id = '', verb] = path;
-    if (method === 'POST') await bots.seen(runtimes, b.zone);
+    if (method === 'POST') await bots.seen(runtimes, b.zone, b.channels);
     switch (`${method} ${id && ':id'}${verb ? '/' + verb : ''}`) {
       case 'GET ': return bots.list();
       case 'GET :id': return bots.read(id);
@@ -41,11 +41,20 @@ async function route(method: string, [app, ...path]: string[], b: any): Promise<
       case 'POST :id/say': return bots.say(id, String(b.request), b.text);
       case 'POST :id/run': return bots.run(id, String(b.request), String(b.routine));
       case 'POST :id/card': return bots.card(id, String(b.entry), b.act, b.repo);
+      case 'POST :id/task': return bots.task(id, String(b.entry), b.act);
       case 'POST :id/settle': return bots.settle(id, String(b.entry), b.keep);
       case 'POST :id/remember': return bots.remember(id, String(b.request), String(b.text ?? ''), b.everyone === true);
       case 'POST :id/forget': return bots.forget(id, String(b.note));
       case 'POST :id/remove': return bots.remove(id);
+      case 'GET :id/memory-history': return bots.memoryHistory(id);
+      case 'POST :id/undo': return bots.undo(id, String(b.row));
     }
+  }
+  // Only the Core that owns Tasks asks these; it does not pass a page's request here.
+  if (app === 'bot-tasks') switch (`${method} ${path.join('/')}`) {
+    case 'GET ': return bots.taskRequests();
+    case 'POST made': return bots.taskMade(String(b.request), b);
+    case 'POST report': return bots.taskReport(String(b.thread), b);
   }
   if (app === 'workflow') {
     const [area = '', id = '', verb] = path;

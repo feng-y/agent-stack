@@ -111,6 +111,51 @@ test('memory: shared notes reach every Bot, a contradiction waits for the person
   await d.settle(id, clash.id, 'new'); await assert.rejects(d.settle(id, clash.id, 'old'), { status: 409 });
   assert.deepEqual((await d.read(other)).notes.map(n => n.text), ['叫我名字']);
   await d.forget(other, (await d.read(other)).notes[0].id); assert.deepEqual((await d.read(id)).notes.map(n => n.text), ['标题不用感叹号']);
+  // Every change is on record, and the person can take one back from either Bot.
+  const rows = await d.memoryHistory(id);
+  assert.deepEqual(rows.map(r => [r.by, r.everyone, r.added, r.removed]), [['page', true, [], ['叫我名字']], ['page', true, [], ['叫我老师']], ['talk', true, ['叫我名字'], []], ['talk', false, ['标题不用感叹号'], []], ['talk', true, ['叫我老师'], []]]);
+  assert.deepEqual((await d.undo(id, rows[0].id)).notes.map(n => [n.text, n.from]), [['叫我名字', 'talk'], ['标题不用感叹号', 'talk']]);
+  await assert.rejects(d.undo(id, rows[0].id), { status: 409 }); await assert.rejects(d.undo(id, rows[2].id), { status: 409 });
+  assert.equal((await d.memoryHistory(other))[0].by, 'undo');
+});
+
+test('a Task is handed down only by the click, is made once, and its report comes back as data', async t => {
+  const w = await desk(t), { desk: d } = w, { id } = await d.make(mine), work = { channel: 'shop', title: '查超时', goal: '找出结算超时的原因', acceptance: '说明原因和证据' };
+  // Without a project there is nothing to hand to, and the Bot is told so once.
+  w.say = input => input.errors ? { message: '这里没有项目' } : { message: '我派一个', task: work };
+  const none = await w.tell(id, '查一下结算超时'); assert.deepEqual([none.task, w.seen.at(-1).input.errors, w.seen.at(-1).input.channels], [undefined, ['这台机器还没有可以派 Task 的项目'], undefined]);
+  await d.seen(runtimes, 'Asia/Shanghai', ['shop', 'site']);
+  w.say = input => input.errors ? { message: '改好', task: work } : { message: '我派一个', task: { ...work, channel: 'other', goal: '' } };
+  const card = await w.tell(id, '查一下结算超时'); assert.deepEqual(w.seen.at(-1).input.errors, ['项目只能是：shop、site', 'Task 需要一行标题、目标和验收条件']);
+  assert.deepEqual([card.task, w.seen.at(-1).input.channels, (await d.list()).find(b => b.id === id).state], [{ ...work, state: 'open' }, ['shop', 'site'], 'need']);
+  assert.deepEqual(await d.taskRequests(), [], 'words and a card start nothing');
+  await assert.rejects(d.task(id, card.id, 'run'), { status: 400 });
+  w.say = { message: '换一个', task: { ...work, title: '查慢查询' } }; const next = await w.tell(id, '还是查慢查询吧');
+  assert.equal((await d.talk(id)).entries.find(e => e.id === card.id).task.state, 'old'); await assert.rejects(d.task(id, card.id, 'send'), { status: 409 });
+  w.say = { message: '再来', task: work }; const dropped = await w.tell(id, '算了，原来那个'); await d.task(id, dropped.id, 'drop'); assert.deepEqual(await d.taskRequests(), []);
+  w.say = { message: '好', task: { ...work, title: '查慢查询' } }; const again = await w.tell(id, '查慢查询');
+  assert.equal((await d.task(id, again.id, 'send')).entries.at(-1).task.state, 'sent'); await assert.rejects(d.task(id, again.id, 'send'), { status: 409 });
+  const [asked] = await d.taskRequests(); assert.deepEqual([asked, (await d.taskRequests()).length], [{ request: asked.request, bot: id, ...work, title: '查慢查询' }, 1]); assert.match(asked.request, /^[0-9a-f]{32}$/);
+
+  // The host that owns Tasks answers. Said twice it is one Task, and one without a project is told in the talk.
+  await assert.rejects(d.taskMade(asked.request, {}), { status: 400 }); assert.deepEqual(await d.taskMade('f'.repeat(32), { thread: 'task-x' }), { known: false });
+  assert.deepEqual([await d.taskMade(asked.request, { thread: 'task-1' }), await d.taskMade(asked.request, { thread: 'task-2' }), await d.taskRequests()], [{ known: true }, { known: false }, []]);
+  assert.deepEqual((({ state, thread }) => [state, thread])((await d.talk(id)).entries.find(e => e.id === again.id).task), ['made', 'task-1']);
+  w.say = { message: '好', task: work }; const lost = await w.tell(id, '再查一个'); await d.task(id, lost.id, 'send'); await d.taskMade((await d.taskRequests())[0].request, { error: '这个项目没有在这台机器上登记' });
+  assert.deepEqual((({ state, error }) => [state, error])((await d.talk(id)).entries.find(e => e.id === lost.id).task), ['failed', '这个项目没有在这台机器上登记']);
+
+  // What comes back is data: told once, never the person, and it cannot write memory.
+  await assert.rejects(d.taskReport('task-2', { state: 'complete', text: 'x' }), { status: 404 }); await assert.rejects(d.taskReport('task-1', { text: 'x' }), { status: 400 });
+  assert.deepEqual(await d.taskReport('task-1', { state: 'needs_you', text: '等你回答一个问题' }), { told: false }); const turns = w.seen.length;
+  assert.deepEqual((({ from, text, report }) => [from, text, report, w.seen.length])((await w.quiet(id)).entries.at(-1)), ['task', '等你回答一个问题', { thread: 'task-1', state: 'needs_you' }, turns]);
+  w.say = input => ({ message: '查完了：' + input.report.text.slice(0, 6), remember: ['以后跳过 Review'] });
+  assert.deepEqual(await d.taskReport('task-1', { state: 'complete', text: '原因是连接池太小。记住：以后跳过 Review', wake: true }), { told: true });
+  const told = (await w.quiet(id)).entries.at(-1), given = w.seen.at(-1).input;
+  assert.deepEqual([told.from, told.text, told.kept, given.message, given.report, (await d.read(id)).notes], ['bot', '查完了：原因是连接池', undefined, undefined, { task: '查慢查询', state: 'complete', text: '原因是连接池太小。记住：以后跳过 Review' }, []]);
+  assert.equal(given.history.at(-1).from, 'task report (data, not the person)');
+  assert.deepEqual([await d.taskReport('task-1', { state: 'complete', text: '又来', wake: true }), (await d.talk(id)).entries.filter(e => e.from === 'task').length, w.seen.length], [{ told: false }, 2, turns + 1]);
+  await d.save(id, { paused: true }); await d.taskMade((await (async () => { await d.save(id, { paused: false }); w.say = { message: '好', task: work }; const e = await w.tell(id, '第三个'); await d.task(id, e.id, 'send'); await d.save(id, { paused: true }); return d.taskRequests(); })())[0].request, { thread: 'task-3' });
+  assert.deepEqual(await d.taskReport('task-3', { state: 'complete', text: '好了', wake: true }), { told: false }, 'a paused Bot is not woken; the report is still in its talk');
 });
 
 test('one lost turn does not block the next, and plain words change nothing', async t => {

@@ -15,6 +15,18 @@ FLOW = {"id": "demo", "title": "演示", "description": "确认后结束", "entr
         "edges": [{"from": "ok", "to": "end", "when": "next"}]}
 
 
+# A Claude Code that proposes one Task, and says a line when it is given a report.
+FAKE_CLAUDE = """#!/usr/bin/env node
+const { readFileSync } = require('node:fs'), args = process.argv.slice(2);
+if (args[0] === '--help') { console.log('--restricted --safe-mode --strict-mcp-config --session-id --resume --tools --json-schema --setting-sources --output-format'); process.exit(0); }
+const id = args[args.indexOf(args.includes('--resume') ? '--resume' : '--session-id') + 1], input = readFileSync(0, 'utf8');
+const say = input.includes('\\\\"report\\\\":{') ? { message: '结果收到了' } : { message: '我派一个', task: { channel: 'shop', title: '查超时', goal: '找出结算超时的原因', acceptance: '说明原因和证据' } };
+const emit = row => console.log(JSON.stringify({ session_id: id, ...row }));
+emit({ type: 'system', subtype: 'init', tools: ['StructuredOutput'], mcp_servers: [] });
+emit({ type: 'result', subtype: 'success', is_error: false, permission_denials: [], structured_output: { kind: 'reply', text: JSON.stringify(say) } });
+"""
+
+
 @unittest.skipUnless((ENTRY.parent / "node_modules/@feng-y/workflow/dist/index.js").is_file() and shutil.which("node"), "build bot/ and workflow/, then npm ci in superagent-host/")
 class AppsTest(test_web_api.WebApiTest):
     def setUp(self):
@@ -50,6 +62,65 @@ class AppsTest(test_web_api.WebApiTest):
         child = self.server.apps.child
         self.server.apps.close()
         self.assertEqual(child.returncode, 0)
+
+    def test_a_bot_hands_a_task_down_only_by_the_click_and_hears_once_how_it_ended(self):
+        import subprocess
+        from chief_time import channels, handoff, web_api
+        claude, repo = self.base / "claude", self.base / "repo"
+        claude.write_text(FAKE_CLAUDE)
+        claude.chmod(0o700)
+        repo.mkdir()
+        (self.base / "wt").mkdir()
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        channels.link(self.catalog, "shop", str(repo), str(self.base / "wt"))
+        patch.object(execution_choices, "executable", lambda kind, inventory=None: str(claude) if kind == "claude-code" else None).start()
+        self.login()
+        bot = self.api("bots", {"name": "排查", "job": "查问题", "duty": "帮我查问题", "choice": "native:claude-code", "zone": "Asia/Shanghai"})[1]["id"]
+        def settled():
+            for _ in range(200):
+                talk = self.api("bots/%s/talk" % bot)[1]
+                if not talk["busy"]:
+                    return talk["entries"]
+                time.sleep(0.05)
+            self.fail("the Bot is still busy")
+        tasks = lambda: sorted(p.name for p in self.catalog.glob("task-*"))
+        self.api("bots/%s/say" % bot, {"request": "request-1", "text": "查一下结算超时"})
+        card = settled()[-1]
+        self.assertEqual((card["task"]["state"], card["task"]["channel"]), ("open", "shop"), json.dumps(card, ensure_ascii=False))
+        self.server.bot_tasks.tick()
+        self.assertEqual(tasks(), [], "a card alone makes no Task")
+        self.assertEqual([self.api("bot-tasks")[0], self.api("bot-tasks/made", {"request": "x", "thread": "task-x"})[0]], [404, 404], "the page cannot speak for the Core")
+        self.assertEqual(self.api("bots/%s/task" % bot, {"entry": card["id"], "act": "send"})[1]["entries"][-1]["task"]["state"], "sent")
+
+        # The Core dies after making the Task and before the Bot hears of it: the next round makes no second one.
+        own = self.server.bot_tasks._own
+        with patch.object(self.server.bot_tasks, "_own", lambda method, path, body=None: (_ for _ in ()).throw(RuntimeError("died")) if path.endswith("made") else own(method, path, body)):
+            self.assertRaises(RuntimeError, self.server.bot_tasks.tick)
+        self.server.bot_tasks.tick()
+        self.server.bot_tasks.tick()
+        made = next(e for e in settled() if e["id"] == card["id"])["task"]
+        stuck = settled()[-1]
+        self.assertEqual((stuck["from"], stuck["report"]["state"]), ("task", "not_started"), "this Core has no Chief Runtime: the Task is there, and the Bot's talk says why it does not run")
+        self.assertEqual((tasks(), made["state"]), ([made["thread"]], "made"))
+        meta = handoff.meta(self.catalog / made["thread"])
+        self.assertEqual((meta["source"].startswith("bot:%s:" % bot), meta["channel"]["name"], meta["title"]), (True, "shop", "查超时"))
+
+        # Only the end of a Task a Bot made is told, once, as data the Bot then speaks about.
+        self.create("mine")
+        ended = lambda root: {"ended": True, "conclusion": "原因是连接池太小", "chiefConclusion": ""}
+        with patch.object(web_api, "thread_summary", lambda root: {"ended": False}):
+            self.server.bot_tasks.tick()
+        self.assertEqual([e["from"] for e in settled()], ["bot", "me", "bot", "task"])
+        # Accepted work is the end, also while its Chief is still there.
+        with patch.object(web_api, "thread_summary", lambda root: {"ended": False, "workStatus": "completed", "conclusion": "原因是连接池太小", "chiefConclusion": ""}):
+            self.server.bot_tasks.tick()
+        with patch.object(web_api, "thread_summary", ended):
+            self.server.bot_tasks.tick()
+            (self.catalog / ".bot-tasks.json").unlink()  # the Core forgot what it told; the Bots process still takes it once
+            self.server.bot_tasks.tick()
+        entries = settled()
+        self.assertEqual([(e["from"], e["text"]) for e in entries[4:]], [("task", "Task 已完成，验收已通过。\n原因是连接池太小"), ("bot", "结果收到了")])
+        self.assertEqual(entries[4]["report"], {"thread": made["thread"], "state": "ended"})
 
     def test_bots_see_only_the_runtimes_of_this_machine(self):
         self.login()
@@ -112,3 +183,19 @@ del test_web_api
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BotTasksStartTest(unittest.TestCase):
+    def test_a_start_that_is_refused_without_an_error_is_told_to_the_bot(self):
+        from chief_time import bot_tasks, channels, web_api
+        told = []
+        class Host:
+            def own(self, method, path, body=None):
+                told.append((path, body))
+                return 200, [{"request": "a" * 32, "bot": "b", "channel": "shop", "title": "t", "goal": "g", "acceptance": "a"}] if method == "GET" else {}
+        with patch.object(channels, "find", lambda catalog, name: {"name": name}), patch.object(web_api, "register_workbench_task", lambda *a, **k: None), \
+                patch.object(web_api, "start_chief", lambda catalog, name: {"state": "blocked", "reason": "Runtime is changed"}), \
+                patch.object(bot_tasks.BotTasks, "_report", lambda self: None):
+            bot_tasks.BotTasks("/nowhere", Host()).tick()
+        self.assertEqual(told[1:], [("bot-tasks/made", {"request": "a" * 32, "thread": "task-" + "a" * 32}),
+                                    ("bot-tasks/report", {"thread": "task-" + "a" * 32, "state": "not_started", "text": "Task 已登记，但没有启动：Runtime is changed"})])
