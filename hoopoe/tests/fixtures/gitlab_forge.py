@@ -2,7 +2,7 @@
 
 `forge.json` beside this script names the project's bare repository. A push to the project's URL goes there, and the
 bare repository's own hooks may refuse it. Files that tests create beside it change how it answers:
-`create` holds `lost` (the MR opens, then the network is gone), `silent` (it is gone before) or an HTTP status that refuses.
+`create` holds `lost` (the MR opens, then the network is gone), `silent` (it is gone before) or the HTTP status that answers and opens nothing.
 `offline` is that lost network: it fails every read, `no-refs` withholds diff_refs or holds their late head, and `hold-push` stops the push until it is removed.
 """
 import json
@@ -51,6 +51,7 @@ def show(mr):
     base = git("merge-base", mr["sha"], "refs/heads/" + mr["target_branch"])
     late = (here/"no-refs").read_text() if (here/"no-refs").exists() else None
     return {**mr, "source_project_id": 5, "target_project_id": 5, "web_url": "https://gitlab.example.test/team/repo/-/merge_requests/%d" % mr["iid"],
+            "merge_commit_sha": mr["sha"] if mr["state"] == "merged" else None,
             "diff_refs": None if late == "" else {"base_sha": base, "head_sha": late or mr["sha"]}}
 
 
@@ -59,8 +60,8 @@ if "POST" in rest:
     fields = dict(f.split("=", 1) for f in rest[5::2])
     log("create")
     if mode.isdigit():
-        print("HTTP/2.0 %s Forbidden\n\n%s" % (mode, json.dumps({"message": "403 Forbidden: you may not open merge requests"})))
-        sys.exit("glab: 403")
+        print("HTTP/2.0 %s\n\n%s" % (mode, json.dumps({"message": "you may not open merge requests now"})))
+        sys.exit("glab: " + mode)
     if mode != "silent":
         assert not [m for m in mrs if m["state"] == "opened" and m["source_branch"] == fields["source_branch"]], "GitLab allows one open MR"
         mrs.append({**fields, "iid": len(mrs) + 7, "state": "opened"})
@@ -80,5 +81,7 @@ elif endpoint.path == project + "/merge_requests":
     query = {k: v[0] for k, v in parse_qs(endpoint.query).items()}
     found = [m for m in reversed(mrs) if m["source_branch"] == query["source_branch"] and query["state"] in ("all", m["state"])]
     print(json.dumps([show(m) for m in found][:int(query["per_page"])]))
+elif endpoint.path.startswith(project + "/repository/commits/"):
+    print(json.dumps({"committed_date": git("show", "-s", "--format=%cI", endpoint.path.split("/")[-1])}))
 else:
     print(json.dumps(show(next(m for m in mrs if endpoint.path == project + "/merge_requests/%d" % m["iid"]))))

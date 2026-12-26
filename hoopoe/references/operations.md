@@ -306,11 +306,14 @@ implementation Worker or the same native conversation relabeled.
 
 On the SuperAgent engine a human can let the Chief open that MR: C grant-mr TODO
 HOST NAMESPACE/PROJECT --check JOB [--check JOB]; C revoke-mr TODO takes it back.
-GitLab only. The grant covers one push of the managed worktree's checked commit,
-one MR and its registration, not a merge and not a later commit: a human pushes
-those. A push whose outcome stays unknown is read back from GitLab. If that never
+GitLab only. The grant lasts until an MR is registered for the Todo, by Core or with
+C delivery-target, which uses it up. Until then the Chief may push the managed
+worktree's checked commit, and after a refused push or creation also a later commit.
+It covers no merge. A human pushes a commit made after the registration, and another MR needs a new C grant-mr.
+A push that has started is not stopped by C revoke-mr, which then says so in
+`notice`. A push whose outcome stays unknown is read back from GitLab. If that never
 settles it, look in GitLab, then run C resolve-effect --todo TODO --operation ID
---outcome confirmed|absent --evidence TEXT; after confirmed, register the MR with
+--outcome confirmed|absent --evidence TEXT. After confirmed, register the MR with
 C delivery-target.
 
 C review-open TODO REVIEWER_HANDLE --generation G --wake WAKE reads the actual

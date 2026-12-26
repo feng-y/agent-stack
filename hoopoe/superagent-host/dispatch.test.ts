@@ -132,12 +132,12 @@ const facts = { work_revision: 1, answered: '', message: '', turn: null as strin
 
 /**
  * A Chief that returns the same actions on every event, over a Core that answers `dispatch_basis` and `open_mr_basis` with `basis()`.
- * `state` is what a test changes on the way: `actions`, what `brief` says about the lane, and whether the Chief's model answers.
+ * `state` is what a test changes on the way: `actions`, `once` to decide them only once, what `brief` says about the lane, and whether the Chief's model answers.
  */
 function chiefHost(name: string, actions: Action[], basis: () => { code: number; reply: Record<string, unknown> },
   execute: (input: Record<string, unknown>) => { code: number; reply: Record<string, unknown> } = () => ({ code: 0, reply: { status: 'confirmed', receipt } })) {
   const calls: Array<Record<string, any>> = [];
-  const state = { actions, native: {} as object, down: false, decided: [] as string[] };
+  const state = { actions, once: false, native: {} as object, down: false, decided: [] as string[] };
   const bridge: Bridge = async request => {
     calls.push(request);
     if (request.op === 'brief') return { code: 0, reply: { inspect: { todo: { revision: 1 } }, native: state.native } };
@@ -151,7 +151,9 @@ function chiefHost(name: string, actions: Action[], basis: () => { code: number;
   const chief: NativeChief = { async decide(_session, prompt) {
     if (state.down) throw new Error('model unavailable');
     state.decided.push(...JSON.parse(prompt.split('# This turn\n\n').at(-1)!).events.map((event: { eventId: string }) => event.eventId));
-    return { summary: 'decided', actions: state.actions };
+    const decided = state.actions;
+    if (state.once) state.actions = [];
+    return { summary: 'decided', actions: decided };
   } };
   const summaries: string[] = [];
   const store = new SqliteDocumentStore(join(dir, name + '.db'));
@@ -215,7 +217,7 @@ test('a refusal is a failed Effect whose reason wakes the Chief, and a Chief tha
 });
 
 test('one decision opens at most one MR, with the facts Core pinned, and none while that one is unresolved', async () => {
-  const commit = { candidate: 'c1', turn: 'operation', facts: { candidate: 'c1', grant: null, answered: '' } };
+  const commit = { candidate: 'c1', turn: 'operation', facts: { candidate: 'c1', granted: null, answered: '', message: '' } };
   const { wake, dispatches, summaries, ops } = chiefHost('mr', [action('open_mr'), action('open_mr'), action('dispatch', { text: 'Go on' })],
     () => ({ code: 0, reply: commit }), input => input.text ? { code: 0, reply: { status: 'confirmed', receipt } } : { code: 3, reply: { message: 'unconfirmed' } });
   await wake('message-1');
@@ -228,8 +230,8 @@ test('one decision opens at most one MR, with the facts Core pinned, and none wh
   assert.ok((await dispatches()).length > 1, 'an open MR request does not hold back a dispatch');
 });
 
-test('an MR request that fails twice for the same reason is stopped until the commit, the grant or an answer changes', async () => {
-  const start = { candidate: 'c1', grant: { host: 'h', project: 'p', required_checks: ['build'] }, answered: '' };
+test('an MR request that fails twice for the same reason is stopped until the commit, the grant, an answer or a message changes', async () => {
+  const start = { candidate: 'c1', granted: 1, answered: '', message: '' };
   let now: Record<string, unknown> = start;
   const { wake, dispatches, summaries, ops } = chiefHost('mr-refused', [action('open_mr'), action('update', { nextAction: 'wait' })],
     () => ({ code: 0, reply: { candidate: now.candidate, facts: now } }), () => ({ code: 2, reply: { message: 'pre-receive hook declined' } }));
@@ -237,7 +239,7 @@ test('an MR request that fails twice for the same reason is stopped until the co
   await wake('timer-1');
   assert.deepEqual((await dispatches(OPEN_MR)).map(effect => [effect.state, effect.error]), Array(2).fill(['failed', 'pre-receive hook declined']));
   assert.ok(summaries.some(summary => summary.includes('open_mr dropped: it failed twice for the same reason')));
-  for (const [change, pushes] of [[{ candidate: 'c2' }, 4], [{ grant: { ...start.grant, required_checks: ['lint'] } }, 6], [{ answered: 'q1' }, 8]] as const) {
+  for (const [change, pushes] of [[{ candidate: 'c2' }, 4], [{ granted: 2 }, 6], [{ answered: 'q1' }, 8], [{ message: 'm1' }, 10]] as const) {
     now = { ...now, ...change };
     await wake('timer-' + pushes);
     assert.equal(ops('open_mr').length, pushes, Object.keys(change)[0]);
@@ -302,6 +304,21 @@ test('the fallback timer follows the dispatch, the lane and the Chief\'s own fol
     await wake('message ' + name);
     const left = await timers();
     assert.deepEqual(name.startsWith('a followup') ? left.map(([, due]) => due) : left.filter(([id]) => id === 'chief:fallback'), expected, name);
+  }
+});
+
+test('an MR request without a result wakes the Chief after an hour, and one with a result does not', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  for (const [name, code, expected] of [['unsettled', 3, [['chief:fallback', HOUR]]], ['settled', 0, []]] as const) {
+    const { wake, later, timers, state } = chiefHost('fallback-mr-' + name, [action('open_mr')], () => ({ code: 0, reply: { candidate: 'c1', facts: {} } }),
+      () => ({ code, reply: code ? { message: 'unconfirmed' } : { status: 'confirmed', receipt: { mr: 7 } } }));
+    state.native = { pending: [] };
+    state.once = true;
+    await wake('message-1');
+    assert.deepEqual(await timers(), expected, name);
+    await later(t, HOUR);
+    assert.equal(state.decided.filter(id => id.startsWith('timer:chief:fallback:')).length, expected.length, name);
+    assert.deepEqual(await timers(), expected, name);
   }
 });
 

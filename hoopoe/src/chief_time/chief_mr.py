@@ -2,11 +2,14 @@
 
 delivery.open_chief_mr pushes, opens and registers the MR.
 """
+import subprocess
+
 from . import acceptance, chief_dispatch, delivery, lifecycle, rook
 from .bridge import HCError
 from .store import Conflict, decode, encode, now
 
 ABSENT = {"status": "absent"}
+UNCHECKED = "开 MR 前的检查没有完成: "
 
 
 class Held(Conflict):
@@ -28,7 +31,8 @@ def revoke(s, todo):
     with s.tx():
         if not s.db.execute("UPDATE mr_grants SET revoked=? WHERE todo_id=? AND revoked IS NULL", (now(), todo)).rowcount:
             raise Conflict("no active MR grant for " + todo)
-    return {"revoked": todo}
+        pushing = s.row("SELECT 1 FROM actions WHERE todo_id=? AND kind='push' AND sender='chief' AND state='unknown'", (todo,))
+    return {"revoked": todo, **({"notice": "这个 Task 有一次推送还没有结果，它可能已经发出"} if pushing else {})}
 
 
 def granted(s, todo):
@@ -38,16 +42,28 @@ def granted(s, todo):
 
 def basis(s, todo, operation):
     """What opening the MR pins when it is decided, or why it cannot be opened. Changes nothing."""
-    allowed = granted(s, todo)
+    allowed = s.row("SELECT created FROM mr_grants WHERE todo_id=? AND revoked IS NULL", (todo,))
     owned = s.rows("SELECT path,branch FROM worktrees WHERE todo_id=? AND state='owned'", (todo,))
     root = owned[0]["path"] if len(owned) == 1 else None
-    candidate = root and lifecycle._read(root, "rev-parse", "HEAD")
-    facts = {"candidate": candidate, "grant": allowed, "answered": chief_dispatch._answered(s, todo)}
-    pinned = {"candidate": candidate, "base": candidate and lifecycle._read(root, "merge-base", "HEAD", "origin/main"),
-              "contract": delivery.contract(s.todo(todo)), "worktree": root, "branch": root and owned[0]["branch"],
-              "grant": allowed, "turn": operation, "facts": facts}
-    refused = blocked(s, todo, pinned)
+    facts = {"candidate": None, "granted": allowed and allowed["created"], "answered": chief_dispatch._answered(s, todo),
+             "message": chief_dispatch._message(s, todo)}
+    try:
+        facts["candidate"] = candidate = root and lifecycle._read(root, "rev-parse", "HEAD")
+        pinned = {"candidate": candidate, "base": candidate and lifecycle._read(root, "merge-base", "HEAD", "origin/main"),
+                  "contract": delivery.contract(s.todo(todo)), "worktree": root, "branch": root and owned[0]["branch"],
+                  "grant": granted(s, todo), "turn": operation, "facts": facts}
+        refused = blocked(s, todo, pinned)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        refused = UNCHECKED + str(exc)
     return {"refused": refused, "facts": facts} if refused else pinned
+
+
+def _ungranted(s, todo, pinned):
+    if s.row("SELECT 1 FROM delivery_targets WHERE todo_id=?", (todo,)):
+        return "这个 Task 已经登记了 MR"
+    if not pinned["grant"] or granted(s, todo) != pinned["grant"]:
+        return "用户还没有授权开 MR，或者改了、撤回了授权: grant-mr"
+    return None
 
 
 def blocked(s, todo, pinned):
@@ -58,10 +74,9 @@ def blocked(s, todo, pinned):
     reason = chief_dispatch.gone(s, t) or chief_dispatch.unready(s, t, {"worktree", "launch"})
     if reason:
         return reason
-    if not pinned["grant"] or granted(s, todo) != pinned["grant"]:
-        return "用户还没有授权开 MR，或者改了、撤回了授权: grant-mr"
-    if s.row("SELECT 1 FROM delivery_targets WHERE todo_id=?", (todo,)):
-        return "这个 Task 已经登记了 MR"
+    reason = _ungranted(s, todo, pinned)
+    if reason:
+        return reason
     root, candidate = pinned["worktree"], pinned["candidate"]
     row = root and s.row("SELECT repo,branch FROM worktrees WHERE path=? AND todo_id=? AND state='owned'", (root, todo))
     facts = lifecycle.checkout_facts(row["repo"], root) if row else None
@@ -85,12 +100,23 @@ def blocked(s, todo, pinned):
     return None
 
 
-def permit(s, todo, pinned):
-    reason = blocked(s, todo, pinned)
+def admit(s, todo, pinned):
+    """What a person can take back at any moment. Asked in the transaction that starts a push, a revocation that returned first stops it."""
+    reason = _ungranted(s, todo, pinned)
     if reason:
         raise Conflict(reason)
     if s.profile()["mode"] != "auto":
         raise Held("Profile 已暂停")
+
+
+def permit(s, todo, pinned):
+    try:
+        reason = blocked(s, todo, pinned)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        reason = UNCHECKED + str(exc)
+    if reason:
+        raise Conflict(reason)
+    admit(s, todo, pinned)
     try:
         rook.gate(s, s.todo(todo), "launch")
     except Conflict as exc:
@@ -115,7 +141,7 @@ def _advance(s, effect):
     """One pass of delivery.open_chief_mr. While its row is unknown, nothing it raises proves anything."""
     todo, pinned = effect["todo"], effect["input"]
     try:
-        waiting = delivery.open_chief_mr(s, todo, pinned, lambda: permit(s, todo, pinned))
+        waiting = delivery.open_chief_mr(s, todo, pinned, lambda: permit(s, todo, pinned), lambda: admit(s, todo, pinned))
     except Exception as exc:
         row = _row(s, todo, pinned["turn"])
         if row and row["state"] == "unknown":

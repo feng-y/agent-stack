@@ -132,7 +132,9 @@ def _wanted(spec):
 def _command(argv, cwd, log, spec):
     """(exit code, None) or (None, why there is none)."""
     try:
-        child = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        # It runs what a Worker wrote, so it is no person: the commands of a person refuse it.
+        child = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+                                 env={**os.environ, "HOOPOE_NATIVE_WORKER": "1"})
     except OSError as e:
         return None, "cannot run: " + str(e.strerror or e)
     begin = asked = time.monotonic()

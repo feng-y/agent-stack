@@ -39,6 +39,12 @@ def _answered(s, todo):
     return row["id"] if row else ""
 
 
+def _message(s, todo):
+    row = s.row("SELECT id FROM inbox WHERE todo_id=? AND kind IN ('task.feedback','human.message','human.takeover')"
+                " ORDER BY created DESC,id DESC LIMIT 1", (todo,))
+    return row["id"] if row else ""
+
+
 def run_by(s, todo):
     """Who dispatches native Workers for this Todo: `core` for a native or Rook Pipeline, otherwise `chief`."""
     bound = handoff.meta(s.root).get("pipeline") or {}
@@ -59,10 +65,8 @@ def _occupied(snap):
 def basis(s, todo, operation):
     """What the Chief's dispatch pins when it is decided, or why it cannot be dispatched. Creates nothing."""
     task, answered = _task(s, todo), _answered(s, todo)
-    message = s.row("SELECT id FROM inbox WHERE todo_id=? AND kind IN ('task.feedback','human.message','human.takeover')"
-                    " ORDER BY created DESC,id DESC LIMIT 1", (todo,))
     revision = s.todo(todo)["work_revision"]
-    facts = {"work_revision": revision, "answered": answered, "message": message["id"] if message else "", "turn": None}
+    facts = {"work_revision": revision, "answered": answered, "message": _message(s, todo), "turn": None}
     try:
         socket = native_execution.configured_socket()
         if not socket:

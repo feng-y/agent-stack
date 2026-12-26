@@ -133,7 +133,9 @@ export const OPEN_MR = 'hoopoe.open_mr';
 type PinnedInput = { refused?: string; facts?: unknown };
 /** What `brief.native` says about the lane; `error` when its host did not answer. */
 type NativeBrief = { error?: string; pending?: Array<{ id: string }>; requests?: Array<{ id: string; state: string }> };
-/** One timer per Todo that only wakes the Chief to check a turn that never reported back. */
+/** The actions that report back by themselves, so the Chief adds no followup for them. */
+const REPORTS_BACK = new Set([DISPATCH, OPEN_MR]);
+/** One timer per Todo that only wakes the Chief to check an action that never reported back. */
 const FALLBACK = 'chief:fallback';
 const FALLBACK_MS = 60 * 60_000;
 // Effects whose receipt may move the Todo revision; a later effect of the same run chains on their fences.
@@ -247,11 +249,11 @@ export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () =
       }
     }
     // A lane whose host does not answer may have a turn in flight.
-    const waiting = !!native?.pending?.length || !!native?.error || intents.some(intent => intent.kind === DISPATCH)
-      || effects.some(effect => effect.kind === DISPATCH && OPEN.has(effect.state));
+    const waiting = !!native?.pending?.length || !!native?.error || intents.some(intent => REPORTS_BACK.has(intent.kind))
+      || effects.some(effect => REPORTS_BACK.has(effect.kind) && OPEN.has(effect.state));
     if (waiting && !decision.actions.some(action => action.kind === 'followup' && action.seconds)) {
       await input.followUp({ scheduleId: FALLBACK, workRef: todo, dueAt: Date.now() + FALLBACK_MS,
-        payload: { reason: 'The native Worker has not reported back for an hour. Only check it: do not dispatch the work again.' } });
+        payload: { reason: 'An action has not reported back for an hour. Only check it: do not dispatch the work or open the MR again.' } });
     } else await agent().cancelTimer(input.scope, FALLBACK);
     const ordered = [...intents.filter(intent => intent.kind !== 'hoopoe.update'), ...intents.filter(intent => intent.kind === 'hoopoe.update')]
       .map((intent, seq) => ({ ...intent, authorization: { ...(intent.authorization as Basis), seq } }));
