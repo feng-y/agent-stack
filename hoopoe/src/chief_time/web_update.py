@@ -55,7 +55,7 @@ def start(catalog, version):
 
 
 def _launch(program, version, path):
-    command = ["sh", "-c", 'export HOOPOE_WEB_UPDATE=1 PYTHONUNBUFFERED=1; code=0; "$0" update --yes --version "$1" >>"$2" 2>&1 || code=$?; printf "\\nexit %s\\n" "$code" >>"$2"', str(program), version, str(path)]
+    command = ["sh", "-c", 'export HOOPOE_WEB_UPDATE=1; code=0; "$0" update --yes --version "$1" >>"$2" 2>&1 || code=$?; printf "\\nexit %s\\n" "$code" >>"$2"', str(program), version, str(path)]
     if os.environ.get("HOOPOE_MANAGER") == "systemd":  # it stops everything the service started, whatever its session
         command = ["systemd-run", "--user", "--quiet", "--collect", *(f"--setenv={k}={os.environ[k]}" for k in KEPT if os.environ.get(k)), *command]
     subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)

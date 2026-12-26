@@ -287,6 +287,7 @@ def change(catalog, *, version=None, rollback=False, check=False, say=print, agr
                 del os.environ[key]
         if not rollback:
             say(f"正在安装 {release['version']}…")
+            sys.stdout.flush()
             _install(root, release)
         before, after = _unreadable(root, active) if active else 0, _unreadable(root, target)
         if after is None:
