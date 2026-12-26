@@ -11,10 +11,10 @@ fail() { printf '%s\n' "$*" >&2; exit 1; }
 
 # Try what the installer will do. Some builds only work under their real path, others only under the stable link to it.
 works() {
-  "$1" -I -c 'import ensurepip, subprocess, sys, tempfile, venv
+  "$1" -I -c 'import subprocess, sys, tempfile, venv
 sys.version_info >= (3, 10) or sys.exit(1)
 with tempfile.TemporaryDirectory() as d:
-    venv.EnvBuilder().create(d)
+    venv.EnvBuilder(symlinks=True).create(d)
     sys.exit(subprocess.call([d + "/bin/python", "-I", "-c", "import json"]))' >/dev/null 2>&1
 }
 python=""

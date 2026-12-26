@@ -1,4 +1,5 @@
 """`hoopoe-core update`: install a published release beside this one, switch to it, and switch back if it does not serve."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 import fcntl
 import hashlib
@@ -85,11 +86,13 @@ def _install(root, release):
     if (root / "releases" / release["commit"] / "release-id").is_file():
         return
     with tempfile.TemporaryDirectory(prefix=".update-", dir=root) as folder:
-        for name in (ARCHIVE, INSTALLER):
+        def download(name):
             data = _fetch(f"{release['base']}/{name}", MAX)
             if hashlib.sha256(data).hexdigest() != release["files"][name]:
                 raise UpdateError("校验值不符，没有安装：" + name)
             (Path(folder) / name).write_bytes(data)
+        with ThreadPoolExecutor(2) as pool:
+            list(pool.map(download, (ARCHIVE, INSTALLER)))
         node = os.environ.get("CHIEF_SUPERAGENT_NODE") or "node"
         # The base interpreter: a virtual environment built from this release's own would depend on it.
         done = subprocess.run([getattr(sys, "_base_executable", sys.executable), "-I", str(Path(folder) / INSTALLER), "--home", str(root), "install",

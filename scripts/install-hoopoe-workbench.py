@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Install a checked Hoopoe bundle and atomically select a known local version."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -13,6 +14,7 @@ import sys
 import tarfile
 import tempfile
 import venv
+import zipfile
 
 COMMIT = re.compile(r"[0-9a-f]{40}")
 VERSION = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?")
@@ -102,11 +104,49 @@ def activate(home, commit):
     return active
 
 
+def install_python(dest, wheel):
+    """Hoopoe ships one dependency-free pure Python wheel, already verified by unpack."""
+    venv.EnvBuilder(symlinks=True).create(dest/"venv")
+    py = dest/"venv/bin/python"
+    site = Path(subprocess.check_output([py, "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+                                        text=True).strip())
+    if not site.resolve().is_relative_to((dest/"venv").resolve()):
+        raise ValueError("unexpected Python installation path")
+    with zipfile.ZipFile(wheel) as reader:
+        if not wheel.name.endswith("-py3-none-any.whl") or sum(m.file_size for m in reader.infolist()) > MAX:
+            raise ValueError("unsupported Hoopoe wheel")
+        for m in reader.infolist():
+            p = PurePosixPath(m.filename)
+            if not p.parts or ".." in p.parts or not (p.parts[0] == "chief_time" or
+                    re.fullmatch(r"chief_time-[\w.]+\.dist-info", p.parts[0])):
+                raise ValueError("unexpected wheel member")
+            if m.is_dir():
+                continue
+            target = site / p
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open("xb") as out, reader.open(m) as src:
+                shutil.copyfileobj(src, out)
+            if (m.external_attr >> 16) & 0o111:
+                target.chmod(0o700)
+    for name, entry in (("hoopoe-cli", "main"), ("chief-time", "legacy_main")):
+        script = py.parent / name
+        command = f"from chief_time.cli import {entry}; raise SystemExit({entry}())"
+        script.write_text("#!/bin/sh\nexec " + shlex.join([str(py), "-I", "-c", command]) + ' "$@"\n')
+        script.chmod(0o700)
+    return py
+
+
+def check_helper(helper):
+    capabilities=json.loads(subprocess.check_output([helper,"version"],text=True))
+    if capabilities.get("ok") is not True or "interaction-receipt" not in capabilities.get("result", {}).get("commands", []):
+        raise ValueError("packaged helper does not support native receipt readback")
+
+
 def install(home, archive, digest, node):
     if not DIGEST.fullmatch(digest) or sha(archive) != digest:
         raise ValueError("archive checksum mismatch")
     node=stable_node(Path(shutil.which(node) or node).expanduser().resolve(strict=True))
-    version=subprocess.check_output([node,"-p","process.versions.node"],text=True).strip().split(".")
+    version=subprocess.check_output([node,"--version"],text=True).strip().removeprefix("v").split(".")
     major,minor=int(version[0]),int(version[1])
     if not (major==22 and minor>=18 or major>=24):
         raise ValueError("Node 22.18 or later 22.x, or 24 and later, required")
@@ -118,12 +158,9 @@ def install(home, archive, digest, node):
         dest=releases/commit
         dest.mkdir(mode=0o700)  # never replace a running installation
         try:
-            venv.EnvBuilder(with_pip=True).create(dest/"venv")
-            py=dest/"venv/bin/python"
-            wheel,=list((prepared/"wheel").glob("*.whl"))
-            subprocess.run([py,"-I","-m","pip","--isolated","--disable-pip-version-check","install",
-                            "--no-index","--no-deps",wheel],check=True,stdout=subprocess.DEVNULL)
-            shutil.copytree(prepared/"core",dest/"core")
+            wheel, = (prepared/"wheel").glob("*.whl")
+            py = install_python(dest, wheel)
+            (prepared/"core").rename(dest/"core")
             bin_dir=dest/"bin";bin_dir.mkdir()
             cli,core=bin_dir/"hoopoe-cli",bin_dir/"hoopoe-core"
             version = 'if [ "$#" -eq 1 ] && [ "$1" = --version ]; then printf "%s\\n" ' + shlex.quote(commit) + '; exit 0; fi\n'
@@ -132,18 +169,14 @@ def install(home, archive, digest, node):
                 # A person's own value stays. One that another release of this installation left, as an update does, must not.
                 return ('case "${'+key+':-}" in ""|'+shlex.quote(str(releases))+'/*) export '+key+'='+shlex.quote(str(path))+';; esac\n')
             if (prepared/"herdr-tools").exists():
-                shutil.copytree(prepared/"herdr-tools",dest/"herdr-tools")
+                (prepared/"herdr-tools").rename(dest/"herdr-tools")
                 helper=bin_dir/"hoopoe-herdr-tools"
                 helper.write_text("#!/bin/sh\nexec "+shlex.join([str(node),str(dest/"herdr-tools/dist/cli.js")])+' "$@"\n')
                 helper.chmod(0o700)
-                capabilities=json.loads(subprocess.check_output([helper,"version"],text=True))
-                if capabilities.get("ok") is not True or "interaction-receipt" not in capabilities.get("result", {}).get("commands", []):
-                    raise ValueError("packaged helper does not support native receipt readback")
                 native=ours("CHIEF_HERDR_TOOLS",helper)
             if (prepared/"superagent-host").exists():
                 host = dest/"superagent-host"
-                shutil.copytree(prepared/"superagent-host",host)
-                subprocess.run([node,str(host/"supervision.ts")],input="[]",text=True,check=True)
+                (prepared/"superagent-host").rename(host)
                 for key, path in (("CHIEF_SUPERAGENT_FOLLOWUP",host/"supervision.ts"),
                                   ("CHIEF_SUPERAGENT_HOST",host/"host.ts"),("CHIEF_SUPERAGENT_NODE",node)):
                     native += ours(key,path)
@@ -152,8 +185,6 @@ def install(home, archive, digest, node):
                     bot = bin_dir/"agent-stack-bot"
                     bot.write_text("#!/bin/sh\nexec "+shlex.join([str(node),"--disable-warning=ExperimentalWarning",str(program)])+' "$@"\n')
                     bot.chmod(0o700)
-                    with tempfile.TemporaryDirectory() as state:
-                        subprocess.run([bot,state,"doctor"],check=True,stdout=subprocess.DEVNULL)
                     for key, path in (("HOOPOE_APPS_HOST",host/"apps.ts"),("HOOPOE_BOT_CLI",bot)):
                         native += ours(key,path)
             cli.write_text("#!/bin/sh\n" + version + native + "exec "+shlex.join([str(py),"-I","-m","chief_time"])+' "$@"\n')
@@ -168,11 +199,21 @@ def install(home, archive, digest, node):
                             shlex.join([str(node), str(dest/"core/dist/peer-cli.js")])+' "$@"\n')
             for p in (cli,core):
                 p.chmod(0o700)
-            subprocess.run([cli,"--help"],check=True,stdout=subprocess.DEVNULL)
-            subprocess.run([core,"list"],check=True,stdout=subprocess.DEVNULL,
-                           env={**os.environ,"HOOPOE_PEERS":str(prepared/"empty-peers.json")})
-            subprocess.run([py,"-I","-c","from chief_time.web_api import DIST; assert (DIST/'index.html').is_file()"],
-                           check=True)
+            # Publish release-id only after all independent probes have finished successfully.
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                checks = []
+                if (bin_dir/"hoopoe-herdr-tools").is_file():
+                    checks.append(pool.submit(check_helper, bin_dir/"hoopoe-herdr-tools"))
+                if (dest/"superagent-host").is_dir():
+                    checks.append(pool.submit(subprocess.run, [node,str(host/"supervision.ts")],input="[]",text=True,check=True))
+                if (bin_dir/"agent-stack-bot").is_file():
+                    checks.append(pool.submit(subprocess.run, [bin_dir/"agent-stack-bot",prepared/"bot-state","doctor"],check=True,stdout=subprocess.DEVNULL))
+                checks.append(pool.submit(subprocess.run, [cli,"--help"],check=True,stdout=subprocess.DEVNULL))
+                checks.append(pool.submit(subprocess.run, [core,"list"],check=True,stdout=subprocess.DEVNULL,
+                                          env={**os.environ,"HOOPOE_PEERS":str(prepared/"empty-peers.json")}))
+                checks.append(pool.submit(subprocess.run, [py,"-I","-c","from chief_time.web_api import DIST; assert (DIST/'index.html').is_file()"],check=True))
+                for check in checks:
+                    check.result()
             if version_name:
                 (dest/"release-version").write_text(version_name+"\n")
             (dest/"release-id").write_text(commit+"\n")
