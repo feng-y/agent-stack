@@ -62,7 +62,14 @@ def resolve(s,mention,automatic=False):
     return matches[0]
 
 
+def agent_shell():
+    """The hc terminal or native host Worker this command runs in, if any."""
+    return os.environ.get("HC_TERMINAL_ID") or os.environ.get("HOOPOE_NATIVE_WORKER")
+
+
 def human_only(s):
+    if os.environ.get("HOOPOE_NATIVE_WORKER"):
+        raise Conflict("this command belongs to a person, not a native Worker")
     term=os.environ.get("HC_TERMINAL_ID")
     if term and any(m["address"]==term for m in members(s)):
         raise Conflict("human group input must come from a separate user terminal, not a managed agent")
@@ -70,6 +77,8 @@ def human_only(s):
 
 def human_only_in(catalog):
     """The same rule for a write that belongs to the whole catalog: no Agent of any Thread may make it."""
+    if os.environ.get("HOOPOE_NATIVE_WORKER"):
+        raise Conflict("this command belongs to a person, not a native Worker")
     term=os.environ.get("HC_TERMINAL_ID")
     if not term:
         return

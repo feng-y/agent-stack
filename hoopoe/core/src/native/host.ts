@@ -517,7 +517,7 @@ export class NativeRuntimeHost {
         newClaudeSessionId=this.claudeSession(task);
       }
       let processes:NativeProcess[]=[];
-      const connection=await this.openers[task.runtime]({...program,cwd:task.cwd,
+      const connection=await this.openers[task.runtime]({...program,env:{...(program.env??process.env),HOOPOE_NATIVE_WORKER:'1'},cwd:task.cwd,
         ...(task.readOnly ? {readOnly:true} : {}),
         ...(task.permissionMode ? {permissionMode:task.permissionMode} : {}),
         ...(task.runtime==='claude'&&this.claudeReceipts ? {claudeReceiptDir:this.claudeReceipts,newClaudeSessionId} : {}),

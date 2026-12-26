@@ -4,16 +4,17 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { isSuperAgentError, SuperAgent, SuperAgentError, type AgentDefinition, type EffectIntent, type Scope } from '@superagent/core';
 import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
-import { claudeChief, codexChief, decideNative, hoopoeDefinition, hoopoeExecutors, type Bridge, type PersonDecision } from './chief.ts';
+import { claudeChief, codexChief, decideNative, DISPATCH, hoopoeDefinition, hoopoeExecutors, type Bridge, type PersonDecision } from './chief.ts';
 
 import { bridgeFor } from './bridge.ts';
-import { supervise, type FollowupTask } from './supervision.ts';
+import { followLanes, type Lane } from './receipts.ts';
+import { dispatchExecutor, supervise, type FollowupTask } from './supervision.ts';
 export { bridgeFor, type BridgeReply } from './bridge.ts';
 
 type InboxRow = { id: string; todo: string | null; topic: string | null; kind: string; payload: unknown; created: number };
 export type HumanSend = { id: string; todo: string; address: string; message: string; revision: number };
 export type Poll = { profile: string; mode: string; todos: string[]; deliveryTodos?: string[]; followupTasks?: FollowupTask[]; events: InboxRow[];
-  human?: HumanSend[]; settling?: string[]; receiptChecks?: Array<{ id: string; todo: string }> };
+  human?: HumanSend[]; settling?: string[]; lanes?: Lane[] | null; receiptChecks?: Array<{ id: string; todo: string }> };
 
 export const scopeOf = (profile: string, todo: string | null): Scope => ({ module: 'hoopoe', owner: profile, workRef: todo ?? 'profile' });
 
@@ -148,7 +149,8 @@ async function main() {
         summary: outcome.state === 'completed' ? outcome.summary : undefined,
         effects: outcome.state === 'completed' ? outcome.effects?.map(effect => effect.operationId) : undefined,
         error: outcome.state === 'failed' ? outcome.error : undefined }) },
-    effects: hoopoeExecutors(bridge, () => agent) });
+    effects: { ...hoopoeExecutors(bridge, () => agent), [DISPATCH]: dispatchExecutor(bridge) } });
+  const receipts = followLanes(agent, bridge, log);
   let started = false;
   let supervision: Promise<void> | undefined;
   for (;;) {
@@ -161,6 +163,7 @@ async function main() {
       scopes = scopesFor(poll);
       effectScopes = effectScopesFor(poll);
       if (!started) { agent.start(); started = true; }
+      receipts.follow(poll.profile, poll.lanes);
       supervision ??= supervise({ root, profile: poll.profile, tasks: poll.followupTasks ?? [] })
         .catch(error => log({ deliveryTimers: 'registration_retry_pending', error: String(error) }))
         .finally(() => { supervision = undefined; });
@@ -180,6 +183,7 @@ async function main() {
     }
     await new Promise(wake => setTimeout(wake, intervalMs));
   }
+  await receipts.stop();
   await agent.stop();
   await supervision;
   store.close?.();

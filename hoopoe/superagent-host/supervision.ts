@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { isSuperAgentError, listCommittedTimers, SuperAgent, type EffectAuthorization, type EffectExecutor, type Scope } from '@superagent/core';
 import { openSqliteDocumentReader, SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
 import { bridgeFor } from './bridge.ts';
-import { probe, viaBridge, type Bridge, type Input } from './chief.ts';
+import { DISPATCH, probe, viaBridge, type Bridge, type Input } from './chief.ts';
 
 export type FollowupTask = { todo: string; intervalMs: number };
 /** A settled native turn, identified as `native-turn:<task>:<turn>:settled`, that should check its Todo now. */
@@ -24,8 +24,6 @@ export async function readFollowupTimer(root: string, profile: string, todo: str
     reader.close();
   }
 }
-
-const DISPATCH = 'hoopoe.dispatch';
 
 /** One turn for a native Worker. It has one attempt: for an unknown outcome the host shows the turn or withdraws it. */
 export function dispatchExecutor(bridge: Bridge): EffectExecutor {

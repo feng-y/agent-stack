@@ -50,7 +50,7 @@ def paused(store):
 
 def poll(req):
     """One fact pass of the native driver without its wake and send steps."""
-    from . import cli, followup, identity, retirement, worker_inbox
+    from . import chief_dispatch, cli, followup, identity, retirement, superagent_effects, worker_inbox
     from . import group as group_chat
     store = managed_store(req["root"])
     before = store.profile()
@@ -65,6 +65,7 @@ def poll(req):
     p = store.profile()
     active = p["mode"] == "auto"
     controls = ("effect.resolve", "native.decision")
+    chief_dispatch.acknowledge_lanes(store)
     events = [e for e in store.pending_events(controls) if active or e["kind"] in controls]
     todos = []
     if active:
@@ -89,7 +90,8 @@ def poll(req):
             " WHERE t.status NOT IN ('completed','cancelled') ORDER BY d.todo_id")]
     return {"profile": p["id"], "mode": p["mode"], "todos": [r["id"] for r in todos],
             "deliveryTodos": delivery_todos, "followupTasks": followup.targets(store),
-            "settling": [r["id"] for r in settling],
+            "settling": sorted({r["id"] for r in settling} | superagent_effects.unsettled(store)),
+            "lanes": chief_dispatch.lanes(store),
             "human": human_sends(store) if p["mode"] != "stopped" else [],
             "receiptChecks": worker_inbox.pending_receipts(store),
             "events": [{"id": e["id"], "todo": e["todo_id"], "topic": e["topic_id"], "kind": e["kind"],
@@ -173,18 +175,28 @@ def _plan_host(req):
     return lambda body: native_execution.local_request(row["socket"],body)
 
 
+def dispatch_basis(req):
+    from . import chief_dispatch
+    with closing(managed_store(req["root"])) as store:
+        return chief_dispatch.basis(store, req["todo"], req["operationId"])
+
+
 def dispatch(req):
     """Execute one `hoopoe.dispatch` Effect. Exit 2 proves nothing was sent; exit 3 leaves it unknown."""
-    from . import native_pipeline
-    host = _plan_host(req)
+    from . import chief_dispatch, native_pipeline
     try:
-        return {"status": "confirmed", "receipt": native_pipeline.dispatch(req, host)}
+        if "plan" not in req["authorization"]:
+            with closing(managed_store(req["root"])) as store:
+                return chief_dispatch.dispatch(store, req)
+        return {"status": "confirmed", "receipt": native_pipeline.dispatch(req, _plan_host(req))}
     except native_pipeline.Unconfirmed as e:
         raise HCError(str(e), "dispatch_unconfirmed") from e
 
 
 def dispatch_status(req):
-    from . import native_pipeline, web_api
+    from . import chief_dispatch, native_pipeline, web_api
+    if "plan" not in req["authorization"]:
+        return chief_dispatch.status(req)
     with closing(web_api.open_store(Path(req["root"]))) as store:
         ruled_out = bool(store.row("SELECT 1 FROM inbox WHERE todo_id=? AND kind='dispatch.resolve' AND json_extract(payload,'$.operationId')=?",
                                    (req["todo"], req.get("operationId"))))
@@ -286,7 +298,14 @@ def grants(store, todo):
         return [{**g, "doctor": environment(script, "doctor", *target_of(g))[1] if not g["revoked"] else None} for g in rows]
 
 
+def git_evidence(cwd, base):
+    return {name: run(argv, cwd, 30) for name, argv in (
+        ("status", ["git", "status", "--short"]), ("log", ["git", "log", "--oneline", "-5"]),
+        ("diffstat", ["git", "diff", "--stat", base]), ("diff", ["git", "diff", base]))}
+
+
 def brief(req):
+    from . import chief_dispatch
     from .views import inspect_todo
     store = managed_store(req["root"])
     replies = store.rows("SELECT id,kind,body,address,created FROM group_native WHERE todo_id=? ORDER BY created DESC,id DESC LIMIT 6",
@@ -300,23 +319,27 @@ def brief(req):
         except (HCError, Conflict) as e:
             workspaces.append({"address": w["address"], "error": str(e)})
             continue
-        evidence = {name: run(argv, cwd, 30) for name, argv in (
-            ("status", ["git", "status", "--short"]), ("log", ["git", "log", "--oneline", "-5"]),
-            ("diffstat", ["git", "diff", "--stat", "HEAD"]), ("diff", ["git", "diff", "HEAD"]))}
-        workspaces.append({"address": w["address"], "cwd": cwd, **evidence})
+        workspaces.append({"address": w["address"], "cwd": cwd, **git_evidence(cwd, "HEAD")})
+    # A native Worker commits, so its worktree is compared with where it started.
+    workspaces += [{"path": w["path"], "base": w["base"], **git_evidence(w["path"], w["base"])}
+                   for w in store.rows("SELECT path,base FROM worktrees WHERE todo_id=? AND state='owned'", (req["todo"],))]
     authority = store.todo(req["todo"])["authority"]
     environment_facts = grants(store, req["todo"]) if "environment" in authority else []
     from . import rook
     spec = rook.show(store, req["todo"]) if rook.link(store, req["todo"]) else None
     return {**({"rook": {k: spec[k] for k in ("task", "status", "spec_version", "spec_confirmed", "error", "spec")}} if spec else {}),
             "generation": store.profile()["generation"], "inspect": inspect_todo(store, req["todo"], include_learning=True), "environment": environment_facts,
-            "replies": [{**r, "body": r["body"][-4000:]} for r in replies], "workspaces": workspaces}
+            "replies": [{**r, "body": r["body"][-4000:]} for r in replies], "workspaces": workspaces,
+            "native": chief_dispatch.native(store, req["todo"])}
 
 
 def authorize(req):
     if req["kind"] == "hoopoe.dispatch":
+        from . import chief_dispatch, native_pipeline, web_api
+        if "plan" not in req["authorization"]:
+            with closing(managed_store(req["root"])) as store:
+                return {"decision": chief_dispatch.authorize(store, req)}
         # A direct Pipeline has no terminal Chief, so its Profile need not be on the SuperAgent engine.
-        from . import native_pipeline, web_api
         with closing(web_api.open_store(Path(req["root"]))) as store:
             return {"decision": native_pipeline.authorize_dispatch(store, req)}
     store = managed_store(req["root"])
@@ -658,15 +681,24 @@ def update(req):
 
 
 def ask(req):
+    from . import chief_dispatch
     store = managed_store(req["root"])
+    key = chief_dispatch.ask_key(req["about"], req["operationId"]) if req.get("about") else req["operationId"]
     try:
         t = store.ask(req["todo"], req["revision"], store.profile()["generation"], req["question"], req["basis"],
-                      req.get("options") or (), "repair" if req.get("operation") == "repair" else None, ask_key=req["operationId"])
+                      req.get("options") or (), "repair" if req.get("operation") == "repair" else None, ask_key=key)
     except Conflict as e:
         if paused(store):
             return DEFERRED
         return {"status": "failed", "retryable": False, "error": str(e)}
     return {"status": "confirmed", "receipt": {"revision": t["revision"], "decision": t["decision"], **fence(req["revision"], t["revision"])}}
+
+
+def withdraw_question(req):
+    from . import chief_dispatch
+    with closing(managed_store(req["root"])) as store:
+        chief_dispatch.withdraw_question(store, req["todo"], req["decision"])
+    return {"withdrawn": req["decision"]}
 
 
 def record_stage(store, req):
@@ -821,8 +853,8 @@ OPS = {"poll": poll, "ack": ack, "brief": brief, "authorize": authorize, "send":
        "native_request": native_request, "native_decide": native_decide,
        "native_receipt": native_receipt, "worker_inbox_reconcile": worker_inbox_reconcile,
        "delivery_reconcile": delivery_reconcile, "pipeline_followup": pipeline_followup,
-       "dispatch": dispatch, "dispatch_status": dispatch_status,
-       "update": update, "ask": ask, "pipeline": pipeline, "pipeline_status": pipeline_status, "check": check}
+       "dispatch_basis": dispatch_basis, "dispatch": dispatch, "dispatch_status": dispatch_status,
+       "update": update, "ask": ask, "withdraw_question": withdraw_question, "pipeline": pipeline, "pipeline_status": pipeline_status, "check": check}
 
 
 def main():

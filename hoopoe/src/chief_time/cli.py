@@ -787,11 +787,11 @@ def main():
             elif c=="runtime-choices":
                 out(execution_choices.discover(CATALOG))
             elif c=="magpie-connect":
-                if os.environ.get("HC_TERMINAL_ID"):
+                if group_chat.agent_shell():
                     raise Conflict("configure Magpie from a separate operator shell")
                 out(execution_choices.configure_gateway(CATALOG,a.port,a.key_file))
             elif c=="runtime-register":
-                if os.environ.get("HC_TERMINAL_ID"):
+                if group_chat.agent_shell():
                     raise Conflict("register Runtimes from a separate operator shell")
                 out(runtime_catalog.register(CATALOG,a.name,a.kind,a.executable,json.loads(a.args_json)))
             else:
@@ -891,7 +891,7 @@ def main():
     h=HC()
     try:
         automatic_add = c=="add" and a.generation is not None
-        if os.environ.get("HC_TERMINAL_ID") and a.goal_profile and (c in ("start","bind","unbind","answer","goal-accept","transfer-todo") or (c=="add" and not automatic_add)):
+        if group_chat.agent_shell() and a.goal_profile and (c in ("start","bind","unbind","answer","goal-accept","transfer-todo") or (c=="add" and not automatic_add)):
             # Setup/handoff must come from a user's local CLI or Herdr.
             raise Conflict("set up local Goal ownership from a user shell outside hc")
         if c in ("start","answer","bind","unbind","transfer-todo","goal-confirm","goal-discard","goal-accept","pipeline-bind") or (c in ("add","update") and a.generation is None):
@@ -915,7 +915,7 @@ def main():
                 out(deployment.start(s,h,a.terminal,selected,a.cwd,not a.manual,a.replace,a.pi_ref))
             page(s);return 0
         if c=="native-pipeline":
-            if os.environ.get("HC_TERMINAL_ID"):
+            if group_chat.agent_shell():
                 raise Conflict("native Pipeline requires local operator invocation")
             from . import native_execution, native_pipeline
             path=a.socket or native_execution.configured_socket()
@@ -939,7 +939,7 @@ def main():
                     out(result);return 0
                 time.sleep(1)
         if c=="native-execution":
-            if os.environ.get("HC_TERMINAL_ID"):
+            if group_chat.agent_shell():
                 raise Conflict("native execution currently accepts local operator input only")
             from . import native_execution
             path=a.socket or native_execution.configured_socket()
@@ -955,7 +955,7 @@ def main():
             out(native_execution.command(s,a.id,a.operation,body,lambda req:native_execution.local_request(path,req)))
             return 0
         if c=="takeover":
-            if os.environ.get("HC_TERMINAL_ID"):
+            if group_chat.agent_shell():
                 raise Conflict("takeover requires a local operator shell outside hc")
             group_chat.human_only(s)
             out(deployment.takeover(s,a.generation,a.reason));page(s);return 0
@@ -1122,13 +1122,13 @@ def main():
         elif c in ("pipeline-caster-readback","pipeline-caster-preflight"):
             from .caster_observed import observe,preflight
             group_chat.human_only(s)
-            if os.environ.get("HC_TERMINAL_ID"):
+            if group_chat.agent_shell():
                 raise Conflict("Caster release callback requires a local operator shell")
             out(observe(s,a.id,a.stage,a.deployment) if c=="pipeline-caster-readback" else preflight(s,a.id,a.stage,a.commit))
         elif c=="pipeline-observe-release":
             from .pipeline_observed import record_release
             group_chat.human_only(s)
-            if os.environ.get("HC_TERMINAL_ID"):
+            if group_chat.agent_shell():
                 raise Conflict("release observation requires a local operator shell")
             with open(a.file,encoding="utf-8") as f:
                 data=f.read(16385)
@@ -1159,7 +1159,7 @@ def main():
                 actor(s,h,a.generation)
                 coordinator=(a.generation,a.wake)
             else:
-                if os.environ.get("HC_TERMINAL_ID"):
+                if group_chat.agent_shell():
                     raise Conflict("Pipeline takeover requires a local operator shell outside hc")
                 group_chat.human_only(s)
             b=handoff.meta(s.root).get("pipeline")

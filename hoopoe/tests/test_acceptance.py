@@ -392,6 +392,8 @@ class WhoAcceptsTests(Case):
                 self.assertIn("belongs to the user", json.dumps(core_peer.local_call(catalog, op, args)))
             with self.assertRaisesRegex(Conflict, "belongs to the user"):
                 handoff.create(catalog, "mine", "sample", "Task", pipeline_id=granting, owner_todo_id="work")
+        with mock.patch.dict(os.environ, {"HOOPOE_NATIVE_WORKER": "1"}):
+            self.assertIn("not a native Worker", json.dumps(core_peer.local_call(catalog, *writes[1])))
         default = Store(self.base / "default")
         self.addCleanup(default.close)
         default.activate({"address": "t-default", "core": "c", "created_ms": 1, "pid": 1, "foreground_pid": 1, "app": "w", "session": None})

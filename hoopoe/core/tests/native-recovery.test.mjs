@@ -48,7 +48,7 @@ input.on('close',()=>{if(!holding)process.exit();});
 // Like Claude Code 2.1: an id is taken once initialized, and resumable once the input was echoed.
 const claude=shared+`
 const resume=args.indexOf('--resume'),session=args[(resume<0?args.indexOf('--session-id'):resume)+1];
-note('launches',{pid:process.pid,parent:process.ppid,session,resumed:resume>=0});
+note('launches',{pid:process.pid,parent:process.ppid,session,resumed:resume>=0,marked:process.env.HOOPOE_NATIVE_WORKER});
 if(resume>=0 ? !existsSync(at('talk-'+session)) : existsSync(at('taken-'+session)))process.exit(1);
 const say=value=>send({session_id:session,...value});
 input.on('line',async line=>{
@@ -74,7 +74,7 @@ input.on('line',async line=>{
 `;
 const codex=shared+`
 const broken=existsSync(at('broken'))?Number(readFileSync(at('broken'),'utf8')):0;
-note('launches',{pid:process.pid});
+note('launches',{pid:process.pid,marked:process.env.HOOPOE_NATIVE_WORKER});
 if(broken){writeFileSync(at('broken'),String(broken-1));process.exit(1);}
 let thread;
 const record=status=>writeFileSync(at(thread),JSON.stringify(status));
@@ -208,6 +208,14 @@ test('a Claude turn whose host was killed is interrupted after the grace, and it
   const [before,after]=w.lines('launches');
   assert.deepEqual([after.session,after.resumed],[before.session,true]);
   assert.deepEqual(w.lines('inputs'),['hold','go on']);
+});
+
+for (const runtime of ['claude','codex']) test(`a ${runtime} Worker knows that a native host runs it, so human commands can refuse it`,async t=>{
+  const w=world(t), host=w.open();
+  host.register('work',w.cwd,{runtime});
+  assert.equal((await run(host,'one','go')).outcome,'succeeded');
+  assert.equal(w.lines('launches')[0].marked,'1');
+  assert.equal(process.env.HOOPOE_NATIVE_WORKER,undefined);
 });
 
 test('a Claude turn stays unknown for as long as Claude outlives its host and relay',async t=>{

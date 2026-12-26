@@ -3,10 +3,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { listCommittedEffects, type Scope } from '@superagent/core';
-import { openSqliteDocumentReader } from '@superagent/core/adapters/sqlite';
-import type { Bridge } from './chief.ts';
-import { supervise } from './supervision.ts';
+import { listCommittedEffects, SuperAgent, type Scope } from '@superagent/core';
+import { openSqliteDocumentReader, SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
+import { DISPATCH, hoopoeDefinition, hoopoeExecutors, type Action, type Bridge, type NativeChief } from './chief.ts';
+import { dispatchExecutor, supervise } from './supervision.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'hoopoe-dispatch-'));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -121,4 +121,99 @@ test('a dispatch the host withdrew is settled as never sent and the decider is t
   assert.deepEqual((await committed()).map(effect => [effect.state, effect.settledBy]), [['failed', 'status']]);
   const told = ops('pipeline_followup').find(check => (check.event as string).endsWith(':failed'))!.effects as Array<Record<string, unknown>>;
   assert.deepEqual([told[0]!.state, told[0]!.settledBy], ['failed', 'status']);
+});
+
+// The Chief's own dispatch: what one decision records, and when it records nothing.
+
+const chiefScope: Scope = { module: 'hoopoe', owner: profile, workRef: 'work' };
+const action = (kind: Action['kind'], fields: Partial<Action> = {}): Action => ({ kind, target: null, text: null, argv: null, status: null,
+  nextAction: null, evidence: null, delivery: null, question: null, basis: null, options: null, seconds: null, ...fields });
+const facts = { work_revision: 1, answered: '', message: '', turn: null as string[] | null };
+
+/** A Chief that returns the same actions on every event, over a Core that answers `dispatch_basis` with `basis()`. */
+function chiefHost(name: string, actions: Action[], basis: () => { code: number; reply: Record<string, unknown> },
+  execute: (input: Record<string, unknown>) => { code: number; reply: Record<string, unknown> } = () => ({ code: 0, reply: { status: 'confirmed', receipt } })) {
+  const calls: Array<Record<string, any>> = [];
+  const bridge: Bridge = async request => {
+    calls.push(request);
+    if (request.op === 'brief') return { code: 0, reply: { inspect: { todo: { revision: 1 } } } };
+    if (request.op === 'dispatch_basis') return basis();
+    if (request.op === 'authorize') return { code: 0, reply: { decision: 'allow' } };
+    if (request.op === 'dispatch') return execute(request.input as Record<string, unknown>);
+    if (request.op === 'dispatch_status') return { code: 0, reply: { status: 'unknown' } };
+    if (request.op === 'ask' || request.op === 'update') return { code: 0, reply: { status: 'confirmed', receipt: { revision: 1 } } };
+    return { code: 2, reply: { message: 'unexpected ' + request.op } };
+  };
+  const chief: NativeChief = { async decide() { return { summary: 'decided', actions }; } };
+  const summaries: string[] = [];
+  const store = new SqliteDocumentStore(join(dir, name + '.db'));
+  const agent: SuperAgent = new SuperAgent({ store, instanceId: name, scopes: [chiefScope], effectRetryDelayMs: 10,
+    definition: { ...hoopoeDefinition(bridge, chief, () => agent, 'soul'),
+      onOutcome: (_scope, _event, outcome) => { summaries.push(outcome.state === 'completed' ? outcome.summary ?? '' : outcome.state); } },
+    effects: { ...hoopoeExecutors(bridge, () => agent), [DISPATCH]: dispatchExecutor(bridge) } });
+  const wake = async (eventId: string, kind = 'human.message', before: string[] = []) => {
+    for (const earlier of before) await agent.submit(chiefScope, { eventId: earlier, source: 'hoopoe', kind: earlier, occurredAt: 1, payload: {} });
+    await agent.submit(chiefScope, { eventId, source: 'hoopoe', kind, occurredAt: 1, payload: {} });
+    for (let round = 0; round < 6; round++) { await agent.drain(); await agent.dispatchEffects(); }
+  };
+  const dispatches = async () => (await agent.effects.list(chiefScope)).filter(effect => effect.kind === DISPATCH);
+  return { wake, dispatches, summaries, ops: (op: string) => calls.filter(call => call.op === op) };
+}
+
+const pinned = { socket: '/native.sock', task: receipt.task, turn: 'chief-1', work_revision: 1, answered: '', facts, instance: 'host-1' };
+
+test('one decision records at most one dispatch, with the facts Core pinned and one attempt', async t => {
+  const { wake, dispatches, summaries, ops } = chiefHost('one', [action('dispatch', { text: 'First' }), action('dispatch', { text: 'Second' })],
+    () => ({ code: 0, reply: pinned }), () => ({ code: 3, reply: { message: 'unconfirmed' } }));
+  await wake('message-1');
+  const recorded = await dispatches();
+  assert.deepEqual(recorded.map(effect => [effect.input, effect.target, effect.maxAttempts, effect.state]),
+    [[{ ...pinned, text: 'First' }, 'work', 1, 'unknown']]);
+  assert.match(summaries[0]!, /dispatch dropped: an earlier dispatch is unresolved/);
+  assert.equal(ops('dispatch_basis')[0]!.operationId, recorded[0]!.operationId, 'the turn is derived from the Effect that sends it');
+
+  await t.test('and none while that one is unresolved', async () => {
+    await wake('message-2');
+    assert.equal((await dispatches()).length, 1);
+    assert.equal(ops('dispatch').length, 1);
+  });
+});
+
+test('a refusal is a failed Effect whose reason wakes the Chief, and a Chief that repeats itself is stopped after two', async t => {
+  let refused: string | undefined = '没有 native host';
+  let now = facts;
+  const fail = (input: Record<string, unknown>) => ({ code: 2, reply: { message: (input.refused as string | undefined) ?? 'Goal 在决定派发之后改了' } });
+  const { wake, dispatches, summaries } = chiefHost('refused', [action('dispatch', { text: 'Go' }), action('update', { nextAction: 'wait' })],
+    () => ({ code: 0, reply: refused === undefined ? { ...pinned, facts: now } : { refused, facts: now } }), fail);
+  await wake('message-1');
+  assert.deepEqual((await dispatches()).map(effect => [effect.state, effect.error, effect.input]),
+    Array(2).fill(['failed', '没有 native host', { refused: '没有 native host', facts }]), 'the settlements and the update all woke it again');
+  assert.ok(summaries.some(summary => summary.includes('it failed twice for the same reason and nothing changed since: 没有 native host')));
+
+  const settle = async (event: string) => { await wake(event); return (await dispatches()).length; };
+  await t.test('nothing new: still two', async () => { assert.equal(await settle('timer-1'), 2); });
+  await t.test('a new fact allows two more', async () => {
+    now = { ...facts, turn: ['turn-1', 'settled'] };
+    assert.equal(await settle('turn-1'), 4);
+  });
+  await t.test('so does a refusal that is over, although the facts are the same', async () => {
+    refused = undefined;
+    assert.equal(await settle('timer-2'), 6);
+  });
+});
+
+test('Core not answering dispatch_basis fails the run, not the dispatch', async () => {
+  const { wake, dispatches, summaries } = chiefHost('silent', [action('dispatch', { text: 'Go' })], () => ({ code: 2, reply: { message: 'busy' } }));
+  await wake('message-1');
+  assert.deepEqual([await dispatches(), summaries[0]], [[], 'failed']);
+});
+
+test('a question names the native event that caused it, and no other event', async () => {
+  for (const [id, kind, about] of [['native-request:r1', 'native.request', 'native-request:r1'],
+    ['native-turn:t:unconfirmed', 'native.unconfirmed', 'native-turn:t:unconfirmed'],
+    ['native-turn:t:settled', 'native.settled', undefined], ['message-1', 'human.message', undefined]] as const) {
+    const { wake, ops } = chiefHost('about-' + kind, [action('ask', { question: 'Approve?', basis: 'It waits' })], () => ({ code: 2, reply: {} }));
+    await wake(id, kind, ['effect.confirmed']);
+    assert.equal(ops('ask')[0]!.about, about, kind + ' in one batch with an earlier event');
+  }
 });

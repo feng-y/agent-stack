@@ -1,8 +1,10 @@
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -177,8 +179,8 @@ class WorktreeTests(unittest.TestCase):
                 with self.assertRaises(Conflict):
                     lifecycle.create_worktree(self.s,"t",args["repo"],args["commit"],args["name"],authorization=args["authorization"])
         self.assertFalse((self.s.root/"worktrees"/"w1").exists())
-        run(self.repo,"branch","chief/w2")
-        with self.assertRaises(Conflict):lifecycle.create_worktree(self.s,"t",str(self.repo),self.base,"w2",authorization="ok")
+        run(self.repo,"branch","chief/w2",run(self.repo,"commit-tree","-p","HEAD","-m","unmerged","HEAD^{tree}"))
+        with self.assertRaisesRegex(Conflict,"分支上有没合入的提交"):lifecycle.create_worktree(self.s,"t",str(self.repo),self.base,"w2",authorization="ok")
 
     def test_automatic_chief_needs_worktree_authority(self):
         g=self.s.activate(binding("c",1),auto=True)["generation"]
@@ -193,8 +195,8 @@ class WorktreeTests(unittest.TestCase):
 
     def test_interrupted_creation_settles_from_git_facts(self):
         real=lifecycle.git
-        def crash(cwd,*args):
-            p=real(cwd,*args)
+        def crash(cwd,*args,**kw):
+            p=real(cwd,*args,**kw)
             if args[:2]==("worktree","add"):raise KeyboardInterrupt
             return p
         with patch.object(lifecycle,"git",crash),self.assertRaises(KeyboardInterrupt):self.create()
@@ -228,6 +230,179 @@ class WorktreeTests(unittest.TestCase):
     def test_cleanup_refuses_unowned_path(self):
         with self.assertRaisesRegex(Conflict,"not an owned"):
             lifecycle.cleanup_worktree(self.s,self.h,self.repo,"main",authorization="ok")
+
+
+# A caller of ensure_worktree in its own process, which stops itself after the given number of commits.
+CALLER='''
+import os,signal,sys
+from contextlib import contextmanager
+from chief_time import lifecycle
+from chief_time.store import Store
+root,repo,name,commits,how=sys.argv[1:]
+real,seen=Store.tx,[]
+@contextmanager
+def tx(self,*args,**kw):
+    with real(self,*args,**kw):yield
+    seen.append(1)
+    if len(seen)==int(commits):os.kill(os.getpid(),getattr(signal,how))
+s=Store(root)
+Store.tx=tx
+lifecycle.ensure_worktree(s,"t",repo,name,generation=s.profile()["generation"],revision=s.todo("t")["revision"])
+'''
+
+
+class InterruptedCreationTests(unittest.TestCase):
+    """The writer is a real process and dies, or is suspended, at each point it can."""
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        self.origin,_=make_repo(self.tmp.name)
+        self.repo=Path(self.tmp.name).resolve()/"clone"
+        subprocess.run(["git","clone","-q",str(self.origin),str(self.repo)],check=True)
+        self.s=Store(Path(self.tmp.name).resolve()/"state");self.addCleanup(self.s.close)
+        self.s.create_todo("t","ship","proof",["worktree"],auto=True)
+        self.s.activate(binding("c",1),auto=True)
+        self.path=self.s.root/"worktrees"/"w1"
+        self.h=FakeHC()
+
+    def advance(self,name):
+        (self.origin/name).write_text(name);run(self.origin,"add",name);run(self.origin,"commit","-qm",name)
+        return run(self.origin,"rev-parse","HEAD")
+
+    def start(self,commits=0,how="SIGKILL"):
+        p=subprocess.Popen([sys.executable,"-c",CALLER,str(self.s.root),str(self.repo),"w1",str(commits),how],
+                           env={**os.environ,"PYTHONPATH":str(Path(lifecycle.__file__).resolve().parents[1])},stderr=subprocess.PIPE,text=True)
+        self.addCleanup(self.reap,p)
+        return p
+
+    def reap(self,p):
+        if p.poll() is None:p.kill()
+        p.communicate()
+
+    def until(self,found):
+        for _ in range(400):
+            value=found()
+            if value:return value
+            time.sleep(.025)
+        self.fail("never happened")
+
+    def ensure(self):
+        return lifecycle.ensure_worktree(self.s,"t",str(self.repo),"w1",generation=self.s.profile()["generation"],revision=self.s.todo("t")["revision"])
+
+    def assertRebuilt(self,commit):
+        row=self.ensure()
+        self.assertEqual(("owned",commit),(row["state"],row["base"]))
+        self.assertEqual((commit,"chief/w1",""),(run(self.path,"rev-parse","HEAD"),run(self.path,"branch","--show-current"),run(self.path,"status","--porcelain")))
+        self.assertEqual([],self.s.rows("SELECT id FROM actions WHERE state IN ('prepared','unknown')"))
+        self.assertEqual(row["path"],self.ensure()["path"])
+
+    def slow_checkout(self):
+        """Checking out b.txt blocks in a filter until `release` exists or 30 seconds passed, after a.txt is written."""
+        (self.origin/".gitattributes").write_text("b.txt filter=slow\n");run(self.origin,"add",".gitattributes")
+        self.advance("b.txt")
+        gate=Path(self.tmp.name)/"slow.sh"
+        gate.write_text('cd "%s"; echo $$ > entered; i=0\nwhile [ ! -e release ]; do sleep 0.02; i=$((i+1)); [ $i -lt 1500 ] || { touch expired; break; }; done\ncat\n'%self.tmp.name)
+        run(self.repo,"config","filter.slow.smudge","sh "+str(gate))
+        entered=Path(self.tmp.name)/"entered"
+        return lambda:entered.exists() and entered.read_text().strip()
+
+    def test_killed_after_each_commit_and_main_advanced_the_next_call_rebuilds_from_it(self):
+        for commits,state in ((1,"prepared"),(2,"unknown"),(3,"unknown")):
+            with self.subTest(commits):
+                self.doCleanups();self.setUp()
+                self.assertEqual(-signal.SIGKILL,self.start(commits).wait(30))
+                self.assertEqual([state],[a["state"] for a in self.s.rows("SELECT state FROM actions")])
+                self.assertRebuilt(self.advance("later"))
+
+    def test_git_killed_half_way_is_cleaned_and_rebuilt(self):
+        entered=self.slow_checkout();caller=self.start()
+        git=os.getpgid(int(self.until(entered)))
+        self.assertNotEqual(git,os.getpgid(caller.pid))
+        caller.kill();caller.wait()
+        os.killpg(git,signal.SIGKILL)
+        self.assertEqual("chief/w1",run(self.path,"branch","--show-current"),"the branch is right although files are missing")
+        (Path(self.tmp.name)/"release").touch()
+        def rebuilt():
+            try:self.assertRebuilt(run(self.origin,"rev-parse","HEAD"));return True
+            except lifecycle.Busy:return False
+        self.until(rebuilt)
+        self.assertEqual("b.txt",(self.path/"b.txt").read_text())
+
+    def test_git_that_outlives_its_caller_keeps_the_lock_and_its_checkout_is_then_used(self):
+        entered=self.slow_checkout();caller=self.start()
+        self.until(entered)
+        caller.kill();caller.wait()
+        with self.assertRaises(lifecycle.Busy):self.ensure()
+        with self.assertRaises(lifecycle.Busy):lifecycle.cleanup_worktree(self.s,self.h,self.path,"main",authorization="ok")
+        (Path(self.tmp.name)/"release").touch()
+        def used():
+            try:return self.ensure()
+            except lifecycle.Busy:return None
+        row=self.until(used)
+        self.assertEqual(("owned",True),(row["state"],decode(row["evidence"])["recovered"]))
+        self.assertEqual("b.txt",(self.path/"b.txt").read_text())
+        self.assertEqual(1,len(self.s.rows("SELECT id FROM actions")))
+
+    def test_a_suspended_caller_holds_the_lock_and_its_work_survives_when_it_resumes(self):
+        caller=self.start(2,"SIGSTOP")
+        self.until(lambda:self.s.rows("SELECT id FROM actions WHERE state='unknown'"))
+        self.until(lambda:Path("/proc/%d/stat"%caller.pid).read_text().rsplit(") ",1)[1][0]=="T")
+        with self.assertRaises(lifecycle.Busy):self.ensure()
+        caller.send_signal(signal.SIGCONT)
+        self.assertEqual(0,caller.wait(30))
+        self.assertRebuilt(run(self.origin,"rev-parse","HEAD"))
+        self.assertEqual(1,len(self.s.rows("SELECT id FROM actions")))
+
+    def test_a_checkout_that_fails_or_never_ends_is_removed_with_its_processes(self):
+        entered=self.slow_checkout()
+        with patch.object(lifecycle,"CHECKOUT_TIMEOUT",1),self.assertRaisesRegex(Conflict,"did not finish"):self.ensure()
+        with self.assertRaises(ProcessLookupError):os.kill(int(entered()),0)
+        self.assertFalse((Path(self.tmp.name)/"expired").exists())
+        self.assertFalse(self.path.exists())
+        self.assertEqual(["absent"],[a["state"] for a in self.s.rows("SELECT state FROM actions")])
+        (Path(self.tmp.name)/"release").touch()
+        self.assertRebuilt(run(self.origin,"rev-parse","HEAD"))
+
+    def clean(self):
+        self.assertEqual("removed",lifecycle.cleanup_worktree(self.s,self.h,self.path,"origin/main",authorization="ok")["state"])
+
+    def test_a_cleaned_worktree_is_rebuilt_at_the_same_path_again_and_again(self):
+        same=self.ensure()["base"]
+        self.clean();self.assertRebuilt(same)
+        self.clean();self.assertRebuilt(self.advance("later"))
+        self.clean();self.assertRebuilt(self.advance("later still"))
+        self.assertEqual(["confirmed"]*7,[a["state"] for a in self.s.rows("SELECT state FROM actions")])
+
+    def test_a_rebuild_interrupted_after_each_commit_can_be_repeated_and_cleaned(self):
+        for commits in (1,2,3):
+            with self.subTest(commits):
+                self.doCleanups();self.setUp()
+                base=self.ensure()["base"];self.clean()
+                self.assertEqual(-signal.SIGKILL,self.start(commits).wait(30))
+                self.assertRebuilt(base)
+                self.clean();self.assertRebuilt(base)
+
+    def test_commits_that_main_does_not_have_are_never_reset(self):
+        self.ensure();self.clean()
+        kept=run(self.repo,"commit-tree","-p","origin/main","-m","kept","origin/main^{tree}")
+        run(self.repo,"update-ref","refs/heads/chief/w1",kept)
+        with self.assertRaisesRegex(Conflict,"分支上有没合入的提交"):self.ensure()
+        self.assertEqual(kept,run(self.repo,"rev-parse","chief/w1"))
+        self.assertFalse(self.path.exists())
+
+    def test_cleanup_refuses_while_a_native_turn_runs_or_its_host_is_silent(self):
+        from chief_time import native_execution
+        self.ensure()
+        native_execution.reserve_lane(self.s,"t",str(self.path))
+        def answer(value):
+            def request(path,req):
+                self.assertEqual({"op":"state","task":self.s.profile()["id"]+":t"},req)
+                if isinstance(value,Exception):raise value
+                return {"pending":value}
+            return patch.object(native_execution,"local_request",request)
+        for value,reason in (([{"id":"turn"}],"still running"),(Conflict("native host is not running on this Workspace"),"cannot verify")):
+            with answer(value),self.assertRaisesRegex(Conflict,reason):self.clean()
+        self.assertEqual("owned",lifecycle.worktrees(self.s)[0]["state"])
+        with answer([]):self.clean()
 
 
 class RecoveryTests(unittest.TestCase):

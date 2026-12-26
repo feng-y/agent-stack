@@ -372,3 +372,26 @@ test('F12: effect scopes drain effects while Run scopes are paused', async () =>
   assert.equal(await agent.drain(), 0);
   store.close();
 });
+
+test('F13: each effect gets its own lease, so one that outlives the lease does not expire the next', async () => {
+  const clock = { now: 1_000_000 };
+  const calls: string[] = [];
+  const { agent, store } = host(dbPath(), clock, async () => ({ state: 'completed', effects: [intent('slow'), intent('next')] }), {
+    'worker.send': {
+      idempotent: false,
+      authorize: () => 'allow',
+      async execute(effect) {
+        calls.push(effect.operationId);
+        clock.now += effect.operationId === 'slow' ? 5_000 : 1;
+        return { status: 'confirmed' };
+      },
+      status: async () => ({ status: 'unknown' }),
+    },
+  }, [todoA]);
+  await agent.submit(todoA, observation('hc:t1:113:blocked'));
+  await agent.drain(todoA);
+  await agent.dispatchEffects();
+  assert.deepEqual(calls, ['slow', 'next']);
+  assert.deepEqual((await agent.effects.list(todoA)).map(effect => [effect.operationId, effect.state]), [['slow', 'unknown'], ['next', 'confirmed']]);
+  store.close();
+});
