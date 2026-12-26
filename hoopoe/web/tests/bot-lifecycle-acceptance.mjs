@@ -53,7 +53,7 @@ try {
     return {json:await response.json(),body:response.request().postDataJSON()};
   };
   await page.goto(launch);
-  await page.getByRole('navigation',{name:'项目与任务'}).getByText('已连接').waitFor();
+  await page.getByRole('banner').getByText('已连接').waitFor();
   const shot=async name=>{ if (process.env.SHOTS) { await page.waitForTimeout(250); await page.screenshot({path:join(process.env.SHOTS,name+'.png')}); } };
   const field=name=>page.getByRole('textbox',{name,exact:true});
   const bots=page.getByRole('navigation',{name:'Bot 列表'}), row=name=>bots.getByRole('button',{name:new RegExp('^'+name)});

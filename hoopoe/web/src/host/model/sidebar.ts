@@ -15,12 +15,11 @@ export function sortTasks(tasks: Tasks) {
 }
 
 const ORDER = ['wait', 'stop', 'run', 'idle', 'done'];
-const HUES = ['#b0557f', '#7463ab', '#44707f', '#5f6bbd', '#8a6a3b', '#4f7a55'];
-const hue = (name: string) => HUES[[...name].reduce((sum, c) => sum + c.codePointAt(0)!, 0) % HUES.length]!;
+const SHOWN = 5;
 
 export interface SidebarThread { id: string; channel: string | null; name: string; state: string; text: string; current: boolean }
-export interface SidebarProject { name: string; title: string; letter: string; hue: string; pinned: boolean; expanded: boolean; waiting: number; threads: SidebarThread[] }
-export interface SidebarModel { projects: SidebarProject[]; counts: Record<TaskFilter, number>; open: number; unmatched: boolean; unreadable: number }
+export interface SidebarProject { name: string; title: string; pinned: boolean; expanded: boolean; waiting: number; threads: SidebarThread[]; hidden: number }
+export interface SidebarModel { projects: SidebarProject[]; attention: number; unmatched: boolean; unreadable: number }
 
 export function sidebarModel({ tasks, unreadable, channels, preferences, goal, project, query }: {
   tasks: Tasks; unreadable: number; channels: ChannelDto[]; preferences: ProjectPreferences; goal: string | null; project: string | null; query: string;
@@ -40,11 +39,11 @@ export function sidebarModel({ tasks, unreadable, channels, preferences, goal, p
       .map(({ task, line, called }) => ({ id: task.thread, channel: task.channel ?? null, name: called, state: line.state,
         text: [line.text, task.updated ? dayTime(task.updated) : ''].filter(Boolean).join(' · '), current: goal === task.thread }));
     if (q && !threads.length) return [];
-    return [{ name, title, letter: (Array.from(title)[0] ?? '?').toLocaleUpperCase(), hue: hue(title), pinned: preferences[name]?.pinned === true,
-      expanded: !!q || (preferences[name]?.expanded ?? project === name), waiting: taskBuckets(own).attention.length, threads }];
+    // What waits or moves comes first, so a long project folds its quiet Threads away; the open one always shows.
+    const shown = q || preferences[name]?.full ? threads : threads.filter((t, i) => i < SHOWN || t.current);
+    return [{ name, title, pinned: preferences[name]?.pinned === true,
+      expanded: !!q || (preferences[name]?.expanded ?? project === name), waiting: taskBuckets(own).attention.length, threads: shown, hidden: threads.length - shown.length }];
   });
-  const sorted = sortTasks(tasks);
-  const counts = Object.fromEntries(Object.entries(sorted).map(([k, v]) => [k, v.length])) as Record<TaskFilter, number>;
-  return { projects, counts, open: counts.all - counts.history,
+  return { projects, attention: taskBuckets(tasks).attention.length,
     unmatched: Boolean(q) && !tasks.some(t => matches([t.title, t.goal, t.thread, t.channel])), unreadable };
 }

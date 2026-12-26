@@ -762,6 +762,10 @@ def parser():
     return ap
 
 
+# README's first steps for a Task made by hand; every other command needs one that exists.
+CREATES_TASK = {"discover", "add", "topic-add", "bind", "activate", "start"}
+
+
 def main():
     if sys.argv[1:] in ([], ["help"]):
         print(HELP, end="")
@@ -885,7 +889,12 @@ def main():
         try:out(deployment.import_profile(a.root,a.archive));return 0
         except (Conflict,ValueError,OSError) as e:
             print(json.dumps({"error":str(e)},ensure_ascii=False),file=sys.stderr);return 2
-    try:s=Store(a.root)
+    try:
+        # Opening a Store creates it, so a mistyped Task ID would leave an empty Task in the list.
+        root=Path(a.root).expanduser().resolve()
+        if root.parent==CATALOG.resolve() and not (root/"chief.db").exists() and c not in CREATES_TASK:
+            raise Conflict("no Task named "+root.name)
+        s=Store(a.root)
     except Conflict as e:
         print(json.dumps({"error":str(e)},ensure_ascii=False),file=sys.stderr);return 2
     h=HC()

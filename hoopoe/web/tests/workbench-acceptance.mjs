@@ -63,9 +63,6 @@ try {
   await page.getByRole('button', { name: '全部任务', exact: true }).click();
   await page.getByRole('heading', {name:'任务工作台',exact:true}).waitFor();
   assert.equal(await page.getByRole('complementary',{name:'任务详情'}).count(),0);
-  const overview=page.getByRole('region',{name:'工作区任务概览'});
-  await overview.getByRole('button',{name:/需跟进/}).click();
-  await page.getByText('筛选：需跟进',{exact:true}).waitFor();
   await page.getByRole('button', { name: '打开 fixture 项目', exact:true }).click();
   await page.getByRole('heading', { name: 'fixture', exact: true }).waitFor();
 
@@ -81,7 +78,7 @@ try {
   await context.setOffline(false);
   await page.getByRole('button', { name: '重试', exact: true }).click();
 
-  await page.getByRole('region',{name:'工作区任务概览'}).getByRole('button',{name:'全部任务',exact:true}).click();
+  await page.getByRole('navigation',{name:'项目与任务'}).getByRole('button',{name:'全部任务',exact:true}).click();
   await page.getByRole('heading',{name:'任务工作台',exact:true}).waitFor();
   const readingOptions = response('task-options');
   await page.getByRole('main').getByRole('button',{name:'交办任务',exact:true}).click();
