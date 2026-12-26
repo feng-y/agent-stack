@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { SuperAgent, type AgentDefinition } from '@superagent/core';
 import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
-import { hoopoeExecutors, type Bridge } from './chief.ts';
+import { hoopoeExecutors, OPEN_MR, type Bridge } from './chief.ts';
 import {
   effectScopesFor, humanIntent, recordCiFeedback, recordHumanSends, resolveFromInbox, scopeOf, scopesFor, settleFromInbox, type HumanSend, type Poll,
 } from './host.ts';
@@ -118,6 +118,28 @@ test('a person settlement closes the action only when it settled the effect, or 
     { state: 'failed', humanAction: 'absent' }, 'a crash replay of the same settlement closes the action again');
   assert.deepEqual(await settleFromInbox(agent, bridge, todoA, { operationId, outcome: 'confirmed', evidence: 'it arrived' }), { state: 'failed' });
   assert.deepEqual(settles, [['absent', ' no message on screen '], ['absent', 'no message on screen']]);
+  store.close();
+});
+
+test('a person settlement of an unknown open_mr closes the action row of its push too, also when the first try failed', async () => {
+  const settles: unknown[] = [];
+  let down = true;
+  const bridge: Bridge = async request => {
+    settles.push(request);
+    return down ? { code: 3, reply: { message: 'killed' } } : { code: 0, reply: { state: request.outcome } };
+  };
+  const store = new SqliteDocumentStore(join(dir, 'settle-mr.db'));
+  const agent: SuperAgent = new SuperAgent({ store, instanceId: 'hoopoe-settle-mr', scopes: [todoA], definition, effects: hoopoeExecutors(bridge, () => agent) });
+  const operationId = 'hoopoe:message-1:0:open_mr', payload = { operationId, outcome: 'absent', evidence: 'no MR in GitLab' } as const;
+  await agent.effects.record(todoA, { operationId, kind: OPEN_MR, target: 'todo-a', input: { candidate: 'c1' }, authorization: {}, maxAttempts: 1 });
+  const [claimed] = await agent.effects.claim(todoA, { instance: 'in-flight' });
+  await agent.effects.unknown(todoA, operationId, claimed!.claim!.id, 'receipt lost');
+  await assert.rejects(settleFromInbox(agent, bridge, todoA, payload), /human_settle: killed/);
+  assert.equal((await agent.effects.get(todoA, operationId))?.state, 'failed', 'the Effect is settled first');
+  down = false;
+  for (let again = 0; again < 2; again++) assert.deepEqual(await settleFromInbox(agent, bridge, todoA, payload), { state: 'failed', humanAction: 'absent' });
+  assert.deepEqual(settles, Array(3).fill({ op: 'human_settle', todo: 'todo-a', turn: operationId, input: { candidate: 'c1' },
+    outcome: 'absent', evidence: 'no MR in GitLab' }));
   store.close();
 });
 

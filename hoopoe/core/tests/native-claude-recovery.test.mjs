@@ -92,16 +92,17 @@ async function lostCompletion(t,real){
   }finally{await host.close();}
 }
 test('Claude result is recovered exactly once after SIGKILL of the Core consumer',{timeout:15000},t=>lostCompletion(t));
-test('Claude transcript without a native result stays unknown and is never replayed',{timeout:10000},async t=>{
+test('Claude transcript without a native result is interrupted once Claude is gone, and never replayed',{timeout:10000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'hoopoe-claude-partial-'));
   const script=join(dir,'fake.mjs');await writeFile(script,fixture);
   const host=new NativeRuntimeHost(join(dir,'state.db'),{claude:{executable:process.execPath,args:[script]}},opener);
   t.after(async()=>{await host.close();await rm(dir,{recursive:true,force:true});});
   host.register('pricing',dir,{runtime:'claude'});
   await host.submit('pricing','original','partial',1);
-  await until(()=>host.inspect('pricing').turns[0]?.state==='unknown');
-  assert.equal(await host.reconcile('pricing','original'),'unknown');
-  await assert.rejects(host.submit('pricing','other','second',1),/unsettled/);
+  await until(()=>host.inspect('pricing').turns[0]?.state==='settled');
+  assert.deepEqual(host.inspect('pricing').turns.map(x=>[x.id,x.outcome,x.response]),[['original','interrupted','']]);
+  assert.deepEqual(await host.submit('pricing','original','partial',1),{replayed:true});
+  assert.equal(host.inspect('pricing').events.filter(e=>e.event.kind==='input').length,1);
   assert.deepEqual((await readdir(join(dir,'state.db.claude-receipts'))),[]);
 });
 const real=process.env.HOOPOE_TEST_REAL_CLAUDE;

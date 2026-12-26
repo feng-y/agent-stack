@@ -149,6 +149,11 @@ CREATE TABLE IF NOT EXISTS environment_grants (
   home TEXT NOT NULL, claude_dir TEXT NOT NULL, operation TEXT NOT NULL, version TEXT NOT NULL,
   fingerprint TEXT NOT NULL, created REAL NOT NULL, revoked REAL
 );
+CREATE TABLE IF NOT EXISTS mr_grants (
+  todo_id TEXT PRIMARY KEY REFERENCES todos(id),
+  host TEXT NOT NULL, project TEXT NOT NULL, required_checks TEXT NOT NULL,
+  created REAL NOT NULL, revoked REAL
+);
 CREATE TABLE IF NOT EXISTS outbox (
   id TEXT PRIMARY KEY, todo_id TEXT REFERENCES todos(id),
   kind TEXT NOT NULL, body TEXT NOT NULL, created REAL NOT NULL,

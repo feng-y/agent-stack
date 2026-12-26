@@ -5,6 +5,7 @@ import json
 import unittest
 from unittest.mock import patch
 
+import goal_fixture
 from chief_time import core_peer, deployment, handoff, runtime_catalog as rt, web_api
 from chief_time.store import Conflict, Store
 

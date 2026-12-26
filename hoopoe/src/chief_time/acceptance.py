@@ -240,6 +240,9 @@ def run_check(s, todo_id, argv, workspace, source, runner):
     """Run one command and keep it as evidence when it is a criterion's check. The receipt says why it is not."""
     before, t = _state(workspace), s.todo(todo_id)
     result = runner(argv, workspace)
+    after = _state(workspace)
+    if before[0] and after[0] != before[0]:
+        return {**result, "evidence": "not recorded: the commit changed during the check, from %s to %s" % (before[0][:12], (after[0] or "none")[:12])}
     if not any(c.get("check") == argv for c in t["criteria"]):
         return result
     from .lifecycle import _read
@@ -248,7 +251,6 @@ def run_check(s, todo_id, argv, workspace, source, runner):
         return {**result, "evidence": "not recorded: the command must run in " + " or ".join(sorted(places))}
     if not before[0]:
         return {**result, "evidence": "not recorded: the check needs a committed candidate"}
-    after = _state(workspace)
     if before[1] != "":
         result = {**result, "why": DIRTY}
     elif result["exit"] is None:

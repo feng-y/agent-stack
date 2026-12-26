@@ -30,9 +30,9 @@ for part in workflow bot; do
   (cd "$part" && npm run build -- --outDir "$host/node_modules/@feng-y/$part/dist")
   cp "$part/package.json" "$host/node_modules/@feng-y/$part/"
 done
-cp hoopoe/superagent-host/{package.json,apps.ts,host.ts,chief.ts,chief.md,supervision.ts,bridge.ts} "$host/"
+cp hoopoe/superagent-host/{package.json,apps.ts,host.ts,chief.ts,chief.md,supervision.ts,receipts.ts,bridge.ts} "$host/"
 # The Python follow-up loop must fail the build if the bundled SuperAgent host cannot import its actual core.
-(cd "$host" && node --disable-warning=ExperimentalWarning --input-type=module -e "await import('./supervision.ts')")
+(cd "$host" && node --disable-warning=ExperimentalWarning --input-type=module -e "await import('./host.ts')")
 # Install only committed sources and the just-built Web bundle. Old setuptools build/
 # trees can otherwise reinsert a previous version's hashed assets into a new wheel.
 git archive "$commit" hoopoe | tar -x -C "$build/source"

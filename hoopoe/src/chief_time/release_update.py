@@ -13,6 +13,8 @@ import time
 import urllib.error
 import urllib.request
 
+from . import group
+
 RELEASES = "https://github.com/feng-y/agent-stack/releases"
 ARCHIVE, INSTALLER = "hoopoe-workbench.tar.gz", "install-hoopoe-workbench.py"
 COMMIT, DIGEST = re.compile(r"[0-9a-f]{40}"), re.compile(r"[0-9a-f]{64}")
@@ -181,8 +183,8 @@ def change(catalog, *, version=None, rollback=False, check=False, say=print, agr
         service = running(catalog) or _unrecorded(catalog)
         if service and service["manager"] is None:
             raise UpdateError(f"服务不是由 hoopoe-core 启动的，不能替你重启。先停掉它，再更新：{service['origin']}")
-        if service and service["manager"] == "hoopoe-core" and "HC_TERMINAL_ID" in os.environ:
-            raise UpdateError("在 hc 终端里不能重新启动服务。请在普通终端里更新")
+        if service and service["manager"] == "hoopoe-core" and group.agent_shell():
+            raise UpdateError("在 hc 终端或 native Worker 里不能重新启动服务。请在普通终端里更新")
         verb, to = ("退回", named(root, target)) if rollback else ("更新", f"{release['version']} ({target[:8]})")
         if not agree((f"从 {named(root, active)} {verb}到 {to}" if active else f"启用 {to}") + ("，会重启服务。" if service else "。")):
             say("没有更新" if not rollback else "没有退回")

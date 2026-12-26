@@ -5,7 +5,7 @@ import sqlite3
 from urllib.parse import quote
 
 
-def _records(s, kind):
+def _records(s, where):
     path = s.root/"superagent"/"superagent.db"
     if not path.is_file():
         return []
@@ -14,15 +14,21 @@ def _records(s, kind):
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'superagent_document_v1'").fetchone():
             return []
         rows = db.execute("SELECT content FROM superagent_document_v1 "
-                          "WHERE document_scope = 'superagent-effect' AND owner_id = ? "
-                          "AND json_extract(content, '$.kind') = ?", (s.profile()["id"], kind)).fetchall()
+                          "WHERE document_scope = 'superagent-effect' AND owner_id = ? AND " + where, (s.profile()["id"],)).fetchall()
     return [json.loads(content) for content, in rows]
 
 
 def dispatches(s, todo):
     """The `hoopoe.dispatch` records of this Profile's Todo; SuperAgent is their only writer."""
-    return [r for r in _records(s, "hoopoe.dispatch")
+    return [r for r in _records(s, "json_extract(content,'$.kind')='hoopoe.dispatch'")
             if (r["scope"]["module"], r["scope"].get("workRef")) == ("hoopoe-followup", todo)]
+
+
+def unsettled(s):
+    """Todos with a dispatch or merge request of the Chief that has no outcome yet. Ended or paused, they still need it settled."""
+    return {r["scope"].get("workRef") for r in _records(
+        s, "json_extract(content,'$.kind') IN ('hoopoe.dispatch','hoopoe.open_mr')"
+           " AND json_extract(content,'$.state') IN ('pending','claimed','unknown') AND json_extract(content,'$.scope.module')='hoopoe'")}
 
 
 def queued_sends(s):
@@ -38,7 +44,7 @@ def queued_sends(s):
         if pending is None:
             from .superagent_bridge import action_id
             pending = {(r["scope"].get("workRef"), action_id(r["operationId"]))
-                       for r in _records(s, "hoopoe.send")
+                       for r in _records(s, "json_extract(content,'$.kind')='hoopoe.send'")
                        if r["scope"]["module"] == "hoopoe" and r["state"] == "pending"}
         return (a["todo_id"], a["id"]) in pending
 

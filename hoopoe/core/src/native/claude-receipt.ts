@@ -3,7 +3,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 
 type Outcome = 'succeeded'|'failed'|'interrupted';
-export type ClaudeReceipt={session:string; uuid:string; outcome:Outcome; text:string};
+/** `received`: Claude Code confirmed the input, so the session has a conversation to resume. */
+export type ClaudeReceipt={session:string; uuid:string; outcome:Outcome; text:string; received:boolean};
 const uuidOk=(s:string)=>/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s);
 export function claudeInputId(turnId:string):string {
   const v=createHash('sha256').update('hoopoe-claude-turn:v1:'+turnId).digest('hex');
@@ -33,9 +34,10 @@ export function saveClaudeReceipt(path:string,receipt:ClaudeReceipt) {
 export function readClaudeReceipt(path:string,session:string,uuid:string):ClaudeReceipt|undefined {
   const target=file(path,session,uuid);
   let r:ClaudeReceipt;
-  try{r=JSON.parse(readFileSync(target,'utf8')) as ClaudeReceipt;}
+  // Receipts without `received` predate it and all came from a native result.
+  try{r={received:true,...JSON.parse(readFileSync(target,'utf8')) as Omit<ClaudeReceipt,'received'>};}
   catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return;throw e;}
-  if(r.session!==session||r.uuid!==uuid||!['succeeded','failed','interrupted'].includes(r.outcome)||typeof r.text!=='string')
+  if(r.session!==session||r.uuid!==uuid||!['succeeded','failed','interrupted'].includes(r.outcome)||typeof r.text!=='string'||typeof r.received!=='boolean')
     throw Error('invalid_claude_native_receipt');
   return r;
 }

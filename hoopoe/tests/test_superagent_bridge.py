@@ -15,7 +15,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"))
-from chief_time import superagent_bridge
+from chief_time import check_jobs,superagent_bridge
 from chief_time.bridge import HCError
 from chief_time.store import Store
 from goal_fixture import accept
@@ -25,10 +25,11 @@ def alive(pid):
     """kill(0) settles it where orphans are reaped; a Linux container without a reaping init leaves a zombie."""
     try:
         os.kill(pid,0)
+        return Path("/proc/%d/stat"%pid).read_text().rsplit(") ",1)[1][0]!="Z"
     except ProcessLookupError:
         return False
-    stat=Path("/proc/%d/stat"%pid)
-    return not stat.exists() or stat.read_text().rsplit(") ",1)[1][0]!="Z"
+    except FileNotFoundError:  # it ended in between, or this system has no /proc
+        return not Path("/proc/self").exists()
 
 
 def call(request):
@@ -449,13 +450,13 @@ class SuperAgentBridgeTests(unittest.TestCase):
         def lookup(address):
             self.store.set_mode("manual")
             return self.tmp.name
-        with mock.patch.object(superagent_bridge,"cwd_of",side_effect=lookup), mock.patch.object(superagent_bridge,"run",return_value={}) as run:
+        with mock.patch.object(superagent_bridge,"cwd_of",side_effect=lookup), mock.patch.object(check_jobs,"criterion",return_value={}) as run:
             self.assertEqual(call(request),(0,{"status":"deferred"}))
             run.assert_not_called()
         self.store.set_mode("auto")
-        with mock.patch.object(superagent_bridge,"cwd_of",return_value=self.tmp.name), mock.patch.object(superagent_bridge,"run",return_value={"exit":0}) as run:
+        with mock.patch.object(superagent_bridge,"cwd_of",return_value=self.tmp.name), mock.patch.object(check_jobs,"criterion",return_value={"exit":0}) as run:
             self.assertEqual(call(request)[1]["receipt"]["exit"],0)
-            run.assert_called_once_with(request["argv"],self.tmp.name)
+            run.assert_called_once_with(mock.ANY,"todo-a",request["argv"],self.tmp.name,source=None)
 
     def test_check_runs_only_allowlisted_argv(self):
         request={"op":"check","root":self.root,"todo":"todo-a","target":"t1","argv":["rm","-rf","x"]}
@@ -727,7 +728,7 @@ class HumanSendTests(unittest.TestCase):
         check={"op":"check","root":self.root,"todo":"todo-a","target":"t1","argv":["git","status"]}
         with mock.patch.object(superagent_bridge.HC,"send") as sent,\
              mock.patch.object(superagent_bridge.HC,"herdr_respond") as responded,\
-             mock.patch.object(superagent_bridge,"run") as ran:
+             mock.patch.object(check_jobs,"criterion") as ran:
             self.assertEqual(call({"op":"send","root":self.root,"todo":"todo-a","target":"t1","operationId":"op-paused",
                                    "revision":self.store.todo("todo-a")["revision"],"text":"go",**route(self.root)})[1],{"status":"deferred"})
             self.assertEqual(call(check)[1],{"status":"deferred"})

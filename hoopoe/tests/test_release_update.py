@@ -119,9 +119,10 @@ class UpdateTests(unittest.TestCase):
 
     def test_a_service_it_cannot_start_again_is_left_alone(self):
         self.add(NEW)
-        for manager, env in ((None, {}), ("hoopoe-core", {"HC_TERMINAL_ID": "t1"})):
+        for manager, env, reason in ((None, {}, "先停掉它"), ("hoopoe-core", {"HC_TERMINAL_ID": "t1"}, "hc 终端"),
+                                     ("hoopoe-core", {"HOOPOE_NATIVE_WORKER": "1"}, "native Worker")):
             self.service = {"manager": manager, "pid": 1, "origin": "http://127.0.0.1:1", "release": OLD}
-            with patch.dict(os.environ, env), self.restarting(), self.assertRaises(update.UpdateError):
+            with patch.dict(os.environ, env), self.restarting(), self.assertRaisesRegex(update.UpdateError, reason):
                 self.change()
         self.assertEqual((update.current(self.root), self.restarts), (OLD, []))
 
@@ -141,6 +142,7 @@ class AutostartTests(unittest.TestCase):
         self.assertIn("[Unit]\nDescription=Hoopoe\nStartLimitIntervalSec=0\n", unit)
         self.assertIn('ExecStart="/home/me/my apps/hoopoe-core" "serve"', unit)
         self.assertIn('Environment="CHIEF_TIME_CATALOG=/data/a \\"b\\" 100%%/$x"', unit)
+        self.assertIn("\nKillMode=process\n", unit)
         self.assertNotIn("SECRET", unit + str(mac))
 
 

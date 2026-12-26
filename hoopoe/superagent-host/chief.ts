@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import type {
   AgentDefinition, AgentEvent, DeferredAnswer, EffectAuthorization, EffectExecutor, EffectIntent, EffectProbe, EffectRecord, EffectResult, RuntimeInput,
   RuntimeOutcome, RuntimeWait, Scope, SuperAgent,
@@ -15,7 +16,7 @@ import type { BridgeReply } from './host.ts';
 
 export type Bridge = (request: Record<string, unknown>) => Promise<BridgeReply>;
 
-type ActionKind = 'send' | 'check' | 'update' | 'ask' | 'followup' | 'repair' | 'permission' | 'pipeline';
+type ActionKind = 'send' | 'dispatch' | 'open_mr' | 'check' | 'update' | 'ask' | 'followup' | 'repair' | 'permission' | 'pipeline';
 const PIPELINE_OPERATIONS = ['phase', 'review', 'merge', 'reconcile', 'spec'] as const;
 export type Action = {
   kind: ActionKind; target: string | null; text: string | null; argv: string[] | null; status: string | null;
@@ -34,7 +35,7 @@ export const DECISION_SCHEMA = {
       type: 'object', additionalProperties: false,
       required: ['kind', 'target', 'text', 'argv', 'status', 'nextAction', 'evidence', 'delivery', 'question', 'basis', 'options', 'seconds', 'operation', 'phaseKey'],
       properties: {
-        kind: { type: 'string', enum: ['send', 'check', 'update', 'ask', 'followup', 'repair', 'permission', 'pipeline'] },
+        kind: { type: 'string', enum: ['send', 'dispatch', 'open_mr', 'check', 'update', 'ask', 'followup', 'repair', 'permission', 'pipeline'] },
         target: nullable({ type: 'string' }), text: nullable({ type: 'string' }), argv: nullable(strings),
         status: nullable({ type: 'string', enum: ['active', 'reviewing', 'blocked', 'completed'] }),
         nextAction: nullable({ type: 'string' }), evidence: nullable(strings), delivery: nullable({ type: 'string' }), question: nullable({ type: 'string' }),
@@ -48,9 +49,15 @@ export const DECISION_SCHEMA = {
 /** A real native agent that answers one decision per turn and keeps its own conversation per session. */
 export interface NativeChief { decide(sessionId: string, prompt: string, signal: AbortSignal): Promise<Decision> }
 
+const turns = new Set<number>();
+process.on('exit', () => { for (const pid of turns) try { process.kill(-pid, 'SIGKILL'); } catch { /* it ended first */ } });
+
+/** Its process group ends with this Host: the next one runs an unfinished turn again. */
 function exec(command: string, args: string[], stdin: string, signal: AbortSignal, cwd: string): Promise<string> {
   return new Promise((done, fail) => {
-    const child = spawn(command, args, { cwd, signal, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(command, args, { cwd, signal, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+    const { pid } = child;
+    if (pid) { turns.add(pid); child.on('exit', () => turns.delete(pid)); }
     let out = '';
     let err = '';
     child.stdout.on('data', chunk => { out += chunk; });
@@ -121,6 +128,16 @@ export function claudeChief(dir: string, bin = process.env.CHIEF_CLAUDE_BIN ?? '
 }
 
 const OPEN = new Set(['pending', 'claimed', 'unknown']);
+export const DISPATCH = 'hoopoe.dispatch';
+export const OPEN_MR = 'hoopoe.open_mr';
+type PinnedInput = { refused?: string; facts?: unknown };
+/** What `brief.native` says about the lane; `error` when its host did not answer. */
+type NativeBrief = { error?: string; pending?: Array<{ id: string }>; requests?: Array<{ id: string; state: string }> };
+/** The actions that report back by themselves, so the Chief adds no followup for them. */
+const REPORTS_BACK = new Set([DISPATCH, OPEN_MR]);
+/** One timer per Todo that only wakes the Chief to check an action that never reported back. */
+const FALLBACK = 'chief:fallback';
+const FALLBACK_MS = 60 * 60_000;
 // Effects whose receipt may move the Todo revision; a later effect of the same run chains on their fences.
 const FENCED = new Set(['hoopoe.update', 'hoopoe.ask', 'hoopoe.pipeline']);
 /** `seq` is the effect's place in its decision's execution order. */
@@ -146,9 +163,15 @@ export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () =
     catch (error) { return { state: 'failed', retryable: true, error: 'chief: ' + (error as Error).message.slice(0, 500) }; }
 
     const revision = facts.reply.inspect.todo.revision as number;
+    const goal_revision = facts.reply.inspect.todo.goal_revision;
     const intents: EffectIntent[] = [];
     const waits: RuntimeWait[] = [];
     const dropped: string[] = [];
+    const native = facts.reply.native as NativeBrief | undefined;
+    /** What a question is about, in the form `followLanes` compares: it withdraws the question once exactly that is over. */
+    const aboutOf = (target: string | null): string | undefined =>
+      native?.requests?.some(request => request.id === target && request.state === 'open') ? 'native-request:' + target
+        : native?.pending?.some(turn => turn.id === target) ? `native-turn:${input.scope.owner}:${todo}:${target}:unconfirmed` : undefined;
     const eventDigest = createHash('sha256').update(todo + '\0' + input.event.eventId).digest('hex').slice(0, 16);
     for (const [index, action] of decision.actions.entries()) {
       const operationId = `hoopoe:${todo}:${eventDigest}:${index}:${action.kind}`;
@@ -166,6 +189,25 @@ export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () =
         intents.push({ operationId, kind: 'hoopoe.send', target: action.target,
           input: { todo, revision, text: action.text, worker_id: worker.reply.workerId, route_epoch: worker.reply.routeEpoch },
           authorization });
+      } else if (action.kind === 'open_mr' || action.kind === 'dispatch' && action.text) {
+        const kind = action.kind === 'open_mr' ? OPEN_MR : DISPATCH;
+        const earlier = effects.filter(effect => effect.kind === kind);
+        if (earlier.some(effect => OPEN.has(effect.state)) || intents.some(intent => intent.kind === kind)) {
+          dropped.push(`${action.kind} dropped: an earlier ${action.kind} is unresolved`);
+          continue;
+        }
+        const basis = await bridge({ op: action.kind + '_basis', todo, goal_revision, operationId });
+        if (basis.code !== 0) return { state: 'failed', retryable: true, error: `${action.kind}_basis: ` + basis.reply.message };
+        const { refused, facts } = basis.reply as PinnedInput;
+        const last = earlier.slice(-2);
+        if (last.length === 2 && last.every(effect => effect.state === 'failed' && effect.error === last[0].error
+          && isDeepStrictEqual((effect.input as PinnedInput).facts, facts) && (effect.input as PinnedInput).refused === refused)) {
+          dropped.push(`${action.kind} dropped: it failed twice for the same reason and nothing changed since: ${last[0].error}`);
+          continue;
+        }
+        // A refusal is recorded too: its failure wakes this session with the reason.
+        intents.push({ operationId, kind, target: todo, authorization, maxAttempts: 1,
+          input: refused !== undefined ? { refused, facts } : kind === DISPATCH ? { ...basis.reply, text: action.text } : basis.reply });
       } else if (action.kind === 'check' && action.target && action.argv?.length) {
         intents.push({ operationId, kind: 'hoopoe.check', target: action.target, input: { todo, argv: action.argv }, authorization });
       } else if (action.kind === 'repair' && action.target) {
@@ -191,8 +233,10 @@ export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () =
         intents.push({ operationId, kind: 'hoopoe.update', target: todo, authorization, input: { todo, revision,
           status: action.status, next_action: action.nextAction, evidence: action.evidence, delivery: action.delivery } });
       } else if (action.kind === 'ask' && action.question && action.basis) {
+        const about = aboutOf(action.target);
         intents.push({ operationId, kind: 'hoopoe.ask', target: todo, authorization,
           input: { todo, revision, question: action.question, basis: action.basis, options: action.options ?? [],
+            ...(about ? { about } : {}),
             ...(action.operation === 'repair' ? { operation: 'repair' } : {}) } });
       } else if (action.kind === 'pipeline' && action.operation) {
         intents.push({ operationId, kind: 'hoopoe.pipeline', target: todo, authorization,
@@ -205,6 +249,13 @@ export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () =
         dropped.push(`${action.kind} dropped: required fields missing`);
       }
     }
+    // A lane whose host does not answer may have a turn in flight.
+    const waiting = !!native?.pending?.length || !!native?.error || intents.some(intent => REPORTS_BACK.has(intent.kind))
+      || effects.some(effect => REPORTS_BACK.has(effect.kind) && OPEN.has(effect.state));
+    if (waiting && !decision.actions.some(action => action.kind === 'followup' && action.seconds)) {
+      await input.followUp({ scheduleId: FALLBACK, workRef: todo, dueAt: Date.now() + FALLBACK_MS,
+        payload: { reason: 'An action has not reported back for an hour. Only check it: do not dispatch the work or open the MR again.' } });
+    } else await agent().cancelTimer(input.scope, FALLBACK);
     const ordered = [...intents.filter(intent => intent.kind !== 'hoopoe.update'), ...intents.filter(intent => intent.kind === 'hoopoe.update')]
       .map((intent, seq) => ({ ...intent, authorization: { ...(intent.authorization as Basis), seq } }));
     return { state: 'completed', summary: [decision.summary, ...dropped].join(' | '), effects: ordered, waits };
@@ -213,6 +264,8 @@ export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () =
     instructions: () => soul,
     batch: (_scope, events) => [events],
     runtime: () => ({ run }),
+    // An event of this Todo may be the only one that says a turn ended: it outlives an outage of the Chief.
+    retry: { delayMs: attempts => Math.min(5_000 * 2 ** (attempts - 1), 30 * 60_000) },
   };
 }
 

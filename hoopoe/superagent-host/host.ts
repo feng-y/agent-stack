@@ -1,14 +1,16 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { isSuperAgentError, SuperAgent, SuperAgentError, type AgentDefinition, type EffectIntent, type Scope } from '@superagent/core';
 import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
-import { claudeChief, codexChief, decideNative, hoopoeDefinition, hoopoeExecutors, type Bridge, type PersonDecision } from './chief.ts';
+import { claudeChief, codexChief, decideNative, DISPATCH, hoopoeDefinition, hoopoeExecutors, OPEN_MR, type Bridge, type PersonDecision } from './chief.ts';
 
 import { bridgeFor } from './bridge.ts';
-import { supervise, type FollowupTask } from './supervision.ts';
+import { followLanes, type Lane } from './receipts.ts';
+import { dispatchExecutor, supervise, type FollowupTask } from './supervision.ts';
 export { bridgeFor, type BridgeReply } from './bridge.ts';
 
 type InboxRow = { id: string; todo: string | null; topic: string | null; kind: string; payload: unknown; created: number };
@@ -16,7 +18,7 @@ export type HumanSend = { id: string; todo: string; address: string; message: st
 type CiFeedback = { todo: string; workerId: string; address: string; routeEpoch: string; goalRevision: number;
   dispatch: string; candidate: string; worktree: string; checks: Record<string, { status: string }> };
 export type Poll = { profile: string; mode: string; todos: string[]; deliveryTodos?: string[]; followupTasks?: FollowupTask[]; events: InboxRow[];
-  ciFeedback?: CiFeedback[]; human?: HumanSend[]; settling?: string[]; receiptChecks?: Array<{ id: string; todo: string }> };
+  ciFeedback?: CiFeedback[]; human?: HumanSend[]; settling?: string[]; lanes?: Lane[] | null; receiptChecks?: Array<{ id: string; todo: string }> };
 
 export const scopeOf = (profile: string, todo: string | null): Scope => ({ module: 'hoopoe', owner: profile, workRef: todo ?? 'profile' });
 
@@ -71,15 +73,16 @@ export async function resolveFromInbox(agent: SuperAgent, scope: Scope, payload:
   return agent.resolveEffect(scope, operationId, outcome, evidence);
 }
 
-/** Closes a person's action only for this settlement, or for a crash replay of the same persisted one. */
+/** Closes the action row of a person's message or of the Chief's push, only for this settlement, or for a crash replay of the same persisted one. */
 export async function settleFromInbox(agent: SuperAgent, bridge: Bridge, scope: Scope, payload: unknown) {
   const resolved = await resolveFromInbox(agent, scope, payload);
   const { operationId, outcome, evidence } = payload as { operationId: string; outcome: 'confirmed' | 'absent'; evidence: string };
   const effect = resolved ?? await agent.effects.get(scope, operationId);
   const replay = !resolved && effect?.settledBy === 'person' && effect.personEvidence === evidence.trim()
     && effect.state === (outcome === 'confirmed' ? 'confirmed' : 'failed');
-  if (effect?.kind !== 'hoopoe.human' || !(resolved || replay)) return { state: effect?.state ?? 'unchanged' };
-  const { code, reply } = await bridge({ op: 'human_settle', actionId: (effect.input as { actionId?: string }).actionId, outcome, evidence });
+  if (!effect || !['hoopoe.human', OPEN_MR].includes(effect.kind) || !(resolved || replay)) return { state: effect?.state ?? 'unchanged' };
+  const { code, reply } = await bridge({ op: 'human_settle', outcome, evidence,
+    ...(effect.kind === OPEN_MR ? { todo: scope.workRef, turn: operationId, input: effect.input } : { actionId: (effect.input as { actionId?: string }).actionId }) });
   if (code !== 0) throw new Error('human_settle: ' + reply.message);
   return { state: effect.state, humanAction: reply.state as string };
 }
@@ -147,8 +150,13 @@ export async function reconcileWorkerInbox(agent: SuperAgent, bridge: Bridge, po
 }
 
 async function main() {
-  const { values } = parseArgs({ options: { root: { type: 'string' }, interval: { type: 'string', default: '10' } } });
+  const { values } = parseArgs({ options: { root: { type: 'string' }, interval: { type: 'string', default: '10' }, 'with-core': { type: 'boolean' } } });
   if (!values.root) throw new Error('--root is required');
+  const ending = new AbortController();
+  // This process holds driver.lock, so it does not stay for a slow Effect: its bridge goes on, and its lease decides what is run again.
+  const end = () => { if (!ending.signal.aborted) { ending.abort(); setTimeout(() => process.exit(0), 5000); } };
+  process.on('SIGTERM', end).on('SIGINT', end);
+  if (values['with-core']) process.stdin.resume().on('end', end).on('error', end);
   const root = resolve(values.root);
   const bridge = bridgeFor(root);
   const intervalMs = Number(values.interval) * 1000;
@@ -170,11 +178,13 @@ async function main() {
         summary: outcome.state === 'completed' ? outcome.summary : undefined,
         effects: outcome.state === 'completed' ? outcome.effects?.map(effect => effect.operationId) : undefined,
         error: outcome.state === 'failed' ? outcome.error : undefined }) },
-    effects: hoopoeExecutors(bridge, () => agent) });
+    effects: { ...hoopoeExecutors(bridge, () => agent), [DISPATCH]: dispatchExecutor(bridge), [OPEN_MR]: dispatchExecutor(bridge, 'open_mr') } });
+  const receipts = followLanes(agent, bridge, log);
   let started = false;
   let supervision: Promise<void> | undefined;
-  for (;;) {
+  while (!ending.signal.aborted) {
     const { code, reply } = await bridge({ op: 'poll' });
+    if (ending.signal.aborted) break;
     if (code !== 0) {
       log({ poll: 'failed', code, error: reply.message });
     } else {
@@ -183,6 +193,7 @@ async function main() {
       scopes = scopesFor(poll);
       effectScopes = effectScopesFor(poll);
       if (!started) { agent.start(); started = true; }
+      receipts.follow(poll.profile, poll.lanes);
       supervision ??= supervise({ root, profile: poll.profile, tasks: poll.followupTasks ?? [] })
         .catch(error => log({ deliveryTimers: 'registration_retry_pending', error: String(error) }))
         .finally(() => { supervision = undefined; });
@@ -202,12 +213,14 @@ async function main() {
         log({ human: poll.human.map(human => human.id) });
       }
     }
-    await new Promise(wake => setTimeout(wake, intervalMs));
+    await sleep(intervalMs, undefined, { signal: ending.signal }).catch(() => {});
   }
+  await receipts.stop();
   await agent.stop();
   await supervision;
   store.close?.();
   log({ stopped: root });
+  process.exit(0);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

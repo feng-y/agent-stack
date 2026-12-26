@@ -4,6 +4,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 import unittest
 
+import goal_fixture
 from chief_time import core_peer, runtime_catalog, web_api
 from chief_time.store import Store
 

@@ -229,6 +229,22 @@ test('F6b: a person proves a native call absent and the effect stays failed with
   first.store.close();
 });
 
+test('F6c: the reason of an absent status is kept on the effect and wakes the Run with it', async () => {
+  const clock = { now: 1_000_000 };
+  const once = async (input: RuntimeInput): Promise<RuntimeOutcome> => input.event.kind === 'worker.blocked'
+    ? { state: 'completed', effects: [{ ...intent('op:refused'), maxAttempts: 1 }] } : { state: 'completed' };
+  const { agent, store } = host(dbPath(), clock, once, { 'worker.send': { idempotent: false, authorize: () => 'allow',
+    execute: async () => { throw new Error('receipt lost'); }, status: async () => ({ status: 'absent', error: 'the receiver refused it: read only' }) } });
+  await agent.submit(todoA, observation('obs-1'));
+  await agent.drain(todoA);
+  for (let pass = 0; pass < 2; pass++) { await agent.dispatchEffects(); clock.now += 1_000; }
+  const settled = await agent.effects.get(todoA, 'op:refused');
+  assert.deepEqual([settled?.state, settled?.settledBy, settled?.error], ['failed', 'status', 'the receiver refused it: read only']);
+  const receipt = (await agent.events.list(todoA)).find(event => event.kind === 'effect.failed');
+  assert.equal((receipt?.payload as Record<string, unknown>).error, 'the receiver refused it: read only');
+  store.close();
+});
+
 test('uncertain: an idempotent retry that is then denied stays unknown, never denied', async () => {
   const clock = { now: 1_000_000 };
   const path = dbPath();
@@ -370,5 +386,28 @@ test('F12: effect scopes drain effects while Run scopes are paused', async () =>
   assert.deepEqual(upstream.calls, ['op-a']);
   assert.deepEqual(await receipts(agent, todoA), ['effect.confirmed']);
   assert.equal(await agent.drain(), 0);
+  store.close();
+});
+
+test('F13: each effect gets its own lease, so one that outlives the lease does not expire the next', async () => {
+  const clock = { now: 1_000_000 };
+  const calls: string[] = [];
+  const { agent, store } = host(dbPath(), clock, async () => ({ state: 'completed', effects: [intent('slow'), intent('next')] }), {
+    'worker.send': {
+      idempotent: false,
+      authorize: () => 'allow',
+      async execute(effect) {
+        calls.push(effect.operationId);
+        clock.now += effect.operationId === 'slow' ? 5_000 : 1;
+        return { status: 'confirmed' };
+      },
+      status: async () => ({ status: 'unknown' }),
+    },
+  }, [todoA]);
+  await agent.submit(todoA, observation('hc:t1:113:blocked'));
+  await agent.drain(todoA);
+  await agent.dispatchEffects();
+  assert.deepEqual(calls, ['slow', 'next']);
+  assert.deepEqual((await agent.effects.list(todoA)).map(effect => [effect.operationId, effect.state]), [['slow', 'unknown'], ['next', 'confirmed']]);
   store.close();
 });
