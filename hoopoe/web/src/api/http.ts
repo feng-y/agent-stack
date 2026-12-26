@@ -176,6 +176,8 @@ export const peers = {
 
   directRuntime: (key:string, goal:string, signal?:AbortSignal) =>
     machineCall<DirectRuntimeState>(`${peerGoal(key,goal)}/native-runtime`,undefined,signal),
+  skills: (key: string, goal: string, signal?: AbortSignal) =>
+    machineCall<{ skills: Array<{ name: string; description: string }>; prefix: '$' | '/' | '/skill:' }>(`${peerGoal(key, goal)}/skills`, undefined, signal),
   selectDirectRuntime: (key:string, goal:string, data:{profile:string;runtime:'claude'|'codex';model:string;epoch:string;expectModel:string}) =>
     machineCall<DirectRuntimeState>(`${peerGoal(key,goal)}/native-runtime`,data),
   directMessage: (key:string, goal:string, data:{profile:string;epoch:string;turn:string;text:string}) =>

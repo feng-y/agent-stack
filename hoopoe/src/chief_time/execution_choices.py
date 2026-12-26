@@ -393,6 +393,19 @@ def install_hc_bridge(runtime_home):
     return str(target)
 
 
+def magpie_home(catalog, record):
+    catalog = Path(catalog)
+    provider = record.get("providerId")
+    kind = record.get("kind")
+    if (record.get("source") != "magpie" or not isinstance(provider, str)
+            or not re.fullmatch(r"hoopoe_magpie_[0-9a-f]{10}", provider) or kind not in NATIVE):
+        raise Conflict("invalid Magpie session scope")
+    home = catalog / ".magpie-sessions" / provider / kind
+    if not home.resolve().is_relative_to(catalog.resolve()):
+        raise Conflict("Magpie session home leaves the owning Core")
+    return home
+
+
 def isolated_launch(catalog, ref, session=None):
     from .core_peer import identity
     catalog=Path(catalog)
@@ -406,10 +419,8 @@ def isolated_launch(catalog, ref, session=None):
     token=read_key(g.get("keyFile"))
     # An isolated HOME plus explicit per-process endpoint: never rewrite ~/.codex
     # or ~/.claude, import provider accounts, or put a credential in argv.
-    home=catalog/".magpie-sessions"/r["providerId"]/r["kind"]
+    home=magpie_home(catalog,r)
     home.mkdir(mode=0o700,parents=True,exist_ok=True)
-    if not home.is_relative_to(catalog) or not home.resolve().is_relative_to(catalog.resolve()):
-        raise Conflict("Magpie session home leaves the owning Core")
     env={k:v for k,v in os.environ.items() if not (k.startswith(("ANTHROPIC_","OPENAI_","CODEX_","CLAUDE_")) or
          k in ("HOOPOE_MAGPIE_TOKEN","HOME"))}
     env["HOME"]=str(home)

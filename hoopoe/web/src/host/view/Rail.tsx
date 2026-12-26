@@ -3,9 +3,9 @@ import { Mark } from '../../components/Mark.tsx';
 import type { RailModel } from '../model/rail.ts';
 
 /** Records first, then what was running when Core was read. The two never share a section. */
-export function Rail({ model, supervision, shownAgent, onAgent, agentDetail, onStages, children }: {
+export function Rail({ model, supervision, shownAgent, onAgent, agentDetail, progress, children }: {
   model: RailModel; supervision: ReactNode; shownAgent: string | null; onAgent: (id: string) => void;
-  agentDetail: (id: string) => ReactNode; onStages: (() => void) | null; children: ReactNode;
+  agentDetail: (id: string) => ReactNode; progress: ReactNode; children: ReactNode;
 }) {
   const [tab, setTab] = useState<'overview' | 'goal'>('overview');
   const { steps, agents, goals } = model;
@@ -18,6 +18,7 @@ export function Rail({ model, supervision, shownAgent, onAgent, agentDetail, onS
         <h2><span>{g.title}</span><small>第 {g.revision} 版</small></h2>
         <ul className="peer-rail-criteria">{g.criteria.map(c => <li key={c.id}><Mark kind={c.state} label={{ ok: '通过', no: '未通过', todo: '未验证' }[c.state]}/><span>{c.text}{c.why && <small>{c.why}</small>}</span></li>)}</ul>
       </section>) : <>
+        {progress}
         <section className="peer-rail-pipeline" aria-label="Pipeline 进度">
           <h2>Pipeline {steps.length > 0 && <small>{model.done} / {steps.length}</small>}</h2>
           {!steps.length && <p className="peer-muted">还没有 Pipeline。</p>}
@@ -27,7 +28,6 @@ export function Rail({ model, supervision, shownAgent, onAgent, agentDetail, onS
             {p.acceptance && <p>{p.acceptance}</p>}
             {p.blocked && <p className="peer-rail-blocked">{p.blocked}</p>}
           </li>)}</ol>
-          {onStages && <button type="button" className="peer-plain peer-rail-more" aria-haspopup="dialog" onClick={onStages}>阶段与证据 ↗</button>}
         </section>
         <section className="peer-rail-agents" aria-label="Agent 状态" data-stale={model.stale || undefined}>
           <h2>Agent <small title="执行状态来自最近一次读取，不代表验收结果">{model.reading}</small></h2>

@@ -228,6 +228,12 @@ try {
   assert.equal(state.thread.pipeline.id, pipeline.defaultPipeline);
   assert.equal(state.thread.runtimeBindings.development.ref, runtime.ref);
   assert.equal(state.thread.runtimeBindings.chief.ref, chief.ref);
+  const chiefEditor = page.getByRole('textbox', {name:'任务反馈'});
+  const chiefSkills = await read('goals/' + created.thread + '/skills', () => chiefEditor.fill('$fixture-claude'), 'GET');
+  assert.equal(chiefSkills.prefix, '/');
+  await page.getByRole('option', {name:/fixture-claude/}).click();
+  assert.equal(await chiefEditor.inputValue(), '/fixture-claude ');
+  await chiefEditor.fill('');
   assert.ok(state.thread.developmentBot.version);
   assert.equal(state.thread.workbenchStart, 'observe');
   await progress().locator('.peer-task-strip-line').getByText('已登记，未启动', { exact: true }).waitFor();
@@ -293,14 +299,16 @@ try {
     assert.deepEqual(thread, {x: rail + left, y: 48, width: width - rail - left - right, height: height - 48});
     assert.equal((await box('.peer-tasks')).width, left);
     assert.equal((await box('.peer-agents')).width, right);
-    // One centred column: the composer, what sits on it, and the messages above.
+    // One centred column: the composer and the messages above.
     const composer = await box('.peer-compose');
-    const chips = await box('.peer-chips');
+    const log = await box('.peer-log');
+    assert.ok(log.height >= thread.height * 0.9, JSON.stringify({log,thread}));
+    assert.ok(composer.height <= 56, JSON.stringify(composer));
     const messages = await box('.peer-conversation');
-    for (const part of [composer, chips, messages]) assert.equal(part.x + part.width / 2, thread.x + thread.width / 2);
+    for (const part of [composer, messages]) assert.equal(part.x + part.width / 2, thread.x + thread.width / 2);
     const column = width >= 2000 ? 960 : 720; // ui/controls.css
-    assert.deepEqual([composer.width, chips.width, messages.width], [column + 32, column + 32, column]);
-    assert.equal(composer.y + composer.height, height - 24);
+    assert.deepEqual([composer.width, messages.width], [column + 32, column]);
+    assert.equal(composer.y + composer.height, height - 12);
     await shot(`workflow-task-${width}`);
   }
 
@@ -308,6 +316,10 @@ try {
   await twoFrames();
   const draft = '未发送的任务反馈';
   const composer = page.getByRole('textbox', {name:'任务反馈'});
+  const skills = await read('goals/' + existingTask + '/skills', () => composer.fill('$fixture-aud'), 'GET');
+  assert.ok(skills.skills.some(s => s.name === 'fixture-audit'));
+  await page.getByRole('option', {name:/fixture-audit/}).waitFor();
+  await composer.press('Escape');
   await composer.fill(draft);
   const sheet = { x: 48, y: 48, width: 342, height: 796 }; // beside the rail
   await button('展开任务详情').click();

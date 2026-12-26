@@ -66,6 +66,13 @@ function write(value: unknown) { process.stdout.write(JSON.stringify(value) + '\
 
 async function main() {
   if (!cmd || ['help', '--help', '-h', '--full'].includes(cmd)) { process.stdout.write(process.argv.includes('--full') ? HELP.replace(/全部命令：.*\n/, '') + FULL : HELP); return; }
+  if (cmd === 'skill-catalog' && key && !rest.length && ['claude-code', 'codex', 'pi'].includes(key)) {
+    const { cwd, project, isolatedHome } = await input();
+    if (cwd === undefined || project === undefined || isolatedHome === undefined) throw Error('invalid Skill catalog request');
+    const { skillCatalog } = await import('./skill-catalog.js');
+    write(await skillCatalog(key, cwd, project, isolatedHome));
+    return;
+  }
   if (cmd === 'native-host') {
     if (!key || rest.length<1 || rest.length>2 || !rest[0]) throw new Error('usage: hoopoe-core native-host <database> <local-program-config> [private-socket]');
     const [{readFile,stat},{NativeRuntimeHost},{serveNativeRuntime,serveNativeSocket},{openClaude},{openCodex}] = await Promise.all([
@@ -143,7 +150,7 @@ async function main() {
     return;
   }
   const op = rest[0] as PeerOperation;
-  if (cmd === 'call' && key && rest.length === 1 && ['app', 'status', 'goals', 'channels', 'channel-link', 'channel-unlink', 'runtime-add', 'runtime-remove', 'state', 'agent', 'artifact', 'message', 'decision', 'goal', 'runtimes', 'discover', 'runtime-choices', 'task-options', 'pipeline-default', 'pipeline-templates', 'pipeline-template-write', 'bot-templates', 'bot-template-write', 'bot-settings', 'bot-save', 'runtime-select', 'runtime-default', 'magpie-connect', 'task-create', 'task-start', 'native-runtime-state', 'native-runtime-select', 'native-runtime-submit','native-runtime-answer','native-runtime-interrupt','native-runtime-queue'].includes(op)) {
+  if (cmd === 'call' && key && rest.length === 1 && ['app', 'status', 'goals', 'channels', 'channel-link', 'channel-unlink', 'runtime-add', 'runtime-remove', 'state', 'skills', 'agent', 'artifact', 'message', 'decision', 'goal', 'runtimes', 'discover', 'runtime-choices', 'task-options', 'pipeline-default', 'pipeline-templates', 'pipeline-template-write', 'bot-templates', 'bot-template-write', 'bot-settings', 'bot-save', 'runtime-select', 'runtime-default', 'magpie-connect', 'task-create', 'task-start', 'native-runtime-state', 'native-runtime-select', 'native-runtime-submit','native-runtime-answer','native-runtime-interrupt','native-runtime-queue'].includes(op)) {
     const p = (await catalog.list()).find(p => p.key === key);
     write(p ? await callPeer(p, op, await input()) : { status: 404, error: 'unknown peer' });
     return;
