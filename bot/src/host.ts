@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { MemoryStore, SuperAgent, checkedScope, scopeId, type DocumentStore, type RuntimeOutcome,
+import { MemoryStore, SuperAgent, SuperAgentError, checkedScope, containsMemorySecret, scopeId, type DocumentStore, type RuntimeOutcome,
   type RuntimeInput, type Scope } from '@superagent/core';
+import { cleanAnswer } from './answer.js';
 import { digest, validId, versionOf, type BotBundle, type OrcaBot } from './orca.js';
 import { readSkillSnapshot, selectBoundSkills, type SkillSnapshot } from './skills.js';
 import { loadToolkit, checkToolkitEntrypoints, toolkitSnapshot, toolkitInstructions } from './toolkit.js';
@@ -53,6 +54,9 @@ export class BotHost {
   /** Installation is explicit. Updating an existing ID requires its exact current version. */
   async install(bundle: BotBundle, replaceVersion?: string) {
     if (!validId(bundle.bot.id)) throw new Error('invalid_bot_id');
+    if (Object.entries(bundle.files).some(([file, text]) => file !== 'SOUL.md' && containsMemorySecret(text))) {
+      throw new SuperAgentError(400, 'memory_contains_secret');
+    }
     if (bundle.routes?.some(route => route.evidence) && bundle.mcpBindings?.length) {
       throw new Error('bot_evidence_routes_disallow_mcp_bindings');
     }
@@ -515,6 +519,11 @@ export class BotHost {
     const { scope, event } = input;
     const key = scopeId(scope);
     const turnId = digest([key, event.eventId]);
+    const replay = ({ outcome }: TurnRecord) => {
+      if (outcome.state === 'completed' && outcome.reply) outcome.reply.body = cleanAnswer(outcome.reply.body);
+      if (outcome.state === 'deferred') outcome.question = cleanAnswer(outcome.question);
+      return outcome;
+    };
     const work = await this.work(scope);
     const payload = event.payload as { text?: unknown; waitId?: string; sourceEvent?: BotSourceEvent; skill?: string };
     const route = payload.sourceEvent && work.bundle.routes?.find(r => sameRoute(r,payload.sourceEvent!));
@@ -525,7 +534,7 @@ export class BotHost {
     if (event.kind === 'source.event' && route && route.evidence) {
       // Recover persisted native outcomes before extra connector calls on replay.
       const completed = (await this.store.read<TurnRecord | null>(turns,turnId,scope.owner,() => null)).value;
-      if (completed) return completed.outcome;
+      if (completed) return replay(completed);
       const existing = (await this.store.read<Native>(native,key,scope.owner,() => ({}))).value;
       if (existing.pending || existing.blocked) return { state:'failed', error:existing.blocked ?? 'native_outcome_unknown' };
       try {
@@ -544,7 +553,7 @@ export class BotHost {
       await this.store.write(native, key, scope.owner, row.revision, { ...row.value, pending: turnId }, db);
       return { thread: row.value.thread };
     });
-    if ('completed' in reserved && reserved.completed) return reserved.completed.outcome;
+    if ('completed' in reserved && reserved.completed) return replay(reserved.completed);
     if ('blocked' in reserved && reserved.blocked) return { state: 'failed', error: reserved.blocked };
     let result: BotTurnResult | undefined;
     let failure: string | undefined;
@@ -583,8 +592,8 @@ export class BotHost {
         ? error.message : 'native_outcome_unknown';
     }
     const outcome: RuntimeOutcome = !result ? { state: 'failed', error: failure } : result.kind === 'ask'
-      ? { state: 'deferred', kind: 'input', question: result.text }
-      : { state: 'completed', reply: { recipient: 'local-caller', body: result.text,
+      ? { state: 'deferred', kind: 'input', question: cleanAnswer(result.text) }
+      : { state: 'completed', reply: { recipient: 'local-caller', body: cleanAnswer(result.text),
         messageId: 'bot-reply:' + digest(event.eventId), workRef: scope.workRef } };
     await this.store.transaction(async db => {
       const row = await this.store.readForUpdate<Native>(native, key, scope.owner, () => ({}), db);

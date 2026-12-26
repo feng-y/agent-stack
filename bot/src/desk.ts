@@ -1,8 +1,9 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { checkedScope, SuperAgent, type DocumentStore, type Scope, type TransactionContext } from '@superagent/core';
+import { checkedScope, containsMemorySecret, SuperAgent, type DocumentStore, type Scope, type TransactionContext } from '@superagent/core';
 import { CHIEF, CHIEF_DUTY, CHIEF_FACE, CHIEF_HELLO, CHIEF_JOB, CHIEF_ROLE, PROTOCOL } from './chief.js';
 import { BotHost } from './host.js';
+import { readAnswer } from './answer.js';
 import { ClaudeBotRuntime } from './claude.js';
 import { CodexBotRuntime } from './codex.js';
 import { digest, versionOf, type BotBundle } from './orca.js';
@@ -11,6 +12,8 @@ import { nextAt, sayWhen, validWhen, validZone } from './schedule.js';
 import { cut, gather, readFrom, readSource, type SourceReader } from './sources.js';
 import { BOT_TEMPLATES, templateBot } from './templates.js';
 import { FACE, newFace, sourceLabel, type BotDraft, type BotEntry, type BotFace, type BotMemoryChange, type BotNote, type BotRoutine, type BotSource, type BotState, type BotSummary, type BotTalk, type BotTask, type BotView } from './view.js';
+
+export { readAnswer };
 
 /** A Runtime the host found on its machine. The desk never looks for one itself. */
 export type BotRuntimeChoice = { id: string; agent: 'claude' | 'codex'; program: string; models: string[] };
@@ -32,6 +35,24 @@ type Here = { runtimes: BotRuntimeChoice[]; zone: string; channels?: string[] };
 type Handed = { open: Record<string, { bot: string; entry: string; task: BotTask }>; threads: Record<string, { bot: string; entry: string; seen: string[] }> };
 /** Bots whose files the host keeps, by id here. False: the host no longer offers it, and it comes back with its conversation. */
 type Given = Record<string, boolean>;
+function cleanTalk(talk: Talk): boolean {
+  let cleaned = false;
+  for (const entry of talk.entries) {
+    if (entry.clash && (containsMemorySecret(entry.clash.text) || containsMemorySecret(entry.clash.old.text))) {
+      delete entry.clash;
+      cleaned = true;
+    }
+    if (entry.kept) {
+      const kept = entry.kept.filter(note => !containsMemorySecret(note.text));
+      if (kept.length === entry.kept.length) continue;
+      if (kept.length) entry.kept = kept;
+      else delete entry.kept;
+      cleaned = true;
+    }
+  }
+  return cleaned;
+}
+
 const noTasks = (): Handed => ({ open: {}, threads: {} });
 
 const requestId = /^[a-z0-9][a-z0-9-]{7,63}$/, control = /[\x00-\x1f\x7f]/, LANE = 'bot-routine', OWNER = 'bot-desk', MOST = 300, AT_ONCE = 3, READING = 400_000;
@@ -55,15 +76,6 @@ export function fitInput(parts: Record<string, unknown>, history: unknown[], mos
     if (Buffer.byteLength(text) <= most) return text;
     if (from >= history.length) throw new BotRefused(400, '这条消息连同上下文太长');
   }
-}
-
-/** The agreed JSON. Anything else is only words: it changes and remembers nothing. */
-export function readAnswer(text: string): { message: string; remember: { text: string; everyone: boolean; against: string }[]; value: Record<string, unknown> } {
-  let value: any;
-  try { value = JSON.parse(text.replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, '')); } catch { /* words */ }
-  if (!value || typeof value !== 'object' || typeof value.message !== 'string' || !(value.message.trim() || value.look || value.quiet || value.ask || value.change || value.task)) return { message: text, remember: [], value: {} };
-  const facts = (Array.isArray(value.remember) ? value.remember : []).map((f: any) => typeof f === 'string' ? { text: f, everyone: false, against: '' } : { text: f?.text, everyone: f?.everyone === true, against: typeof f?.against === 'string' ? f.against.trim() : '' });
-  return { message: value.message, value, remember: facts.filter((f: any) => typeof f.text === 'string' && f.text.trim()).slice(0, 3) };
 }
 
 /** Lays `raw` over `base` and says what is wrong with it. What `raw` leaves out stays. */
@@ -159,13 +171,19 @@ export class BotDesk {
   // --- what is kept
 
   private profileOf(id: string, db?: TransactionContext) { return this.store.read<Profile | null>('bot-profile', digest(id), OWNER, () => null, db); }
-  private async talkOf(id: string) { return (await this.store.read<Talk>('bot-talk', digest(id), OWNER, () => ({ entries: [], pending: [] }))).value; }
+  private async talkOf(id: string) {
+    const { value } = await this.store.read<Talk>('bot-talk', digest(id), OWNER, () => ({ entries: [], pending: [] }));
+    const talk = structuredClone(value);
+    if (cleanTalk(talk)) await this.editTalk(id, () => {});
+    return talk;
+  }
   private editTalk(id: string, change: (talk: Talk, db: TransactionContext) => Promise<void> | void): Promise<void> {
     return this.store.transaction(async db => {
       const row = await this.store.readForUpdate<Talk>('bot-talk', digest(id), OWNER, () => ({ entries: [], pending: [] }), db), talk = structuredClone(row.value);
+      const cleaned = cleanTalk(talk);
       await change(talk, db);
       talk.entries.splice(0, talk.entries.length - MOST);
-      if (JSON.stringify(talk) !== JSON.stringify(row.value)) await this.store.write('bot-talk', digest(id), OWNER, row.revision, talk, db);
+      if (JSON.stringify(talk) !== JSON.stringify(row.value)) await this.store.write('bot-talk', digest(id), OWNER, row.revision, talk, db, { clearPrevious: cleaned });
     });
   }
   private entry(from: BotEntry['from'], text: string, more: Partial<BotEntry> = {}): BotEntry { return { id: randomBytes(8).toString('hex'), at: this.now(), from, text, ...more }; }
@@ -354,7 +372,7 @@ export class BotDesk {
     if (own) await this.alone(async () => { if (!await this.installed(id)) await this.host.install(this.bundle(id, own.name, own.role, 'claude', '')); });
     await this.awake(id);
     await this.host.remember(id, 'page', request, text, everyone).catch(error => {
-      const why = { bot_memory_full: '记忆已满，请先忘记一些', bot_note_too_long: '一条记忆最多 1000 字节', invalid_bot_text: '请写明要记住的内容' }[(error as Error).message];
+      const why = { memory_contains_secret: '记忆不能包含密钥、令牌或密码', bot_memory_full: '记忆已满，请先忘记一些', bot_note_too_long: '一条记忆最多 1000 字节', invalid_bot_text: '请写明要记住的内容' }[(error as Error).message];
       throw why ? new BotRefused(400, why) : error;
     });
     return this.read(id);

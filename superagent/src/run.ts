@@ -534,7 +534,11 @@ export class RunPipeline {
       await this.options.definition.onOutcome?.(scope, first, outcome, lease);
       await this.options.store.transaction(async db => {
         for (const fact of outcome.memory ?? []) {
-          await this.options.memory.remember(scope, fact, { sessionId: lease.sessionId, runId: lease.runId, messageId: first.eventId }, db);
+          try {
+            await this.options.memory.remember(scope, fact, { sessionId: lease.sessionId, runId: lease.runId, messageId: first.eventId }, db);
+          } catch (error) {
+            if (!(error instanceof SuperAgentError && error.code === 'memory_contains_secret')) throw error;
+          }
         }
         if (outcome.summary) {
           await this.options.memory.progress(scope, scopeId(scope), { runId: lease.runId, sessionId: lease.sessionId, summary: outcome.summary }, db);
