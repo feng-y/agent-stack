@@ -14,7 +14,7 @@ export const botsApi = (call: Call) => {
     say: (id: string, text: string) => post<BotTalk>(at(id, '/say'), { request: newKey(), text }),
     run: (id: string, routine: string) => post<BotTalk>(at(id, '/run'), { request: newKey(), routine }),
     card: (id: string, entry: string, act: 'make' | 'look' | 'drop', repo = '') => post<BotTalk>(at(id, '/card'), { entry, act, repo }),
-    task: (id: string, entry: string, act: 'send' | 'drop') => post<BotTalk>(at(id, '/task'), { entry, act }),
+    task: (id: string, entry: string, act: 'send' | 'record' | 'drop', messages: string[] = []) => post<BotTalk>(at(id, '/task'), { entry, act, messages }),
     settle: (id: string, entry: string, keep: 'new' | 'old') => post<BotTalk>(at(id, '/settle'), { entry, keep }),
     activate: (id: string, ask: { choice: string; model: string; repo: string }) => post<BotView>(at(id, '/activate'), ask),
     remember: (id: string, text: string, everyone: boolean) => post<BotView>(at(id, '/remember'), { request: newKey(), text, everyone }),

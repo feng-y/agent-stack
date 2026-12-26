@@ -1,3 +1,6 @@
+import type { DraftStore } from '../module/index.ts';
+import { workStatusText } from '../components/coreText.ts';
+import { PeerComposer } from './PeerView.tsx';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, FileText, FolderOpen, Plus, Trash2 } from 'lucide-react';
 import { BotsPage, type BotsHost, type HostBot } from '../../../../bot/web/bots-page.tsx';
@@ -14,7 +17,7 @@ const OWN = 'development', idOf = (slug: string) => 'own-' + slug /* the id the 
 const OWN_ROLE = '按目标和验收条件工作，做最小的正确改动，跑约定的检查，如实交付证据和缺口。不合入、不发布。';
 
 /** The Bots page of a workspace. Every Bot stands on its own in the one list: those a person talks to, and those that do the work of a Task. */
-export function HoopoeBots({ machine, host, selected, onSelect }: { machine: string; host: BotsHost; selected: string | null; onSelect: (id: string | null) => void }) {
+export function HoopoeBots({ machine, host, selected, onSelect, store }: { store: DraftStore; machine: string; host: BotsHost; selected: string | null; onSelect: (id: string | null) => void }) {
   const [readBots] = useState(() => (signal: AbortSignal) => peers.botTemplates(machine, signal)), [readOwn] = useState(() => (signal: AbortSignal) => peers.botSettings(machine, '', signal));
   const [round, again] = useState(0), bots = useRead(readBots, round), own = useRead(readOwn, round), down = bots.down || own.down, [said, setSaid] = useState<{ id: string; text: string }>();
   const list = bots.data?.templates ?? [], reload = () => again(n => n + 1), say = (id: string, text: string) => setSaid({ id, text });
@@ -38,7 +41,23 @@ export function HoopoeBots({ machine, host, selected, onSelect }: { machine: str
     { id: LOAD, name: '载入 Bot', job: '从文件夹、Orca，或者自己写', face: faceOf(LOAD), unlisted: true, page: page(LOAD, <Load machine={machine} off={down || !bots.data} create={create} leave={() => onSelect(null)}/>) },
   ];
   const foot = useMemo(() => <button type="button" className="bot-load" aria-current={selected === LOAD ? 'page' : undefined} onClick={() => onSelect(LOAD)}><FolderOpen size={16} aria-hidden="true"/>载入已有的 Bot</button>, [selected]); // eslint-disable-line react-hooks/exhaustive-deps
-  return <BotsPage host={host} extra={extra} foot={foot} selected={selected} onSelect={onSelect}/>;
+  const [readTasks] = useState(() => (signal: AbortSignal) => peers.goals(machine, signal));
+  const tasks = useRead(readTasks, round, 8000);
+  const taskView: BotsHost['taskView'] = (thread, channel, title) => {
+    const task = tasks.data?.find(t => t.thread === thread);
+    const source = 'bot:' + (selected ?? 'chief') + ':' + thread.replace(/^task-/, '');
+    const available = task && !task.unavailable && task.channel === channel && task.source === source && !tasks.down;
+    const url = './?' + new URLSearchParams({ machine, channel, thread });
+    return <section className="bot-plan" aria-label={title}>
+      <div className="bot-plan-head"><span><b>{title}</b><small>{channel} · {!available ? '任务状态待核对' :
+        task.counts.asks || task.goalsForUser ? '待你处理' : workStatusText(task.workStatus)}</small></span></div>
+      {available && task.decision.firstQuestion && <p className="bot-follow">{task.decision.firstQuestion}</p>}
+      <div className="bot-opts bot-follow"><a className="bot-btn bot-main" href={url}>打开任务</a></div>
+      {available && !task.ended && task.workStatus !== 'completed' &&
+        <FollowTask machine={machine} thread={thread} store={store} source={source}/>}
+    </section>;
+  };
+  return <BotsPage host={{ ...host, taskView }} extra={extra} foot={foot} selected={selected} onSelect={onSelect}/>;
 }
 
 /** A new Bot from files: a folder, one that Orca keeps on the machine, or written here. */
@@ -108,4 +127,20 @@ function Editor({ from, own, fresh, cancel, save }: { from: Draft; /** Not a Bot
       : <><button type="button" className="ct-button" disabled={busy} onClick={() => dirty ? leave(true) : cancel()}>取消</button>{!own && <button type="button" className="ct-button" disabled={busy || !!missing || (!fresh && !dirty)} onClick={() => void send(false)}>存草稿</button>}
         <button key="send" /* never the same element as 继续编辑: a click on that one would submit */ type="submit" className="ct-button" disabled={busy || !!missing || (!fresh && !dirty)}>{busy ? '正在保存…' : own ? '保存' : '发布'}</button></>}</footer>
   </form>;
+}
+
+function FollowTask({ machine, thread, store, source }: { machine: string; thread: string; store: DraftStore; source: string }) {
+  const [open, toggle] = useState(false), [round, refresh] = useState(0);
+  const [read] = useState(() => (signal: AbortSignal) => peers.state(machine, thread, signal));
+  const { data, down } = useRead(read, round, 8000, open);
+  const reload = () => refresh(n => n + 1);
+  return <details className="bot-follow" onToggle={e => toggle(e.currentTarget.open)}>
+    <summary>追加要求</summary>
+    {open && <div data-chief-time="" className="ct-root peer-root peer-v3 peer-apple bot-task-compose">
+      {down ? <p role="status">暂时无法读取任务，请稍后重试。</p> : !data ? <p>正在核对任务…</p> :
+        data.thread.pipeline && data.thread.source === source ?
+          <PeerComposer key={data.served.profileId} state={data} machine={machine} goal={thread} store={store} down={down} changed={reload} onSent={reload}/> :
+          <p>任务来源或执行方式已变化，请打开任务核对。</p>}
+    </div>}
+  </details>;
 }

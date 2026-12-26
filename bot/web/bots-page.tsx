@@ -17,6 +17,7 @@ export type HostBot = { id: string; name: string; job: string; face: BotFace; pa
 /** Where a built-in Bot is talked to. */
 export type BotHome = { label: string; href: string; open: () => void };
 export type BotsHost = { api: BotsApi; keep: Keep; runtimes: (signal: AbortSignal) => Promise<RuntimeOption[]>; message: (text: string) => ReactNode; homes: Record<string, BotHome>;
+  taskView?: (thread: string, channel: string, title: string) => ReactNode;
   /** What the host shows above the list, such as whose Bots these are. */ top?: ReactNode;
   /** Where a person sets up a Runtime. */ configure: BotHome };
 

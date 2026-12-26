@@ -159,13 +159,13 @@ export function StandaloneHost() {
   } else if (page.view === 'peer') {
     const shown = () => pageRef.current.view === 'peer' ? pageRef.current.machine : null;
     const peer = page;
-    content = <PeerView key={page.machine} machine={page.machine} channel={page.channel} goal={page.goal} settings={page.settings ?? null}
+    content = <PeerView onChief={() => go({ view: 'bots', machine, bot: 'chief' })} key={page.machine} machine={page.machine} channel={page.channel} goal={page.goal} settings={page.settings ?? null}
       onMachine={(machine, settings) => go({ view: 'peer', machine, channel: null, goal: null, settings: settings ?? null })}
       onSettings={settings => go({ ...peer, settings })}
       onOpen={forWorkspace(page.machine, shown, (goal: string, channel: string | null) => go({ ...peer, goal, channel, settings: null }))}
       onChannel={forWorkspace(page.machine, shown, (channel: string | null) => go({ ...peer, channel, goal: null, settings: null }))} draftStore={draftStore} />;
   } else if (page.view === 'bots') {
-    content = <HoopoeBots key={machine} machine={machine} host={apps.bots} selected={page.bot} onSelect={bot => go({ view: 'bots', machine, bot })} />;
+    content = <HoopoeBots store={draftStore} key={machine} machine={machine} host={apps.bots} selected={page.bot} onSelect={bot => go({ view: 'bots', machine, bot })} />;
   } else if (page.view === 'workflow') {
     content = <WorkflowPage key={machine} host={apps.workflow} page={page.page} run={page.run} onOpen={(next, run = null) => go({ view: 'workflow', machine, page: next, run })} />;
   } else if (page.view === 'herdr') {

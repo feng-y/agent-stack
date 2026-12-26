@@ -36,10 +36,10 @@ export type BotView = BotDraft & { id: string; agent: string; paused: boolean; b
   /** The host keeps its name, role and files, in versions of its own. */ given?: true };
 
 export type BotCard = { draft: BotDraft; /** '' makes a new Bot. */ bot: string; changed: (keyof BotDraft)[]; /** The built-in Bot it starts from. */ template?: string; state: 'open' | 'made' | 'gone' | 'old'; made?: string };
-/** Work a Bot proposes to hand down as a Task in one project of the host. Agreeing starts it: it gets a working copy and an Agent that may change code there. */
+/** Only the person can choose the material and whether to start. */
 export type BotTask = { channel: string; title: string; goal: string; acceptance: string };
 /** `sent`: the person agreed and the host has not made it yet. `made` names the Task; `failed` says why there is none. */
-export type BotTaskCard = BotTask & { state: 'open' | 'sent' | 'made' | 'failed' | 'gone' | 'old'; thread?: string; error?: string };
+export type BotTaskCard = BotTask & { message?: string; recorded?: boolean; state: 'open' | 'sent' | 'made' | 'failed' | 'gone' | 'old'; thread?: string; error?: string };
 export type BotStep = { text: string; ok: boolean };
 export type BotEntry = {
   /** `task`: what the host reports of a Task this Bot handed down. It is data, never the person speaking. */

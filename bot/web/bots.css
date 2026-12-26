@@ -206,3 +206,13 @@
   .bots .bot-tabs button { flex: 1; justify-content: center; text-align: center; }
   .bot-talk > header:has(> .bot-tabs) > .bot-more > span { display: none; }
 }
+
+.bot-originals { max-height: 240px; overflow: auto; }
+.bot-originals label { display: flex; align-items: baseline; gap: 6px; cursor: pointer; }
+.bot-originals .bot-duty { min-width: 0; }
+.bot-plan summary { cursor: pointer; color: var(--b-accent); }
+.bot-plan .bot-follow { margin: 12px 16px; }
+.bot-plan > .bot-opts.bot-follow { padding: 0; }
+.bots .bot-bar > .bot-btn { white-space: nowrap; padding-inline: 8px; }
+.bots .bot-bar .bot-send { flex: none; }
+.bot-msg > summary { cursor: pointer; color: var(--b-accent); }

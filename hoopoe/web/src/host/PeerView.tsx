@@ -571,8 +571,8 @@ function StartTask({machine,goal,state,disabled,refresh}:{machine:string;goal:st
   </div>;
 }
 
-export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, onMachine, onSettings, draftStore }: {
-  machine: string; channel: string | null; goal: string | null; settings: SettingsRoute | null; draftStore: DraftStore;
+export function PeerView({ onChief, machine, channel, goal, settings, onOpen, onChannel, onMachine, onSettings, draftStore }: {
+  onChief: () => void; machine: string; channel: string | null; goal: string | null; settings: SettingsRoute | null; draftStore: DraftStore;
   onSettings: (route: SettingsRoute | null) => void;
   onOpen: (goal: string, channel: string | null) => void; onChannel: (channel: string | null) => void; onMachine: (machine: string, settings?: SettingsRoute) => void;
 }) {
@@ -713,7 +713,7 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
       togglePanel(panel);
       (panel === 'navigation' ? sidebarToggle : detailsToggle).current?.focus();
     }}>
-    <Sidebar model={sidebar} open={sidebarOpen} fresh={countsFresh} filter={!goal && current === null ? workspaceTab : null}
+    <Sidebar onChief={onChief} model={sidebar} open={sidebarOpen} fresh={countsFresh} filter={!goal && current === null ? workspaceTab : null}
       notice={countsFresh ? '' : down ? '任务状态待核对' : '正在读取任务状态'}
       projectNotice={channels.down ? `项目暂不可读${channels.data ? '，显示上次读取的结果' : ''}。` : ''}
       query={search} searchBox={searchBox} canLink={canLink} canCreate={canLink && Boolean(channels.data?.length)}
@@ -1538,7 +1538,7 @@ function DirectRuntimeChat({machine,goal,profile,changed}:{
   </section>;
 }
 
-function PeerComposer({ state, machine, goal, store, down, onSent, changed }: {
+export function PeerComposer({ state, machine, goal, store, down, onSent, changed }: {
   changed: () => void;
   state: StateDto; machine: string; goal: string; store: DraftStore; down: boolean; onSent: (id: string) => void;
 }) {
