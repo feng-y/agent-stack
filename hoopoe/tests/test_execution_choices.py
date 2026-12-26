@@ -74,6 +74,16 @@ class ExecutionChoiceTests(unittest.TestCase):
         self.env=patch.dict(os.environ,{"PATH":str(self.base),"CODEX_HOME":str(self.home)})
         self.env.start();self.addCleanup(self.env.stop)
 
+    def test_gateway_catalog_does_not_depend_on_runtime_installation(self):
+        with fake_gateway(False) as port, patch.object(ec, "executable", return_value=None):
+            ec.configure_gateway(self.catalog, port)
+            snapshot = ec.discover(self.catalog)
+            self.assertTrue(snapshot["magpieProvider"]["models"])
+            for entry in snapshot["choices"]:
+                if entry["source"] == "magpie":
+                    self.assertFalse(entry["ready"])
+                    self.assertEqual(entry["models"], snapshot["magpieProvider"]["models"])
+
     def test_provider_identity_requires_both_endpoint_and_token(self):
         url = "https://fixture.invalid/v1"
         fixture = self.base / "magpie"
