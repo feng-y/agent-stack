@@ -40,6 +40,7 @@ export function containsMemorySecret(text: string): boolean {
     const literal = value[2] ?? value[3] ?? value[4] ?? value[5] ?? '';
     if (!suppliedValue(literal)) continue;
     if (/authorization$/i.test(name) && /^(basic|bearer)$/i.test(literal)) continue;
+    if (value[5] && !delimiter && /^(?:required|optional|invalid|expired|必填项?|必填的|可选的?|无效的?)[.!?。！？]?$/i.test(literal)) continue;
     // shortcut: prose can resemble an assignment, extend these checks when real false positives appear.
     if (value[5] && delimiter !== '=' && delimiter !== '＝' && RULE_START.test(literal) &&
         (/^\p{Script=Han}/u.test(literal) || /[ \t]/.test(text[valuePattern.lastIndex] ?? ''))) continue;
