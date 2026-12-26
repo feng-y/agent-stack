@@ -83,7 +83,7 @@ export const isPublic = (address: string) => isIP(address) === 4 ? !inside.check
 function page(url: string, signal: AbortSignal, hops = 3): Promise<{ type: string; body: string }> {
   return new Promise((ok, fail) => {
     const u = new URL(url), no = (why: string) => fail(new Error(why)), host = u.hostname.replace(/^\[|\]$/g, '');
-    if (u.protocol !== 'https:' || u.port || (isIP(host) && !isPublic(host))) return no('只能读公开的 https 网页');
+    if (u.protocol !== 'https:' || u.port || u.username || u.password || (isIP(host) && !isPublic(host))) return no('只能读公开的 https 网页');
     const request = get(u, { signal, headers: { 'user-agent': 'feed-reader', accept: 'application/atom+xml, application/rss+xml, text/html, text/plain, application/json' },
       lookup: (name, options, done) => lookup(name, { ...options, all: true }, (error, found) => {
         const open = error ? [] : found.filter(a => isPublic(a.address));
@@ -91,15 +91,32 @@ function page(url: string, signal: AbortSignal, hops = 3): Promise<{ type: strin
         return (options as { all?: boolean }).all ? (done as unknown as (e: null, a: typeof open) => void)(null, open) : done(null, open[0]!.address, open[0]!.family);
       }) }, response => {
       const { statusCode = 0, headers } = response;
-      if (statusCode >= 300 && statusCode < 400 && headers.location) { response.resume(); return hops ? page(new URL(headers.location, u).href, signal, hops - 1).then(ok, fail) : no('跳转太多'); }
+      if (statusCode >= 300 && statusCode < 400 && headers.location) {
+        response.resume();
+        if (!hops || !URL.canParse(headers.location, u)) return no('网页跳转不可用');
+        return page(new URL(headers.location, u).href, signal, hops - 1).then(ok, fail);
+      }
       if (statusCode !== 200) { response.resume(); return no(`网页返回 ${statusCode}`); }
       const chunks: Buffer[] = []; let size = 0, done = false;
       const end = () => { if (!done) { done = true; ok({ type: headers['content-type'] ?? '', body: Buffer.concat(chunks).toString('utf8') }); } };
+      response.on('aborted', () => no('网页没有读完'));
       response.on('data', (c: Buffer) => { chunks.push(c); size += c.length; if (size > 3 << 20) { end(); response.destroy(); } }).on('end', end).on('error', () => no('网页没有读完'));
     });
     request.on('error', (e: NodeJS.ErrnoException) => no(e.code === 'EPRIVATE' ? '只能读公开的 https 网页' : '网页没有读到'));
   });
 }
+// A preview requested by the person. No Bot source, conversation or credential is saved here.
+export async function readPlan(url: unknown) {
+  const source = typeof url === 'string' && readSource({ kind: 'web', url });
+  if (!source || source.kind !== 'web' || new URL(source.url).hash) throw Error('请选择无需登录的公开 HTTPS 链接');
+  const { body, type } = await page(source.url, AbortSignal.timeout(15_000));
+  if (Buffer.byteLength(body) > 3 << 20) throw Error('原文过大，请导出需要的消息');
+  const mime = type.split(';')[0]!.trim().toLowerCase();
+  if (!['text/plain', 'text/markdown', 'text/html'].includes(mime) || body.includes('\uFFFD') || body.includes('\0'))
+    throw Error('请使用 UTF-8 文本、Markdown 或对话分享页');
+  return { body, html: mime === 'text/html' };
+}
+
 const plain = (html: string) => html.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/<(script|style|svg|noscript)\b[\s\S]*?<\/\1\s*>/gi, ' ').replace(/<[^>]*>/g, ' ')
   .replace(/&(?:quot|#34);/g, '"').replace(/&(?:#39|#x27|apos);/gi, "'").replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
 export function readPage(body: string): { note: string; text: string } {

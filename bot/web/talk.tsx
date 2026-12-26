@@ -6,6 +6,7 @@ import { BOT_TEMPLATES, templateBot } from '../src/templates.ts';
 import { sourceLabel, type BotCard, type BotEntry, type BotTaskCard, type BotSummary, type BotTalk, type BotView } from '../src/view.ts';
 import type { BotsHost } from './bots-page.tsx';
 import { Face } from './face.tsx';
+import { PlanImport } from './plan-import.tsx';
 
 const day = (t: number) => { const d = new Date(t), now = new Date(), days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 864e5); return days === 0 ? '今天' : days === 1 ? '昨天' : d.toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) }); };
 
@@ -103,30 +104,17 @@ function Write({ bot, host, model, need, send, starting }: { bot: BotView; host:
   const key = 'bot-draft:' + bot.id, box = useRef<HTMLTextAreaElement>(null);
   const [text, put] = useState(() => host.keep.get(key) ?? ''), [busy, setBusy] = useState(false), set = (v: string) => { put(v); host.keep.set(key, v); };
   useEffect(() => { if (starting) box.current?.focus(); }, [starting]);
-  const [fileError, setFileError] = useState('');
-  const file = useRef<HTMLInputElement>(null);
+  const [importing, open] = useState(false);
   const submit = async () => { const mine = text.trim(); if (!mine || busy || bot.paused) return; setBusy(true); if (await send(mine)) set(''); setBusy(false); };
   return <div className="bot-write"><form onSubmit={e => { e.preventDefault(); void submit(); }}>
-    {fileError && <p role="alert">{fileError}</p>}
-    <textarea ref={box} rows={2} aria-label={'发给 ' + bot.name} disabled={bot.paused} value={text} onChange={e => { setFileError(''); set(e.target.value); }}
+    <textarea ref={box} rows={2} aria-label={'发给 ' + bot.name} disabled={bot.paused} value={text} onChange={e => set(e.target.value)}
       placeholder={bot.id === 'chief' ? '粘贴方案，或告诉我想交办什么' : bot.paused ? '已停用，启用后可以对话' : need ? '也可以直接用自己的话回答' : '交代一件事，或者问它'}
       onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit(); } }}/>
-    <div className="bot-bar">{bot.id === 'chief' && <>
-      <input hidden aria-label="选择方案文件" ref={file} type="file" accept=".md,.txt,text/plain,text/markdown" onChange={async event => {
-        const doc = event.target.files?.[0]; event.target.value = '';
-        if (!doc) return;
-        setFileError('');
-        if (doc.size > 60000) return setFileError('文件超过 60000 字节，请选择需要的段落。');
-        setBusy(true);
-        try {
-          const content = new TextDecoder('utf-8', { fatal: true }).decode(await doc.arrayBuffer());
-          if (!content.trim() || content.includes('\0')) throw Error();
-          const next = [box.current?.value, content].filter(Boolean).join('\n\n');
-          if (new TextEncoder().encode(next).length > 60000) return setFileError('合并后超过 60000 字节，请缩短草稿。');
-          set(next); box.current?.focus();
-        } catch { setFileError('请选取非空的 UTF-8 文本文件。'); }
-        finally { setBusy(false); }
-      }}/>
-      <button type="button" className="bot-btn" disabled={busy || bot.paused} onClick={() => file.current?.click()}>导入方案</button>
-    </>}{typeof model === 'string' ? <span>{model}</span> : model}<button type="submit" className="bot-send" aria-label="发送" disabled={busy || bot.paused || !text.trim()}><ArrowUp size={16} aria-hidden="true"/></button></div></form></div>;
+    <div className="bot-bar">{bot.id === 'chief' &&
+      <button type="button" className="bot-btn" disabled={busy || bot.paused} onClick={() => open(true)}>导入方案</button>
+    }{typeof model === 'string' ? <span>{model}</span> : model}<button type="submit" className="bot-send" aria-label="发送" disabled={busy || bot.paused || !text.trim()}><ArrowUp size={16} aria-hidden="true"/></button></div></form>
+    {importing && <PlanImport api={host.api} draft={text} close={next => {
+      open(false); if (next !== undefined) set(next); requestAnimationFrame(() => box.current?.focus());
+    }}/>}
+  </div>;
 }

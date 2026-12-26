@@ -7,7 +7,7 @@ import { mkdir, rm } from 'node:fs/promises';
 import { createServer, type IncomingMessage } from 'node:http';
 import { join, resolve } from 'node:path';
 import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
-import { BotDesk, fitInput } from '@feng-y/bot';
+import { BotDesk, fitInput, readPlan } from '@feng-y/bot';
 import { chat, WORKFLOW_BOT, WORKFLOW_ROLE, WorkflowService } from '@feng-y/workflow';
 
 const [workflowDir, botDir, socket] = process.argv.slice(2);
@@ -30,6 +30,10 @@ async function route(method: string, [app, ...path]: string[], b: any): Promise<
   const by = typeof b.by === 'string' && b.by ? b.by : 'unknown', runtimes = Array.isArray(b.runtimes) ? b.runtimes : [];
   if (app === 'bots') {
     const [id = '', verb] = path;
+    if (method === 'POST' && path.join('/') === 'chief/import') {
+      try { return await readPlan(b.url); }
+      catch (error) { throw new Invalid(error instanceof Error ? error.message : '无法读取方案'); }
+    }
     if (method === 'POST') await bots.seen(runtimes, b.zone, b.channels);
     switch (`${method} ${id && ':id'}${verb ? '/' + verb : ''}`) {
       case 'GET ': return bots.list();

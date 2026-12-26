@@ -216,3 +216,11 @@
 .bots .bot-bar > .bot-btn { white-space: nowrap; padding-inline: 8px; }
 .bots .bot-bar .bot-send { flex: none; }
 .bot-msg > summary { cursor: pointer; color: var(--b-accent); }
+.bot-import { width: min(540px, 94vw); max-height: 90dvh; padding: 20px; border: 1px solid var(--b-line); border-radius: 14px; color: var(--b-text); background: var(--b-bg); }
+.bot-import::backdrop { background: #10182855; }
+.bot-import > div { display: flex; gap: 10px; align-items: center; margin-top: 14px; }
+.bot-import > div:last-child { justify-content: end; }
+.bot-import input[type=url] { flex: 1; min-width: 0; border: 1px solid var(--b-line); border-radius: 8px; padding: 9px; }
+.bot-import section { max-height: 40dvh; overflow: auto; margin-top: 14px; }
+.bot-import label { display: flex; align-items: baseline; gap: 8px; padding: 10px 0; border-top: 1px solid var(--b-line); white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer; }
+.bot-import [role=alert] { color: var(--b-danger); }

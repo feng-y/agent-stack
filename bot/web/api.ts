@@ -7,6 +7,7 @@ const at = (id: string, verb = '') => 'bots/' + encodeURIComponent(id) + verb;
 export const botsApi = (call: Call) => {
   const post = <T>(path: string, body: object) => call<T>(path, { ...body, zone: Intl.DateTimeFormat().resolvedOptions().timeZone });
   return {
+    readPlan: (url: string, signal: AbortSignal) => call<{ body: string; html: boolean }>('bots/chief/import', { url }, signal),
     list: (signal?: AbortSignal) => call<BotSummary[]>('bots', undefined, signal),
     read: (id: string, signal?: AbortSignal) => call<BotView>(at(id), undefined, signal),
     talk: (id: string, signal?: AbortSignal) => call<BotTalk>(at(id, '/talk'), undefined, signal),
