@@ -144,6 +144,22 @@ class CriterionEvidenceTests(Case):
         self.assertIn("Goal changed", acceptance.run_check(self.s, "work", CHECK, str(self.repo), "op", runner)["evidence"])
         self.assertEqual({"c1": None, "c2": None}, self.results())
 
+    def test_chief_assesses_the_current_worktree_not_an_earlier_pass(self):
+        self.check()
+        self.reviewed("review", self.git("rev-parse", "HEAD"))
+
+        def brief():
+            with mock.patch.object(superagent_bridge, "cwd_of", return_value=str(self.repo)):
+                return call({"op": "brief", "root": str(self.root), "todo": "work"})[1]["inspect"]["todo"]
+
+        self.assertEqual(brief()["goal_state"], "acceptance")
+        (self.repo / "file").write_text("changed after check")
+        changed = brief()
+        self.assertEqual(changed["goal_state"], "running")
+        self.assertEqual(changed["criterion_evidence"][0]["why"], acceptance.DIRTY)
+        self.commit("next")
+        self.assertIsNone(brief()["criterion_evidence"][0]["result"])
+
     def test_a_passed_check_does_not_cover_later_uncommitted_changes(self):
         self.check()
         (self.repo / "file").write_text("uncommitted")

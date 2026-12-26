@@ -29,3 +29,23 @@ def unsettled(s):
     return {r["scope"].get("workRef") for r in _records(
         s, "json_extract(content,'$.kind') IN ('hoopoe.dispatch','hoopoe.open_mr')"
            " AND json_extract(content,'$.state') IN ('pending','claimed','unknown') AND json_extract(content,'$.scope.module')='hoopoe'")}
+
+
+def queued_sends(s):
+    """Share one lazy read per response. An absent attempt can still have a pending Effect."""
+    pending = None
+
+    def queued(a):
+        nonlocal pending
+        if a["kind"] == "send" and a["state"] == "prepared" and a["sender"] == "human":
+            return True
+        if a["kind"] != "send" or a["state"] not in ("absent", "cancelled"):
+            return False
+        if pending is None:
+            from .superagent_bridge import action_id
+            pending = {(r["scope"].get("workRef"), action_id(r["operationId"]))
+                       for r in _records(s, "json_extract(content,'$.kind')='hoopoe.send'")
+                       if r["scope"]["module"] == "hoopoe" and r["state"] == "pending"}
+        return (a["todo_id"], a["id"]) in pending
+
+    return queued

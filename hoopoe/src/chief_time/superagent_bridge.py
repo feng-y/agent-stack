@@ -50,7 +50,7 @@ def paused(store):
 
 def poll(req):
     """One fact pass of the native driver without its wake and send steps."""
-    from . import check_jobs, chief_dispatch, cli, followup, identity, retirement, superagent_effects, worker_inbox
+    from . import check_jobs, chief_dispatch, cli, dispatch_receipts, followup, identity, retirement, superagent_effects, worker_inbox
     from . import group as group_chat
     store = managed_store(req["root"])
     before = store.profile()
@@ -90,6 +90,7 @@ def poll(req):
             "SELECT DISTINCT d.todo_id AS id FROM delivery_targets d JOIN todos t ON t.id=d.todo_id"
             " WHERE t.status NOT IN ('completed','cancelled') ORDER BY d.todo_id")]
     return {"profile": p["id"], "mode": p["mode"], "todos": [r["id"] for r in todos],
+            "ciFeedback": [fact for todo in delivery_todos if (fact := dispatch_receipts.ci_feedback(store, todo))],
             "deliveryTodos": delivery_todos, "followupTasks": followup.targets(store),
             "settling": sorted({r["id"] for r in settling} | superagent_effects.unsettled(store)),
             "lanes": chief_dispatch.lanes(store),
@@ -469,6 +470,7 @@ def action_id(operation_id):
 
 
 def send(req):
+    from .dispatch_receipts import CiReadbackPending
     from .group import marked
     store = managed_store(req["root"])
     if paused(store):
@@ -477,13 +479,19 @@ def send(req):
     aid, generation = action_id(req["operationId"]), store.profile()["generation"]
     try:
         from .development_bot import instruction
-        message = instruction(store, req["todo"], w["worker_id"], req["text"])
-        store.prepare_action(generation, req["todo"], req["revision"], aid, "send", w["binding"], {"message": message})
+        if "ciFeedback" in req:
+            # CI observations advance the Todo revision. begin_action checks the original Goal and exact failed jobs.
+            revision = store.todo(req["todo"])["revision"]
+            intent = {"message": req["text"], "ciFeedback": req["ciFeedback"]}
+        else:
+            revision = req["revision"]
+            intent = {"message": instruction(store, req["todo"], w["worker_id"], req["text"])}
+        store.prepare_action(generation, req["todo"], revision, aid, "send", w["binding"], intent)
         admitted = store.begin_action(aid, generation)
         target = admitted["target"]
     except Conflict as e:
         store.cancel_action(aid, str(e))
-        if paused(store):
+        if isinstance(e, CiReadbackPending) or paused(store):
             return DEFERRED
         return {"status": "failed", "retryable": False, "error": str(e), "action": aid}
     try:
@@ -494,7 +502,7 @@ def send(req):
     except HCError as e:
         if e.kind == "not_ready_before_call":
             store.action_result(aid, "absent", {"error": str(e)})
-            return {"status": "failed", "retryable": True, "error": e.kind, "action": aid}
+            return DEFERRED
         store.action_result(aid, "unknown", {"error": str(e)})
         raise HCError("action " + aid + ": " + str(e), e.kind)
     if not (isinstance(r, dict) and r.get("started") is True):
@@ -559,11 +567,8 @@ def human_send(req):
         return {"status": "failed", "retryable": False, "error": str(e), "action": aid}
     except HCError as e:
         if e.kind == "not_ready_before_call":
-            if last_attempt:
-                store.action_result(aid, "absent", {"error": "human send was not delivered after its retry limit"})
-                return {"status": "failed", "retryable": False, "error": e.kind, "action": aid}
             store.defer_human_send(aid, str(e))
-            return {"status": "failed", "retryable": True, "error": e.kind, "action": aid}
+            return DEFERRED
         store.action_result(aid, "unknown", {"error": str(e)})
         raise HCError("action " + aid + ": " + str(e), e.kind)
     if not (isinstance(r, dict) and r.get("started") is True):

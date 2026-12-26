@@ -1,3 +1,4 @@
+import { LaunchFacts } from '../features/agents/LaunchFacts.tsx';
 import { DecisionCard } from '../features/chat/AskCard.tsx';
 import { GoalCard } from '../features/progress/GoalCard.tsx';
 import { goalForUser } from '../features/progress/goal.ts';
@@ -1369,6 +1370,10 @@ function PeerAgent({ machine, goal, agent, state }: { machine: string; goal: str
   return <div className="peer-agent-detail">
     {down && <p role="status">详情暂不可用。</p>}
     {data && <><b>{nativeId(machine, data.agent.address) || data.agent.handle}</b>{data.agent.goal && <p>{data.agent.goal}</p>}
+      <dl style={{overflowWrap:'anywhere'}}>
+        <dt>Runtime</dt><dd>{agentRuntimeName(data.agent.runtime)}</dd>
+        <LaunchFacts launch={data.agent.launch}/>
+      </dl>
       {data.agent.conclusion && <p>{data.agent.conclusion}</p>}
       {data.agent.nextStep || data.agent.nextAction ? <p>下一步：{data.agent.nextStep || data.agent.nextAction}</p> : null}</>}
     <strong>Hoopoe 监管记录</strong>
@@ -1465,6 +1470,12 @@ function DirectRuntimeChat({machine,goal,profile,changed}:{
     finally{setBusy(false);}
   };
   return <section aria-label="直连 Runtime 对话">
+    {runtime && <p style={{overflowWrap:'anywhere'}}>
+      {agentRuntimeName(runtime.runtime==='claude'?'claude-code':runtime.runtime)} · {runtime.model || '未指定模型'}
+      {runtime.cwd && ` · 工作目录 ${runtime.cwd}`}
+      {runtime.readOnly && ' · 只读'}
+      {runtime.permissionMode && ` · 审批 ${runtime.permissionMode}`}
+    </p>}
     {(runtime?.turns??[]).map(t=><article key={t.id}>
       <b>{runtime?.pipelineStage?'Pipeline':'你'}</b><p style={{whiteSpace:'pre-wrap'}}>{t.body}</p>
       {t.response && <><b>Runtime</b><p style={{whiteSpace:'pre-wrap'}}>{t.response}</p></>}

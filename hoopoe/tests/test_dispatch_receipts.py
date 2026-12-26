@@ -112,6 +112,31 @@ class DispatchReceiptTests(unittest.TestCase):
                         {"message":"must not change reviewed candidate","repair_of":"launch"},wake)
                 self.assertEqual(dispatch_receipts.require_candidate(s,"work",path,sha),"launch")
 
+    def test_agent_shows_bound_launch_not_preset_or_replaced_process(self):
+        from chief_time import launch_config, web_api
+        with TemporaryDirectory() as d, closing(Store(Path(d)/"task")) as s:
+            g=s.activate(binding("t-chief",1),auto=True)["generation"]
+            s.create_todo("work","fixture","fixture",["launch","send"],auto=True)
+            argv,receipt=launch_config.resolve(["claude","--settings","private","--permission-mode","bypassPermissions"],
+                d,source="runtime:fixture",model="applied",model_source="user")
+            s.prepare_action(g,"work",s.todo("work")["revision"],"launch","launch",{"cwd":d,"machine":None},
+                {"argv":argv,"dispatch_receipts":1,"runtime":{"kind":"codex","role":"development","model":"preset"}})
+            s.begin_action("launch",g)
+            s.action_result("launch","confirmed",{"address":"t-dev",**receipt,"argv":argv,"token":"private"})
+            s.associate_launch("launch",binding("t-dev",3),d,native_status="idle")
+            worker=s.workers()[0]
+            s.prepare_action(g,"work",s.todo("work")["revision"],"send","send",worker["binding"],{"message":"work"})
+            s.begin_action("send",g)
+            s.action_result("send","confirmed",{"started":True})
+            self.assertEqual(dispatch_receipts.development_observation(s,"work")["runtime"],"claude-code")
+            agent=web_api.get_state(s,"")["thread"]["agents"][0]
+            self.assertEqual(agent["launch"],{"entryPoint":"claude","cwd":str(Path(d).resolve()),"model":"applied",
+                "modelSource":"user","configurationSource":"runtime:fixture","sandbox":"--settings",
+                "sandboxProvenance":"argv","approval":"bypassPermissions","approvalProvenance":"argv"})
+            self.assertEqual(web_api.get_agent(s,worker["worker_id"])["agent"],agent)
+            s.bind("work",binding("t-dev",4),d)
+            self.assertIsNone(web_api.projection(s)["agents"][0].get("launch"))
+
     def test_old_worker_report_is_retained_but_cannot_certify_replacement(self):
         with TemporaryDirectory() as d:
             with closing(Store(Path(d)/"task")) as s:

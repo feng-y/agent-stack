@@ -5,6 +5,7 @@ import os
 import platform
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -357,12 +358,37 @@ class SuperAgentBridgeTests(unittest.TestCase):
             self.assertEqual((code,reply["status"]),(0,"confirmed"),op)
             self.assertNotIn("fence",reply["receipt"],op)
 
-    def test_a_busy_target_is_absent_and_the_retry_reuses_the_action(self):
+    def test_a_busy_target_defers_the_effect_and_reuses_the_action(self):
         with mock.patch.object(superagent_bridge.HC,"send",side_effect=HCError("busy","not_ready_before_call")):
-            self.assertEqual(self.send("op-1")[1]["retryable"],True)
+            self.assertEqual(self.send("op-1"),(0,{"status":"deferred"}))
         self.assertEqual((self.action("op-1"),self.status("op-1")),("absent","absent"))
         with mock.patch.object(superagent_bridge.HC,"send",return_value={"started":True}):
             self.assertEqual(self.send("op-1")[1]["status"],"confirmed")
+
+    def test_only_a_matching_pending_send_is_shown_as_queued(self):
+        from chief_time import group, web_api
+        with mock.patch.object(superagent_bridge.HC,"send",side_effect=HCError("busy","not_ready_before_call")):
+            self.send("op-1")
+        path=Path(self.root)/"superagent"/"superagent.db"
+        path.parent.mkdir(exist_ok=True)
+        owner=self.store.profile()["id"]
+        with sqlite3.connect(path) as db:
+            db.execute("CREATE TABLE superagent_document_v1(document_scope,owner_id,content)")
+            for profile,todo,state,expected in [(owner,"todo-b","pending","absent"),("other","todo-a","pending","absent"),
+                                               (owner,"todo-a","pending","queued"),(owner,"todo-a","denied","absent")]:
+                record={"scope":{"module":"hoopoe","workRef":todo},"kind":"hoopoe.send","operationId":"op-1","state":state}
+                db.execute("DELETE FROM superagent_document_v1")
+                db.execute("INSERT INTO superagent_document_v1 VALUES ('superagent-effect',?,?)",(profile,json.dumps(record)))
+                db.commit()
+                row=next(r for r in group.timeline(self.store) if r["kind"]=="dispatch")
+                self.assertEqual((row["state"],row["action_state"]),(expected,"absent"))
+                self.assertEqual(web_api.dispatch_list(self.store)[0]["state"],"queued" if expected=="queued" else "failed")
+                self.assertEqual(next(r for r in web_api.management(self.store) if r["kind"]=="dispatch")["state"],expected)
+                if expected == "queued":
+                    self.store.db.execute("UPDATE actions SET state='cancelled' WHERE kind='send'")
+                    self.assertEqual(web_api.dispatch_list(self.store)[0]["state"], "queued")
+                    self.store.db.execute("UPDATE actions SET state='absent' WHERE kind='send'")
+        db.close()
 
     def test_an_unknown_send_is_never_resent_and_holds_only_its_todo(self):
         self.store.create_todo("todo-b","goal","acceptance",["send"],auto=True)
@@ -561,10 +587,13 @@ class HumanSendTests(unittest.TestCase):
         self.assertEqual(call({"op":"human_status","root":self.root,"actionId":aid})[1]["status"],"confirmed")
 
     def test_a_busy_target_keeps_the_message_queued_for_a_later_effect_retry(self):
+        from chief_time import web_api
         aid=self.queued()
         with mock.patch.object(superagent_bridge.HC,"send",side_effect=HCError("busy","not_ready_before_call")):
             reply=call({"op":"human_send","root":self.root,"actionId":aid})[1]
-        self.assertEqual((reply["status"],reply["retryable"]),("failed",True))
+        self.assertEqual(reply,{"status":"deferred"})
+        self.assertEqual(web_api.dispatch_list(self.store)[0]["state"],"queued")
+        self.assertEqual(next(r for r in web_api.management(self.store) if r["kind"]=="dispatch")["state"],"queued")
         self.assertEqual(self.store.row("SELECT state FROM actions WHERE id=?",(aid,))["state"],"prepared")
         self.assertEqual(call({"op":"human_status","root":self.root,"actionId":aid})[1]["status"],"absent")
         with mock.patch.object(superagent_bridge.HC,"send",return_value={"started":True,"turn":3}):
@@ -631,12 +660,17 @@ class HumanSendTests(unittest.TestCase):
             send.assert_not_called()
         self.assertEqual(self.store.rows("SELECT id FROM inbox WHERE kind='human.send_cancelled'"),[])
 
-    def test_the_last_busy_retry_releases_the_action_for_later_messages(self):
-        aid=self.queued()
+    def test_a_busy_worker_keeps_the_fifo_head_even_on_the_last_attempt(self):
+        head,following=self.queued(),self.queued()
+        req={"op":"human_send","root":self.root,"actionId":head,"attempts":10,"maxAttempts":10}
         with mock.patch.object(superagent_bridge.HC,"send",side_effect=HCError("busy","not_ready_before_call")):
-            reply=call({"op":"human_send","root":self.root,"actionId":aid,"attempts":10,"maxAttempts":10})[1]
-        self.assertEqual((reply["status"],reply["retryable"]),("failed",False))
-        self.assertEqual(self.store.row("SELECT state FROM actions WHERE id=?",(aid,))["state"],"absent")
+            self.assertEqual(call(req),(0,{"status":"deferred"}))
+        self.assertEqual([m["id"] for m in self.poll()["human"]],[head])
+        with mock.patch.object(superagent_bridge.HC,"send",return_value={"started":True,"turn":3}) as sent:
+            self.assertEqual(call(req)[1]["status"],"confirmed")
+            self.assertEqual(call(req)[1]["status"],"confirmed")
+            self.assertEqual(sent.call_count,1)
+        self.assertEqual([m["id"] for m in self.poll()["human"]],[following])
 
     def test_manual_keeps_an_inflight_person_send_in_scope_for_claim_expiry(self):
         aid=self.queued()

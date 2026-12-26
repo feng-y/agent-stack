@@ -1819,7 +1819,7 @@ class Store:
                             (encode({"reason":reason}),now(),action_id))
 
     def _project_dispatch(self, action_id, todo_id, kind, target, intent, worker_id=None):
-        if kind not in ("send", "launch", "rook"):
+        if kind not in ("send", "launch", "rook") or (kind == "send" and "ciFeedback" in intent):
             return None
         dispatch_id = "dispatch:" + action_id
         candidate_sha = intent.get("candidateSha") or intent.get("candidate_sha")
@@ -2040,6 +2040,9 @@ class Store:
                 if not bound or decode(bound["binding"])!=target:
                     raise Conflict("worker identity no longer bound")
                 pending = decode(a["intent"])
+                if "ciFeedback" in pending:
+                    from .dispatch_receipts import guard_ci_feedback
+                    guard_ci_feedback(self, a["todo_id"], a["worker_id"], pending["ciFeedback"])
                 if "repair_of" in pending:
                     from .dispatch_receipts import guard_repair
                     guard_repair(self,a["todo_id"],a["worker_id"],pending["repair_of"],ignore=action_id)

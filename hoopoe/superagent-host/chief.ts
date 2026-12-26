@@ -364,10 +364,11 @@ export function hoopoeExecutors(bridge: Bridge, agent: () => SuperAgent): Record
     if (effect.kind === 'hoopoe.human') return 'allow';
     const others = (await agent().effects.list(effect.scope)).filter(other => other.operationId !== effect.operationId);
     const basis = effect.authorization as Basis | undefined;
-    // The fence chain reads only settled receipts: wait until every earlier write of this run has one.
+    // A write must not advance the revision while an earlier send of this run still needs it.
     if (FENCED.has(effect.kind) && typeof basis?.seq === 'number' && others.some(other => {
       const b = other.authorization as Basis | undefined;
-      return FENCED.has(other.kind) && OPEN.has(other.state) && b?.run === basis.run && typeof b.seq === 'number' && b.seq < basis.seq!;
+      return (FENCED.has(other.kind) || other.kind === 'hoopoe.send') && OPEN.has(other.state)
+        && b?.run === basis.run && typeof b.seq === 'number' && b.seq < basis.seq!;
     })) return 'defer';
     const completionBlocked = effect.kind === 'hoopoe.update' && (effect.input as { status?: string }).status === 'completed'
       && others.some(other => OPEN.has(other.state));

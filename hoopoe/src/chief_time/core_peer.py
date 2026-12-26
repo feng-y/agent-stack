@@ -302,7 +302,9 @@ def local_call(catalog, op, args):
                 else:
                     snapshot=native_execution.command(store,todo,"state",{"after":2147483647},request)
                     task=snapshot["task"]
-                    data={"runtime":task["runtime"],"model":task["model"],"epoch":task["epoch"],"pending":bool(snapshot["pending"]),"selection":snapshot.get("selection"),"turns":snapshot.get("turns",[]),"requests":snapshot.get("requests",[]),"stop":snapshot.get("stop"),"queue":snapshot.get("queue",[]),"queueBlock":snapshot.get("queueBlock"),"pipelineStage":snapshot.get("pipelineStage")}
+                    data={"cwd":task["cwd"],"readOnly":bool(task["readOnly"]) if "readOnly" in task else None,
+                          "permissionMode":task.get("permissionMode"),
+                          "runtime":task["runtime"],"model":task["model"],"epoch":task["epoch"],"pending":bool(snapshot["pending"]),"selection":snapshot.get("selection"),"turns":snapshot.get("turns",[]),"requests":snapshot.get("requests",[]),"stop":snapshot.get("stop"),"queue":snapshot.get("queue",[]),"queueBlock":snapshot.get("queueBlock"),"pipelineStage":snapshot.get("pipelineStage")}
         else:
             fields = {"state": {"goal"}, "skills": {"goal"}, "agent": {"goal", "agent"}, "message": {"goal", "profile", "messageId", "body"},
                       "artifact": {"goal", "profile", "artifact", "version"},

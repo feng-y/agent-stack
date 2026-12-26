@@ -20,6 +20,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from . import __version__
 from . import delivery, followup, group, handoff, push_bridge, task_feedback
 from .bridge import HC, HCError, same_identity
+from .superagent_effects import queued_sends
 from .rook import fresh
 from .store import SCHEMA_VERSION, Conflict, Store, decode, encode, engine, now
 from .views import goal_roots, inspect_todo, valid_goal_name
@@ -178,6 +179,34 @@ def history_asks(s, todos_by_id):
     return out
 
 
+def worker_launch(s, worker):
+    """Only the current binding's confirmed launch. Never forward argv or arbitrary receipt fields."""
+    row = s.row("""
+        SELECT a.receipt FROM actions a JOIN inbox i ON i.id='launch:'||a.id
+         WHERE a.todo_id=? AND a.worker_id=? AND a.kind='launch'
+           AND a.state='confirmed' AND a.association='bound'
+           AND i.created>=? AND json_extract(i.payload,'$.address')=?
+           AND NOT EXISTS (SELECT 1 FROM binding_history h WHERE h.member_id=a.worker_id AND h.retired_at>=i.created)
+         ORDER BY i.created DESC,a.rowid DESC LIMIT 1
+    """, (worker["todo_id"], worker["worker_id"], worker["joined_at"], worker["address"]))
+    receipt = decode(row["receipt"]) if row else None
+    if not isinstance(receipt, dict) or not isinstance(receipt.get("effective_entry_point"), str):
+        return None
+    fields = {"entryPoint":"effective_entry_point", "cwd":"cwd", "model":"model",
+              "sandbox":"sandbox", "sandboxProvenance":"sandbox_provenance",
+              "approval":"approval", "approvalProvenance":"approval_provenance",
+              "configurationSource":"configuration_source"}
+    result = {key:receipt[name] for key,name in fields.items() if isinstance(receipt.get(name),str)}
+    for key in ("sandbox", "approval"):
+        if key in result and not re.fullmatch(r"[a-zA-Z0-9_-]+", result[key]):
+            result[key] = "--profile" if result[key].startswith("--profile ") else "--config"
+    overrides = receipt.get("overrides")
+    model = overrides.get("model") if isinstance(overrides,dict) else None
+    if isinstance(model,dict) and isinstance(model.get("source"),str):
+        result["modelSource"] = model["source"]
+    return result
+
+
 def projection(s):
     """The one count model behind the tree, overview, header and Agents panel: pending = distinct Agents with an open Ask."""
     todos_by_id = {r["id"]: s.todo(r["id"]) for r in s.rows("SELECT id FROM todos")}
@@ -203,7 +232,7 @@ def projection(s):
             (t["id"], w["worker_id"]))] if has_table(s, "work_items") else []
         current = next((r for r in items if r["status"] in ("active", "reviewing", "blocked")), None)
         agents.append({"id": w["worker_id"], "handle": t["id"], "address": w["address"],
-                       "runtime": (w["binding"] or {}).get("app") or "unknown",
+                       "runtime": (w["binding"] or {}).get("app") or "unknown", "launch": worker_launch(s, w),
                        "nativeStatus": (w["observed"] or {}).get("status") or "unobserved",
                        "group": group_name, "asks": mine, "todoId": t["id"], "goal": t["goal"],
                        "conclusion": label_status(t), "nextAction": t["next_action"], "evidence": t["evidence"],
@@ -753,17 +782,22 @@ def message_dto(s, r):
             "deliveryTodoIds": reviewed, **({"feedbackReceipt":r["feedback_receipt"]} if "feedback_receipt" in r else {})}
 
 
-def dispatch_list(s, todo_id=None):
+def dispatch_list(s, todo_id=None, queued=None):
+    queued = queued or queued_sends(s)
     where = " AND todo_id=?" if todo_id else ""
     args = (todo_id,) if todo_id else ()
-    sql = ("SELECT id,todo_id,kind,target,intent,state,receipt,worker_id,created,updated "
+    sql = ("SELECT id,todo_id,kind,target,intent,state,receipt,worker_id,created,updated,sender "
            "FROM actions WHERE kind IN ('send','launch','rook')" + where + " ORDER BY created,id")
     out = []
     for a in s.rows(sql, args):
         intent = decode(a["intent"]) or {}
+        if a["kind"] == "send" and "ciFeedback" in intent:
+            continue
         receipt = decode(a["receipt"]) or {}
         mapped = {"prepared": "prepared", "confirmed": "succeeded", "unknown": "unknown",
                   "absent": "failed", "cancelled": "cancelled"}.get(a["state"], a["state"])
+        if queued(a):
+            mapped = "queued"
         out.append({"id": "dispatch:" + a["id"], "todoId": a["todo_id"], "kind": a["kind"],
                     "target": decode(a["target"]), "workerId": a["worker_id"],
                     "candidateSha": intent.get("candidateSha") or intent.get("candidate_sha"),
@@ -806,14 +840,16 @@ def get_state(s, q):
     bot = m.get("developmentBot")
     bindings = runtime_catalog.bindings(s.root)
     start_readiness, _ = workbench_start(s, m, p, bindings)
+    queued = queued_sends(s)
+    dispatches = dispatch_list(s, q.get("todo") or None, queued)
     return {"served": served(s),
             "profile": {"id": p["id"], "mode": p["mode"], "health": p["health"], "generation": p["generation"], "bindingPresent": bool(p["binding"]),
                         "observedAt": p["observed_at"], "frozen": bool(p["transfer_id"])},
             "members": members(s, lambda m: not m["ended"]), "todos": items,
-            "dispatches": dispatch_list(s, q.get("todo") or None),
-            "messages": [message_dto(s, chat_receipt(s, r)) for r in group.timeline(s, limit, q.get("todo") or None, q.get("thread") or None, patrol == "true")],
+            "dispatches": dispatches,
+            "messages": [message_dto(s, chat_receipt(s, r)) for r in group.timeline(s, limit, q.get("todo") or None, q.get("thread") or None, patrol == "true", queued)],
             "messageLimit": limit, "patrolCount": group.patrol_count(s),
-            "management": management(s),
+            "management": management(s, queued=queued),
             "unreadOutbox": s.row("SELECT COUNT(*) AS n FROM outbox WHERE seen=0")["n"],
             "thread": {**{k: m.get(k) for k in ("project", "title", "source")}, "goal": thread_goal(m),
                        "chiefStart": m.get("chiefStart"),
@@ -821,7 +857,7 @@ def get_state(s, q):
                        "deliveryDueAt": explicit_epoch(m, "deliveryDueAt"),
                        "deliveredAt": explicit_epoch(m, "deliveredAt"),
                        "progress": progress(s), "artifacts": state_artifacts(s, m),
-                       "dispatches": dispatch_list(s, q.get("todo") or None),
+                       "dispatches": dispatches,
                        "phases": phases, "planState": "recorded" if phases else "none",
                        "pipeline": pipeline.project(s, m.get("pipeline")),
                        **({"developmentBot": {k:bot[k] for k in ("id","name","version")}} if bot else {}),
@@ -1062,8 +1098,9 @@ def native_snapshot(s, member_id):
             "routeState": w["route_state"], **snap}
 
 
-def management(s, limit=120):
+def management(s, limit=120, queued=None):
     """Structured management actions. Anything without a known ledger kind stays in raw evidence."""
+    queued = queued or queued_sends(s)
     kinds = {"send": "dispatch", "launch": "launch", "merge": "merge", "retire": "retire"}
     items = []
     for a in s.rows("SELECT * FROM actions ORDER BY COALESCE(created,updated) DESC,id DESC LIMIT ?", (limit,)):
@@ -1071,10 +1108,12 @@ def management(s, limit=120):
         if not kind:
             continue
         intent, receipt = decode(a["intent"]) or {}, decode(a["receipt"])
+        if a["kind"] == "send" and "ciFeedback" in intent:
+            kind = "ci_feedback"
         items.append({"id": "action:" + a["id"], "kind": kind, "todoId": a["todo_id"],
                       "workerId": a["worker_id"], "actor": "Human" if a["sender"] == "human" else "Chief",
                       "target": reviewer_handle(s, a["worker_id"]) if a["worker_id"] else a["todo_id"],
-                      "body": (intent.get("message") or "")[:400], "state": a["state"],
+                      "body": (intent.get("message") or "")[:400], "state": "queued" if queued(a) else a["state"],
                       "effect": (receipt.get("state") if isinstance(receipt, dict) else receipt) or "",
                       "created": a["created"] or a["updated"]})
     for r in s.rows("SELECT * FROM delivery_reviews ORDER BY updated DESC,id DESC LIMIT ?", (limit,)):

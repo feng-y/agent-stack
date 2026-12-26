@@ -163,7 +163,7 @@ def development_observation(s, todo):
         return None
     launch = s.row("""
         SELECT a.id,a.created,a.state,a.association,w.worker_id,w.native_session,
-               w.binding,json_extract(a.intent,'$.runtime.kind') AS runtime
+               w.binding
           FROM actions a LEFT JOIN workers w ON w.todo_id=a.todo_id AND w.worker_id=a.worker_id
          WHERE a.todo_id=? AND (a.goal_revision IS NULL OR a.goal_revision=?) AND a.kind='launch'
            AND json_extract(a.intent,'$.dispatch_receipts')=1
@@ -180,7 +180,7 @@ def development_observation(s, todo):
     send=s.row("""
         SELECT id,state,updated,target,native_session,intent FROM actions
          WHERE todo_id=? AND worker_id=? AND kind='send' AND created>=?
-           AND state IN ('prepared','unknown','confirmed')
+           AND state IN ('prepared','unknown','confirmed') AND json_extract(intent,'$.ciFeedback') IS NULL
          ORDER BY (json_extract(intent,'$.repair_of') IS NOT NULL) DESC,created DESC,rowid DESC LIMIT 1
     """,(todo,launch["worker_id"],launch["created"]))
     if not send or send["state"]=="prepared":
@@ -201,7 +201,7 @@ def development_observation(s, todo):
                          ("dispatch-report:"+attempt,todo))
             if report and all(decode(report["payload"]).get(k)==v for k,v in expected.items()):
                 state,when="candidate_reported",report["created"]
-    return {"source":"hc","stage":"development","runtime":launch["runtime"] or decode(launch["binding"])["app"],
+    return {"source":"hc","stage":"development","runtime":decode(launch["binding"]).get("app") or "unknown",
             "state":state,"updatedAt":when,"dispatch":send["id"]}
 
 
@@ -210,3 +210,59 @@ def require_candidate(s, todo, path, candidate):
     if last and ((last["report"] or {}).get("candidate") != candidate or not last["input"]):
         raise Conflict("managed development requires exact input and a candidate report from the current Dispatch")
     return last["id"] if last else None
+
+
+class CiReadbackPending(Conflict):
+    """The original candidate is still current, but the forge has not confirmed its checks."""
+
+
+def ci_feedback(s, todo, *, queued=None):
+    """Pin the current CI readback to the reported input, never a replacement route."""
+    from . import pipeline_observed
+    from .store import route_epoch
+    facts = pipeline_observed.current(s, todo)
+    ci, merge = facts.get("ci", {}), facts.get("merge", {})
+    confirmed = ci.get("confirmed") and merge.get("confirmed")
+    if merge.get("status") != "opened" or (confirmed and ci.get("status") != "blocked"):
+        return None
+    if not confirmed and not queued:
+        return None
+    t = s.todo(todo)
+    if not s.ready(t) or "send" not in t["authority"]:
+        return None
+    dispatch = next(iter(project(s, todo)), None)
+    if not dispatch or dispatch["state"] != "candidate_reported" or not dispatch["worktree"]:
+        return None
+    report = dispatch["report"]
+    if report["candidate"] != merge["candidate"] or report["worker"] != dispatch["workerId"]:
+        return None
+    observed = development_observation(s, todo)
+    if not observed or observed["state"] != "candidate_reported" or observed["dispatch"] != report["action"]:
+        return None
+    owner = s.row("""
+        SELECT w.binding,w.worktree,w.native_session,a.target FROM workers w JOIN actions a
+          ON a.worker_id=w.worker_id AND a.todo_id=w.todo_id
+         WHERE w.todo_id=? AND w.worker_id=? AND w.route_state='bound' AND a.id=?
+    """, (todo, report["worker"], report["action"]))
+    if (not owner or owner["worktree"] != dispatch["worktree"] or not owner["native_session"]
+            or owner["native_session"] != report["session"] or decode(owner["binding"]) != decode(owner["target"])):
+        return None
+    pin = {"todo": todo, "goalRevision": t["work_revision"], "candidate": merge["candidate"],
+           "dispatch": dispatch["id"], "worktree": dispatch["worktree"], "workerId": report["worker"],
+           "address": report["address"], "routeEpoch": route_epoch(decode(owner["binding"])),
+           "pipeline": merge["pipeline"], "base": merge["base"]}
+    if not confirmed:
+        if all(queued.get(key) == value for key, value in pin.items()):
+            raise CiReadbackPending("CI readback is unconfirmed")
+        return None
+    return {**pin, "checks": ci["checks"]}
+
+
+def guard_ci_feedback(s, todo, worker, expected):
+    current = ci_feedback(s, todo, queued=expected)
+    if not current or worker != current["workerId"] or not expected.get("checks"):
+        raise Conflict("CI feedback no longer matches the reported candidate and Worker")
+    # Only the checks named in the message are pinned. Other jobs may finish while the Worker is busy.
+    current["checks"] = {name: current["checks"].get(name) for name in expected["checks"]}
+    if current != expected:
+        raise Conflict("CI feedback no longer matches the reported candidate and Worker")

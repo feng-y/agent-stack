@@ -515,7 +515,9 @@ def patrol_count(s):
     return s.row("SELECT COUNT(*) AS n FROM group_native WHERE "+PATROL_RECORD)["n"]
 
 
-def timeline(s,limit=120,todo=None,thread=None,include_patrol=False):
+def timeline(s,limit=120,todo=None,thread=None,include_patrol=False,queued=None):
+    from .superagent_effects import queued_sends
+    queued=queued or queued_sends(s)
     # One canonical copy of each direction: human input, action, native record,
     # management disposition. No model-generated imitation of Worker speech.
     rows=[]
@@ -559,7 +561,8 @@ def timeline(s,limit=120,todo=None,thread=None,include_patrol=False):
         # Only linked native evidence makes a message Replied. Working is a
         # recipient observation, not proof that this exact message was read.
         if reply:delivery="replied"
-        elif a["state"]=="prepared":delivery="queued" if a["sender"]=="human" or (a["association"] or "").startswith("reply:") else "prepared"
+        elif queued(a):delivery="queued"
+        elif a["state"]=="prepared":delivery="queued" if (a["association"] or "").startswith("reply:") else "prepared"
         elif a["state"]=="confirmed":
             managed=s.row("SELECT 1 FROM actions WHERE todo_id=? AND worker_id=? AND kind='launch' "
                           "AND json_extract(intent,'$.dispatch_receipts')=1 LIMIT 1",(a["todo_id"],a["worker_id"]))

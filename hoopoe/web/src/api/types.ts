@@ -243,6 +243,10 @@ export interface AgentDto {
   handle: string;
   address: string;
   runtime: string;
+  launch?: {
+    entryPoint: string; cwd?: string; model?: string; modelSource?: string; configurationSource?: string;
+    sandbox?: string; sandboxProvenance?: string; approval?: string; approvalProvenance?: string;
+  } | null;
   nativeStatus: string; // the runtime's own state; never a delivery or acceptance claim
   group: AgentGroup;
   asks: string[];

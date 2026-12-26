@@ -49,13 +49,17 @@ class NativeExecutionRoutingTests(unittest.TestCase):
             def wire(_,req):
                 called.append(req)
                 task={"id":profile+":work","cwd":path,"runtime":req.get("runtime","codex"),
-                      "model":req.get("model"),"epoch":2}
+                      "model":req.get("model"),"epoch":2,"readOnly":0,"permissionMode":None}
                 if req["op"]=="state":
                     return {"instance":"fixture","task":task,"events":[],"pending":[],"turns":[]}
                 if req["op"]=="select":return task
                 if req["op"]=="submit":return {"replayed":False}
                 raise AssertionError(req)
             with patch.object(native_execution,"configured_socket",return_value="/fixture.sock"),patch.object(native_execution,"local_request",side_effect=wire):
+                state=core_peer.local_call(catalog,"native-runtime-state",{"goal":"task"})["data"]
+                self.assertEqual(state["cwd"],path)
+                self.assertIs(state["readOnly"],False)
+                self.assertIsNone(state["permissionMode"])
                 selected=core_peer.local_call(catalog,"native-runtime-select",
                     {"goal":"task","profile":profile,"runtime":"claude","model":"selected-model","epoch":"1","expectModel":""})
                 self.assertEqual(selected["status"],200,selected)
@@ -66,7 +70,7 @@ class NativeExecutionRoutingTests(unittest.TestCase):
                 wrong=core_peer.local_call(catalog,"native-runtime-submit",
                     {"goal":"task","profile":"stale","epoch":"2","turn":"b"*32,"text":"Do not send"})
                 self.assertEqual(wrong["status"],409)
-            self.assertEqual([r["op"] for r in called],["state","select","state","submit"])
+            self.assertEqual([r["op"] for r in called],["state","state","select","state","submit"])
             self.assertEqual(called[-1]["task"],profile+":work")
 
     def test_governed_review_exposes_matching_interactions_not_arbitrary_turns(self):

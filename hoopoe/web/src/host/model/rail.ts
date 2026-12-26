@@ -55,7 +55,7 @@ export function railModel(records: TaskRecords, execution: ExecutionReading, now
     // The reviewer is named by the review it is bound to, never by the Goal it happens to share.
     const review = goals.find(t => t.latestReview?.current && (t.latestReview.reviewer === a.id || t.latestReview.reviewerHandle === a.handle));
     const goal = review ? `独立验收 · ${review.goal}` : goals.length > 1 ? goals.find(t => t.id === a.todoId)?.goal ?? '未记录具体分工' : '';
-    return { id: a.id, name: agentRuntimeName(a.runtime), address: a.address, turn, label: turnLabel(a, turn, stale), task: excerpt(tidy(goal), 48), note: note.text, at: note.at ? dayTime(note.at) : '' };
+    return { id: a.id, name: [agentRuntimeName(a.runtime), a.launch?.model].filter(Boolean).join(' · '), address: a.address, turn, label: turnLabel(a, turn, stale), task: excerpt(tidy(goal), 48), note: note.text, at: note.at ? dayTime(note.at) : '' };
   });
   // A native Pipeline runs its Worker without a bound Agent; its receipt is all there is to show.
   const seen = execution.worker;
