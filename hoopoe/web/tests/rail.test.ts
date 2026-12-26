@@ -67,8 +67,18 @@ test('the counts beside each other add up to every open Thread', () => {
   const task = (thread: string, workStatus: string, other = {}) => ({ thread: 'id of ' + thread, title: thread, goal: '', channel: 'rook', updated: 1, counts: { asks: 0 }, inbox: [], stalled: [], stage: null, progress: { done: 0, total: 1 }, workStatus, ...other });
   const tasks = [task('任务甲', 'active'), task('任务乙', 'active', { inbox: [{ kind: 'answer', id: 'a', title: 'q', since: 1 }] }), task('任务丙', 'blocked'), task('任务丁', 'waiting'), task('任务戊', 'not_started'), task('任务己', 'completed')] as unknown as Parameters<typeof sortTasks>[0];
   const model = sidebarModel({ tasks, unreadable: 0, channels: [{ name: 'rook', repo: '/r', worktreeRoot: '/w' }], preferences: {}, goal: null, project: 'rook', query: '' });
-  assert.deepEqual([model.open, model.counts.attention, model.counts.active, model.counts.follow, model.counts.rest, model.counts.history], [5, 1, 1, 1, 2, 1]);
+  const { all: _, ...sorted } = sortTasks(tasks);
+  assert.deepEqual(Object.fromEntries(Object.entries(sorted).map(([k, v]) => [k, v.length])), { attention: 1, active: 1, follow: 1, rest: 2, history: 1 });
+  assert.equal(model.attention, 1);
   assert.deepEqual(model.projects.map(p => [p.name, p.waiting, p.threads.map(t => t.name)]), [['rook', 1, ['任务乙', '任务丙', '任务甲', '任务丁', '任务戊']]]);
   const found = sidebarModel({ tasks, unreadable: 0, channels: [{ name: 'rook', repo: '/r', worktreeRoot: '/w' }], preferences: {}, goal: null, project: null, query: '己' });
   assert.deepEqual(found.projects[0]!.threads.map(t => t.name), ['任务己'], 'search also reaches finished work');
+});
+
+test('a long project shows five Threads and the open one until it is unfolded', () => {
+  const tasks = Array.from({ length: 8 }, (_, i) => ({ thread: 't' + i, title: '任务' + i, goal: '', channel: 'rook', updated: 9 - i, counts: { asks: 0 }, inbox: [], stalled: [], stage: null, progress: { done: 0, total: 1 }, workStatus: 'active' })) as unknown as Parameters<typeof sortTasks>[0];
+  const rook = (goal: string | null, full?: boolean) => sidebarModel({ tasks, unreadable: 0, channels: [{ name: 'rook', repo: '/r', worktreeRoot: '/w' }], preferences: { rook: { full } }, goal, project: 'rook', query: '' }).projects[0]!;
+  assert.deepEqual([rook(null).threads.map(t => t.name), rook(null).hidden], [['任务0', '任务1', '任务2', '任务3', '任务4'], 3]);
+  assert.deepEqual([rook('t7').threads.at(-1)!.name, rook('t7').hidden], ['任务7', 2]);
+  assert.deepEqual([rook(null, true).threads.length, rook(null, true).hidden], [8, 0]);
 });

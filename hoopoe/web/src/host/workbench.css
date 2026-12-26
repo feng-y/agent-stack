@@ -86,55 +86,42 @@
 .peer-apple .peer-search input:focus-visible { outline: 0; }
 .peer-search input::placeholder { color: var(--peer-sub); opacity: 1; }
 .peer-search kbd { color: var(--peer-muted); font: inherit; font-size: 12px; }
-.peer-apple .peer-workspace-overview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 8px; border-radius: 12px; background: var(--peer-bg); box-shadow: 0 0 0 1px #0000000a, 0 1px 2px #0000000a; }
-.peer-workspace-overview > div:first-child { display: flex; align-items: center; justify-content: space-between; padding: 0 4px 0 8px; }
-.peer-workspace-overview .peer-plain { min-height: 24px; color: var(--peer-muted); font-size: 12px; }
-.peer-workspace-counters, .peer-workspace-rest { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.peer-workspace-rest { grid-template-columns: 1fr 1fr; gap: 8px; }
-.peer-workspace-overview :is(.peer-workspace-counters, .peer-workspace-rest) button { min-width: 0; padding: 4px 0; border: 0; border-radius: 8px; background: none; color: var(--peer-muted); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
-.peer-workspace-counters button { display: grid; justify-items: center; }
-.peer-workspace-counters button > span { display: flex; align-items: center; gap: 4px; }
-.peer-workspace-counters button b { color: var(--peer-text); font-size: 16px; line-height: 24px; font-variant-numeric: tabular-nums; }
-.peer-workspace-overview .peer-workspace-rest button { height: 28px; padding: 0; background: var(--peer-side); text-align: center; }
-.peer-workspace-rest b { margin-inline-start: 6px; color: var(--peer-text); font-variant-numeric: tabular-nums; }
-.peer-workspace-overview :is(.peer-workspace-counters, .peer-workspace-rest) button:is(:hover, [aria-pressed=true]) { background: var(--peer-soft); }
-.peer-workspace-overview small { padding-inline: 8px; color: var(--peer-muted); font-size: 12px; }
+.peer-entries > small { padding-inline: 32px 8px; color: var(--peer-muted); font-size: 12px; }
 .peer-apple .peer-task-list { flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 0 20px; scrollbar-width: thin; mask: linear-gradient(#000 calc(100% - 24px), #0000); }
-.peer-project-heading { display: flex; align-items: center; justify-content: space-between; margin: 0 -8px; padding: 8px 8px 4px 18px; border-top: 1px solid var(--peer-line); color: var(--peer-muted); }
+.peer-project-heading { display: flex; align-items: center; justify-content: space-between; padding: 8px 0 0 8px; color: var(--peer-muted); }
 .peer-project-heading small { font-size: 12px; }
-.peer-project { margin-bottom: 8px; }
+.peer-project + .peer-project { margin-top: 2px; }
+.peer-project:has(.peer-project-threads) { margin-bottom: 12px; }
 .peer-apple .peer-project-header { display: flex; align-items: center; gap: 0; border-radius: 8px; }
-.peer-apple .peer-project-row { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 32px; box-sizing: border-box; margin: 0; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; font-weight: 500; text-align: start; cursor: pointer; }
-.peer-project-row > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.peer-apple .peer-project-row > svg { flex: none; margin-inline-start: auto; color: var(--peer-muted); transition: transform .12s; transform: none; }
-.peer-project-row > .peer-count { margin-inline-start: auto; } .peer-project-row > .peer-count + svg { margin-inline-start: 0 !important; }
-.peer-apple .peer-project-row[aria-expanded=true] > svg { transform: rotate(90deg); }
-.peer-letter { flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 5px; color: #fff; font-style: normal; font-size: 12px; font-weight: 600; line-height: 1; }
+.peer-project-header:hover { background: var(--peer-soft); }
+.peer-apple .peer-project-row { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; height: 32px; box-sizing: border-box; margin: 0; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--peer-sub); font: inherit; text-align: start; cursor: pointer; }
+.peer-project-row > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.peer-apple .peer-project-row > svg { flex: none; color: var(--peer-muted); transform: none; }
 .peer-apple .peer-project-action { flex: none; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--peer-muted); cursor: pointer; }
-.peer-apple .peer-project-header .peer-project-action { width: 24px; }
-/* The pin takes the fold arrow's place while the row is pointed at, so names keep their width. */
+/* The actions lie over the end of the row, seen when the pointer or the keyboard is on it; a pin that is set stays. */
 .peer-project-header { position: relative; }
-.peer-project-header .peer-project-action[aria-pressed] { position: absolute; inset-inline-end: 26px; }
-.peer-project-header .peer-project-action[aria-pressed=false] { opacity: 0; }
-.peer-project-header:is(:hover, :focus-within) .peer-project-action { opacity: 1; }
-.peer-apple .peer-project-header:is(:hover, :focus-within, :has([aria-pressed=true])) .peer-project-row > svg { visibility: hidden; }
+.peer-project-header .peer-project-action { position: absolute; inset-inline-end: 4px; }
+.peer-project-header .peer-project-action:not([aria-pressed]) { inset-inline-end: 32px; }
+.peer-project-header:not(:hover, :focus-within) .peer-project-action:not([aria-pressed=true]) { opacity: 0; }
+.peer-apple .peer-project-header:has([aria-pressed=true]) .peer-project-row { padding-inline-end: 36px; }
+.peer-apple .peer-project-header:is(:hover, :focus-within) .peer-project-row { padding-inline-end: 64px; }
 .peer-project-action[aria-pressed=true] svg { fill: currentColor; }
-.peer-apple :is(.peer-project-row, .peer-project-action):hover { background: var(--peer-soft); color: var(--peer-text); }
+.peer-apple .peer-project-action:hover { background: var(--peer-pick); color: var(--peer-text); }
+.peer-apple .peer-project-row:hover { background: none; color: var(--peer-text); }
 .peer-project-action:disabled { opacity: .45; cursor: default; }
-.peer-apple .peer-project-threads { display: grid; gap: 2px; margin: 2px 0 0; padding: 0; border: 0; }
-[data-chief-time].peer-apple .peer-project-threads > p { margin: 4px 0 4px 34px; }
-.peer-apple .peer-thread-tree-row { display: flex; align-items: center; gap: 12px; width: 100%; box-sizing: border-box; margin: 0; padding: 5px 8px 5px 13px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; line-height: 20px; text-align: start; cursor: pointer; scroll-margin: 8px 0 28px; }
+.peer-apple .peer-project-threads { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin: 2px 0 0; padding: 0; border: 0; }
+.peer-apple .peer-thread-tree-row { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; box-sizing: border-box; margin: 0; padding: 0 12px 0 32px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; scroll-margin: 8px 0 28px; }
 .peer-thread-tree-row:hover { background: var(--peer-soft); }
 .peer-apple .peer-thread-tree-row[aria-current=page] { background: var(--peer-pick); color: inherit; font-weight: 400; }
-.peer-thread-tree-row > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.peer-thread-tree-row small { display: block; overflow: hidden; color: var(--peer-muted); font-size: 12px; line-height: 18px; text-overflow: ellipsis; }
+.peer-thread-tree-row > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.peer-apple .peer-thread-more { color: var(--peer-muted); }
 .peer-nav-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--idle-dot); }
 .peer-nav-dot:is([data-state=wait], [data-turn=waiting]) { background: var(--wait-dot); }
 .peer-nav-dot:is([data-state=stop], [data-turn=error]) { background: var(--stop-dot); }
 .peer-nav-dot:is([data-state=run], [data-turn=working]) { background: var(--run-dot); }
 .peer-nav-dot:is([data-state=done], [data-turn=done]) { background: var(--ok-dot); }
-/* Which workspace, first in the column. The dot says connected; words appear only when something is wrong. */
-.peer-workspace-switch { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; height: 32px; box-sizing: border-box; padding-inline: 8px; border-radius: 8px; }
+/* Which workspace, first in the bar: everything under it belongs to it. The dot says connected; words appear only when something is wrong. */
+.peer-workspace-switch { position: relative; display: flex; flex: 0 1 200px; align-items: center; gap: 8px; min-width: 88px; height: 32px; box-sizing: border-box; padding-inline: 8px; font-size: 14px; border-radius: 8px; }
 .peer-workspace-switch:hover { background: var(--peer-soft); }
 .peer-workspace-switch::before { content: ''; flex: none; width: 8px; height: 8px; margin: 4px; border-radius: 50%; background: var(--idle-dot); }
 .peer-workspace-switch:has([data-state=done])::before { background: var(--ok-dot); }
@@ -144,7 +131,7 @@
 .peer-workspace-switch small:not([role], [data-state=stop]) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 .peer-apple .peer-body > .peer-tasks { container-type: inline-size; }
-@container (max-width: 236px) { .peer-workspace-counters .peer-nav-dot, .peer-search kbd { display: none; } }
+@container (max-width: 236px) { .peer-search kbd { display: none; } }
 
 /* Middle: the conversation */
 .peer-apple .peer-thread { grid-column: 2; position: relative; display: flex; flex-direction: column; gap: 0; min-width: 0; min-height: 0; padding: 0; }
@@ -318,7 +305,7 @@ td > .ct-mark { margin-inline-end: 6px; }
 .peer-apple .peer-thread-table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
 .peer-apple .peer-thread-table :is(th, td) { padding: 10px 16px 10px 0; border: 0; border-bottom: 1px solid var(--peer-line); background: none; text-align: start; vertical-align: baseline; }
 .peer-apple .peer-thread-table th { padding-block: 4px; color: var(--peer-muted); font-size: 12px; font-weight: 500; }
-.peer-apple .peer-thread-table tbody tr:hover { background: var(--peer-side); } .peer-apple .peer-thread-table tbody tr:last-child td { border-bottom: 0; }
+.peer-apple .peer-thread-table tbody tr { cursor: pointer; } .peer-apple .peer-thread-table tbody tr:hover { background: var(--peer-side); } .peer-apple .peer-thread-table tbody tr:last-child td { border-bottom: 0; }
 .peer-apple .peer-thread-link { padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 500; text-align: start; cursor: pointer; } .peer-thread-link:hover { text-decoration: underline; }
 .peer-thread-table td small { display: block; color: var(--peer-muted); font-size: 13px; }
 .peer-inbox-kind { display: inline-block; padding: 0 8px; border-radius: 6px; background: var(--wait-bg); color: var(--wait); font-size: 12px; font-weight: 500; line-height: 20px; white-space: nowrap; }
@@ -339,10 +326,11 @@ td > .ct-mark { margin-inline-end: 6px; }
 .peer-apple .peer-body[data-narrow] > :is(.peer-tasks, .peer-agents):not([data-mobile-open]) { display: none; }
 .peer-body[data-narrow] .peer-map { display: none; }
 @media (max-width: 1075px) { .peer-tab:not([data-current]) { display: none; } }
-@media (hover: none) { .peer-search kbd { display: none; } .peer-project-header .peer-project-action[aria-pressed] { position: static; opacity: 1; } .peer-apple .peer-project-header .peer-project-row > svg { visibility: visible !important; } }
+@media (hover: none) { .peer-search kbd { display: none; } .peer-project-header .peer-project-action.peer-project-action.peer-project-action { opacity: 1; } .peer-apple .peer-project-header.peer-project-header .peer-project-row { padding-inline-end: 64px; } }
 @media (max-width: 620px) {
   [data-chief-time].ct-root.peer-root.peer-apple { --peer-bar-height: calc(48px + env(safe-area-inset-top)); }
   .peer-apple .peer-bar { padding: env(safe-area-inset-top) 8px 0; }
+  .peer-workspace-switch { flex-basis: 136px; }
   .peer-apple .peer-body[data-narrow] > :is(.peer-tasks, .peer-agents) { inset-inline: 0; width: auto; border: 0; }
   .peer-apple .peer-body[data-narrow] > .peer-tasks { padding: 12px 12px max(12px, env(safe-area-inset-bottom)); }
   .peer-body[data-narrow] .peer-rail { border: 0; }

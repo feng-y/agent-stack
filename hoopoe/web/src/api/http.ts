@@ -158,7 +158,9 @@ export const peers = {
   removeMachine: (key: string) => machineCall<{ key: string }>('machines/remove', { key }),
   updates: (signal?: AbortSignal) => machineCall<UpdatesDto>('machines/update', undefined, signal),
   /** Another machine answers when it is done; this one only says that it started. */
-  updateMachine: (key: string, version: string) => machineCall<{ started: true } | { ok: boolean; text: string }>('machines/update', { key, version }),
+  updateMachine: (key: string, version: string) => machineCall<{ started: true } | { ok: boolean; text: string; moved?: true }>('machines/update', { key, version }),
+  /** Find the Hoopoe that machine runs now. */
+  reconnectMachine: (key: string) => machineCall<{ ok: boolean; text: string; moved?: true }>('machines/reconnect', { key }),
   sshAdd: (ssh: string) => machineCall<SshProbeDto>('machines/ssh-add', { ssh }),
   discover: (key: string, signal?: AbortSignal) => machineCall<DiscoveryDto>(`${machinePath(key)}/discover`, undefined, signal),
 

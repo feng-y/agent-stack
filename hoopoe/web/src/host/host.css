@@ -417,7 +417,6 @@ body { min-width: 320px; }
 }
 .peer-project-row svg { flex:none; color:var(--peer-green); }
 .peer-project-row span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.peer-project-row[aria-expanded=true] svg:first-child { transform:rotate(90deg); }
 .peer-project-row:hover,.peer-project-row[aria-current=page],.peer-project-action[aria-pressed=true] { background:var(--peer-soft); color:var(--peer-green); }
 .peer-project-row[aria-current=page] { border-color:var(--peer-line); }
 .peer-project-action { flex:none; width:25px; height:29px; }

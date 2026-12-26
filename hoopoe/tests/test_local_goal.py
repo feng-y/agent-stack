@@ -133,3 +133,8 @@ class LocalGoal(unittest.TestCase):
             run("--goal",name,"add","work",name,"--acceptance","test")
         self.assertEqual({"one":"one","two":"two"},{r["goal"]:r["todos"][0]["goal"] for r in run("goals")})
         self.assertFalse((self.base/"state/chief/default").exists())
+        # A mistyped Task ID says so; it never leaves an empty Task in the list.
+        for scope in (("--goal","onee"),("--root",str(self.base/"state/chief/goals/onee"))):
+            typo=subprocess.run([sys.executable,"-m","chief_time",*scope,"status"],env=env,capture_output=True,text=True)
+            self.assertEqual((2,{"error":"no Task named onee"}),(typo.returncode,json.loads(typo.stderr)))
+        self.assertEqual(["one","two"],sorted(r["goal"] for r in run("goals")))

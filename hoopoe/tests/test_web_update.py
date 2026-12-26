@@ -62,6 +62,14 @@ class WebUpdateTest(test_web_api.WebApiTest):
             self.assertEqual(run.call_count, 1)
         self.assertEqual(self.request("machines/update", {"key": "dev", "version": "v9.0.0"}, origin="https://example.invalid")[0], 403)
 
+    def test_a_workspace_is_reconnected_only_from_this_machine(self):
+        with patch.object(core_bridge, "run", return_value={"ok": True, "text": ""}) as run:
+            self.assertEqual(self.request("machines/reconnect", {"key": "dev"})[:2], (200, {"ok": True, "text": ""}))
+            run.assert_called_once_with("reconnect-peer", "dev", timeout=45)
+            self.assertEqual([self.request("machines/reconnect", {"key": k})[0] for k in ("local", "-x")], [400, 400])
+            self.assertEqual(self.request("machines/reconnect", {"key": "dev"}, origin="https://example.invalid")[0], 403)
+            self.assertEqual(run.call_count, 1)
+
     def test_an_unreadable_release_page_is_no_error(self):
         def fail():
             raise release_update.UpdateError("下载失败")

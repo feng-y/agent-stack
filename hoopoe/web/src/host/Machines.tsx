@@ -44,6 +44,7 @@ function Machine({ machine: m, current, preferred, ours, newest, onPrefer, onCon
   const [read] = useState(() => (signal: AbortSignal) => peers.status(m.key, signal)), { data, down } = useRead(read, 0, 15000);
   const [mode, setMode] = useState<'' | 'rename' | 'remove'>(''), [name, setName] = useState(m.label), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const act = async (work: () => Promise<unknown>, done: () => void) => { setBusy(true); setError(''); try { await work(); setMode(''); done(); onChanged(); } catch (e) { setError(why(e)); } finally { setBusy(false); } };
+  const moved = () => { onOpen(); location.reload(); }; // its Tasks, projects and settings are all other ones
   const rename = (e: FormEvent) => { e.preventDefault(); if (name.trim()) void act(() => peers.renameMachine(m.key, name.trim()), () => {}); };
   return <li>
     <i className="machine-dot" data-state={down ? 'down' : data ? 'up' : ''} aria-hidden="true"/>
@@ -51,7 +52,8 @@ function Machine({ machine: m, current, preferred, ours, newest, onPrefer, onCon
         <button type="submit" className="ct-button" disabled={busy || !name.trim()}>保存</button><button type="button" className="ct-button" onClick={() => setMode('')}>取消</button></form>
       : <div className="machine-name"><b>{m.label}</b><small>{[m.ssh, down ? '连接不上' : data ? '已连接' : '正在连接…', data && 'Hoopoe ' + data.version.replace(/^v/, ''), current && '正在使用', preferred && '默认打开'].filter(Boolean).join(' · ')}</small>
         {!m.local && data && ours && older(data.version, ours) && <small className="machine-old">版本比本机旧，新功能在那边用不了。</small>}
-        {data && newest && (!m.local || PUBLISHED.test(data.version)) && before(data.version, newest) && <Update machine={m} version={data.version} to={newest}/>}</div>}
+        {data && newest && (!m.local || PUBLISHED.test(data.version)) && before(data.version, newest) && <Update machine={m} version={data.version} to={newest} onMoved={moved}/>}
+        {down && !m.local && <Reconnect machine={m} onMoved={moved}/>}</div>}
     {mode === '' && <div className="machine-actions">
       {!current && <button type="button" className="ct-button" aria-label={'打开 ' + m.label} onClick={onOpen}>打开</button>}
       <button type="button" className="ct-button" aria-label={'设置 ' + m.label} onClick={onConfigure}>设置</button>
@@ -65,14 +67,17 @@ function Machine({ machine: m, current, preferred, ours, newest, onPrefer, onCon
 }
 
 /** Update one machine from here. Tasks an update cannot read stop it on that machine, and a release that does not serve is taken back there. */
-function Update({ machine: m, version, to }: { machine: MachineDto; version: string; to: string }) {
+function Update({ machine: m, version, to, onMoved }: { machine: MachineDto; version: string; to: string; onMoved: () => void }) {
   const [step, setStep] = useState<'' | 'ask' | 'busy' | 'done'>(''), [error, setError] = useState('');
-  if (before(version, 'v0.2.0')) return <small>这个版本还不能从网页更新。在那台机器上运行：<code>{INSTALL}</code></small>;
   const go = async () => {
     setStep('busy'); setError('');
     try {
       const reply = await peers.updateMachine(m.key, to);
-      if ('ok' in reply) { if (!reply.ok) throw Error(reply.text); setStep('done'); return; }
+      if ('ok' in reply) {
+        if (!reply.ok) throw Error(reply.text);
+        if (reply.moved) { onMoved(); return; }
+        setStep('done'); return;
+      }
       for (const end = Date.now() + 360_000; Date.now() < end;) {
         await new Promise(next => setTimeout(next, 2000));
         const now = await peers.updates().catch(() => null); // it does not answer while it restarts
@@ -83,12 +88,25 @@ function Update({ machine: m, version, to }: { machine: MachineDto; version: str
       throw Error('等了 6 分钟还没有结果。刷新后看版本');
     } catch (e) { setError(why(e)); setStep(''); }
   };
+  const cancel = <button type="button" className="ct-button" onClick={() => { setStep(''); setError(''); }}>取消</button>;
   return <div className="machine-update">
     {step === 'busy' ? <span role="status">正在更新到 {to}，要一两分钟。{m.local && '完成后这一页会自己刷新。'}</span>
       : step === 'done' ? <span role="status">已更新到 {to}</span>
-      : step === 'ask' ? <><span>从 {version} 更新到 {to}，会重启{m.local ? '本机' : '那台机器'}的 Hoopoe。</span>
-          <button type="button" className="ct-button" onClick={() => void go()}>确认更新</button><button type="button" className="ct-button" onClick={() => setStep('')}>取消</button></>
+      : step === 'ask' ? <><span>从 {version} 更新到 {to}，会重启{m.local ? '本机' : '那台机器'}的 Hoopoe。{version.startsWith('0.1.') && '那台机器已经换了新的 Hoopoe 时，会直接连到新的；旧的任务留在那台机器上。'}</span>
+          <button type="button" className="ct-button" onClick={() => void go()}>确认更新</button>{cancel}</>
       : <button type="button" className="ct-button" aria-label={`更新 ${m.label} 到 ${to}`} onClick={() => setStep('ask')}>更新到 {to}</button>}
+    {error && <p role="alert">{error}</p>}</div>;
+}
+
+/** A machine whose Hoopoe was installed anew is not at the saved place any more. */
+function Reconnect({ machine: m, onMoved }: { machine: MachineDto; onMoved: () => void }) {
+  const [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const go = async () => {
+    setBusy(true); setError('');
+    try { const reply = await peers.reconnectMachine(m.key); if (!reply.ok) throw Error(reply.text); onMoved(); }
+    catch (e) { setError(why(e)); setBusy(false); }
+  };
+  return <div className="machine-update"><button type="button" className="ct-button" aria-label={'重新连接 ' + m.label} disabled={busy} onClick={() => void go()}>{busy ? '正在连接…' : '重新连接'}</button>
     {error && <p role="alert">{error}</p>}</div>;
 }
 

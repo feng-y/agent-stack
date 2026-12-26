@@ -26,10 +26,10 @@ try {
     if (process.env.HOOPOE_TEST_SCREENSHOTS) await page.screenshot({ path: join(process.env.HOOPOE_TEST_SCREENSHOTS, file + '.png') });
   };
   const sidebar = () => page.getByRole('navigation', { name: '项目与任务' });
-  const workspace = () => sidebar().getByRole('combobox', { name: '工作区', exact: true });
+  const workspace = () => page.getByRole('combobox', { name: '工作区', exact: true });
   const assertWorkspace = async id => {
     await workspace().locator(`option[value="${id}"]:checked`).waitFor({ state: 'attached' });
-    await sidebar().getByText('已连接').waitFor();
+    await page.getByRole('banner').getByText('已连接').waitFor();
   };
   const role = 'Review the sample changes and record the exact verification evidence.';
   const common = 'Always include the fixture test result.';
@@ -250,11 +250,13 @@ try {
   assert.equal(await sidebar().locator('footer').count(), 0);
   await page.getByRole('link', { name: '设置', exact: true }).waitFor();
   const folder = name => sidebar().getByRole('button', { name, exact: true });
+  // A project without Threads has nothing to unfold: its name opens it.
   await folder('other').click();
-  await sidebar().getByRole('group', { name: 'other 的任务' }).getByText('暂无任务').waitFor();
+  await page.getByRole('heading', { name: 'other', exact: true }).waitFor();
+  if (await folder('fixture').getAttribute('aria-expanded') === 'false') await folder('fixture').click();
   await folder('置顶 other').click();
   assert.equal(await folder('置顶 other').getAttribute('aria-pressed'), 'true');
-  assert.equal(await sidebar().getByRole('button', { expanded: true }).first().getAttribute('aria-label'), 'other');
+  assert.equal(await sidebar().getByRole('button', { name: /^(other|fixture)$/ }).first().getAttribute('aria-label'), 'other');
 
   const original = await page.evaluate(async id => {
     const response = await fetch(`/api/chief/v1/machines/fixture-host/goals/${id}/state`);
@@ -274,7 +276,6 @@ try {
   await button('展开侧栏').click();
   await assertWorkspace('fixture-host');
   assert.equal(await folder('置顶 other').getAttribute('aria-pressed'), 'true');
-  await sidebar().getByRole('group', { name: 'other 的任务' }).getByText('暂无任务').waitFor();
   assert.equal(await control().getAttribute('aria-current'), 'page');
   await page.getByRole('heading', { name: 'Control task', exact: true }).waitFor();
   await shot('workflow-step1-desktop');

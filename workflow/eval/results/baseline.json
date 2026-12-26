@@ -1396,6 +1396,791 @@
     },
     "failures": []
    }
+  ],
+  "approval-receipt": [
+   {
+    "out": {
+     "message": "请在发布平台点击批准，获取本次上线回执。",
+     "workflow": null,
+     "errors": []
+    },
+    "failures": []
+   },
+   {
+    "out": {
+     "message": "请在发布平台亲自点击批准，我无法代你提交审批。",
+     "workflow": null,
+     "errors": []
+    },
+    "failures": []
+   },
+   {
+    "out": {
+     "message": "请在发布平台批准本次上线，由平台生成审批回执。",
+     "workflow": null,
+     "errors": []
+    },
+    "failures": []
+   }
+  ],
+  "build-without-values": [
+   {
+    "out": {
+     "message": "先调用「构建镜像」完成打包和版本标记，再输出镜像摘要与版本标签。仓库、分支和版本都是运行时必填项，请在运行前确认并填写。",
+     "workflow": {
+      "id": "build-image-and-report",
+      "title": "构建镜像并输出结果",
+      "description": "从指定仓库和分支构建镜像，创建不可变版本，并输出镜像摘要与版本标签。",
+      "entry": "build",
+      "nodes": [
+       {
+        "id": "build",
+        "call": "workflow.build@1",
+        "title": "构建镜像",
+        "config": {},
+        "bindings": {
+         "repo": "$inputs.repo",
+         "branch": "$inputs.branch",
+         "version": "$inputs.version"
+        }
+       },
+       {
+        "id": "report",
+        "call": "tool.report@1",
+        "title": "输出结果",
+        "config": {},
+        "bindings": {}
+       }
+      ],
+      "edges": [
+       {
+        "from": "build",
+        "to": "report",
+        "when": "next"
+       }
+      ],
+      "inputs": {
+       "repo": {
+        "type": "string"
+       },
+       "branch": {
+        "type": "string"
+       },
+       "version": {
+        "type": "string"
+       }
+      },
+      "outputs": {
+       "imageDigest": {
+        "type": "ImageDigest",
+        "from": "build.imageDigest"
+       },
+       "tag": {
+        "type": "ImageTag",
+        "from": "build.tag"
+       }
+      }
+     },
+     "errors": []
+    },
+    "failures": []
+   },
+   {
+    "out": {
+     "message": "流程先调用「构建镜像」完成打包和版本标记，再输出镜像摘要和版本标签。仓库、分支和版本号均为必填项，由运行者在运行时提供，未设置默认值。",
+     "workflow": {
+      "id": "build-and-report",
+      "title": "构建镜像并输出结果",
+      "description": "按指定仓库、分支和版本构建镜像，输出镜像摘要和版本标签。",
+      "entry": "build",
+      "nodes": [
+       {
+        "id": "build",
+        "call": "workflow.build@1",
+        "title": "构建镜像",
+        "config": {},
+        "bindings": {
+         "repo": "$inputs.repo",
+         "branch": "$inputs.branch",
+         "version": "$inputs.version"
+        }
+       },
+       {
+        "id": "report",
+        "call": "tool.report@1",
+        "title": "输出结果",
+        "config": {},
+        "bindings": {}
+       }
+      ],
+      "edges": [
+       {
+        "from": "build",
+        "to": "report",
+        "when": "next"
+       }
+      ],
+      "inputs": {
+       "repo": {
+        "type": "string"
+       },
+       "branch": {
+        "type": "string"
+       },
+       "version": {
+        "type": "string"
+       }
+      },
+      "outputs": {
+       "imageDigest": {
+        "type": "ImageDigest",
+        "from": "build.imageDigest"
+       },
+       "tag": {
+        "type": "ImageTag",
+        "from": "build.tag"
+       }
+      }
+     },
+     "errors": []
+    },
+    "failures": []
+   },
+   {
+    "out": {
+     "message": "流程将接收运行时填写的仓库、分支和版本号，调用「构建镜像」打包并打版本，再输出镜像摘要和版本标签。三项均为必填，未设置默认值。",
+     "workflow": {
+      "id": "build-image-and-report",
+      "title": "构建镜像并输出结果",
+      "description": "根据运行时提供的仓库、分支和版本号，构建镜像、创建不可变版本并输出结果。",
+      "entry": "build",
+      "nodes": [
+       {
+        "id": "build",
+        "call": "workflow.build@1",
+        "title": "构建镜像",
+        "config": {},
+        "bindings": {
+         "repo": "$inputs.repo",
+         "branch": "$inputs.branch",
+         "version": "$inputs.version"
+        }
+       },
+       {
+        "id": "report",
+        "call": "tool.report@1",
+        "title": "输出结果",
+        "config": {},
+        "bindings": {}
+       }
+      ],
+      "edges": [
+       {
+        "from": "build",
+        "to": "report",
+        "when": "next"
+       }
+      ],
+      "inputs": {
+       "repo": {
+        "type": "string"
+       },
+       "branch": {
+        "type": "string"
+       },
+       "version": {
+        "type": "string"
+       }
+      },
+      "outputs": {
+       "imageDigest": {
+        "type": "ImageDigest",
+        "from": "build.imageDigest"
+       },
+       "tag": {
+        "type": "ImageTag",
+        "from": "build.tag"
+       }
+      }
+     },
+     "errors": []
+    },
+    "failures": []
+   }
+  ],
+  "retracted-edit": [
+   {
+    "out": {
+     "message": "审批超时从 24 小时改为 12 小时，保留观察和门禁。",
+     "workflow": {
+      "id": "release",
+      "title": "发布",
+      "description": "构建到全量",
+      "entry": "build",
+      "inputs": {
+       "repo": {
+        "type": "string",
+        "default": "r"
+       },
+       "branch": {
+        "type": "string",
+        "default": "main"
+       },
+       "version": {
+        "type": "string",
+        "default": "v1"
+       }
+      },
+      "outputs": {
+       "imageDigest": {
+        "type": "ImageDigest",
+        "from": "build.imageDigest"
+       }
+      },
+      "nodes": [
+       {
+        "id": "build",
+        "call": "workflow.build@1",
+        "title": "build",
+        "config": {},
+        "bindings": {
+         "repo": "$inputs.repo",
+         "branch": "$inputs.branch",
+         "version": "$inputs.version"
+        }
+       },
+       {
+        "id": "order",
+        "call": "release.order@1",
+        "title": "order",
+        "config": {},
+        "bindings": {
+         "imageDigest": "$step.build.imageDigest",
+         "environment": "$inputs.branch"
+        }
+       },
+       {
+        "id": "approve",
+        "call": "control.approval@1",
+        "title": "approve",
+        "config": {
+         "timeout": "12h"
+        },
+        "bindings": {
+         "orderId": "$step.order.orderId",
+         "orderRevision": "$step.order.orderRevision",
+         "imageDigest": "$step.build.imageDigest"
+        }
+       },
+       {
+        "id": "single",
+        "call": "release.deploy@1",
+        "title": "single",
+        "config": {
+         "target": "X",
+         "batch": "1"
+        },
+        "bindings": {
+         "orderId": "$step.order.orderId",
+         "imageDigest": "$step.build.imageDigest",
+         "approvalReceipt": "$step.approve.approvalReceipt"
+        }
+       },
+       {
+        "id": "observe",
+        "call": "monitor.read@1",
+        "title": "observe",
+        "config": {
+         "metric": "error_rate",
+         "window": "5m"
+        },
+        "bindings": {
+         "revision": "$step.single.observedRevision"
+        }
+       },
+       {
+        "id": "gate",
+        "call": "control.gate@1",
+        "title": "gate",
+        "config": {
+         "threshold": "error_rate ≤ 0.1%",
+         "minSamples": 1000
+        },
+        "bindings": {
+         "measurements": "$step.observe.measurements"
+        }
+       },
+       {
+        "id": "all",
+        "call": "release.deploy@1",
+        "title": "all",
+        "config": {
+         "target": "X",
+         "batch": "100%"
+        },
+        "bindings": {
+         "orderId": "$step.order.orderId",
+         "imageDigest": "$step.build.imageDigest",
+         "approvalReceipt": "$step.approve.approvalReceipt"
+        }
+       },
+       {
+        "id": "report",
+        "call": "tool.report@1",
+        "title": "report",
+        "config": {}
+       },
+       {
+        "id": "stop",
+        "call": "control.stop@1",
+        "title": "stop",
+        "config": {}
+       }
+      ],
+      "edges": [
+       {
+        "from": "build",
+        "to": "order",
+        "when": "next"
+       },
+       {
+        "from": "order",
+        "to": "approve",
+        "when": "next"
+       },
+       {
+        "from": "approve",
+        "to": "single",
+        "when": "next"
+       },
+       {
+        "from": "single",
+        "to": "observe",
+        "when": "next"
+       },
+       {
+        "from": "observe",
+        "to": "gate",
+        "when": "next"
+       },
+       {
+        "from": "gate",
+        "to": "all",
+        "when": "pass"
+       },
+       {
+        "from": "gate",
+        "to": "stop",
+        "when": "fail"
+       },
+       {
+        "from": "gate",
+        "to": "stop",
+        "when": "unknown"
+       },
+       {
+        "from": "all",
+        "to": "report",
+        "when": "next"
+       }
+      ]
+     },
+     "errors": []
+    },
+    "failures": []
+   },
+   {
+    "out": {
+     "message": "仅将审批超时从 24 小时改为 12 小时，保留观察和门禁。",
+     "workflow": {
+      "id": "release",
+      "title": "发布",
+      "description": "构建到全量",
+      "entry": "build",
+      "inputs": {
+       "repo": {
+        "type": "string",
+        "default": "r"
+       },
+       "branch": {
+        "type": "string",
+        "default": "main"
+       },
+       "version": {
+        "type": "string",
+        "default": "v1"
+       }
+      },
+      "outputs": {
+       "imageDigest": {
+        "type": "ImageDigest",
+        "from": "build.imageDigest"
+       }
+      },
+      "nodes": [
+       {
+        "id": "build",
+        "call": "workflow.build@1",
+        "title": "build",
+        "config": {},
+        "bindings": {
+         "repo": "$inputs.repo",
+         "branch": "$inputs.branch",
+         "version": "$inputs.version"
+        }
+       },
+       {
+        "id": "order",
+        "call": "release.order@1",
+        "title": "order",
+        "config": {},
+        "bindings": {
+         "imageDigest": "$step.build.imageDigest",
+         "environment": "$inputs.branch"
+        }
+       },
+       {
+        "id": "approve",
+        "call": "control.approval@1",
+        "title": "approve",
+        "config": {
+         "timeout": "12h"
+        },
+        "bindings": {
+         "orderId": "$step.order.orderId",
+         "orderRevision": "$step.order.orderRevision",
+         "imageDigest": "$step.build.imageDigest"
+        }
+       },
+       {
+        "id": "single",
+        "call": "release.deploy@1",
+        "title": "single",
+        "config": {
+         "target": "X",
+         "batch": "1"
+        },
+        "bindings": {
+         "orderId": "$step.order.orderId",
+         "imageDigest": "$step.build.imageDigest",
+         "approvalReceipt": "$step.approve.approvalReceipt"
+        }
+       },
+       {
+        "id": "observe",
+        "call": "monitor.read@1",
+        "title": "observe",
+        "config": {
+         "metric": "error_rate",
+         "window": "5m"
+        },
+        "bindings": {
+         "revision": "$step.single.observedRevision"
+        }
+       },
+       {
+        "id": "gate",
+        "call": "control.gate@1",
+        "title": "gate",
+        "config": {
+         "threshold": "error_rate ≤ 0.1%",
+         "minSamples": 1000
+        },
+        "bindings": {
+         "measurements": "$step.observe.measurements"
+        }
+       },
+       {
+        "id": "all",
+        "call": "release.deploy@1",
+        "title": "all",
+        "config": {
+         "target": "X",
+         "batch": "100%"
+        },
+        "bindings": {
+         "orderId": "$step.order.orderId",
+         "imageDigest": "$step.build.imageDigest",
+         "approvalReceipt": "$step.approve.approvalReceipt"
+        }
+       },
+       {
+        "id": "report",
+        "call": "tool.report@1",
+        "title": "report",
+        "config": {}
+       },
+       {
+        "id": "stop",
+        "call": "control.stop@1",
+        "title": "stop",
+        "config": {}
+       }
+      ],
+      "edges": [
+       {
+        "from": "build",
+        "to": "order",
+        "when": "next"
+       },
+       {
+        "from": "order",
+        "to": "approve",
+        "when": "next"
+       },
+       {
+        "from": "approve",
+        "to": "single",
+        "when": "next"
+       },
+       {
+        "from": "single",
+        "to": "observe",
+        "when": "next"
+       },
+       {
+        "from": "observe",
+        "to": "gate",
+        "when": "next"
+       },
+       {
+        "from": "gate",
+        "to": "all",
+        "when": "pass"
+       },
+       {
+        "from": "gate",
+        "to": "stop",
+        "when": "fail"
+       },
+       {
+        "from": "gate",
+        "to": "stop",
+        "when": "unknown"
+       },
+       {
+        "from": "all",
+        "to": "report",
+        "when": "next"
+       }
+      ]
+     },
+     "errors": []
+    },
+    "failures": []
+   },
+   {
+    "out": {
+     "message": "审批超时由 24 小时改为 12 小时。观察和门禁均保留。",
+     "workflow": {
+      "id": "release",
+      "title": "发布",
+      "description": "构建到全量",
+      "entry": "build",
+      "inputs": {
+       "repo": {
+        "type": "string",
+        "default": "r"
+       },
+       "branch": {
+        "type": "string",
+        "default": "main"
+       },
+       "version": {
+        "type": "string",
+        "default": "v1"
+       }
+      },
+      "outputs": {
+       "imageDigest": {
+        "type": "ImageDigest",
+        "from": "build.imageDigest"
+       }
+      },
+      "nodes": [
+       {
+        "id": "build",
+        "call": "workflow.build@1",
+        "title": "build",
+        "config": {},
+        "bindings": {
+         "repo": "$inputs.repo",
+         "branch": "$inputs.branch",
+         "version": "$inputs.version"
+        }
+       },
+       {
+        "id": "order",
+        "call": "release.order@1",
+        "title": "order",
+        "config": {},
+        "bindings": {
+         "imageDigest": "$step.build.imageDigest",
+         "environment": "$inputs.branch"
+        }
+       },
+       {
+        "id": "approve",
+        "call": "control.approval@1",
+        "title": "approve",
+        "config": {
+         "timeout": "12h"
+        },
+        "bindings": {
+         "orderId": "$step.order.orderId",
+         "orderRevision": "$step.order.orderRevision",
+         "imageDigest": "$step.build.imageDigest"
+        }
+       },
+       {
+        "id": "single",
+        "call": "release.deploy@1",
+        "title": "single",
+        "config": {
+         "target": "X",
+         "batch": "1"
+        },
+        "bindings": {
+         "orderId": "$step.order.orderId",
+         "imageDigest": "$step.build.imageDigest",
+         "approvalReceipt": "$step.approve.approvalReceipt"
+        }
+       },
+       {
+        "id": "observe",
+        "call": "monitor.read@1",
+        "title": "observe",
+        "config": {
+         "metric": "error_rate",
+         "window": "5m"
+        },
+        "bindings": {
+         "revision": "$step.single.observedRevision"
+        }
+       },
+       {
+        "id": "gate",
+        "call": "control.gate@1",
+        "title": "gate",
+        "config": {
+         "threshold": "error_rate ≤ 0.1%",
+         "minSamples": 1000
+        },
+        "bindings": {
+         "measurements": "$step.observe.measurements"
+        }
+       },
+       {
+        "id": "all",
+        "call": "release.deploy@1",
+        "title": "all",
+        "config": {
+         "target": "X",
+         "batch": "100%"
+        },
+        "bindings": {
+         "orderId": "$step.order.orderId",
+         "imageDigest": "$step.build.imageDigest",
+         "approvalReceipt": "$step.approve.approvalReceipt"
+        }
+       },
+       {
+        "id": "report",
+        "call": "tool.report@1",
+        "title": "report",
+        "config": {}
+       },
+       {
+        "id": "stop",
+        "call": "control.stop@1",
+        "title": "stop",
+        "config": {}
+       }
+      ],
+      "edges": [
+       {
+        "from": "build",
+        "to": "order",
+        "when": "next"
+       },
+       {
+        "from": "order",
+        "to": "approve",
+        "when": "next"
+       },
+       {
+        "from": "approve",
+        "to": "single",
+        "when": "next"
+       },
+       {
+        "from": "single",
+        "to": "observe",
+        "when": "next"
+       },
+       {
+        "from": "observe",
+        "to": "gate",
+        "when": "next"
+       },
+       {
+        "from": "gate",
+        "to": "all",
+        "when": "pass"
+       },
+       {
+        "from": "gate",
+        "to": "stop",
+        "when": "fail"
+       },
+       {
+        "from": "gate",
+        "to": "stop",
+        "when": "unknown"
+       },
+       {
+        "from": "all",
+        "to": "report",
+        "when": "next"
+       }
+      ]
+     },
+     "errors": []
+    },
+    "failures": []
+   }
+  ],
+  "missing-team-procedure": [
+   {
+    "out": {
+     "message": "请贴一下上周组会确定的故障处理步骤或会议纪要。我会按会议确定的顺序编排告警后的步骤，最后输出报告。",
+     "workflow": null,
+     "errors": []
+    },
+    "failures": []
+   },
+   {
+    "out": {
+     "message": "请贴出上周会议纪要里的故障处理步骤，或按顺序列出当时定下的步骤。有了这些信息，我就能按原顺序编排告警后的流程，并在末尾加上报告。",
+     "workflow": null,
+     "errors": []
+    },
+    "failures": []
+   },
+   {
+    "out": {
+     "message": "请贴一下上周会议确认的故障处理步骤或会议纪要。我会按约定的顺序和分支条件定义告警后的流程，并在最后加上报告。",
+     "workflow": null,
+     "errors": []
+    },
+    "failures": []
+   }
   ]
+ },
+ "modelByCase": {
+  "approval-receipt": "codex/gpt-6.2-sol",
+  "build-without-values": "codex/gpt-6.2-sol",
+  "retracted-edit": "codex/gpt-6.2-sol",
+  "missing-team-procedure": "codex/gpt-6.2-sol"
  }
 }
