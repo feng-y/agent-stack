@@ -152,6 +152,9 @@ class CheckJobs(unittest.TestCase):
         self.go.touch()
         self.until(lambda: not check_jobs.alive(self.job()))
         self.assertEqual([("op-1", None), ("op-2", 0)], [(source, receipt["exit"]) for source, receipt in self.told()])
+        self.long_check("op-1")
+        self.assertEqual("x\nx\n", self.ran.read_text())
+        self.assertFalse(check_jobs.alive(self.job()))
 
     @unittest.skipUnless(Path("/proc/self/cmdline").exists(), "finds the process by its arguments")
     def test_a_result_whose_event_was_not_sent_is_told_by_the_core(self):
@@ -239,13 +242,14 @@ class CheckJobs(unittest.TestCase):
         check_jobs._settle(self.s, self.job())  # as a poll does that saw the job before it was asked for again
         self.assertIsNone(self.s.row("SELECT 1 FROM inbox WHERE kind='criterion.check_finished'"), "its asker already has the result")
 
-    def test_a_failed_criterion_replays_its_receipt_until_a_new_request(self):
+    def test_a_failed_criterion_replays_its_receipt_even_after_a_new_request(self):
         argv = ["sh", "-c", 'echo x >> "$1"; test -e "$2"', "sh", str(self.ran), str(self.go)]
         ask = lambda source: check_jobs.criterion(self.s, "work", argv, self.plan["worktree"], source=source)["exit"]
         self.assertEqual(1, ask("op-1"))
         self.go.touch()
         self.assertEqual((1, "x\n"), (ask("op-1"), self.ran.read_text()))
         self.assertEqual((0, "x\nx\n"), (ask("op-2"), self.ran.read_text()))
+        self.assertEqual((1, "x\nx\n"), (ask("op-1"), self.ran.read_text()))
 
     def test_another_request_after_a_failure_that_was_only_told_by_the_event_runs_the_command_anew(self):
         flag = self.d / "flag"

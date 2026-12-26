@@ -236,12 +236,20 @@ def criterion(s, todo, argv, cwd, *, wait=45, source=None):
     source = source or uuid.uuid4().hex
     t, head = s.todo(todo), _read(cwd, "rev-parse", "HEAD")
     job = directory(s.root, ["criterion", todo, head], [argv], str(cwd), t["work_revision"])
+    def previous(record):
+        return job / ("result-" + hashlib.sha256(record.encode()).hexdigest() + ".json")
+
+    if s.row("SELECT 1 FROM inbox WHERE id=?", ("check-finished:" + source,)):
+        return RUNNING
+    saved = _json(previous(source))
+    if saved:
+        return saved["receipt"]
     if (job / DETACHED).exists():
         _settle(s, job)  # its asker is told before the directory is used again
         if (_json(job / SPEC) or {}).get("record") == source:
             return RUNNING
-    if (job / RESULT).exists() and (_json(job / SPEC) or {}).get("record") != source:
-        os.replace(job / RESULT, job / "last-result.json")  # asked for by name, it is run anew
+    if (job / RESULT).exists() and (record := (_json(job / SPEC) or {}).get("record")) != source:
+        os.replace(job / RESULT, previous(record) if record else job / "last-result.json")
         (job / SPEC).unlink(missing_ok=True)
     got = follow(s.root, todo, t["work_revision"], ["criterion", todo, head], [argv], cwd, record=source, wait=wait)
     if "running" in got:
