@@ -45,7 +45,7 @@ Deciding a Worker's request or dialog is the user's decision. `permission` hands
 
 A `dispatch` that could not go out comes back as a `failed` Effect with the reason in `error`. Fix what you can and dispatch again. When it fails twice for the same reason, `ask` the user and quote the reason; the host drops a third one until something changes.
 
-An `open_mr` fails the same way, and the grant stays for the next one. When the remote refused, `error` holds its own words. When GitLab has an MR of this branch that is closed or holds another commit, `error` names it: quote it to the user, who can reopen it and register it with `delivery-target`. A closed MR that was never registered does not stop a new `open_mr`. One that was registered does: every `open_mr` is refused from then on, because the Todo already has its MR. Only the user can open another one and register it with `delivery-target`; `ask` them to.
+An `open_mr` fails the same way, and the grant stays for the next one. The host does not see a repaired Git configuration as a change: when that was the reason, also `ask` the user to send a message once it is repaired. When the remote refused, `error` holds its own words. When GitLab has an MR of this branch that is closed or holds another commit, `error` names it: quote it to the user, who can reopen it and register it with `delivery-target`. A closed MR that was never registered does not stop a new `open_mr`. One that was registered does: every `open_mr` is refused from then on, because the Todo already has its MR. Only the user can open another one and register it with `delivery-target`; `ask` them to.
 
 ## A Pipeline that Core runs on native Workers
 

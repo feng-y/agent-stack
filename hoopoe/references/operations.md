@@ -313,8 +313,8 @@ It covers no merge. A human pushes a commit made after the registration, and ano
 A push that has started is not stopped by C revoke-mr, which then says so in
 `notice`. A push whose outcome stays unknown is read back from GitLab. If that never
 settles it, look in GitLab, then run C resolve-effect --todo TODO --operation ID
---outcome confirmed|absent --evidence TEXT. After confirmed, register the MR with
-C delivery-target.
+--outcome confirmed|absent --evidence TEXT. confirmed says that the MR was opened and
+uses the grant up too; then register the MR with C delivery-target.
 
 C review-open TODO REVIEWER_HANDLE --generation G --wake WAKE reads the actual
 remote candidate SHA, target branch, base and goal contract, and returns an

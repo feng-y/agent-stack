@@ -2,6 +2,7 @@
 
 superagent-host/native-dispatch.test.ts runs the same path under the real Host.
 """
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -13,7 +14,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from chief_time import chief_mr, delivery, lifecycle
+from chief_time import chief_mr, delivery, lifecycle, web_api
 from chief_time.store import Conflict
 import test_chief_dispatch
 from test_lifecycle import run
@@ -42,6 +43,7 @@ class ChiefMrTests(unittest.TestCase):
         real = shutil.which("git")
         run(self.dir, "clone", "-q", "--bare", str(self.origin), str(self.bare))
         url = "https://gitlab.example.test/team/repo.git"
+        run(self.repo, "remote", "set-url", "origin", str(self.bare))
         run(self.repo, "remote", "set-url", "--push", "origin", url)
         run(self.repo, "config", "user.email", "t@example.invalid")
         run(self.repo, "config", "user.name", "t")
@@ -79,6 +81,13 @@ class ChiefMrTests(unittest.TestCase):
 
     def close(self, state="closed"):
         (self.forge/"mrs.json").write_text(json.dumps([{**m, "state": state} for m in self.mrs()]))
+
+    def merge(self):
+        """Pin the base before moving main to the MR commit."""
+        [mr] = [m for m in self.mrs() if m["state"] == "opened"]
+        base = run(self.bare, "merge-base", "main", mr["sha"])
+        run(self.bare, "update-ref", "refs/heads/main", mr["sha"], base)
+        (self.forge/"mrs.json").write_text(json.dumps([{**m, "state": "merged", "base": base} if m == mr else m for m in self.mrs()]))
 
     def refuse(self, words="you may not push to this branch"):
         hook = self.bare/"hooks"/"pre-receive"
@@ -141,7 +150,7 @@ class ChiefMrTests(unittest.TestCase):
 
     def merge_under_a_new_goal(self):
         """The registered MR is merged after the Goal changed, and Core reads it back."""
-        self.close("merged")
+        self.merge()
         delivery.refresh(self.s, delivery.GlabTransport(), TODO)
         self.assertEqual(self.s.rows("SELECT * FROM delivery_targets"), [], "the MR of the earlier Goal is released")
 
@@ -179,7 +188,7 @@ class ChiefMrTests(unittest.TestCase):
         base = run(self.repo, "rev-parse", "origin/main")
         self.assertEqual({k: effect["input"][k] for k in ("candidate", "base", "turn", "worktree", "facts")}, {
             "candidate": head, "base": base, "turn": effect["operationId"], "worktree": str(self.tree),
-            "facts": {"candidate": head, "answered": "", "message": "",
+            "facts": {"candidate": head, "base": base, "answered": "", "message": "",
                       "granted": self.s.row("SELECT created FROM mr_grants")["created"]}})
         self.assertEqual(self.authorize(effect), "allow")
         self.assertEqual(self.open(effect), (0, {"status": "confirmed", "receipt": {
@@ -252,6 +261,7 @@ class ChiefMrTests(unittest.TestCase):
         self.assertEqual((self.authorize(effect), self.open(effect)), ("defer", (0, {"status": "deferred"})))
         self.s.set_mode("auto")
         self.rook("planning")
+        effect = self.decide()
         self.assertEqual((self.authorize(effect), self.open(effect)), ("defer", (0, {"status": "deferred"})))
         self.rook("done")
         self.assertEqual(self.authorize(effect), "allow")
@@ -279,6 +289,33 @@ class ChiefMrTests(unittest.TestCase):
         effect = self.decide()
         run(self.repo, "update-ref", "refs/remotes/origin/main", run(self.tree, "rev-parse", "HEAD~1"))
         self.assertNotPushed(effect, "共同起点")
+
+    def test_no_grant_needs_no_fetch(self):
+        chief_mr.revoke(self.s, TODO)
+        with patch.object(lifecycle, "fetch_origin") as fetch:
+            self.assertIn("用户还没有授权", self.decide()["input"]["refused"])
+            fetch.assert_not_called()
+
+    def test_fetch_redacts_credentials_before_truncating_the_error(self):
+        error = "fatal: https://user:" + "secret" * 80 + "@example.test/repo"
+        with patch.object(lifecycle, "git", return_value=subprocess.CompletedProcess([], 1, "", error)):
+            with self.assertRaises(Conflict) as refused:
+                lifecycle.fetch_origin(self.repo, "main")
+        self.assertEqual(str(refused.exception), "git fetch origin main failed: fatal: https://example.test/repo")
+
+    def test_a_main_that_cannot_be_fetched_is_a_refusal_with_its_reason(self):
+        run(self.repo, "remote", "set-url", "origin", str(self.dir/"gone.git"))
+        refused = self.decide()["input"]
+        self.assertIn("git fetch origin main failed", refused["refused"])
+        self.assertIsNone(refused["facts"]["base"])
+        with self.slow_git("fetch"):
+            self.assertIn("开 MR 前的检查没有完成", self.decide()["input"]["refused"])
+
+    def test_a_goal_changed_after_the_decision_stops_the_push(self):
+        effect = self.decide()
+        self.s.change_todo(TODO, self.todo()["revision"], goal="Say goodbye")
+        self.assertNotPushed(effect, "Goal 在决定开 MR 之后改了")
+        self.assertEqual(self.open(self.decide())[0], 0)
 
     def test_another_unsettled_action_of_the_todo_stops_the_push(self):
         effect = self.decide()
@@ -320,6 +357,7 @@ class ChiefMrTests(unittest.TestCase):
 
     def test_what_a_person_changes_after_the_last_check_still_stops_the_push(self):
         for reason, change in (("撤回了授权", lambda: chief_mr.revoke(self.s, TODO)),
+                               ("Goal 在决定", lambda: self.s.change_todo(TODO, self.todo()["revision"], goal="Changed")),
                                ("改了", lambda: chief_mr.grant(self.s, TODO, GRANT[0], GRANT[1], ["other"])),
                                ("已经登记了 MR", lambda: delivery.register_target(self.s, TODO, *GRANT[:2], 9, ["build"]))):
             with self.subTest(reason):
@@ -355,6 +393,32 @@ class ChiefMrTests(unittest.TestCase):
         self.assertIn("用户还没有授权开 MR", effect["input"]["refused"])
         self.assertEqual(self.open(effect)[0], 2)
         self.assertEqual((self.log("push"), self.log("create")), (1, 1))
+
+    def test_after_a_merge_and_a_new_grant_one_request_registers_the_next_mr(self):
+        self.assertEqual(self.open(self.decide())[0], 0)
+        merged = run(self.tree, "rev-parse", "HEAD")
+        self.s.change_todo(TODO, self.todo()["revision"], goal="Say goodbye")
+        self.merge_under_a_new_goal()
+        self.commit("goodbye.txt")
+        chief_mr.grant(self.s, TODO, *GRANT)
+        effect = self.decide()
+        self.assertEqual((effect["input"]["base"], effect["input"]["facts"]["base"]), (merged, merged))
+        code, reply = self.open(effect)
+        self.assertEqual(code, 0, reply)
+        self.assertEqual((delivery.target(self.s, TODO)["mr"], self.log("push"), self.log("create")), (8, 2, 2))
+
+    def test_the_native_pipeline_registers_its_mr_in_a_profile_without_the_grant_table(self):
+        self.s.db.execute("DROP TABLE mr_grants")
+        pinned = {"candidate": run(self.tree, "rev-parse", "HEAD"), "base": run(self.repo, "rev-parse", "origin/main"),
+                  "contract": delivery.contract(self.todo()), "turn": "review-1"}
+        branch = run(self.tree, "branch", "--show-current")
+        run(self.tree, "push", "-q", str(self.bare), "HEAD:refs/heads/" + branch)
+        transport = delivery.GlabTransport()
+        self.assertEqual(transport.request_mr(*GRANT[:2], branch, "Say hello")[0], 201)
+        with closing(web_api.open_store(self.root, write=True)) as s:
+            grant = {"host": GRANT[0], "project": GRANT[1], "required_checks": GRANT[2]}
+            self.assertIsNone(delivery.open_candidate_mr(s, TODO, str(self.tree), grant, pinned, transport))
+        self.assertRegistered()
 
     # 17c
     def test_an_mr_registered_after_the_goal_changed_belongs_to_the_goal_that_asked_for_it(self):
@@ -530,6 +594,40 @@ class ChiefMrTests(unittest.TestCase):
                 self.assertEqual((reply["status"], self.log("push"), self.mrs()), ("absent", 1, []))
                 self.assertIn(reason, reply["error"])
 
+    def closed_by_a_person(self, effect):
+        (self.forge/"mrs.json").write_text(json.dumps([{"iid": 7, "state": "closed", "sha": effect["input"]["candidate"], "title": "Older",
+                                                        "source_branch": effect["input"]["branch"], "target_branch": "main"}]))
+
+    def test_a_closed_mr_does_not_end_a_request_whose_push_still_runs(self):
+        for name, begin in (("first", lambda: ("open_mr", self.decide())), ("second", lambda: ("open_mr_status", self.lost("silent")))):
+            with self.subTest(name):
+                self.doCleanups()
+                self.setUp()
+                op, effect = begin()
+                self.mode("create")
+                self.later()
+                self.mode("hold-push")
+                child = self.process(op, effect)
+                until(lambda: (self.forge/"holding").exists())
+                self.closed_by_a_person(effect)
+                self.assertEqual(self.status(effect), {"status": "unknown"})
+                (self.forge/"hold-push").unlink()
+                self.assertEqual(child.wait(timeout=60), 0)
+                self.assertEqual(json.loads(child.stdout.read())["status"], "confirmed")
+                self.assertRegistered(iid=8, requests=2)
+
+    def test_the_first_answer_is_the_last_one_when_the_second_try_was_killed(self):
+        effect = self.lost("silent")
+        self.later()
+        self.mode("hold-push")
+        child = self.process("open_mr_status", effect)
+        git = int(until(lambda: (self.forge/"holding").exists() and (self.forge/"holding").read_text()))
+        child.kill()
+        child.wait()
+        os.kill(git, signal.SIGKILL)
+        self.later()
+        self.assertIn("connection reset", self.status(effect)["error"])
+
     # 16b
     def test_a_bridge_killed_after_the_registration_is_confirmed_from_the_ledger(self):
         effect = self.decide()
@@ -630,8 +728,7 @@ class ChiefMrTests(unittest.TestCase):
 
     def test_a_refusal_is_not_hidden_by_an_older_closed_mr_of_the_same_commit(self):
         effect = self.decide()
-        (self.forge/"mrs.json").write_text(json.dumps([{"iid": 7, "state": "closed", "sha": effect["input"]["candidate"], "title": "Older",
-                                                        "source_branch": effect["input"]["branch"], "target_branch": "main"}]))
+        self.closed_by_a_person(effect)
         self.mode("create", "403")
         self.assertIn("HTTP 403", self.open(effect)[1]["message"])
 
@@ -648,6 +745,20 @@ class ChiefMrTests(unittest.TestCase):
         for told in (str(read.exception), body["error"]):
             self.assertIn("gitlab.example.test/xxx", told)
             self.assertNotIn("cret", told)
+
+    def test_the_credentials_of_a_header_or_a_parameter_are_not_reported(self):
+        said = "PRIVATE-TOKEN: glpat-hidden\nauthorization: Bearer hidden\nGET /user?private_token=hidden&page=2\n403 Forbidden"
+        told = "PRIVATE-TOKEN: \nauthorization:\nGET /user?private_token=&page=2\n403 Forbidden"
+        transport = delivery.GlabTransport()
+        with patch.object(transport, "_run", return_value=subprocess.CompletedProcess([], 1, "", said)):
+            with self.assertRaises(delivery.TransportError) as read:
+                transport.project(*GRANT[:2])
+        self.assertEqual(str(read.exception), told)
+        with patch.object(transport, "_run", return_value=subprocess.CompletedProcess([], 1, "HTTP/2.0 403 Forbidden\n\n" + json.dumps({"message": said}), "")), \
+                patch.object(delivery, "_push", return_value=subprocess.CompletedProcess([], 0, "", "")):
+            refused = delivery._push_and_create("", "", self.decide()["input"], "title", transport)["refused"]
+        self.assertNotIn("hidden", refused)
+        self.assertIn("403 Forbidden", refused)
 
     def test_a_refusal_whose_readback_failed_is_not_pushed_again(self):
         self.mode("create", "403")
@@ -672,7 +783,7 @@ class ChiefMrTests(unittest.TestCase):
         self.close()
 
         def settle():
-            return self.bridge("human_settle", todo=TODO, turn=effect["operationId"], outcome="absent", evidence="no MR in GitLab")
+            return self.bridge("human_settle", todo=TODO, turn=effect["operationId"], input=effect["input"], outcome="absent", evidence="no MR in GitLab")
         with self.assertRaisesRegex(Conflict, "reconcile the authorized MR creation"):
             delivery.register_target(self.s, TODO, "gitlab.example.test", "team/repo", 9, ["build"])
         for _ in range(2):
@@ -680,14 +791,47 @@ class ChiefMrTests(unittest.TestCase):
         self.assertEqual(json.loads(self.rows()[0]["receipt"])["evidence"], "no MR in GitLab")
         delivery.register_target(self.s, TODO, "gitlab.example.test", "team/repo", 9, ["build"])
         self.assertIsNone(chief_mr.granted(self.s, TODO), "the MR a person registered uses the grant up")
-        self.assertEqual(self.bridge("human_settle", todo=TODO, turn="none", outcome="absent", evidence="x")[1]["state"], "missing")
+
+    def settle(self, effect, outcome):
+        return self.bridge("human_settle", todo=TODO, turn=effect["operationId"], input=effect["input"], outcome=outcome, evidence="I looked")
+
+    def test_a_request_a_person_settled_before_its_row_was_written_cannot_push_any_more(self):
+        effect, project = self.decide(), delivery.GlabTransport.project
+
+        def slow(*args):
+            code, reply = self.settle(effect, "absent")
+            self.assertEqual((code, reply["state"]), (0, "absent"))
+            return project(*args)
+        with patch.object(delivery.GlabTransport, "project", slow), self.assertRaises(Exception):
+            self.open(effect)
+        self.assertEqual((self.log("push"), [r["state"] for r in self.rows()]), (0, ["absent"]))
+        self.assertEqual(self.settle(effect, "absent")[1]["state"], "absent", "a replay")
+
+    def test_a_person_who_settles_a_refused_request_writes_no_row(self):
+        chief_mr.revoke(self.s, TODO)
+        self.assertEqual(self.settle(self.decide(), "absent"), (0, {"action": None, "state": "missing"}))
+        self.assertEqual(self.rows(), [])
+
+    def test_a_person_who_confirms_the_mr_uses_the_grant_up(self):
+        for name, begin in (("row", self.lost), ("no row", self.decide)):
+            with self.subTest(name):
+                self.doCleanups()
+                self.setUp()
+                effect = begin()
+                self.assertEqual(self.settle(effect, "confirmed")[0], 0)
+                self.assertIsNone(chief_mr.granted(self.s, TODO))
+                renewed = chief_mr.grant(self.s, TODO, *GRANT)
+                self.assertEqual(self.settle(effect, "confirmed")[1]["state"], "confirmed")
+                self.assertEqual(chief_mr.granted(self.s, TODO)["project"], renewed["project"])
+                self.assertEqual(self.status(effect)["status"], "confirmed")
+                self.assertEqual(self.log("push"), int(name == "row"))
 
     def test_a_request_after_a_settled_one_does_not_end_on_the_same_closed_mr(self):
         self.mode("no-refs")
         effect = self.decide()
         self.assertEqual(self.open(effect)[0], 3)
         self.close()
-        self.assertEqual(self.bridge("human_settle", todo=TODO, turn=effect["operationId"], outcome="absent", evidence="closed it")[0], 0)
+        self.assertEqual(self.bridge("human_settle", todo=TODO, turn=effect["operationId"], input=effect["input"], outcome="absent", evidence="closed it")[0], 0)
         (self.forge/"no-refs").unlink()
         self.mode("create", "silent")
         again = self.decide()

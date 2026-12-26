@@ -41,20 +41,26 @@ def granted(s, todo):
 
 
 def basis(s, todo, operation):
-    """What opening the MR pins when it is decided, or why it cannot be opened. Changes nothing."""
+    """What opening the MR pins when it is decided, or why it cannot be opened. Only fetches origin/main."""
     allowed = s.row("SELECT created FROM mr_grants WHERE todo_id=? AND revoked IS NULL", (todo,))
-    owned = s.rows("SELECT path,branch FROM worktrees WHERE todo_id=? AND state='owned'", (todo,))
+    owned = s.rows("SELECT path,repo,branch FROM worktrees WHERE todo_id=? AND state='owned'", (todo,))
     root = owned[0]["path"] if len(owned) == 1 else None
-    facts = {"candidate": None, "granted": allowed and allowed["created"], "answered": chief_dispatch._answered(s, todo),
+    t = s.todo(todo)
+    facts = {"candidate": None, "base": None, "granted": allowed and allowed["created"], "answered": chief_dispatch._answered(s, todo),
              "message": chief_dispatch._message(s, todo)}
     try:
         facts["candidate"] = candidate = root and lifecycle._read(root, "rev-parse", "HEAD")
-        pinned = {"candidate": candidate, "base": candidate and lifecycle._read(root, "merge-base", "HEAD", "origin/main"),
-                  "contract": delivery.contract(s.todo(todo)), "worktree": root, "branch": root and owned[0]["branch"],
-                  "grant": granted(s, todo), "turn": operation, "facts": facts}
+        if candidate and allowed:
+            # GitLab compares with its own main, which holds this Todo's earlier MR once that is merged.
+            lifecycle.fetch_origin(owned[0]["repo"], "main")
+            facts["base"] = lifecycle._read(root, "merge-base", "HEAD", "origin/main")
+        pinned = {"candidate": candidate, "base": facts["base"], "contract": delivery.contract(t), "worktree": root,
+                  "branch": root and owned[0]["branch"], "grant": granted(s, todo), "turn": operation, "facts": facts}
         refused = blocked(s, todo, pinned)
     except (OSError, subprocess.TimeoutExpired) as exc:
         refused = UNCHECKED + str(exc)
+    except Conflict as exc:
+        refused = str(exc)
     return {"refused": refused, "facts": facts} if refused else pinned
 
 
@@ -105,6 +111,8 @@ def admit(s, todo, pinned):
     reason = _ungranted(s, todo, pinned)
     if reason:
         raise Conflict(reason)
+    if delivery.contract(s.todo(todo)) != pinned["contract"]:
+        raise Conflict("Goal 在决定开 MR 之后改了")
     if s.profile()["mode"] != "auto":
         raise Held("Profile 已暂停")
 
@@ -173,7 +181,7 @@ def status(s, effect):
     if pinned.get("refused"):
         return ABSENT
     if not _row(s, todo, pinned["turn"]):
-        delivery.withhold_chief_push(s, todo, pinned)
+        delivery.settle_chief_push(s, todo, pinned)
     row = _row(s, todo, pinned["turn"])
     if row["state"] == "unknown":
         try:

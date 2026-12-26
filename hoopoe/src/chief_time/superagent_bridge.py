@@ -585,21 +585,20 @@ def human_status(req):
 
 def human_settle(req):
     """A person's effect resolution also closes the action row that keeps the Todo blocked: their own send, or the Chief's push."""
+    from . import delivery
     store = managed_store(req["root"])
     outcome, evidence, aid = req.get("outcome"), req.get("evidence"), req.get("actionId")
     if outcome not in ("confirmed", "absent") or not isinstance(evidence, str) or not evidence.strip():
         raise Rejected("a human action settlement needs confirmed or absent and concrete evidence")
     if req.get("turn"):
-        a = store.row("SELECT id,state,receipt FROM actions WHERE todo_id=? AND kind='push' AND json_extract(intent,'$.review_turn')=?",
-                      (req["todo"], req["turn"]))
-        # The MR number stays, so that a later request does not end on the same closed MR.
-        aid, known = a and a["id"], a and decode(a["receipt"])
-    else:
-        a, known = store.row("SELECT state FROM actions WHERE id=? AND sender='human' AND kind='send'", (aid,)), {}
+        if req["input"].get("refused"):
+            return {"action": None, "state": "missing"}
+        return delivery.settle_chief_push(store, req["todo"], req["input"], outcome, evidence.strip())
+    a = store.row("SELECT state FROM actions WHERE id=? AND sender='human' AND kind='send'", (aid,))
     if not a:
         return {"action": aid, "state": "missing"}
     if a["state"] == "unknown":
-        store.action_result(aid, outcome, {**known, "evidence": evidence.strip()})
+        store.action_result(aid, outcome, {"evidence": evidence.strip()})
         return {"action": aid, "state": outcome}
     return {"action": aid, "state": a["state"]}
 

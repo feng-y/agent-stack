@@ -138,7 +138,8 @@ test('a person settlement of an unknown open_mr closes the action row of its pus
   assert.equal((await agent.effects.get(todoA, operationId))?.state, 'failed', 'the Effect is settled first');
   down = false;
   for (let again = 0; again < 2; again++) assert.deepEqual(await settleFromInbox(agent, bridge, todoA, payload), { state: 'failed', humanAction: 'absent' });
-  assert.deepEqual(settles, Array(3).fill({ op: 'human_settle', todo: 'todo-a', turn: operationId, outcome: 'absent', evidence: 'no MR in GitLab' }));
+  assert.deepEqual(settles, Array(3).fill({ op: 'human_settle', todo: 'todo-a', turn: operationId, input: { candidate: 'c1' },
+    outcome: 'absent', evidence: 'no MR in GitLab' }));
   store.close();
 });
 

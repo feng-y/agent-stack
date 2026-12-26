@@ -244,6 +244,13 @@ def _check_names(required_checks):
         raise Conflict("required checks must be a nonempty list of distinct job names")
 
 
+def use_up_grant(s, todo_id):
+    """Inside a tx: one grant is for one MR, whoever opened or registers it and also when a person changed the grant meanwhile."""
+    # `web_api.open_store` creates no tables, and the native Pipeline registers MRs in Profiles written before this one.
+    if s.row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mr_grants'"):
+        s.db.execute("UPDATE mr_grants SET revoked=? WHERE todo_id=? AND revoked IS NULL", (now(), todo_id))
+
+
 def register_target(s, todo_id, host, project, mr, required_checks, *, _already_in_tx=False):
     """Bind one Todo to an exact MR under explicit user authority."""
     _check_project(host, project)
@@ -264,8 +271,7 @@ def register_target(s, todo_id, host, project, mr, required_checks, *, _already_
                      " ON CONFLICT(todo_id) DO UPDATE SET host=excluded.host,project=excluded.project,mr=excluded.mr,"
                      "required_checks=excluded.required_checks,registered=excluded.registered",
                      (todo_id, host, project, mr, encode(required_checks), now()))
-        # One grant is for one MR, whoever registers it and also when a person changed the grant meanwhile.
-        s.db.execute("UPDATE mr_grants SET revoked=? WHERE todo_id=? AND revoked IS NULL", (now(), todo_id))
+        use_up_grant(s, todo_id)
         if old != _target_ref(s, todo_id):
             _invalidate(s, todo_id, None, "delivery target changed")
     return target(s, todo_id)
@@ -423,13 +429,15 @@ def open_candidate_mr(s, todo, root, grant, local, transport):
     return None
 
 
-# Longer than one push and one creation may take, so no earlier bridge still runs them.
+# Longer than the time limits of one push and one creation together. A push that outlived its killed bridge has no limit,
+# but it only pushes the same commit again.
 RETRY_AFTER = 150
 
 
 def _said(text):
-    """The end of what Git or GitLab answered, without the credentials a URL in it may carry."""
-    return re.sub(r"(\w+://)[^/\s]+@", r"\1", text).strip()[-1000:]
+    """Remove URL userinfo, private tokens and Authorization values before truncating Git or GitLab errors."""
+    text = re.sub(r"(\w+://)[^/\s]+@", r"\1", text)
+    return re.sub(r"(?i)(private-token:[ \t]*|private_token=)[^\s&\"'\\]+|(authorization:)[^\r\n\"'\\]+", r"\1\2", text).strip()[-1000:]
 
 
 def _chief_push(todo, pinned):
@@ -460,11 +468,22 @@ def _push_and_create(root, url, pinned, title, transport):
     return {"unclear": "GitLab did not confirm the MR " + said}
 
 
-def withhold_chief_push(s, todo, pinned):
-    """Settle a request that has no row yet: a bridge that outlived its lease can then no longer start the push."""
+def settle_chief_push(s, todo, pinned, outcome="absent", evidence=None):
+    """A probe may only fence a missing push. A person can also settle an unknown push."""
     ident, ref, intent = _chief_push(todo, pinned)
-    with s.tx():
-        _record_push(s, ident, s.todo(todo), ref, intent, {"mr": None}, "chief", "absent")
+    with s.tx(allow_frozen=True):
+        row = s.row("SELECT state FROM actions WHERE id=?", (ident,))
+        receipt = {"evidence": evidence} if evidence else {}
+        if not row:
+            _record_push(s, ident, s.todo(todo), ref, intent, {"mr": None, **receipt}, "chief", outcome)
+        elif evidence and row["state"] == "unknown":
+            s.db.execute("UPDATE actions SET state=?,receipt=json_patch(receipt,?),updated=? WHERE id=?",
+                         (outcome, encode(receipt), now(), ident))
+        else:
+            return {"action": ident, "state": row["state"]}
+        if outcome == "confirmed":
+            use_up_grant(s, todo)
+        return {"action": ident, "state": outcome}
 
 
 def open_chief_mr(s, todo, pinned, permit, admit, transport=None):
@@ -509,23 +528,26 @@ def open_chief_mr(s, todo, pinned, permit, admit, transport=None):
             iid = receipt["mr"] or _open_mr(transport, host, project, receipt["project_id"], branch)
             if not iid and receipt.get("refused"):
                 raise Conflict(receipt["refused"])
-            iid = iid or _closed_mr(s, todo, transport, pinned, receipt["project_id"])
+            expired = now() - row["updated"] > RETRY_AFTER
+            # A push that may still run can open its MR: a closed one says nothing about it yet.
+            if not iid and (expired or receipt.get("unclear")):
+                iid = _closed_mr(s, todo, transport, pinned, receipt["project_id"])
             if iid:
                 note({"mr": iid})
                 waiting = _register_chief_mr(s, todo, ident, pinned, receipt["project_id"], transport.mr(host, project, iid))
                 if waiting:
                     return waiting
                 continue
-            if now() - row["updated"] <= RETRY_AFTER:
+            if not expired:
                 return "waiting for the authorized GitLab MR to appear"
             if receipt.get("retried"):
                 raise Conflict("no MR appeared after the push and the creation were tried twice; the last answer: "
-                               + receipt.get("unclear", "none"))
+                               + receipt.get("unclear", receipt["retried"]))
             permit()
             url = _push_url(root, host, project)
             with s.tx():
                 retrying = s.db.execute("UPDATE actions SET receipt=json_patch(receipt,?),updated=? WHERE id=? AND state='unknown' AND updated=?",
-                                        (encode({"retried": True}), now(), ident, row["updated"])).rowcount
+                                        (encode({"retried": receipt.get("unclear", "none"), "unclear": None}), now(), ident, row["updated"])).rowcount
                 if retrying:
                     admit()
         except TransportError as exc:

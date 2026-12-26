@@ -308,10 +308,15 @@ def create_worktree(s,todo_id,repo,commit,name,*,authorization=None,generation=N
         return _create(s,todo_id,repo,commit,path,lock,authorization,generation,revision,wake)
 
 
+def fetch_origin(repo,*refs):
+    from .delivery import _said
+    fetched=git(repo,"fetch","origin",*refs)
+    if fetched.returncode:raise Conflict("git fetch "+" ".join(("origin",*refs))+" failed: "+_said(fetched.stderr)[-300:])
+
+
 def ensure_worktree(s,todo_id,repo,name,*,generation,revision):
     """The Todo's owned worktree, created from the fetched origin/main when it has none."""
-    fetched=git(repo,"fetch","origin")
-    if fetched.returncode:raise Conflict("git fetch origin failed: "+fetched.stderr.strip()[-300:])
+    fetch_origin(repo)
     path=s.root/"worktrees"/name
     with worktree_lock(s,path) as lock:
         _settle_interrupted(s,todo_id,path,lock)

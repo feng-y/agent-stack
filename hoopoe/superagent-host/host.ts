@@ -60,7 +60,7 @@ export async function settleFromInbox(agent: SuperAgent, bridge: Bridge, scope: 
     && effect.state === (outcome === 'confirmed' ? 'confirmed' : 'failed');
   if (!effect || !['hoopoe.human', OPEN_MR].includes(effect.kind) || !(resolved || replay)) return { state: effect?.state ?? 'unchanged' };
   const { code, reply } = await bridge({ op: 'human_settle', outcome, evidence,
-    ...(effect.kind === OPEN_MR ? { todo: scope.workRef, turn: operationId } : { actionId: (effect.input as { actionId?: string }).actionId }) });
+    ...(effect.kind === OPEN_MR ? { todo: scope.workRef, turn: operationId, input: effect.input } : { actionId: (effect.input as { actionId?: string }).actionId }) });
   if (code !== 0) throw new Error('human_settle: ' + reply.message);
   return { state: effect.state, humanAction: reply.state as string };
 }

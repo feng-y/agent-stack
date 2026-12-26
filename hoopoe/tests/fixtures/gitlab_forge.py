@@ -48,7 +48,7 @@ project = "projects/team%2Frepo"
 def show(mr):
     if mr["state"] == "opened":
         mr["sha"] = git("rev-parse", "refs/heads/" + mr["source_branch"])
-    base = git("merge-base", mr["sha"], "refs/heads/" + mr["target_branch"])
+    base = mr.get("base") or git("merge-base", mr["sha"], "refs/heads/" + mr["target_branch"])
     late = (here/"no-refs").read_text() if (here/"no-refs").exists() else None
     return {**mr, "source_project_id": 5, "target_project_id": 5, "web_url": "https://gitlab.example.test/team/repo/-/merge_requests/%d" % mr["iid"],
             "merge_commit_sha": mr["sha"] if mr["state"] == "merged" else None,
