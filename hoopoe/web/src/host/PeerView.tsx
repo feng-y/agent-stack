@@ -596,6 +596,7 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
   useEffect(() => {
     if (landed.current || !data) return;
     landed.current = true;
+    if (goal || channel || settings) return; // opened by the person before the list came
     const first = firstThread(tasks);
     if (first) onOpen(first.thread, first.channel ?? null);
   }, [data]);
