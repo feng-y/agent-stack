@@ -61,9 +61,15 @@ def run(cwd,*args):
     return subprocess.run(["git","-C",str(cwd),*args],check=True,capture_output=True,text=True).stdout.strip()
 
 
+def configure_author(repo):
+    run(repo, "config", "user.email", "t@example.invalid")
+    run(repo, "config", "user.name", "t")
+
+
 def make_repo(root):
     repo=Path(root)/"repo";repo.mkdir()
-    run(repo,"init","-q","-b","main");run(repo,"config","user.email","t@example.invalid");run(repo,"config","user.name","t")
+    run(repo,"init","-q","-b","main")
+    configure_author(repo)
     (repo/"a.txt").write_text("a\n");run(repo,"add","a.txt");run(repo,"commit","-qm","base")
     return repo.resolve(),run(repo,"rev-parse","HEAD")
 
@@ -266,6 +272,7 @@ class InterruptedCreationTests(unittest.TestCase):
         self.origin,_=make_repo(self.tmp.name)
         self.repo=Path(self.tmp.name).resolve()/"clone"
         subprocess.run(["git","clone","-q",str(self.origin),str(self.repo)],check=True)
+        configure_author(self.repo)
         self.s=Store(Path(self.tmp.name).resolve()/"state");self.addCleanup(self.s.close)
         self.s.create_todo("t","ship","proof",["worktree"],auto=True)
         self.s.activate(binding("c",1),auto=True)

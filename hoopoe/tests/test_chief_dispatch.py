@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 from chief_time import chief_dispatch, core_peer, handoff, lifecycle, native_execution, native_pipeline, pipeline, superagent_bridge
 from chief_time.store import Conflict, Store
-from test_lifecycle import FakeHC, make_repo, run
+from test_lifecycle import FakeHC, configure_author, make_repo, run
 from test_native_pipeline import Wire
 from test_state import binding
 
@@ -62,6 +62,7 @@ class ChiefDispatchTests(unittest.TestCase):
         self.origin, _ = make_repo(self.dir)
         self.repo = self.dir/"clone"
         subprocess.run(["git", "clone", "-q", str(self.origin), str(self.repo)], check=True)
+        configure_author(self.repo)
         self.catalog = self.dir/"goals"
         self.machine = core_peer.identity(self.catalog, create=True)
         self.defaults(kind="claude-code", model="model-a")

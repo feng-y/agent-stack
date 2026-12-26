@@ -45,8 +45,6 @@ class ChiefMrTests(unittest.TestCase):
         url = "https://gitlab.example.test/team/repo.git"
         run(self.repo, "remote", "set-url", "origin", str(self.bare))
         run(self.repo, "remote", "set-url", "--push", "origin", url)
-        run(self.repo, "config", "user.email", "t@example.invalid")
-        run(self.repo, "config", "user.name", "t")
         self.forge.mkdir()
         (self.forge/"forge.json").write_text(json.dumps({"real_git": real, "bare": str(self.bare), "url": url}))
         for name in ("glab", "git"):
