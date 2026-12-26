@@ -152,7 +152,7 @@ if sys.argv[-3] == "fresh-ssh":
 
     @unittest.skipUnless(os.environ.get("HOOPOE_TEST_BROWSER") and os.environ.get("HOOPOE_TEST_CORE"),
                          "opt-in installed Web acceptance")
-    def test_an_old_workspace_becomes_the_newer_hoopoe_of_its_machine_from_the_page(self):
+    def test_updating_an_old_workspace_connects_it_to_the_hoopoe_its_machine_runs_now(self):
         core = os.environ["HOOPOE_TEST_CORE"]
         with TemporaryDirectory() as directory:
             p = Path(directory)
@@ -174,7 +174,7 @@ if sys.argv[-3] == "fresh-ssh":
                     reply = json.loads(invoke("core-peer", env=own, check=True, input=json.dumps(
                         {"v":"hoopoe-core.v1","id":"f"*32,"node":node,"op":op,"args":args})).stdout)
                     self.assertEqual(reply["status"], 200, reply)
-            # One machine: the saved path answers as 0.1.0rc8, its `hoopoe-core` command is another installation. Anything else, such as an installer, fails.
+            # One machine: the saved path answers as 0.1.0rc8, its `hoopoe-core` command is the newer one. Anything else, such as an installer, fails.
             ssh = helpers/"ssh"
             ssh.write_text(f"""#!/usr/bin/python3
 import json, os, subprocess, sys
@@ -182,24 +182,31 @@ if sys.argv[1] == "-G": sys.exit(1)
 if sys.argv[-2:] == ["/old/bin/hoopoe-core", "peer"]:
     os.environ["CHIEF_TIME_CATALOG"] = {str(old)!r}
     reply = json.loads(subprocess.run([{core!r}, "peer"], stdin=sys.stdin, stdout=subprocess.PIPE).stdout)
+    if os.path.exists({str(p/"gone")!r}): sys.exit(127)
     if "version" in (reply.get("data") or {{}}): reply["data"]["version"] = "0.1.0rc8"
     print(json.dumps(reply))
 elif sys.argv[-2:] == [{core!r}, "peer"] or sys.argv[-1].startswith("sh -c "):
     os.environ.update(CHIEF_TIME_CATALOG={str(new)!r}, PATH={str(Path(core).parent)!r} + ":" + os.environ["PATH"])
-    os.execv("/bin/sh", ["sh", "-c", " ".join(sys.argv[-2:]) if sys.argv[-1] == "peer" else sys.argv[-1]])
+    if sys.argv[-1] != "peer": os.execv("/bin/sh", ["sh", "-c", sys.argv[-1]])
+    reply = json.loads(subprocess.run([{core!r}, "peer"], stdin=sys.stdin, stdout=subprocess.PIPE).stdout)
+    if "version" in (reply.get("data") or {{}}): reply["data"]["version"] = "v9.0.0"
+    print(json.dumps(reply))
 else:
     open({str(p/"unexpected")!r}, "a").write(repr(sys.argv))
     sys.exit(9)
 """)
             ssh.chmod(0o700)
             saved = {"key":"dev","label":"Dev","ssh":"dev","node":nodes[old],"cli":"/old/bin/hoopoe-core"}
-            (p/"peers.json").write_text(json.dumps([saved]))
             script = Path(__file__).resolve().parents[1]/"web/tests/workspace-update-acceptance.mjs"
-            with installed_core(env) as (launch, _):
-                run = subprocess.run(["node",str(script)],input=launch,text=True,timeout=55,capture_output=True)
-            self.assertEqual(run.returncode,0,run.stderr)
-            self.assertFalse((p/"unexpected").exists())
-            self.assertEqual(json.loads((p/"peers.json").read_text()), [{**saved,"node":nodes[new],"cli":core}])
+            for gone in (False, True):
+                (p/"peers.json").write_text(json.dumps([saved]))
+                if gone:
+                    (p/"gone").touch()  # the old one was removed: there is nothing to update, only to reconnect
+                with installed_core(env) as (launch, _):
+                    run = subprocess.run(["node",str(script),"gone" if gone else "old"],input=launch,text=True,timeout=55,capture_output=True)
+                self.assertEqual(run.returncode,0,run.stderr)
+                self.assertFalse((p/"unexpected").exists())
+                self.assertEqual(json.loads((p/"peers.json").read_text()), [{**saved,"node":nodes[new],"cli":core}])
             self.assertEqual([len(list(folder.glob("task-*"))) for folder in (old,new)], [1,1])
 
     @unittest.skipUnless(os.environ.get("HOOPOE_TEST_BROWSER") and os.environ.get("HOOPOE_TEST_CORE"),

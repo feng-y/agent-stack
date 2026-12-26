@@ -35,6 +35,12 @@ for n in node /opt/homebrew/bin/node /usr/local/bin/node /opt/homebrew/opt/node@
 done
 [ -n "$node" ] || fail "需要 Node 22.18 以上的 22 版，或者 24 以上$(command -v node >/dev/null 2>&1 && echo "；现在是 $(node -v)")。macOS：brew install node；用 nvm 的话：nvm install 22"
 
+# One machine, one Hoopoe. One that can update itself is not replaced or doubled; an older one gives way below.
+other="$bin/hoopoe-core"
+if [ -x "$other" ] && [ "$(readlink "$other" 2>/dev/null)" != "$root/current/bin/hoopoe-core" ] && "$other" status --json >/dev/null 2>&1; then
+  fail "这台机器上已有 Hoopoe（$other），没有再装一个。升级请用：hoopoe-core update"
+fi
+
 work="$(mktemp -d "${TMPDIR:-/tmp}/hoopoe-install-XXXXXX")"
 trap 'for f in release.json hoopoe-workbench.tar.gz install-hoopoe-workbench.py log; do rm -f "$work/$f"; done; rmdir "$work"' EXIT
 for f in release.json hoopoe-workbench.tar.gz install-hoopoe-workbench.py; do

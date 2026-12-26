@@ -5,9 +5,9 @@ import { join } from 'node:path';
 import { probe, sshHosts } from './discover.js';
 import { callPeer, parsePeer, PeerCatalog, REQUEST_LIMIT } from './peers.js';
 import type { PeerOperation } from './peers.js';
-import { switchPeer, updatePeer } from './update-peer.js';
+import { reconnectPeer, updatePeer } from './update-peer.js';
 
-// For programs and SSH: list | ssh-hosts | probe SSH [init] | add KEY LABEL SSH NODE CLI | rename KEY LABEL | remove KEY | update-peer KEY VERSION | switch-peer KEY | call KEY OP < JSON
+// For programs and SSH: list | ssh-hosts | probe SSH [init] | add KEY LABEL SSH NODE CLI | rename KEY LABEL | remove KEY | update-peer KEY VERSION | reconnect-peer KEY | call KEY OP < JSON
 const catalog = new PeerCatalog(process.env.HOOPOE_PEERS ?? join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'hoopoe', 'peers.json'));
 const [cmd, key, ...rest] = process.argv.slice(2);
 
@@ -108,8 +108,8 @@ async function main() {
     write(await updatePeer(catalog, key, rest[0]!));
     return;
   }
-  if (cmd === 'switch-peer' && key && !rest.length) {
-    write(await switchPeer(catalog, key));
+  if (cmd === 'reconnect-peer' && key && !rest.length) {
+    write(await reconnectPeer(catalog, key));
     return;
   }
   if (cmd === 'probe' && key && (!rest.length || rest.join() === 'init')) {
