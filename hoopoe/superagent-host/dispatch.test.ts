@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { after, test } from 'node:test';
+import { after, test, type TestContext } from 'node:test';
 import { listCommittedEffects, SuperAgent, type Scope } from '@superagent/core';
 import { openSqliteDocumentReader, SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
 import { DISPATCH, hoopoeDefinition, hoopoeExecutors, type Action, type Bridge, type NativeChief } from './chief.ts';
@@ -130,13 +130,17 @@ const action = (kind: Action['kind'], fields: Partial<Action> = {}): Action => (
   nextAction: null, evidence: null, delivery: null, question: null, basis: null, options: null, seconds: null, ...fields });
 const facts = { work_revision: 1, answered: '', message: '', turn: null as string[] | null };
 
-/** A Chief that returns the same actions on every event, over a Core that answers `dispatch_basis` with `basis()`. */
+/**
+ * A Chief that returns the same actions on every event, over a Core that answers `dispatch_basis` with `basis()`.
+ * `state` is what a test changes on the way: `actions`, what `brief` says about the lane, and whether the Chief's model answers.
+ */
 function chiefHost(name: string, actions: Action[], basis: () => { code: number; reply: Record<string, unknown> },
   execute: (input: Record<string, unknown>) => { code: number; reply: Record<string, unknown> } = () => ({ code: 0, reply: { status: 'confirmed', receipt } })) {
   const calls: Array<Record<string, any>> = [];
+  const state = { actions, native: {} as object, down: false, decided: [] as string[] };
   const bridge: Bridge = async request => {
     calls.push(request);
-    if (request.op === 'brief') return { code: 0, reply: { inspect: { todo: { revision: 1 } } } };
+    if (request.op === 'brief') return { code: 0, reply: { inspect: { todo: { revision: 1 } }, native: state.native } };
     if (request.op === 'dispatch_basis') return basis();
     if (request.op === 'authorize') return { code: 0, reply: { decision: 'allow' } };
     if (request.op === 'dispatch') return execute(request.input as Record<string, unknown>);
@@ -144,7 +148,11 @@ function chiefHost(name: string, actions: Action[], basis: () => { code: number;
     if (request.op === 'ask' || request.op === 'update') return { code: 0, reply: { status: 'confirmed', receipt: { revision: 1 } } };
     return { code: 2, reply: { message: 'unexpected ' + request.op } };
   };
-  const chief: NativeChief = { async decide() { return { summary: 'decided', actions }; } };
+  const chief: NativeChief = { async decide(_session, prompt) {
+    if (state.down) throw new Error('model unavailable');
+    state.decided.push(...JSON.parse(prompt.split('# This turn\n\n').at(-1)!).events.map((event: { eventId: string }) => event.eventId));
+    return { summary: 'decided', actions: state.actions };
+  } };
   const summaries: string[] = [];
   const store = new SqliteDocumentStore(join(dir, name + '.db'));
   const agent: SuperAgent = new SuperAgent({ store, instanceId: name, scopes: [chiefScope], effectRetryDelayMs: 10,
@@ -154,10 +162,14 @@ function chiefHost(name: string, actions: Action[], basis: () => { code: number;
   const wake = async (eventId: string, kind = 'human.message', before: string[] = []) => {
     for (const earlier of before) await agent.submit(chiefScope, { eventId: earlier, source: 'hoopoe', kind: earlier, occurredAt: 1, payload: {} });
     await agent.submit(chiefScope, { eventId, source: 'hoopoe', kind, occurredAt: 1, payload: {} });
-    for (let round = 0; round < 6; round++) { await agent.drain(); await agent.dispatchEffects(); }
+    await settle();
   };
+  const settle = async () => { for (let round = 0; round < 6; round++) { await agent.drain(); await agent.dispatchEffects(); } };
+  /** Lets `ms` pass and delivers what became due. */
+  const later = async (t: TestContext, ms: number) => { t.mock.timers.tick(ms); await agent.tick(); await settle(); };
+  const timers = async () => Object.entries(await agent.timers.list(chiefScope)).map(([id, timer]) => [id, timer.dueAt - Date.now()]);
   const dispatches = async () => (await agent.effects.list(chiefScope)).filter(effect => effect.kind === DISPATCH);
-  return { wake, dispatches, summaries, ops: (op: string) => calls.filter(call => call.op === op) };
+  return { wake, later, timers, state, dispatches, summaries, ops: (op: string) => calls.filter(call => call.op === op) };
 }
 
 const pinned = { socket: '/native.sock', task: receipt.task, turn: 'chief-1', work_revision: 1, answered: '', facts, instance: 'host-1' };
@@ -208,12 +220,70 @@ test('Core not answering dispatch_basis fails the run, not the dispatch', async 
   assert.deepEqual([await dispatches(), summaries[0]], [[], 'failed']);
 });
 
-test('a question names the native event that caused it, and no other event', async () => {
-  for (const [id, kind, about] of [['native-request:r1', 'native.request', 'native-request:r1'],
-    ['native-turn:t:unconfirmed', 'native.unconfirmed', 'native-turn:t:unconfirmed'],
-    ['native-turn:t:settled', 'native.settled', undefined], ['message-1', 'human.message', undefined]] as const) {
-    const { wake, ops } = chiefHost('about-' + kind, [action('ask', { question: 'Approve?', basis: 'It waits' })], () => ({ code: 2, reply: {} }));
-    await wake(id, kind, ['effect.confirmed']);
-    assert.equal(ops('ask')[0]!.about, about, kind + ' in one batch with an earlier event');
+test('a question is about the request or the turn its target names, whatever event woke the Chief', async () => {
+  const native = { pending: [{ id: 'turn-1' }], requests: [{ id: 'A', state: 'open' }, { id: 'B', state: 'open' }, { id: 'old', state: 'answered' }] };
+  const cases: Array<[string | null, string | undefined]> = [['A', 'native-request:A'], ['turn-1', 'native-turn:profile-1:work:turn-1:unconfirmed'],
+    ['old', undefined], ['work', undefined], [null, undefined]];
+  for (const [target, about] of cases) {
+    const { wake, state, ops } = chiefHost('about-' + target, [action('ask', { target, question: 'Approve?', basis: 'It waits' })], () => ({ code: 2, reply: {} }));
+    state.native = native;
+    await wake('native-request:B', 'native.request');
+    assert.equal(ops('ask')[0]!.about, about, 'target ' + target);
   }
+});
+
+const HOUR = 3_600_000;
+
+test('a turn without a result wakes the Chief after an hour, again while it still runs, and not once it settled', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const { wake, later, timers, state } = chiefHost('fallback', [], () => ({ code: 2, reply: {} }));
+  state.native = { pending: [{ id: 'turn-1' }] };
+  await wake('message-1');
+  assert.deepEqual(await timers(), [['chief:fallback', HOUR]]);
+
+  await later(t, HOUR - 1);
+  assert.equal(state.decided.filter(id => id.startsWith('timer:')).length, 0);
+  assert.deepEqual(await timers(), [['chief:fallback', 1]]);
+  await later(t, 1);
+  assert.equal(state.decided.filter(id => id.startsWith('timer:chief:fallback:')).length, 1);
+  assert.deepEqual(await timers(), [['chief:fallback', HOUR]], 'the turn still runs');
+  await later(t, 1_000);
+  await wake('message-2');
+  assert.deepEqual(await timers(), [['chief:fallback', HOUR]], 'one timer per Todo: the new one replaces the old');
+
+  state.native = { pending: [] };
+  await wake('native-turn:t:turn-1:settled', 'native.settled');
+  assert.deepEqual(await timers(), []);
+});
+
+test('the fallback timer follows the dispatch, the lane and the Chief\'s own followup', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const { wake, timers, state } = chiefHost('fallback-rule', [], () => ({ code: 0, reply: pinned }), () => ({ code: 3, reply: { message: 'unconfirmed' } }));
+  const cases: Array<[string, object, Action[], unknown[]]> = [
+    ['an idle lane', { pending: [] }, [], []],
+    ['a turn of the user', { pending: [{ id: 'turn-1' }] }, [], [['chief:fallback', HOUR]]],
+    ['a followup of the Chief', { pending: [{ id: 'turn-1' }] }, [action('followup', { seconds: 60 })], [60_000]],
+    ['a lane nobody can read', { error: 'native host is not running' }, [], [['chief:fallback', HOUR]]],
+    ['a dispatch in this decision, then unsettled', { pending: [] }, [action('dispatch', { text: 'Go' })], [['chief:fallback', HOUR]]],
+    ['an unsettled dispatch of an earlier decision', { pending: [] }, [], [['chief:fallback', HOUR]]],
+  ];
+  for (const [name, native, actions, expected] of cases) {
+    Object.assign(state, { native, actions });
+    await wake('message ' + name);
+    const left = await timers();
+    assert.deepEqual(name.startsWith('a followup') ? left.map(([, due]) => due) : left.filter(([id]) => id === 'chief:fallback'), expected, name);
+  }
+});
+
+test('events that arrive while the Chief\'s model is down are each decided once when it is back', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const { wake, later, state } = chiefHost('down', [], () => ({ code: 2, reply: {} }));
+  state.down = true;
+  await wake('message-1', 'human.message', ['effect.confirmed', 'native.settled']);
+  for (let failure = 0; failure < 8; failure++) await later(t, 30 * 60_000);
+  assert.deepEqual(state.decided, []);
+  state.down = false;
+  await later(t, 30 * 60_000);
+  await later(t, 30 * 60_000);
+  assert.deepEqual(state.decided.sort(), ['effect.confirmed', 'message-1', 'native.settled']);
 });

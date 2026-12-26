@@ -72,7 +72,7 @@ substitute for the G1/G2 tests against the real `DocumentStore` and facade.
 
 - `DocumentStore`: no lost update, both documents advance atomically, snapshot names one
   committed revision, no torn read.
-- `EventLog`: terminal/claimed shape, retry bound, writers only after a claim, independent
+- `EventLog`: terminal/claimed shape, retry bound (the default rule, not a definition's `retry`), writers only after a claim, independent
   scope maps, fenced terminal state.
 - `TimerStore`: one occurrence per due instant, delivered only when due, coalesced advance,
   cancelled/one-shot absence.

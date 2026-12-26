@@ -2,6 +2,7 @@
 
 A dispatch that carries a `plan` belongs to native_pipeline.
 """
+from contextlib import ExitStack
 import hashlib
 from pathlib import Path
 import shlex
@@ -181,31 +182,34 @@ def dispatch(s, effect):
     if paused():
         return DEFERRED
     request, task, path = host(pinned["socket"]), pinned["task"], pinned["worktree"]
-    try:
-        if isinstance(path, dict):
-            path = lifecycle.ensure_worktree(s, todo, path["repo"], path["name"], generation=s.profile()["generation"],
-                                             revision=s.todo(todo)["revision"])["path"]
-        native_execution.reserve_lane(s, todo, path)
-        request({"op": "register", "task": task, "worktree": path,
-                 **{k: pinned[k] for k in ("runtime", "model", "permissionMode") if pinned[k]}})
-        snap = request({"op": "state", "task": task})
-        if ({"instance": snap["instance"], "cwd": snap["task"]["cwd"], **{k: snap["task"][k] for k in ("epoch", "runtime", "model", "permissionMode")}}
-                != {"cwd": path, **{k: pinned[k] for k in ("instance", "epoch", "runtime", "model", "permissionMode")}}):
-            raise Conflict("native host、目录、Runtime 或模型在决定派发之后变了")
-        if _occupied(snap):
-            raise Conflict(_occupied(snap))
-        text = _text(s, todo, path, snap, pinned["text"])
-        # Creating a worktree takes long enough for a person to pause the Profile or change the Goal.
-        if paused():
+    with ExitStack() as held:
+        try:
+            if isinstance(path, dict):
+                path = lifecycle.ensure_worktree(s, todo, path["repo"], path["name"], generation=s.profile()["generation"],
+                                                 revision=s.todo(todo)["revision"])["path"]
+            # Until the host has answered, no cleanup may take the directory this turn is about to use.
+            held.enter_context(lifecycle.worktree_lock(s, path))
+            native_execution.reserve_lane(s, todo, path)
+            request({"op": "register", "task": task, "worktree": path,
+                     **{k: pinned[k] for k in ("runtime", "model", "permissionMode") if pinned[k]}})
+            snap = request({"op": "state", "task": task})
+            if ({"instance": snap["instance"], "cwd": snap["task"]["cwd"], **{k: snap["task"][k] for k in ("epoch", "runtime", "model", "permissionMode")}}
+                    != {"cwd": path, **{k: pinned[k] for k in ("instance", "epoch", "runtime", "model", "permissionMode")}}):
+                raise Conflict("native host、目录、Runtime 或模型在决定派发之后变了")
+            if _occupied(snap):
+                raise Conflict(_occupied(snap))
+            text = _text(s, todo, path, snap, pinned["text"])
+            # Creating a worktree takes long enough for a person to pause the Profile or change the Goal.
+            if paused():
+                return DEFERRED
+        except lifecycle.Busy:
             return DEFERRED
-    except lifecycle.Busy:
-        return DEFERRED
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise Conflict("派发前的准备没有完成: " + str(exc)) from exc
-    try:
-        request({"op": "submit", "task": task, "turn": pinned["turn"], "epoch": pinned["epoch"], "text": text})
-    except Conflict as exc:
-        raise native_pipeline.Unconfirmed(str(exc)) from exc
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise Conflict("派发前的准备没有完成: " + str(exc)) from exc
+        try:
+            request({"op": "submit", "task": task, "turn": pinned["turn"], "epoch": pinned["epoch"], "text": text})
+        except Conflict as exc:
+            raise native_pipeline.Unconfirmed(str(exc)) from exc
     return {"status": "confirmed", "receipt": {k: pinned[k] for k in ("instance", "task", "turn", "epoch")}}
 
 
@@ -214,7 +218,7 @@ def _text(s, todo, path, snap, text):
     parts = []
     made = s.row("SELECT json_extract(intent,'$.commit') AS base FROM actions WHERE id=? AND json_extract(intent,'$.after_cleanup') IS NOT NULL",
                  (lifecycle._last_action(s, path, "create"),))
-    if made:
+    if made and lifecycle._read(path, "rev-parse", "HEAD") == made["base"]:
         rebuilt = "This worktree was removed and created again from commit " + made["base"] + "."
         if not any(rebuilt in turn["body"] for turn in snap["turns"]):
             parts.append(rebuilt)

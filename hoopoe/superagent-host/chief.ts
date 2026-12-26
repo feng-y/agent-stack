@@ -130,8 +130,11 @@ export function claudeChief(dir: string, bin = process.env.CHIEF_CLAUDE_BIN ?? '
 const OPEN = new Set(['pending', 'claimed', 'unknown']);
 export const DISPATCH = 'hoopoe.dispatch';
 type DispatchInput = { refused?: string; facts?: unknown };
-/** The native events a question can be about; Core withdraws that question once the event is over. */
-const ASKED_ABOUT = new Set(['native.request', 'native.unconfirmed']);
+/** What `brief.native` says about the lane; `error` when its host did not answer. */
+type NativeBrief = { error?: string; pending?: Array<{ id: string }>; requests?: Array<{ id: string; state: string }> };
+/** One timer per Todo that only wakes the Chief to check a turn that never reported back. */
+const FALLBACK = 'chief:fallback';
+const FALLBACK_MS = 60 * 60_000;
 // Effects whose receipt may move the Todo revision; a later effect of the same run chains on their fences.
 const FENCED = new Set(['hoopoe.update', 'hoopoe.ask', 'hoopoe.pipeline']);
 /** `seq` is the effect's place in its decision's execution order. */
@@ -160,7 +163,11 @@ export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () =
     const intents: EffectIntent[] = [];
     const waits: RuntimeWait[] = [];
     const dropped: string[] = [];
-    const about = input.events.find(event => ASKED_ABOUT.has(event.kind))?.eventId;
+    const native = facts.reply.native as NativeBrief | undefined;
+    /** What a question is about, in the form `followLanes` compares: it withdraws the question once exactly that is over. */
+    const aboutOf = (target: string | null): string | undefined =>
+      native?.requests?.some(request => request.id === target && request.state === 'open') ? 'native-request:' + target
+        : native?.pending?.some(turn => turn.id === target) ? `native-turn:${input.scope.owner}:${todo}:${target}:unconfirmed` : undefined;
     const eventDigest = createHash('sha256').update(todo + '\0' + input.event.eventId).digest('hex').slice(0, 16);
     for (const [index, action] of decision.actions.entries()) {
       const operationId = `hoopoe:${todo}:${eventDigest}:${index}:${action.kind}`;
@@ -221,6 +228,7 @@ export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () =
         intents.push({ operationId, kind: 'hoopoe.update', target: todo, authorization, input: { todo, revision,
           status: action.status, next_action: action.nextAction, evidence: action.evidence, delivery: action.delivery } });
       } else if (action.kind === 'ask' && action.question && action.basis) {
+        const about = aboutOf(action.target);
         intents.push({ operationId, kind: 'hoopoe.ask', target: todo, authorization,
           input: { todo, revision, question: action.question, basis: action.basis, options: action.options ?? [],
             ...(about ? { about } : {}),
@@ -236,6 +244,13 @@ export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () =
         dropped.push(`${action.kind} dropped: required fields missing`);
       }
     }
+    // A lane whose host does not answer may have a turn in flight.
+    const waiting = !!native?.pending?.length || !!native?.error || intents.some(intent => intent.kind === DISPATCH)
+      || effects.some(effect => effect.kind === DISPATCH && OPEN.has(effect.state));
+    if (waiting && !decision.actions.some(action => action.kind === 'followup' && action.seconds)) {
+      await input.followUp({ scheduleId: FALLBACK, workRef: todo, dueAt: Date.now() + FALLBACK_MS,
+        payload: { reason: 'The native Worker has not reported back for an hour. Only check it: do not dispatch the work again.' } });
+    } else await agent().cancelTimer(input.scope, FALLBACK);
     const ordered = [...intents.filter(intent => intent.kind !== 'hoopoe.update'), ...intents.filter(intent => intent.kind === 'hoopoe.update')]
       .map((intent, seq) => ({ ...intent, authorization: { ...(intent.authorization as Basis), seq } }));
     return { state: 'completed', summary: [decision.summary, ...dropped].join(' | '), effects: ordered, waits };
@@ -244,6 +259,8 @@ export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () =
     instructions: () => soul,
     batch: (_scope, events) => [events],
     runtime: () => ({ run }),
+    // An event of this Todo may be the only one that says a turn ended: it outlives an outage of the Chief.
+    retry: { delayMs: attempts => Math.min(5_000 * 2 ** (attempts - 1), 30 * 60_000) },
   };
 }
 

@@ -114,9 +114,10 @@ class WebApiTest(unittest.TestCase):
         self.assertFalse(self.catalog.exists())
         with self.assertRaises(web_api.StartupError):
             web_api.make_server(self.catalog, host="0.0.0.0")
-        with patch.dict(os.environ, {"HC_TERMINAL_ID": "t-test"}):
-            with self.assertRaises(web_api.StartupError):
-                web_api.make_server(self.catalog)
+        for name in ("HC_TERMINAL_ID", "HOOPOE_NATIVE_WORKER"):
+            with patch.dict(os.environ, {name: "t-test"}):
+                with self.assertRaisesRegex(web_api.StartupError, "an hc terminal or a native Worker"):
+                    web_api.make_server(self.catalog, port=0).server_close()
 
     def test_pipeline_does_not_offer_a_parallel_approval_policy(self):
         self.login()

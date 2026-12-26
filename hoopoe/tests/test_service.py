@@ -94,7 +94,7 @@ class ServiceTests(unittest.TestCase):
     def test_a_failed_start_says_why(self):
         failed = self.run_core("start", "--port", "0", HC_TERMINAL_ID="t1")
         self.assertEqual(failed.returncode, 1)
-        self.assertIn("start Web from a user shell outside hc", failed.stderr)
+        self.assertIn("start Web from a user shell, not from an hc terminal or a native Worker", failed.stderr)
         self.assertEqual(self.status()[0], 3)
 
     def test_a_service_from_an_older_release_is_seen(self):

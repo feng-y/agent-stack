@@ -153,6 +153,24 @@ test('an open request is delivered once, and the question about it is withdrawn 
   assert.deepEqual([second.withdrawn, second.submitted], [[['withdraw_question', 'decision-1']], []]);
 });
 
+test('a question about one request outlives the end of another, and ends with its own', async t => {
+  const native = nativeHost('two-requests');
+  await native.open();
+  t.after(() => native.close());
+  native.lane.turns.push({ id: 'turn-1', state: 'submitted', outcome: null, response: '' });
+  for (const id of ['A', 'B']) native.lane.requests.push({ id, kind: 'approval', state: 'open', turn: 'turn-1' });
+  const { submitted, withdrawn, follow } = host(t, 'two-requests');
+  follow(laneOf(native.socket, [{ id: 'about-A', about: 'native-request:A' }]));
+  await until(() => submitted.length === 2);
+  const read = async () => { const before = native.ops.length; native.wake(); await until(() => native.ops.slice(before).filter(op => op === 'state').length === 2 || (native.wake(), false)); };
+  native.lane.requests[1]!.state = 'answered';
+  await read();
+  assert.deepEqual(withdrawn, []);
+  native.lane.requests[0]!.state = 'answered';
+  await until(() => { native.wake(); return withdrawn.length; });
+  assert.deepEqual(withdrawn[0], ['withdraw_question', 'about-A']);
+});
+
 test('a turn that stays unknown is reported once, with the process that still holds it', async t => {
   const native = nativeHost('unknown');
   await native.open();
