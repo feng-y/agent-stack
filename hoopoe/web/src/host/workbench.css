@@ -224,7 +224,10 @@
 [data-chief-time].peer-apple .ct-ask-fold .ct-ask-basis > span:first-child { display: none; }
 [data-chief-time].peer-apple .ct-ask-fold .ct-ask-basis > .ct-markdown > :first-child { margin-top: 0; }
 .peer-acceptance .peer-findings { margin: 0 0 8px; }
-.peer-findings > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding-block: 7px; border-bottom: 1px solid var(--peer-line); }
+.peer-findings > * { padding-block: 7px; border-bottom: 1px solid var(--peer-line); }
+.peer-findings > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.peer-acceptance .peer-findings summary { margin: 0; color: inherit; font: inherit; font-weight: 600; }
+.peer-findings details .ct-markdown { margin-top: 4px; }
 .peer-findings .ct-markdown > p { margin: 0; }
 [data-chief-time] .ct-ask-fold .ct-checklist li { font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
 [data-chief-time] .ct-ask-fold .peer-acceptance .ct-markdown { font: inherit; color: inherit; }

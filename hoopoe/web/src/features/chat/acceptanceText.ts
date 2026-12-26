@@ -3,13 +3,13 @@ export function acceptanceText(question: string, basis: string) {
   const goal = /^(请验收目标(?:（有 \d+ 条未通过）)?)：([\s\S]+)$/.exec(question);
   if (!goal || !basis.startsWith('Chief 说明：\n')) return;
   const evidence = basis.slice('Chief 说明：\n'.length);
-  const lines = evidence.split('\n');
-  const simple = lines.every(line => /^- (?:结论\s*\d+\s*[（(]|风险|阻塞|未通过|遗留|注意|限制|待确认|待处理)/.test(line)
-    && !/```|~~~/.test(line));
-  const items = simple ? lines.map(line => {
-    const match = /^- 结论\s*\d+\s*[（(]([^）)]+)[）)]\s*[：:]\s*(.+)$/.exec(line);
-    return match ? { title: match[1]!, text: match[2]! } : { title: '', text: line.slice(2) };
-  }) : [];
+  const items: { title: string; text: string }[] = [];
+  for (const line of evidence.split('\n')) {
+    const numbered = /^- 结论\s*\d+\s*[（(](.+?)[）)]\s*[：:]\s*(.+)$/.exec(line);
+    const match = numbered ?? /^- ([\p{L}\d （）()、]{1,40})：\s*(.+)$/u.exec(line);
+    if (!match || /```|~~~/.test(line)) return { title: goal[1]!, goal: goal[2]!, evidence, items: [] };
+    items.push({ title: match[1]!, text: match[2]! });
+  }
   return { title: goal[1]!, goal: goal[2]!, evidence, items };
 }
 
