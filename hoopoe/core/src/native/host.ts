@@ -12,7 +12,7 @@ export type FollowupScope = {db:string;profile:string;todo:string};
 type Followup = { id: string; task: string; body: string; original: string; revision: number;
   state: 'queued' | 'dispatched' | 'cancelled'; bypass: string | null; scope:string|null };
 type Program = { executable: string; args?: readonly string[]; env?: NodeJS.ProcessEnv };
-type Task = { id: string; cwd: string; runtime: NativeKind; model: string | null; epoch: number; session: string | null; handoff: number; readOnly: number; permissionMode: 'auto' | null };
+type Task = { effort: string | null; id: string; cwd: string; runtime: NativeKind; model: string | null; epoch: number; session: string | null; handoff: number; readOnly: number; permissionMode: 'auto' | null };
 type Live = { epoch: number; connection: NativeConnection; processes: NativeProcess[]; dev: number; ino: number };
 type Settled = Extract<NativeEvent,{kind:'settled'}>;
 type Turn = { id: string; task: string; epoch: number; body: string; model: string | null; state: string; outcome: string | null };
@@ -77,6 +77,7 @@ export class NativeRuntimeHost {
       if (!columns.includes('readOnly')) {
         this.db.exec('ALTER TABLE runtime_task ADD COLUMN readOnly INTEGER NOT NULL DEFAULT 0');
       }
+      if (!columns.includes('effort')) this.db.exec('ALTER TABLE runtime_task ADD COLUMN effort TEXT');
       if (!columns.includes('permissionMode')) {
         this.db.exec('ALTER TABLE runtime_task ADD COLUMN permissionMode TEXT');
       }
@@ -155,14 +156,16 @@ export class NativeRuntimeHost {
     this.busy.set(id,running);
     try { return await running; } finally { this.busy.delete(id); this.scheduleSelection(id); }
   }
-  register(id: string, cwd: string, pick: RuntimePick, readOnly = false, permissionMode?: 'auto') {
+  register(id: string, cwd: string, pick: RuntimePick, readOnly = false, permissionMode?: 'auto', effort?: string) {
     if (!idOk(id) || !this.programs[pick.runtime]?.executable) throw new Error('invalid_native_task');
     if (permissionMode && (pick.runtime !== 'claude' || readOnly)) throw new Error('native_invalid_permissions');
+    if (effort !== undefined && (pick.runtime !== 'codex' || !pick.model ||
+        !['none','minimal','low','medium','high','xhigh'].includes(effort))) throw new Error('native_invalid_effort');
     const canonical = realpathSync(cwd);
     if (!statSync(canonical).isDirectory()) throw new Error('invalid_native_worktree');
     return this.tx(() => {
-      this.db.prepare('INSERT OR IGNORE INTO runtime_task(id,cwd,runtime,model,epoch,readOnly,permissionMode) VALUES(?,?,?,?,1,?,?)')
-        .run(id,canonical,pick.runtime,pick.model ?? null,Number(readOnly),permissionMode ?? null);
+      this.db.prepare('INSERT OR IGNORE INTO runtime_task(id,cwd,runtime,model,epoch,readOnly,permissionMode,effort) VALUES(?,?,?,?,1,?,?,?)')
+        .run(id,canonical,pick.runtime,pick.model ?? null,Number(readOnly),permissionMode ?? null,effort ?? null);
       const found = this.task(id);
       if (found.cwd !== canonical) throw new Error('native_worktree_changed');
       if (Boolean(found.readOnly) !== readOnly || found.permissionMode !== (permissionMode ?? null))
@@ -320,10 +323,10 @@ export class NativeRuntimeHost {
       if (this.task(id).epoch !== next.epoch || this.inFlight(id)) throw new Error('native_stale_selection');
       this.db.prepare('DELETE FROM runtime_selection WHERE task=?').run(id);
       if (before.runtime === next.runtime) {
-        this.db.prepare('UPDATE runtime_task SET model=? WHERE id=?').run(next.model,id);
+        this.db.prepare('UPDATE runtime_task SET model=?,effort=NULL WHERE id=?').run(next.model,id);
         this.event(id,before.epoch,null,'model:'+next.revision,{kind:'model_selected',model:next.model});
       } else {
-        this.db.prepare('UPDATE runtime_task SET runtime=?,model=?,epoch=epoch+1,session=NULL,handoff=1 WHERE id=?')
+        this.db.prepare('UPDATE runtime_task SET runtime=?,model=?,effort=NULL,epoch=epoch+1,session=NULL,handoff=1 WHERE id=?')
           .run(next.runtime,next.model,id);
         this.event(id,before.epoch+1,null,'switch',
           {kind:'runtime_switched',from:before.runtime,to:next.runtime,model:next.model,previousSession:before.session});
@@ -633,7 +636,7 @@ export class NativeRuntimeHost {
       const {connection}=await this.connectionFor(task,processes=>{
         this.db.prepare('UPDATE runtime_writer SET processes=? WHERE task=? AND epoch=?').run(json(processes),id,task.epoch);
       });
-      await connection.submit({id:turnId,text:this.context(task,input),model:task.model});
+      await connection.submit({id:turnId,text:this.context(task,input),model:task.model,...(task.effort ? {effort:task.effort} : {})});
       return { replayed:false };
     } catch (error) {
       const detail=error instanceof Error && /^native_claude_auto_(unavailable|profile_conflict)$/.test(error.message)

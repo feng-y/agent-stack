@@ -13,6 +13,7 @@ from .store import Conflict
 CATALOG_FILE = ".runtimes.json"
 TASK_FILE = ".runtime-bindings.json"
 DEFAULTS_FILE = ".runtime-defaults.json"
+EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh")
 DEFAULT_ROLES = ("chief", "development")
 NAME = re.compile(r"[a-z][a-z0-9_-]{0,39}\Z")
 KINDS = ("claude-code", "codex", "pi")
@@ -117,8 +118,10 @@ def validate_bindings(value):
         raise Conflict("invalid Task Runtime bindings")
     for role,item in value.items():
         if (not isinstance(role,str) or not NAME.fullmatch(role) or not isinstance(item,dict)
-            or not {"ref","machine","kind"}.issubset(item) or set(item)-{"ref","machine","kind","source","model"} or item["kind"] not in KINDS
+            or not {"ref","machine","kind"}.issubset(item) or set(item)-{"ref","machine","kind","source","model","effort"} or item["kind"] not in KINDS
             or item.get("source","custom") not in ("native","magpie","custom")
+            or ("effort" in item and (item["effort"] not in EFFORTS or item["kind"] != "codex"
+                                     or item.get("source") != "native" or not item.get("model")))
             or ("model" in item and item["model"] is not None and (not isinstance(item["model"],str) or len(item["model"])>160))
             or not isinstance(item["ref"],str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,39}@[0-9a-f]{16}",item["ref"])
             or not isinstance(item["machine"],str) or not re.fullmatch(r"[0-9a-f]{32}",item["machine"])):
@@ -127,7 +130,18 @@ def validate_bindings(value):
 
 
 def bindings(root):
-    return validate_bindings(_load(Path(root)/TASK_FILE))
+    value = _load(Path(root)/TASK_FILE)
+    validate_bindings(value)
+    # The immutable Runtime owns the effort. Older releases must still read the Task after rollback.
+    records = None
+    for item in value.values():
+        if item.get("source") == "native" and item["kind"] == "codex" and item.get("model"):
+            if records is None:
+                records = _load(Path(root).parent/CATALOG_FILE)
+            effort = records.get(item["ref"], {}).get("effort")
+            if effort in EFFORTS:
+                item["effort"] = effort
+    return value
 
 
 def defaults(catalog):
@@ -210,7 +224,7 @@ def pin(root, role, ref, expected=None, enforce_expected=False, replace_stopped=
             raise Conflict("owning Core identity unavailable") from exc
         if not record or record["machine"] != node or public(record)["entryStatus"] != "entry-verified":
             raise Conflict("select an exact registered and verified executable version on this Core")
-        old = bindings(root)
+        old = validate_bindings(_load(root/TASK_FILE))
         previous=old.get(role,{}).get("ref")
         if enforce_expected and expected != previous and ref != previous:
             raise Conflict("Runtime binding changed; reload the Task first")
@@ -227,4 +241,5 @@ def pin(root, role, ref, expected=None, enforce_expected=False, replace_stopped=
                 old[role] = {"ref":ref, "machine":node, "kind":record["kind"],
                              **({"source":record["source"],"model":record.get("model") or None} if "source" in record else {})}
                 atomic_json(root/TASK_FILE,old)
-        return {"role":role, "ref":ref, "kind":record["kind"],"source":record.get("source","custom"),"model":record.get("model") or None}
+        return {"role":role, "ref":ref, "kind":record["kind"],"source":record.get("source","custom"),
+                "model":record.get("model") or None, **({"effort":record["effort"]} if "effort" in record else {})}

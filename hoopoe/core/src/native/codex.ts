@@ -193,6 +193,7 @@ export async function openCodex(options: NativeOpen, emit: NativeEmit): Promise<
       try {
         await rpc("turn/start", {
           threadId, input: [{ type: "text", text: request.text, text_elements: [] }],
+          ...(request.effort ? { effort: request.effort } : {}),
           ...(request.model ? { model: request.model } : {})
         }, (result) => {
           const nativeId = string(object(result.turn).id);

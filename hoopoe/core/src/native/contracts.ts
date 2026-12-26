@@ -15,7 +15,7 @@ export type NativeOpen = {
   /** Called with every process of this Worker known so far, as soon as each one has a pid and before any input. */
   onSpawn?(processes: NativeProcess[]): void;
 };
-export type NativeTurn = { id: string; text: string; model?: string | null };
+export type NativeTurn = { effort?: string; id: string; text: string; model?: string | null };
 export type NativeQuestion = { prompt: string; secret?: boolean; options?: string[]; multi?: boolean };
 export type NativeAnswer = { kind: 'allow' | 'deny' | 'input'; text?: string; answers?: string[][] };
 /** On `settled`, only the host sets `recovered` (read back later) and `lost` (the native session has no record of the turn). */

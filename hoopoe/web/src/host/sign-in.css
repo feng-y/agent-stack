@@ -6,3 +6,9 @@
 .sign-in-command code { font: 14px ui-monospace, "SF Mono", Consolas, monospace; user-select: all; }
 .sign-in-command button { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: #a9c3f6; font: inherit; font-size: 13px; cursor: pointer; }
 .sign-in small { color: #6b7382; font-size: 13px; }
+.sign-in strong { display: block; margin-bottom: 12px; font: 600 30px ui-monospace, monospace; letter-spacing: .15em; }
+.sign-in details { margin-top: 18px; font-size: 14px; }
+.sign-in summary { cursor: pointer; color: #40577e; }
+.sign-in [role=alert] { margin-top: 12px; color: #a43124; }
+.sign-in .ct-button { padding: 9px 18px; border: 0; border-radius: 8px; background: #2456bb; color: white; font: inherit; cursor: pointer; }
+.sign-in .ct-button:hover { background: #174497; }

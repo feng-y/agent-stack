@@ -26,6 +26,9 @@ try {
     }
   };
 
+  await page.goto(new URL(launch).origin);
+  await page.getByRole('button', {name:'请求登录'}).waitFor();
+  assert.equal(await page.getByText('hoopoe-core open').isVisible(), false);
   await page.goto(launch);
   await page.waitForFunction(() => !location.hash);
   await page.getByText('此工作区还没有 Channel').waitFor();
@@ -149,6 +152,35 @@ try {
 
 
   const editor = page.getByRole('textbox', {name:'任务反馈'});
+  await editor.fill('keep my draft');
+  const picker = page.getByRole('dialog', {name:'任务模型'});
+  await page.getByRole('button', {name:/^任务模型/}).click();
+  await shot('model-dialog');
+  await picker.getByRole('combobox', {name:'入口', exact:true}).selectOption('native:codex');
+  await picker.getByRole('combobox', {name:'模型', exact:true}).selectOption('sample-model');
+  await picker.getByRole('combobox', {name:'推理强度', exact:true}).selectOption('high');
+  await picker.getByRole('combobox', {name:'模型', exact:true}).selectOption('simple-model');
+  assert.equal(await picker.getByRole('combobox', {name:'推理强度', exact:true}).count(), 0);
+  await picker.getByRole('combobox', {name:'模型', exact:true}).selectOption('sample-model');
+  assert.equal(await picker.getByRole('combobox', {name:'推理强度', exact:true}).inputValue(), '');
+  await picker.getByRole('combobox', {name:'推理强度', exact:true}).selectOption('high');
+  const bind = response('goals/' + created.thread + '/runtime-selection', 'POST');
+  await picker.getByRole('button', {name:'绑定到任务'}).click();
+  assert.equal((await read(bind)).effort, 'high');
+  await picker.getByRole('button', {name:'关闭执行入口'}).click();
+  await page.getByRole('button', {name:/^任务模型，sample-model/}).waitFor();
+  assert.equal(await editor.inputValue(), 'keep my draft');
+  await page.getByRole('button', {name:/^任务模型/}).click();
+  await picker.getByRole('combobox', {name:'任务角色', exact:true}).selectOption('development');
+  await picker.getByRole('combobox', {name:'入口', exact:true}).selectOption('native:codex');
+  await picker.getByRole('combobox', {name:'模型', exact:true}).selectOption('simple-model');
+  const worker = response('goals/' + created.thread + '/runtime-selection', 'POST');
+  await picker.getByRole('button', {name:'绑定到任务'}).click();
+  assert.equal((await read(worker)).role,'development');
+  await picker.getByRole('button', {name:'关闭执行入口'}).click();
+  await page.reload();
+  await page.getByRole('button', {name:/^任务模型，sample-model/}).waitFor();
+  assert.equal(await editor.inputValue(), 'keep my draft');
   const skills = response('goals/' + created.thread + '/skills');
   await editor.fill('$fixture-aud');
   const catalog = await read(skills);

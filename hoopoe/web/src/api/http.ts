@@ -50,6 +50,7 @@ function client(base: string) {
 }
 
 export const API_BASE = '/api/chief/v1';
+export const requestLogin = (code: string) => client(API_BASE)<{ authenticated: true }>("session/local", { code });
 
 export function goalCatalog(base = API_BASE) {
   const call = client(base);
@@ -172,7 +173,7 @@ export const peers = {
     machineCall<{saved:boolean; port:number; modelCount:number}>(`${machinePath(key)}/magpie-config`,data),
   setRuntimeDefault: (key: string, data:{role:'chief'|'development'; choice:string; model:string; expect:string}) =>
     machineCall<RuntimeChoicesDto['defaults']>(`${machinePath(key)}/runtime-default`,data),
-  selectRuntime: (key: string, goal: string, data: { profile: string; role: string; choice: string; model: string; expect: string }) =>
+  selectRuntime: (key: string, goal: string, data: { profile: string; role: string; choice: string; model: string; effort?: string; expect: string }) =>
     machineCall<RuntimeBindingDto>(`${peerGoal(key,goal)}/runtime-selection`,data),
 
   directRuntime: (key:string, goal:string, signal?:AbortSignal) =>

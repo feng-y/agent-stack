@@ -122,7 +122,11 @@ def native_models(kind, cache=None):
             continue
         seen.add(slug)
         name=model.get("display_name")
-        result.append({"id":slug,"label":name[:120] if isinstance(name,str) and name.strip() else slug})
+        levels = model.get("supported_reasoning_levels")
+        efforts = [item["effort"] for item in levels if isinstance(item, dict)
+                   and item.get("effort") in rt.EFFORTS] if isinstance(levels, list) else []
+        result.append({"id":slug,"label":name[:120] if isinstance(name,str) and name.strip() else slug,
+                       **({"efforts":list(dict.fromkeys(efforts))} if efforts else {})})
     return result
 
 
@@ -296,12 +300,14 @@ def _provider(g):
     return "hoopoe_magpie_"+hashlib.sha256(str(g["port"]).encode()).hexdigest()[:10]
 
 
-def ensure_choice(catalog, choice, model):
+def ensure_choice(catalog, choice, model, effort=""):
     from .core_peer import identity
     from .deployment import atomic_json
     from .handoff import catalog_lock
     if not isinstance(choice,str) or not isinstance(model,str) or (model and not model_id(model)):
         raise Conflict("invalid Runtime choice/model")
+    if effort and (choice != "native:codex" or not model):
+        raise Conflict("推理强度需要选择支持它的原生 Codex 模型")
     if not choice.startswith(("magpie:","native:")):
         if model:
             raise Conflict("custom Runtime owns its model; Hoopoe must not override it")
@@ -318,14 +324,21 @@ def ensure_choice(catalog, choice, model):
         g=gateway(catalog)
         if not g or not model or model not in {m["id"] for m in magpie_models(g)}:
             raise Conflict("select a model served by the configured Magpie gateway")
-    elif model and model not in {m["id"] for m in native_models(kind)}:
-        raise Conflict("model not in the native catalog; select the default or a listed model")
+    elif model:
+        selected = next((m for m in native_models(kind) if m["id"] == model), None)
+        if not selected:
+            raise Conflict("model not in the native catalog; select the default or a listed model")
+        if effort and effort not in selected.get("efforts", []):
+            raise Conflict("模型不支持这个推理强度，请刷新后重试")
     catalog=Path(catalog)
     with catalog_lock(catalog):
         name=source.replace("native","built-in")+"-"+kind
         base=[exe,*(["--no-daemon"] if kind=="codex" else []),*(["--model",model] if model else [])]
         stable={"name":name,"kind":kind,"argv":base,"stamp":rt._stamp(exe),"machine":identity(catalog,create=True),
                 "source":source,"model":model}
+        if effort:
+            base.extend(["-c", "model_reasoning_effort="+json.dumps(effort)])
+            stable["effort"] = effort
         if g:
             stable["gateway"]=g
             stable["providerId"]=_provider(g)

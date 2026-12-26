@@ -198,7 +198,7 @@ def route(handler, method, parts, query):
         elif method == "GET" and len(tail) == 6 and tail[2] == "artifacts" and all(tail[3:]):
             op, args = "artifact", {**args, "artifact": tail[3], "version": tail[4], "profile": tail[5]}
         elif method == "POST" and tail[2:] == ["runtime-selection"]:
-            op,args="runtime-select",{**args,**handler.body({"profile":str,"role":str,"choice":str,"model":str,"expect":str})}
+            op,args="runtime-select",{**args,**handler.body({"profile":str,"role":str,"choice":str,"model":str,"expect":str},optional={"effort":str})}
         elif method == "GET" and tail[2:] == ["native-runtime"]:
             op = "native-runtime-state"
         elif method == "POST" and len(tail) == 3 and tail[2] in NATIVE_MUTATIONS:

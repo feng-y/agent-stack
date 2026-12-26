@@ -12,7 +12,7 @@ const ROLES = [['chief', '主控', '理解目标，拆分和安排工作，盯�
 const KIND: Record<string, string> = { codex: 'Codex', 'claude-code': 'Claude Code' };
 
 // A custom entry is chosen by its exact version; the others by where the model comes from.
-const choiceId = (saved?: RuntimeBindingDto) => !saved ? '' : saved.source === 'native' || saved.source === 'magpie' ? `${saved.source}:${saved.kind}` : saved.ref;
+export const choiceId = (saved?: RuntimeBindingDto) => !saved ? '' : saved.source === 'native' || saved.source === 'magpie' ? `${saved.source}:${saved.kind}` : saved.ref;
 
 export function ExecutionSettings({ machine, label }: { machine: string; label: string }) {
   const [load] = useState(() => (signal: AbortSignal) => peers.choices(machine, signal));

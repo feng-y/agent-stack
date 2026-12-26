@@ -40,6 +40,7 @@ for await (const input of readline.createInterface({input: process.stdin})) {
     ++count;
     nativeTurn = 'native-' + count;
     if (mode === 'disconnect') process.exit(1);
+    assert.equal(params.effort, count === 1 ? 'high' : undefined);
     assert.equal(params.model, count === 1 ? 'switched' : undefined);
     // Native events may beat the JSON-RPC response. The unrelated turn and thread must not leak.
     note('item/agentMessage/delta', { turnId: 'stale', delta: 'bad stale' });
@@ -96,7 +97,7 @@ test('Codex must confirm the read-only network-disabled Review sandbox', async t
 test('Codex resumes the exact thread, changes next turn model, correlates events and handles native questions', async (t) => {
   const {runtime, events, wait} = await prepare(t, 'normal', true);
   assert.deepEqual(events[0], { kind: 'session', sessionId: 'exact-thread', model: 'initial' });
-  await runtime.submit({id:'op-1', text:'task', model:'switched'});
+  await runtime.submit({id:'op-1', text:'task', model:'switched', effort:'high'});
   const ask = await wait(e => e.requestKind === 'approval');
   assert.equal(ask.turnId, 'op-1');
   assert.ok(!ask.detail.includes('provider-secret'));

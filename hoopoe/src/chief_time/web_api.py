@@ -15,6 +15,7 @@ import sqlite3
 import sys
 import tempfile
 import threading
+import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import __version__
@@ -864,7 +865,7 @@ def get_state(s, q):
                        "feedbackCandidate": task_feedback.current_candidate(s,pipeline_owner) if pipeline_owner else None,
                        "supervision": followup.projection(s,pipeline_owner) if pipeline_owner else None,
                        "supervisionBacklog": s.wake_backlog(wake,pipeline_owner) if pipeline_owner else None,
-                       "runtimeBindings": {role: {k: v[k] for k in ("ref", "kind", "source", "model") if k in v} for role, v in bindings.items()},
+                       "runtimeBindings": {role: {k: v[k] for k in ("ref", "kind", "source", "model", "effort") if k in v} for role, v in bindings.items()},
                        **({"workbenchStart": start_readiness} if start_readiness else {}),
                        "managementFacts": management_fact_list(s),
                        "workStatus": work["status"], "stalled": work["stalled"],
@@ -1209,8 +1210,12 @@ class Handler(BaseHTTPRequestHandler):
         parts = [unquote(p) for p in url.path[len(PREFIX):].split("/")]
         if method == "POST" and parts == ["session"] and not url.query:
             return self.session(self.body({"capability": str}))
+        if method == "POST" and parts == ["session", "local"] and not url.query:
+            if secure or host.lower() not in (f"localhost:{self.server.server_port}", f"127.0.0.1:{self.server.server_port}"):
+                raise ApiError(403, "forbidden", "请从本机网页请求登录。")
+            return self.local_session(self.body({"code": str})["code"])
         if not self.authenticated():
-            raise ApiError(401, "unauthenticated", "需要重新登录：在终端执行 hoopoe-core open")
+            raise ApiError(401, "unauthenticated", "此浏览器尚未登录。")
         if parts[:1] == ["machines"]:
             from . import core_bridge
             return core_bridge.route(self, method, parts, url.query)
@@ -1400,9 +1405,30 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.server.public_origin
         return origin if origin and host == urlsplit(origin).netloc.lower() else "http://" + host
 
+    def local_session(self, code):
+        if not re.fullmatch("[0-9]{6}", code):
+            raise ApiError(400, "invalid", "确认码格式不正确。")
+        if not self.server.login_lock.acquire(blocking=False):
+            raise ApiError(409, "conflict", "本机正在确认另一个登录请求。")
+        try:
+            if time.monotonic() < self.server.login_after:
+                raise ApiError(409, "conflict", "请稍后再请求登录。")
+            self.server.login_after = time.monotonic() + 10
+            entered = web_session.desktop_code()
+            if entered is None:
+                raise ApiError(503, "unavailable", "本机无法显示确认窗口。")
+            if not secrets.compare_digest(entered.encode(), code.encode()):
+                raise ApiError(403, "forbidden", "本机未确认登录。请重新请求并核对确认码。")
+            self.issue_session()
+        finally:
+            self.server.login_lock.release()
+
     def session(self, b):
         if not secrets.compare_digest(b["capability"].encode(), self.server.capability.encode()):
-            raise ApiError(401, "unauthenticated", "这个登录链接已经用过或过期：在终端执行 hoopoe-core open")
+            raise ApiError(401, "unauthenticated", "登录链接已失效。请重新请求登录。")
+        self.issue_session()
+
+    def issue_session(self):
         key = self.server.session_key
         sid = web_session.issue(key, self.session_audience()) if key else secrets.token_urlsafe(32)
         if not key:
@@ -1490,6 +1516,7 @@ def make_server(catalog, host="127.0.0.1", port=8765):
     except OSError as e:
         raise StartupError("cannot listen on %s:%d: %s" % (host, port, e.strerror or e))
     server.catalog, server.capability, server.sessions = catalog, secrets.token_urlsafe(32), set()
+    server.login_lock, server.login_after = threading.Lock(), 0
     server.session_key = None
     server.apps, server.drivers = apps.Apps(catalog), drivers.Drivers(catalog)
     try:

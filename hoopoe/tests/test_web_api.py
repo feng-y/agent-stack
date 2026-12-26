@@ -102,6 +102,35 @@ class WebApiTest(unittest.TestCase):
         self.assertEqual(self.request("goals/other/todos/work")[1]["decisionMemory"]["notes"], [])
         self.assertEqual(self.request("goals/main/memory/limit")[1]["body"], "Stop after tests")
 
+    def test_desktop_login_requires_local_confirmation_and_issues_the_service_cookie(self):
+        route, body = "session/local", {"code": "012345"}
+        self.server.session_key = b"k"*32
+        with patch("chief_time.web_session.desktop_code", create=True, return_value="012345") as prompt:
+            self.assertEqual(self.request(route, body, origin="https://other.test")[0], 403)
+            self.server.public_origin = "https://example.test"
+            self.assertEqual(self.request(route, body, host="example.test", origin="https://example.test")[0], 403)
+            self.assertEqual(self.request(route, {"code": "invalid"})[0], 400)
+            with self.server.login_lock:
+                self.assertEqual(self.request(route, body)[0], 409)
+            prompt.assert_not_called()
+            status, _, cookie = self.request(route, body)
+            self.assertEqual(status, 200)
+            self.assertIn("HttpOnly", cookie)
+            self.cookie = cookie.split(";", 1)[0]
+            self.server.sessions.clear()
+            self.assertIn("Max-Age=", cookie)
+            self.assertEqual(self.request("goals")[0], 200)
+            self.assertEqual(self.request(route, body, auth=False)[0], 409)
+            prompt.assert_called_once_with()
+
+    def test_desktop_login_rejects_mismatch_and_cancel(self):
+        for entered in ("654321", "", None):
+            with patch("chief_time.web_session.desktop_code", create=True, return_value=entered):
+                self.server.login_after = 0
+                status, _, cookie = self.request("session/local", {"code": "012345"})
+                self.assertEqual(status, 503 if entered is None else 403)
+                self.assertIsNone(cookie)
+
     def test_auth_and_origin_guards_leave_catalog_untouched(self):
         self.assertEqual(self.request("goals")[0], 401)
         self.assertEqual(self.request("session", {"capability": "bad"})[0], 401)

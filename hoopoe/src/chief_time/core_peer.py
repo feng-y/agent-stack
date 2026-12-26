@@ -311,7 +311,9 @@ def local_call(catalog, op, args):
                       "decision": {"goal", "profile", "todoId", "decisionId", "expectedRevision", "answer"},
                       "goal": {"goal", "profile", "todoId", "action", "revision", "seen"},
                       "runtime-select":{"goal","profile","role","choice","model","expect"},"task-start":{"goal","profile"}}
-            optional = (web.MESSAGE_OPTIONS.keys() - {"profile"} | {"recipient"}) if op == "message" else set()
+            optional = {"effort"} if op == "runtime-select" else set()
+            if op == "message":
+                optional = web.MESSAGE_OPTIONS.keys() - {"profile"} | {"recipient"}
             if (not isinstance(op,str) or op not in fields or not fields[op] <= set(args) <= fields[op] | optional
                     or not all(isinstance(x,str) and (x or k in optional or k in ("model","expect","seen")) for k,x in args.items())):
                 return fail(400, "invalid arguments")
@@ -329,7 +331,7 @@ def local_call(catalog, op, args):
                     if store.profile()["id"] != args["profile"]:
                         return fail(409, "Goal identity changed")
                     group.human_only(store)
-                    ref=ensure_choice(catalog,args["choice"],args["model"])
+                    ref=ensure_choice(catalog,args["choice"],args["model"],args.get("effort",""))
                     data=pin(root,args["role"],ref,args["expect"] or None,enforce_expected=True)
                 elif op == "skills":
                     data = goal_skills(store)
