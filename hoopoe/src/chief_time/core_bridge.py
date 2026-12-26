@@ -191,8 +191,8 @@ def route(handler, method, parts, query):
             del args["channel"]  # a Core without Channels still admits an unassigned Task
     elif len(tail) >= 3 and tail[0] == "goals" and tail[1]:
         args = {"goal": tail[1]}
-        if method == "GET" and tail[2:] == ["state"]:
-            op = "state"
+        if method == "GET" and len(tail) == 3 and tail[2] in ("state", "skills"):
+            op = tail[2]
         elif method == "GET" and len(tail) == 4 and tail[2] == "agents" and tail[3]:
             op, args = "agent", {**args, "agent": tail[3]}
         elif method == "GET" and len(tail) == 6 and tail[2] == "artifacts" and all(tail[3:]):

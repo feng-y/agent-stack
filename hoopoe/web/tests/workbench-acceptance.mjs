@@ -130,7 +130,8 @@ try {
     await page.setViewportSize({width, height});
     const stage = progress.locator('.peer-task-strip-line > strong');
     const pipelineButton = progress.getByRole('button', {name: /查看 Pipeline/});
-    assert.ok(await pipelineButton.isVisible());
+    if (width === 390) await page.getByRole('button', { name: '展开任务详情' }).click();
+    await pipelineButton.waitFor();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     if (width === 390) {
       await stage.evaluate(el => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -142,14 +143,52 @@ try {
       await page.getByRole('button', {name: '关闭阶段与证据'}).click();
     }
     await shot('05-task-thread-' + width);
+    if (width === 390) await page.getByRole('button', { name: '折叠任务详情' }).click();
   }
   await page.setViewportSize({width: 1440, height: 900});
 
 
-  const body = 'Record this extra acceptance note.';
+  const editor = page.getByRole('textbox', {name:'任务反馈'});
+  const skills = response('goals/' + created.thread + '/skills');
+  await editor.fill('$fixture-aud');
+  const catalog = await read(skills);
+  assert.equal(catalog.prefix, '$');
+  assert.deepEqual(catalog.skills.find(s => s.name === 'fixture-audit'), {name:'fixture-audit', description:'Check fixture evidence'});
+  await page.getByRole('option', {name:/fixture-audit/}).waitFor();
+  await shot('skill-picker');
+  await editor.press('Enter');
+  assert.equal(await editor.inputValue(), '$fixture-audit ');
+  await page.locator('[data-skill-name="fixture-audit"]').waitFor();
+  await page.getByRole('button', {name:'Skill fixture-audit', exact:true}).click();
+  await page.getByRole('button', {name:'移除 Skill fixture-audit'}).click();
+  const sent = [];
+  page.on('request', request => {
+    if (request.method() === 'POST' && request.url().endsWith('/messages')) sent.push(request);
+  });
+  await editor.fill('$no-such-fixture');
+  await page.getByText('没有匹配的 Skill').waitFor();
+  await editor.press('Enter');
+  await editor.press('Escape');
+  assert.equal(await editor.inputValue(), '$no-such-fixture');
+  assert.equal(sent.length, 0);
+  await editor.fill('');
+  await page.getByRole('button', {name:'添加内容', exact:true}).click();
+  await page.getByRole('button', {name:'引用 Skill'}).click();
+  const skillSearch = page.getByRole('searchbox', {name:'搜索 Skill'});
+  await skillSearch.fill('fixture evidence');
+  await skillSearch.press('Enter');
+  assert.equal(await editor.inputValue(), '$fixture-audit ');
+  await editor.press('Backspace');
+  await editor.press('Backspace');
+  assert.equal(await editor.inputValue(), '');
+  await editor.fill('/fixture-aud');
+  await page.getByRole('option', {name:/fixture-audit/}).click();
+  await editor.pressSequentially('Record this extra acceptance note.');
+  const body = '$fixture-audit Record this extra acceptance note.';
+  assert.equal(await editor.inputValue(), body);
   await context.setOffline(true);
   await page.getByText('任务 Core 暂不可用', { exact: false }).waitFor();
-  await page.getByRole('textbox', { name: '任务反馈' }).fill(body);
+  assert.equal(await editor.inputValue(), body);
   assert.equal(await page.getByRole('button', { name: '发送到远端' }).isDisabled(), true);
   assert.equal(await page.getByRole('button', { name: '选择执行入口' }).count(), 0);
   await context.setOffline(false);
@@ -158,6 +197,7 @@ try {
   await page.getByRole('button', { name: '发送到远端' }).click();
   const receipt = await read(sending);
   assert.equal((await sending).request().postDataJSON().recipient, '@task');
+  assert.equal((await sending).request().postDataJSON().body, body);
   assert.equal(receipt.state, 'received');
   assert.equal(receipt.target, 'Task');
 
@@ -166,7 +206,7 @@ try {
   const reopening = response(statePath);
   await page.goto(route.href);
   const state = await read(reopening);
-  const breadcrumb = page.getByRole('main').getByRole('button', { name: 'fixture', exact: true });
+  const breadcrumb = page.getByRole('complementary', {name: '任务详情'}).getByRole('button', { name: 'fixture', exact: true });
   await breadcrumb.waitFor();
   await page.getByRole('log', { name: '监管与关键进展' }).getByText(body, { exact: true }).waitFor();
   assert.equal(state.thread.workbenchStart, 'observe');
@@ -176,6 +216,11 @@ try {
   assert.equal(state.thread.agents.length, 0);
   assert.equal(state.thread.pipeline.id, taskOptions.defaultPipeline);
   await shot('06-reopened-task');
+  await page.getByRole('button', {name:'折叠任务详情'}).click();
+  await page.getByRole('button', {name:'查看交付',exact:true}).click();
+  await page.getByRole('dialog', {name:'任务进展详情'}).waitFor();
+  await page.getByRole('button', {name:'关闭进展详情'}).click();
+  await page.getByRole('button', {name:'展开任务详情'}).click();
   await breadcrumb.click();
   await page.getByRole('main').getByRole('button', { name: heading, exact: true }).waitFor();
   const tree=page.getByRole('group',{name:'fixture 的任务',exact:true});
@@ -185,6 +230,27 @@ try {
   await page.getByRole('textbox',{name:'任务反馈'}).waitFor();
   assert.equal(new URL(page.url()).searchParams.get('thread'),created.thread);
   await page.getByRole('complementary',{name:'任务详情'}).waitFor();
+  // Replay a finished Pipeline with a separate, still-open user acceptance.
+  const ready = structuredClone(state);
+  ready.thread.pipeline.currentId = null;
+  for (const stage of ready.thread.pipeline.stages) stage.status = 'completed';
+  ready.thread.workStatus = 'waiting';
+  ready.thread.workbenchStart = null;
+  ready.thread.asks = [{
+    id: 'sample-accept', kind: 'accept', state: 'open', todoId: 'work', created: ready.served.servedAt,
+    question: '请验收目标：核对实例数。\n现状：已区分两种数据。', basis: '测试通过。', checklist: [], options: ['验收通过','暂不通过'],
+  }];
+  await page.route('**/' + statePath, route => route.fulfill({json:ready}));
+  await page.reload();
+  await page.getByText('等待你验收', {exact:true}).first().waitFor();
+  await page.locator('.peer-task-strip-line > strong').filter({hasText:'Pipeline 已完成'}).waitFor();
+  const card = page.locator('#ask-sample-accept');
+  await card.getByText(/现状：已区分两种数据/).waitFor();
+  assert.doesNotMatch(await card.locator(':scope > summary').innerText(), /现状/);
+  await shot('07-acceptance');
+  await page.route('**/' + statePath, route => route.fulfill({status:404, json:{error:'not_found'}}));
+  await page.reload();
+  await page.getByText(/当前工作区找不到此任务/).waitFor();
   console.log(JSON.stringify({
     browser: browser.version(), route: route.pathname + route.search, profile: state.served.profileId,
     created, bot, pipeline: state.thread.pipeline.id, native: native.map(({ name, ready }) => ({ name, ready })),

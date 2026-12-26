@@ -14,6 +14,15 @@ from test_delivery_continuation import installed_core, invoke, register_fixture_
 from test_execution_choices import fake_gateway
 
 
+def sample_skill(repo):
+    claude = repo / ".claude/skills/fixture-claude"
+    claude.mkdir(parents=True)
+    (claude / "SKILL.md").write_text("---\nname: fixture-claude\ndescription: Review fixture\n---\nPrivate instructions")
+    skill = repo / ".agents/skills/fixture-audit"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("---\nname: fixture-audit\ndescription: Check fixture evidence\n---\nPrivate instructions")
+
+
 class WorkbenchTest(unittest.TestCase):
     def test_workbench_decision_and_output_keep_exact_owner_receipts(self):
         with TemporaryDirectory() as directory:
@@ -59,6 +68,7 @@ class WorkbenchTest(unittest.TestCase):
             for folder in (catalog, repo, worktrees):
                 folder.mkdir(mode=0o700)
             subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            sample_skill(repo)
             private_bot = catalog/"development-bot.md"
             private_bot.write_text("Only include evidence from the fixture.")
             private_bot.chmod(0o600)
@@ -253,6 +263,7 @@ else:
 
             call("channel-link",channel("fixture",repo))
             call("channel-link",channel("other",other))
+            sample_skill(repo)
             previous = create("a","fixture")
             script = Path(__file__).resolve().parents[1]/"web/tests/workspace-settings-acceptance.mjs"
             with installed_core(env) as (launch, _):
