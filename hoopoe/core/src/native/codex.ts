@@ -1,4 +1,5 @@
 import { waitForWriterExit } from './writer-exit.js';
+import { identify } from './process.js';
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import type { NativeAnswer, NativeConnection, NativeEmit, NativeOpen, NativeTurn, NativeLookup } from "./contracts.js";
@@ -26,9 +27,9 @@ export async function openCodex(options: NativeOpen, emit: NativeEmit): Promise<
       "hooks", "multi_agent", "image_generation", "goals"]
       .flatMap(feature => ["--disable", feature])] : [];
   const child = spawn(options.executable, [...args, ...restrictions], {
-    cwd: options.cwd, env: options.env ?? process.env, stdio: ["pipe", "pipe", "pipe"]
+    cwd: options.cwd, env: options.env ?? process.env, stdio: ["pipe", "pipe", "ignore"]
   });
-  child.stderr.resume();
+  if (child.pid) options.onSpawn?.([identify(child.pid)]);
   const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
   const pending = new Map<number, { resolve: (result: Obj) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }>();
   const asks = new Map<string, Ask>();

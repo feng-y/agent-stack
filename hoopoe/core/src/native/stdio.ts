@@ -1,4 +1,4 @@
-import { createServer } from 'node:net';
+import { connect, createServer } from 'node:net';
 import { chmodSync, lstatSync, realpathSync, unlinkSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -27,6 +27,7 @@ function pick(m: Record<string, unknown>) {
 }
 async function call(host:NativeRuntimeHost,m:Record<string,unknown>) {
   if (m.op === 'inventory') return host.inventory();
+  if (m.op === 'instance') return host.instance();
   const task=str(m,'task');
   switch (m.op) {
     case 'register': {
@@ -96,6 +97,15 @@ export async function serveNativeRuntime(host:NativeRuntimeHost,input:Readable,o
   if (closeHost) await host.close();
 }
 
+/** Only a socket whose listener is gone; a plain file refuses the connection too. */
+async function abandoned(path:string):Promise<boolean> {
+  if (!lstatSync(path,{throwIfNoEntry:false})?.isSocket()) return false;
+  return new Promise(resolve=>{
+    const probe=connect(path,()=>{probe.destroy();resolve(false);});
+    probe.once('error',error=>resolve((error as NodeJS.ErrnoException).code==='ECONNREFUSED'));
+  });
+}
+
 /** Local owner-only socket, deliberately not part of the network peer API. */
 export async function serveNativeSocket(host:NativeRuntimeHost, value:string) {
   const directory=realpathSync(dirname(value));
@@ -103,11 +113,11 @@ export async function serveNativeSocket(host:NativeRuntimeHost, value:string) {
   if (!info.isDirectory() || info.uid!==process.getuid?.() || (info.mode & 0o077))
     throw new Error('native_socket_needs_private_directory');
   const socket=join(directory,basename(value));
-  // An existing socket may belong to an active worker: never unlink it silently.
   const server=createServer(client=>{
     void serveNativeRuntime(host,client,client,false).catch(()=>client.destroy());
   });
   try {
+    if (await abandoned(socket)) unlinkSync(socket);
     await new Promise<void>((resolve,reject)=>{
       server.once('error',reject);
       // Admittance is already restricted by the 0700 parent.
@@ -120,8 +130,9 @@ export async function serveNativeSocket(host:NativeRuntimeHost, value:string) {
   const closing=()=>{
     // server.close waits for open connections; an open long-poll must not hold it.
     host.releaseWaits();
+    // On failure exit at once: a Worker that did not stop would hold this process open.
     server.close(()=>{
-      void host.close().then(()=>{try{unlinkSync(socket);}catch{}},()=>{process.exitCode=1;});
+      void host.close().then(()=>{try{unlinkSync(socket);}catch{}},()=>process.exit(1));
     });
   };
   process.once('SIGINT',closing);

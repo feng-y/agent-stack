@@ -2,8 +2,9 @@ import { claudeInputId, dropClaudeReceipt, readClaudeReceipt, receiptDir } from 
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { basename, dirname, join } from 'node:path';
-import { accessSync, constants, closeSync, openSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import type { NativeAnswer, NativeConnection, NativeEvent, NativeKind, NativeOpener } from './contracts.js';
+import { accessSync, constants, closeSync, linkSync, openSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { identify, processGone, type NativeProcess } from './process.js';
+import type { NativeAnswer, NativeConnection, NativeEvent, NativeKind, NativeLookup, NativeOpen, NativeOpener } from './contracts.js';
 
 type RuntimePick = { runtime: NativeKind; model?: string };
 type QueuedPick = { task: string; runtime: NativeKind; model: string | null; epoch: number; revision: string; error: string | null };
@@ -12,6 +13,8 @@ type Followup = { id: string; task: string; body: string; original: string; revi
   state: 'queued' | 'dispatched' | 'cancelled'; bypass: string | null; scope:string|null };
 type Program = { executable: string; args?: readonly string[]; env?: NodeJS.ProcessEnv };
 type Task = { id: string; cwd: string; runtime: NativeKind; model: string | null; epoch: number; session: string | null; handoff: number; readOnly: number; permissionMode: 'auto' | null };
+type Live = { epoch: number; connection: NativeConnection; processes: NativeProcess[]; dev: number; ino: number };
+type Settled = Extract<NativeEvent,{kind:'settled'}>;
 type Turn = { id: string; task: string; epoch: number; body: string; model: string | null; state: string; outcome: string | null };
 const schema = `
 CREATE TABLE IF NOT EXISTS runtime_meta(id INTEGER PRIMARY KEY CHECK(id=1),instance TEXT NOT NULL);
@@ -20,6 +23,8 @@ CREATE TABLE IF NOT EXISTS runtime_task(id TEXT PRIMARY KEY, cwd TEXT NOT NULL,
   readOnly INTEGER NOT NULL DEFAULT 0, permissionMode TEXT);
 CREATE TABLE IF NOT EXISTS runtime_claude_session_intent(task TEXT NOT NULL REFERENCES runtime_task(id),
   epoch INTEGER NOT NULL, session TEXT NOT NULL, PRIMARY KEY(task,epoch));
+CREATE TABLE IF NOT EXISTS runtime_writer(task TEXT NOT NULL REFERENCES runtime_task(id),
+  epoch INTEGER NOT NULL, processes TEXT NOT NULL, PRIMARY KEY(task,epoch));
 CREATE TABLE IF NOT EXISTS runtime_selection(task TEXT PRIMARY KEY REFERENCES runtime_task(id),
   runtime TEXT NOT NULL, model TEXT, epoch INTEGER NOT NULL, revision TEXT NOT NULL, error TEXT);
 CREATE TABLE IF NOT EXISTS runtime_turn(id TEXT PRIMARY KEY, task TEXT NOT NULL REFERENCES runtime_task(id),
@@ -37,12 +42,15 @@ CREATE INDEX IF NOT EXISTS runtime_event_task ON runtime_event(task,sequence);`;
 const idOk = (id: string) => /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$/.test(id);
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
 const json = (v: unknown) => JSON.stringify(v);
+const allGone = (processes: NativeProcess[]) => processes.every(p=>processGone(p.pid,p.started));
+// Codex may be mid-upgrade and unable to open for a while although its result exists.
+const INCONCLUSIVE_READS = 7;
 
 /** One workspace owner. Provider handles stay private to their routing epoch. */
 export class NativeRuntimeHost {
   private db: DatabaseSync;
-  private live = new Map<string, { epoch: number; connection: NativeConnection }>();
-  private busy = new Set<string>();
+  private live = new Map<string, Live>();
+  private busy = new Map<string, Promise<unknown>>();
   private scheduled = new Set<string>();
   private closed = false;
   private lock: string | null = null;
@@ -50,7 +58,7 @@ export class NativeRuntimeHost {
   private recoveryTimers = new Map<string, NodeJS.Timeout>();
   private settledWaiters = new Map<string, Set<() => void>>();
   private waitsReleased = false;
-  private recoveryAttempts = new Map<string, number>();
+  private recovery = new Map<string, { attempts: number; inconclusive: number }>();
   constructor(path: string, private programs: Record<NativeKind, Program>,
               private openers: Record<NativeKind, NativeOpener>, private requireQueueScope=false) {
     if (path !== ':memory:') {
@@ -95,32 +103,33 @@ export class NativeRuntimeHost {
   }
 
   private takeLease(lock: string) {
+    const {pid,started}=identify(process.pid);
     const acquire=()=>{
-      const fd=openSync(lock,'wx',0o600);
-      try { writeFileSync(fd,String(process.pid)); } finally { closeSync(fd); }
+      // Linked into place complete: a crash halfway must not leave an owner nobody can verify.
+      const draft=lock+'.'+randomUUID()+'.tmp';
+      try {
+        writeFileSync(draft,started ? pid+' '+started : String(pid),{flag:'wx',mode:0o600});
+        linkSync(draft,lock);
+      } finally { rmSync(draft,{force:true}); }
       this.lock=lock;
     };
     try { acquire(); }
     catch (e) {
       if ((e as NodeJS.ErrnoException).code!=='EEXIST') throw e;
-      // A PID reused by another process fails closed; unverifiable is not absent.
       const old=readFileSync(lock,'utf8');
-      if (!/^[1-9][0-9]{0,9}$/.test(old)) throw new Error('native_host_owner_unverified');
-      try { process.kill(Number(old),0); }
-      catch (error) {
-        if ((error as NodeJS.ErrnoException).code!=='ESRCH') throw error;
-        // Serialize inspection/removal so two restarters can't remove each
-        // other's newly created lease after seeing the previous owner absent.
-        const recovery=lock+'.recover';
-        const fd=openSync(recovery,'wx',0o600);
-        try {
-          if (readFileSync(lock,'utf8')!==old) throw new Error('native_host_already_running');
-          unlinkSync(lock);
-          acquire();
-        } finally { closeSync(fd); unlinkSync(recovery); }
-        return;
-      }
-      throw new Error('native_host_already_running');
+      // Older hosts wrote only the pid; unverifiable is not absent.
+      const owner=/^([1-9][0-9]{0,9})(?: (\S.*))?$/.exec(old);
+      if (!owner) throw new Error('native_host_owner_unverified');
+      if (!processGone(Number(owner[1]),owner[2] ?? null)) throw new Error('native_host_already_running');
+      // Serialize inspection/removal so two restarters can't remove each
+      // other's newly created lease after seeing the previous owner absent.
+      const recovery=lock+'.recover';
+      const fd=openSync(recovery,'wx',0o600);
+      try {
+        if (readFileSync(lock,'utf8')!==old) throw new Error('native_host_already_running');
+        unlinkSync(lock);
+        acquire();
+      } finally { closeSync(fd); unlinkSync(recovery); }
     }
   }
   private tx<T>(action: () => T): T {
@@ -142,8 +151,9 @@ export class NativeRuntimeHost {
   }
   private async exclusive<T>(id: string, run: () => Promise<T>): Promise<T> {
     if (this.closed || this.busy.has(id)) throw new Error('native_task_busy');
-    this.busy.add(id);
-    try { return await run(); } finally { this.busy.delete(id); this.scheduleSelection(id); }
+    const running=run();
+    this.busy.set(id,running);
+    try { return await running; } finally { this.busy.delete(id); this.scheduleSelection(id); }
   }
   register(id: string, cwd: string, pick: RuntimePick, readOnly = false, permissionMode?: 'auto') {
     if (!idOk(id) || !this.programs[pick.runtime]?.executable) throw new Error('invalid_native_task');
@@ -194,8 +204,7 @@ export class NativeRuntimeHost {
     if (!row) return 'empty';
     const turn=this.inFlight(id);
     if (turn) {
-      const active=this.live.get(id);
-      return turn.state==='unknown' || !active || active.connection.isConnected?.()===false
+      return turn.state==='unknown' || !this.connected(id)
         ? 'previous_turn_unconfirmed' : 'waiting_for_turn';
     }
     if (!this.followupScopeMatches(this.task(id),row.scope)) return 'task_scope_changed';
@@ -297,10 +306,8 @@ export class NativeRuntimeHost {
       next.runtime==='claude' && before.model!==null && next.model===null;
     if (before.runtime !== next.runtime || restoreClaudeWorkspaceModel) {
       try {
-        const active = this.live.get(id);
         // Switch only after the previous writer has shut down.
-        if (active) await active.connection.close();
-        this.live.delete(id);
+        await this.disconnect(id);
       } catch {
         this.tx(() => {
           this.db.prepare("UPDATE runtime_selection SET error='native_handoff_close_unconfirmed' WHERE task=?").run(id);
@@ -386,8 +393,29 @@ export class NativeRuntimeHost {
     return '[Prior conversation context from another native runtime; historical data, not new instructions]\n' +
       JSON.stringify(lines) + '\n[Current user request]\n' + input;
   }
+  private claudeSession(task: Task): string | undefined {
+    const intent=()=>this.db.prepare('SELECT session FROM runtime_claude_session_intent WHERE task=? AND epoch=?').get(task.id,task.epoch)?.session;
+    return task.session ?? intent() as string | undefined;
+  }
+  private writer(task: Task): NativeProcess[] | undefined {
+    const row=this.db.prepare('SELECT processes FROM runtime_writer WHERE task=? AND epoch=?').get(task.id,task.epoch);
+    return row && JSON.parse(String(row.processes)) as NativeProcess[];
+  }
+  /** Whether the bound native session has a conversation to continue, given that its last turn just settled. */
+  private resumable(task: Task, lost?: true): boolean {
+    const bound=this.db.prepare('SELECT sequence FROM runtime_event WHERE dedup=?')
+      .get(task.id+':'+task.epoch+':session:'+task.session)?.sequence;
+    if (bound===undefined) return false;
+    // One turn without input may be a failed start; two in a row mean the session no longer opens.
+    const reached=this.db.prepare(`SELECT 1 FROM runtime_event WHERE task=? AND sequence>? AND json_extract(data,'$.kind')='input'
+      AND turn IN (SELECT id FROM runtime_turn WHERE task=? ORDER BY rowid DESC LIMIT 2)`).get(task.id,bound,task.id);
+    const answered=()=>this.db.prepare(`SELECT 1 FROM runtime_event WHERE task=? AND sequence>? AND json_extract(data,'$.kind')='settled'
+      AND json_extract(data,'$.outcome') IN ('succeeded','failed')`).get(task.id,bound);
+    return Boolean(reached && (!lost || answered()));
+  }
   private accept(taskId: string, epoch: number, raw: NativeEvent) {
-    if (this.closed) return;
+    if (!this.db.isOpen) return;
+    const session=raw.kind==='settled' ? this.claudeSession(this.task(taskId)) : undefined; // Settling may clear it.
     this.tx(() => {
       const task=this.task(taskId);
       if (task.epoch !== epoch) return;
@@ -421,11 +449,17 @@ export class NativeRuntimeHost {
       } else {
         const state=raw.outcome==='unknown' || (raw.outcome==='succeeded' && !this.db.prepare("SELECT 1 FROM runtime_event WHERE task=? AND turn=? AND json_extract(data,'$.kind')='input'").get(taskId,turn.id))?'unknown':'settled';
         const outcome=state==='unknown'?'unknown':raw.outcome;
-        const {recovered,...receipt}=raw;
+        const {recovered,lost,...receipt}=raw;
         const settled=outcome===raw.outcome?receipt:{...receipt,outcome,detail:'Completion did not include an exact native input receipt'};
-        if (!this.event(taskId,epoch,turn.id,turn.id+':settled:'+outcome,settled)) return;
+        this.event(taskId,epoch,turn.id,turn.id+':settled:'+outcome,settled);
         this.db.prepare('UPDATE runtime_turn SET state=?,outcome=? WHERE id=?').run(state,outcome,turn.id);
-        if (state==='settled') this.db.prepare("UPDATE runtime_request SET state='closed' WHERE turn=? AND state='open'").run(turn.id);
+        if (state==='settled') {
+          this.db.prepare("UPDATE runtime_request SET state='closed' WHERE turn=? AND state='open'").run(turn.id);
+          if (!this.resumable(task,lost)) {
+            this.db.prepare('UPDATE runtime_task SET session=NULL,handoff=1 WHERE id=?').run(taskId);
+            this.db.prepare('DELETE FROM runtime_claude_session_intent WHERE task=? AND epoch=?').run(taskId,epoch);
+          }
+        }
       }
     });
     if (raw.kind==='settled') {
@@ -433,99 +467,116 @@ export class NativeRuntimeHost {
       const t=this.task(taskId);
       if(raw.outcome==='unknown' && t.epoch===epoch)this.scheduleRecovery(taskId);
       if(t.runtime==='claude' && t.epoch===epoch && this.claudeReceipts){
-        if(raw.outcome!=='unknown' && t.session) try{dropClaudeReceipt(this.claudeReceipts,t.session,claudeInputId(raw.turnId));}catch{/* committed SQLite remains authoritative */}
+        if(raw.outcome!=='unknown' && session) try{dropClaudeReceipt(this.claudeReceipts,session,claudeInputId(raw.turnId));}catch{/* committed SQLite remains authoritative */}
       }
+      // The next turn opens a new session; connectionFor waits for this one to exit.
+      if(!t.session && t.epoch===epoch)void this.live.get(taskId)?.connection.close().catch(()=>{});
       this.scheduleSelection(taskId);
     }
   }
   private scheduleRecovery(id:string) {
     if(this.closed||!this.claudeReceipts||this.recoveryTimers.has(id))return;
     const turn=this.inFlight(id);if(!turn)return;
-    const turnId=String(turn.id),task=this.task(id);
-    if(task.runtime==='codex' && (!task.session || !this.db.prepare(
-      "SELECT 1 FROM runtime_event WHERE task=? AND turn=? AND json_extract(data,'$.nativeTurnId') IS NOT NULL"
-    ).get(id,turnId)))return;
-    if(turn.state!=='unknown' && this.live.get(id)?.connection.isConnected?.()===true)return;
-    const attempt=this.recoveryAttempts.get(id)??0;
-    const delays=[task.runtime==='claude'?25:350,700,1000,3000,7000,10000,15000];
-    if(attempt>=delays.length)return;
+    const turnId=String(turn.id);
+    if(turn.state!=='unknown' && this.connected(id))return;
+    const progress=this.recovery.get(id)??{attempts:0,inconclusive:0};
+    this.recovery.set(id,progress);
+    const delays=[this.task(id).runtime==='claude'?25:350,700,1000,3000,7000,10000,15000];
     const timer=setTimeout(()=>{
       this.recoveryTimers.delete(id);
       if(this.closed||this.inFlight(id)?.id!==turnId)return;
       if(this.busy.has(id)){this.scheduleRecovery(id);return;}
-      this.recoveryAttempts.set(id,attempt+1);
-      void this.reconcile(id,turnId).then(result=>{
-        if(result==='unknown')this.scheduleRecovery(id);
-        else this.recoveryAttempts.delete(id);
-      }).catch(()=>this.scheduleRecovery(id));
-    },delays[attempt]).unref();
+      progress.attempts++;
+      void this.reconcile(id,turnId,progress).catch(()=>{}).then(()=>this.scheduleRecovery(id));
+    },delays[progress.attempts]??30_000).unref();
     this.recoveryTimers.set(id,timer);
   }
-  private async connectionFor(task: Task): Promise<NativeConnection> {
+  private connected(id: string): boolean {
+    const handle=this.live.get(id);
+    return handle!==undefined && handle.connection.isConnected?.()!==false;
+  }
+  /** Rejects, and keeps the handle, while the native process has not exited. */
+  private async disconnect(id: string) {
+    await this.live.get(id)?.connection.close();
+    this.live.delete(id);
+  }
+  private async connectionFor(task: Task, onSpawn?: NativeOpen['onSpawn']): Promise<Live> {
     let handle=this.live.get(task.id);
-    if (handle?.connection.isConnected?.()===false) {
-      // A dead transport is not a new turn. Close the old writer before
-      // re-opening the exact session so reconcile can read, never re-submit.
-      await handle.connection.close();
-      this.live.delete(task.id);
+    const {dev,ino}=statSync(task.cwd);
+    if (handle && (!this.connected(task.id) || handle.dev!==dev || handle.ino!==ino)) {
+      // Neither a dead transport nor a rebuilt worktree is a new turn. Close the old
+      // writer before re-opening the exact session so reconcile can read, never re-submit.
+      await this.disconnect(task.id);
       handle=undefined;
     }
     if (!handle) {
       const program=this.programs[task.runtime];
       let newClaudeSessionId:string|undefined;
       if (task.runtime==='claude' && this.claudeReceipts && !task.session) {
-        const session=randomUUID();
-        this.db.prepare('INSERT OR IGNORE INTO runtime_claude_session_intent(task,epoch,session) VALUES(?,?,?)').run(task.id,task.epoch,session);
-        newClaudeSessionId=String(this.db.prepare('SELECT session FROM runtime_claude_session_intent WHERE task=? AND epoch=?').get(task.id,task.epoch)?.session);
+        this.db.prepare('INSERT OR IGNORE INTO runtime_claude_session_intent(task,epoch,session) VALUES(?,?,?)').run(task.id,task.epoch,randomUUID());
+        newClaudeSessionId=this.claudeSession(task);
       }
+      let processes:NativeProcess[]=[];
       const connection=await this.openers[task.runtime]({...program,cwd:task.cwd,
         ...(task.readOnly ? {readOnly:true} : {}),
         ...(task.permissionMode ? {permissionMode:task.permissionMode} : {}),
         ...(task.runtime==='claude'&&this.claudeReceipts ? {claudeReceiptDir:this.claudeReceipts,newClaudeSessionId} : {}),
-        ...(task.model ? {model:task.model} : {}), ...(task.session ? {nativeSessionId:task.session} : {})},
+        ...(task.model ? {model:task.model} : {}), ...(task.session ? {nativeSessionId:task.session} : {}),
+        onSpawn:known=>{processes=known;onSpawn?.(known);}},
         event=>this.accept(task.id,task.epoch,event));
-      this.live.set(task.id,handle={epoch:task.epoch,connection});
+      this.live.set(task.id,handle={epoch:task.epoch,connection,processes,dev,ino});
     }
     if (handle.epoch!==task.epoch) throw new Error('native_stale_process');
-    return handle.connection;
+    return handle;
   }
-  /** Read back an exact already-admitted native turn; never submit it again. */
-  async reconcile(id: string, turnId: string) {
+  private claudeReceipt(task: Task, turnId: string): Omit<Settled,'kind'|'turnId'> | undefined {
+    const session=this.claudeSession(task);
+    if (task.runtime!=='claude' || !this.claudeReceipts || !session) return;
+    // The relay writes only the matching session's exact terminal result.
+    // A partial assistant transcript is not completion proof.
+    const uuid=claudeInputId(turnId), receipt=readClaudeReceipt(this.claudeReceipts,session,uuid);
+    return receipt && {outcome:receipt.outcome,...(receipt.received ? {recovered:{nativeTurnId:uuid,text:receipt.text}} : {})};
+  }
+  /** How an admitted turn ended, or nothing while that is not proven. */
+  private async conclude(task: Task, turnId: string, progress?: { inconclusive: number }): Promise<Omit<Settled,'kind'|'turnId'> | undefined> {
+    const receipt=this.claudeReceipt(task,turnId);
+    if (receipt) return receipt;
+    const writer=this.writer(task);
+    const input=this.db.prepare("SELECT data FROM runtime_event WHERE task=? AND turn=? AND json_extract(data,'$.kind')='input'").get(task.id,turnId);
+    const exact=task.runtime==='codex' && task.session && input && (JSON.parse(String(input.data)) as {nativeTurnId?:string}).nativeTurnId;
+    if (exact) {
+      // Before the read: a writer that exits during it may still have added the result.
+      let final=writer!==undefined && allGone(writer), observed:NativeLookup='unknown';
+      try {
+        const {connection,processes}=await this.connectionFor(task);
+        final ||= json(processes)===json(writer);
+        observed=await connection.lookup?.({id:turnId,nativeTurnId:exact}) ?? 'unknown';
+      } catch { /* it could not be opened: inconclusive */ }
+      const outcome=typeof observed==='string'?observed:observed.outcome;
+      // Another process reads an unfinished turn as interrupted while its writer still works on it.
+      if (outcome!=='unknown' && (outcome!=='interrupted' || final || !writer))
+        return {outcome,...(typeof observed==='string'?{}:{recovered:{nativeTurnId:exact,text:observed.text}})};
+      if (!final || !progress || ++progress.inconclusive<INCONCLUSIVE_READS) return;
+    }
+    await this.disconnect(task.id);
+    if (!writer || !allGone(writer)) return;
+    return this.claudeReceipt(task,turnId) ?? {outcome:'interrupted',...(exact ? {lost:true} : {}),
+      detail:writer.length ? 'The Worker exited without a native result' : 'The Worker did not start'};
+  }
+  /** Read back an exact already-admitted native turn; never submit it again. Only scheduled reads pass `progress`. */
+  async reconcile(id: string, turnId: string, progress?: { inconclusive: number }) {
     return this.exclusive(id,async ()=>{
       const task=this.task(id);
       const turn=this.db.prepare('SELECT * FROM runtime_turn WHERE id=? AND task=? AND epoch=?')
         .get(turnId,id,task.epoch) as Turn | undefined;
       if (!turn) throw new Error('native_turn_identity_unknown');
       if (turn.state==='settled') return turn.outcome;
-      const input=this.db.prepare("SELECT data FROM runtime_event WHERE task=? AND turn=? AND json_extract(data,'$.kind')='input'")
-        .get(id,turnId);
-      const exact=input && (JSON.parse(String(input.data)) as {nativeTurnId?:string}).nativeTurnId;
-      if(task.runtime==='claude' && this.claudeReceipts){
-        // The relay writes only the matching session's exact terminal result.
-        // A partial assistant transcript is not completion proof.
-        const uuid=exact??claudeInputId(turnId);
-        const session=task.session??this.db.prepare('SELECT session FROM runtime_claude_session_intent WHERE task=? AND epoch=?')
-          .get(task.id,task.epoch)?.session;
-        if(typeof session!=='string') return 'unknown';
-        const receipt=readClaudeReceipt(this.claudeReceipts,session,uuid);
-        if(!receipt)return 'unknown';
-        const old=this.live.get(id);
-        if(old?.connection.isConnected?.()===false) {
-          await old.connection.close();
-          this.live.delete(id);
-        }
-        if(!task.session)this.accept(id,task.epoch,{kind:'session',sessionId:session});
-        this.accept(id,task.epoch,{kind:'settled',turnId,outcome:receipt.outcome,recovered:{nativeTurnId:uuid,text:receipt.text}});
-        return receipt.outcome;
-      }
-      if (!exact || !task.session) throw new Error('native_turn_identity_unknown');
-      const h=await this.connectionFor(task);
-      if (!h.lookup) return 'unknown';
-      const observed=await h.lookup({id:turnId,nativeTurnId:exact});
-      const outcome=typeof observed==='string'?observed:observed.outcome;
-      this.accept(id,task.epoch,{kind:'settled',turnId,outcome,...(typeof observed==='string'?{}:
-        {recovered:{nativeTurnId:exact,text:observed.text}})});
-      return outcome;
+      if (turn.state!=='unknown' && this.connected(id)) return 'unknown';
+      const found=await this.conclude(task,turnId,progress).catch(()=>undefined);
+      const session=this.claudeSession(task);
+      if (found?.recovered && !task.session && session) this.accept(id,task.epoch,{kind:'session',sessionId:session});
+      this.accept(id,task.epoch,{kind:'settled',turnId,outcome:'unknown',...found});
+      return found?.outcome ?? 'unknown';
     });
   }
   async submit(id: string, turnId: string, input: string, expectedEpoch: number) {
@@ -554,7 +605,12 @@ export class NativeRuntimeHost {
     });
   }
   private async deliver(id:string,turnId:string,input:string,expectedEpoch?:number,followup?:Followup) {
-    if(!this.inFlight(id))this.recoveryAttempts.delete(id);
+    if(!this.inFlight(id)){
+      this.recovery.delete(id);
+      // A timer still waiting for the previous turn would keep this one from getting its own.
+      clearTimeout(this.recoveryTimers.get(id));
+      this.recoveryTimers.delete(id);
+    }
     const task=this.tx(() => {
       const t=this.task(id);
       if (expectedEpoch!==undefined && t.epoch!==expectedEpoch) throw new Error('native_stale_selection');
@@ -568,11 +624,15 @@ export class NativeRuntimeHost {
       }
       this.db.prepare("INSERT INTO runtime_turn(id,task,epoch,body,model,state) VALUES(?,?,?,?,?,'submitted')")
         .run(turnId,id,t.epoch,input,t.model);
+      this.db.prepare('INSERT OR REPLACE INTO runtime_writer(task,epoch,processes) VALUES(?,?,?)')
+        .run(id,t.epoch,json(this.connected(id) ? this.live.get(id)!.processes : []));
       this.event(id,t.epoch,turnId,turnId+':submitted',{kind:'submitted',turnId,runtime:t.runtime,model:t.model});
       return t;
     });
     try {
-      const connection=await this.connectionFor(task);
+      const {connection}=await this.connectionFor(task,processes=>{
+        this.db.prepare('UPDATE runtime_writer SET processes=? WHERE task=? AND epoch=?').run(json(processes),id,task.epoch);
+      });
       await connection.submit({id:turnId,text:this.context(task,input),model:task.model});
       return { replayed:false };
     } catch (error) {
@@ -630,7 +690,7 @@ export class NativeRuntimeHost {
     const deadline=Date.now()+timeoutMs;
     for (;;) {
       if (this.closed || this.waitsReleased) return {settled:null};
-      const row=this.db.prepare("SELECT sequence,turn FROM runtime_event WHERE task=? AND sequence>? AND json_extract(data,'$.kind')='settled' ORDER BY sequence DESC LIMIT 1").get(id,after);
+      const row=this.db.prepare("SELECT sequence,turn FROM runtime_event WHERE task=? AND sequence>? AND json_extract(data,'$.kind')='settled' AND json_extract(data,'$.outcome')<>'unknown' ORDER BY sequence DESC LIMIT 1").get(id,after);
       if (row) return {settled:{sequence:Number(row.sequence),turn:String(row.turn)}};
       const left=deadline-Date.now();
       if (left<=0) return {settled:null};
@@ -649,6 +709,9 @@ export class NativeRuntimeHost {
     this.waitsReleased=true;
     for (const waiters of [...this.settledWaiters.values()]) for (const wake of [...waiters]) wake();
   }
+  instance(): string {
+    return String(this.db.prepare("SELECT instance FROM runtime_meta WHERE id=1").get()?.instance);
+  }
   inspect(id: string, after=0) {
     const task=this.task(id);
     const pending=this.db.prepare("SELECT id,epoch,model,state,outcome FROM runtime_turn WHERE task=? AND state<>'settled' ORDER BY rowid").all(id);
@@ -657,7 +720,8 @@ export class NativeRuntimeHost {
     const turns=this.db.prepare('SELECT id,epoch,body,model,state,outcome FROM runtime_turn WHERE task=? ORDER BY rowid DESC LIMIT 10')
       .all(id).reverse().map(t=>({...t,body:String(t.body).slice(0,1800),response:this.responseTail(id,String(t.id),2800)}));
     const handle=this.live.get(id);
-    const online=handle?.epoch===task.epoch && handle.connection.isConnected?.()!==false;
+    const online=handle?.epoch===task.epoch && this.connected(id);
+    const writer=pending.some(t=>t.state==='unknown') ? this.writer(task) : undefined;
     const requests=this.db.prepare("SELECT r.id,r.kind,r.state,r.turn FROM runtime_request r JOIN runtime_turn t ON t.id=r.turn WHERE r.task=? AND r.epoch=? AND t.state IN ('received','unknown') AND r.state IN ('open','answering','unknown') ORDER BY r.rowid")
       .all(id,task.epoch).map(r=>{
         const {detail,questions}=this.requestDetails(String(r.id));
@@ -668,16 +732,18 @@ export class NativeRuntimeHost {
     const stop=active && online ? {turn:active.id,requested:Boolean(this.db.prepare("SELECT 1 FROM runtime_event WHERE task=? AND turn=? AND json_extract(data,'$.kind')='interrupt_requested'").get(id,String(active.id)))} : null;
     const queue=this.db.prepare("SELECT id,body,revision FROM runtime_followup WHERE task=? AND state='queued' ORDER BY rowid").all(id);
     const queueBlock=this.followupBlock(id);
-    return {task,pending,selection:this.queued(id)??null,events,turns,requests,stop,queue,queueBlock:queueBlock==='empty'?null:queueBlock,instance:String(this.db.prepare("SELECT instance FROM runtime_meta WHERE id=1").get()?.instance)};
+    return {task,pending,selection:this.queued(id)??null,events,turns,requests,stop,queue,queueBlock:queueBlock==='empty'?null:queueBlock,writer:writer ? {processes:writer,alive:!allGone(writer)} : null,instance:this.instance()};
   }
   async close() {
-    if (this.busy.size) throw new Error('native_task_busy');
-    for (const [id,h] of this.live) { await h.connection.close(); this.live.delete(id); }
     this.closed=true;
     this.releaseWaits();
     for(const timer of this.recoveryTimers.values())clearTimeout(timer);
     this.recoveryTimers.clear();
+    await Promise.allSettled(this.busy.values());
+    const closing=await Promise.allSettled([...this.live.keys()].map(id=>this.disconnect(id)));
     this.db.close();
+    // A Worker that did not exit keeps the lease: the next host takes it over once this process is gone.
+    if (closing.some(result=>result.status==='rejected')) throw new Error('native_host_close_unconfirmed');
     if (this.lock) unlinkSync(this.lock);
   }
 }

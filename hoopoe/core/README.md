@@ -8,6 +8,18 @@ This is the first application-owned TypeScript module for Herdr observation, not
 
 Build and test using the exact Herdr Tools tarball; the repository's `scripts/build-agent-release.sh` does this. Do not introduce a second application host. The current Python host's CLI compatibility remains until the target Core host actually replaces it. This module is available for the SuperAgent/Hoopoe migration branch to consume.
 
+## Native host configuration
+
+`hoopoe-core native-host <database> <config> [socket]` reads a private JSON file (`0600`) that names the Worker programs:
+
+```json
+{"claude": {"executable": "/absolute/path/claude"}, "codex": {"executable": "/absolute/path/codex", "args": []}}
+```
+
+`executable` must be the program itself, or a wrapper script that starts it with `exec`. The host records the pid and start time of this process. After a crash it treats a turn as over only when that process is gone. A wrapper that starts the program as a child hides it: the host can then settle a turn while the program still runs.
+
+When the host dies, a running Claude turn gets 30 seconds to finish. `HOOPOE_CLAUDE_GRACE_MS` changes this limit.
+
 ## Background Web Push
 
 `HoopoePush` owns subscriptions, VAPID keys, decision/accepted-completion event deduplication, grouped completion notices (two or more accepted Todos in a tick; same-Thread batches keep the Thread link, mixed batches open the workbench) and invalid-device cleanup. It consumes canonical task snapshots from the host, not HC `done` or raw Agent questions. Existing Python host uses the same packaged `hoopoe-push` command through a thin compatibility adapter until TS migration; no new listening service. A single host serializes writes. First subscription baselines existing events. Partial catalog reads preserve deduplication for unavailable Threads while healthy Threads continue sending. When a device subscribes during a partial read, the first successful read of an unavailable Thread establishes its baseline. Provider acceptance is not proof that a particular phone displayed a notification.
