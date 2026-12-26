@@ -16,6 +16,13 @@ from chief_time.store import Conflict, Store
 class FakeGateway(http.server.BaseHTTPRequestHandler):
     require_key=True
     def log_message(self,*args): pass
+    def do_POST(self):
+        if self.path != "/v1/messages" or self.headers.get("x-api-key") != "fixture-token":
+            self.send_error(400)
+            return
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b'{"type":"message","content":[{"type":"text","text":"OK"}]}')
     def do_GET(self):
         if self.path=="/api/hello":
             payload={"name":"magpie","version":"fixture"}
@@ -101,8 +108,10 @@ class ExecutionChoiceTests(unittest.TestCase):
                 self.assertEqual(env["HOOPOE_MAGPIE_TOKEN"],"private-fixture")
             else:
                 self.assertEqual(env["ANTHROPIC_BASE_URL"],url)
-                self.assertEqual(env["ANTHROPIC_AUTH_TOKEN"],"private-fixture")
+                self.assertEqual(env["ANTHROPIC_API_KEY"],"private-fixture")
             self.assertNotIn("private-fixture",json.dumps([argv,record,binding,ec.discover(self.catalog)]))
+            (directory/"config.json").write_text(json.dumps({"retired":True, "kind":kind,"url":"https://changed.invalid","models":["new"]}))
+            self.assertEqual(ec.isolated_launch(self.catalog,ref,"session123"), (argv,env))
             key.chmod(0o644)
             with self.assertRaises(Conflict):
                 ec.isolated_launch(self.catalog,ref)

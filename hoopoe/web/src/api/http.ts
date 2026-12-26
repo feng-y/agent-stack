@@ -200,8 +200,8 @@ export const peers = {
     expected ? { ...data, expectRepo: expected.repo, expectWorktreeRoot: expected.worktreeRoot } : data),
   /** The link goes; the directories and the Tasks stay. */
   unlinkChannel: (key: string, { name, repo }: ChannelDto) => machineCall<{ removed: string }>(`${machinePath(key)}/channels/remove`, { name, repo }),
-  addProvider: (key: string, data: { name: string; url: string; protocol: string; token: string; models: string }) =>
-    machineCall<{saved:string}>(`${machinePath(key)}/providers`, data),
+  provider: (key: string, data: { action:string; expect?:string; admin?:string; name: string; url: string; protocol: string; token: string; models: string }) =>
+    machineCall<{saved?:string;removed?:string;models?:string[];protocols?:string[];tested?:string}>(`${machinePath(key)}/providers`, data),
   removeRuntime: (key: string, ref: string) => machineCall<{ removed: string }>(`${machinePath(key)}/runtimes/remove`, { ref }),
   pipelineTemplates: (key: string, signal?: AbortSignal) =>
     machineCall<{templates:PipelineTemplateEntry[]}>(`${machinePath(key)}/pipeline-templates`, undefined, signal),

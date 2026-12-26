@@ -49,9 +49,12 @@ export function BotsPage({ host, extra = [], foot, selected, onSelect }: { host:
 /** Which program and model answers, chosen where the person writes. */
 function ModelPick({ bot, agent, runtimes, save }: { bot: BotView; agent: RuntimeOption | undefined; runtimes: RuntimeOption[] | undefined; save: (patch: { choice: string; model: string }) => Promise<void> }) {
   const [busy, setBusy] = useState(false), off = busy || !runtimes, pick = (choice: string, model: string) => { setBusy(true); void save({ choice, model }).finally(() => setBusy(false)); };
-  return <span className="bot-models"><select className="bot-model" aria-label="执行入口" value={agent?.id ?? ''} disabled={off} onChange={e => pick(e.target.value, '')}>
+  return <span className="bot-models"><select className="bot-model" aria-label="执行入口" value={agent?.id ?? ''} disabled={off} onChange={e => {
+      const next = runtimes?.find(r => r.id === e.target.value);
+      if (next) pick(next.id, next.requiresModel ? next.models[0]!.id : '');
+    }}>
       {!agent && <option value="">执行入口暂不可读</option>}{runtimes?.map(r => <option key={r.id} value={r.id} disabled={!r.ready}>{r.name}{!r.ready && '（不可用）'}</option>)}</select>
-    <select className="bot-model" aria-label="模型" value={bot.model} disabled={off || !agent} onChange={e => pick(agent!.id, e.target.value)}><option value="">默认模型</option>
+    <select className="bot-model" aria-label="模型" value={bot.model} disabled={off || !agent} onChange={e => pick(agent!.id, e.target.value)}>{!agent?.requiresModel && <option value="">默认模型</option>}
       {bot.model && !agent?.models.some(m => m.id === bot.model) && <option value={bot.model} disabled>{bot.model}（已下线）</option>}{agent?.models.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</select></span>;
 }
 const Back = ({ go }: { go: () => void }) => <button type="button" className="bot-icon bot-back" aria-label="返回列表" onClick={go}><ChevronLeft size={20} aria-hidden="true"/></button>;
@@ -68,7 +71,7 @@ function One({ id, host, bots, runtimes, starting, started, go, changed, toast, 
     <Dormant bot={bot} runtimes={runtimes} configure={host.configure} activate={async ask => { const next = await api.activate(id, ask); setBot(next); talk.again(); changed(); }}/></main>;
   const lacking = bot.talks && !!runtimes && !runtimes.some(r => r.ready);
   const listed = bots.find(b => b.id === id), state: BotState = bot.paused ? 'off' : now ? 'work' : listed?.state === 'work' ? '' : listed?.state ?? '', home = host.homes[id];
-  const agent = bot.builtin ? runtimes?.find(r => r.id === bot.choice) ?? runtimes?.[0] : runtimes?.find(r => r.id === bot.choice) ?? runtimes?.find(r => r.agent === bot.agent);
+  const agent = bot.choice ? runtimes?.find(r => r.id === bot.choice) : bot.builtin ? runtimes?.[0] : runtimes?.find(r => r.agent === bot.agent);
   const how = `${agent?.name ?? AGENT[bot.agent] ?? '执行入口暂不可读'} · ${agent?.models.find(m => m.id === bot.model)?.label ?? (bot.model || '默认模型')}`;
   const toggle = () => matchMedia('(min-width: 1161px)').matches ? setPanel(p => !p) : setSheet(s => !s);
   return <>

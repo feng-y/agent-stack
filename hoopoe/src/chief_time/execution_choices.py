@@ -271,7 +271,10 @@ def direct_provider(catalog, name):
     if (config.get("kind") not in ("codex","claude-code") or not isinstance(config.get("url"),str)
             or not isinstance(config.get("models"),list) or not config["models"] or not all(map(model_id,config["models"]))):
         raise Conflict("Provider 配置不可用")
-    return config, directory/"token"
+    credential = config.get("credential","token")
+    if config.get("retired") or not re.fullmatch(r"token(-[a-f0-9-]{36})?",credential):
+        raise Conflict("Provider 不可用")
+    return config, directory/credential
 
 
 def discover(catalog):
@@ -307,6 +310,7 @@ def discover(catalog):
             except Conflict:
                 reason = "Token 不可用"
         entries.append({"id":"direct-"+name,"source":"direct","kind":kind,"name":name,
+                        "url":config["url"],"revision":config.get("revision",""),
                         "ready":not reason,"models":[{"id":m,"label":m} for m in config["models"]],
                         "modelPolicy":"required","reason":reason})
     for r in rt.list_runtimes(catalog):
@@ -376,7 +380,10 @@ def ensure_choice(catalog, choice, model, effort=""):
             base.extend(["-c", "model_reasoning_effort="+json.dumps(effort)])
             stable["effort"] = effort
         if source=="direct":
-            stable.update(providerId="hoopoe_direct_"+choice[7:], url=config["url"])
+            if direct_provider(catalog,choice[7:])[0] != config:
+                raise Conflict("Provider 已改变，请刷新后重试")
+            stable.update(providerId="hoopoe_direct_"+choice[7:], url=config["url"],credential=key.name,
+                          revision=config.get("revision",""))
         if g:
             stable["gateway"]=g
             stable["providerId"]=_provider(g)
@@ -433,6 +440,10 @@ def install_hc_bridge(runtime_home):
         raise Conflict("Magpie HC bridge leaves the isolated runtime home")
     target=base/"hc"
     body="#!/bin/sh\nHOME="+shlex.quote(str(owner))+" exec "+shlex.quote(str(hc))+' "$@"\n'
+    return _launcher(base,target,body)
+
+
+def _launcher(base,target,body):
     if target.is_file() and not target.is_symlink() and target.read_text()==body:
         return str(target)
     with tempfile.NamedTemporaryFile(mode="w",dir=base,delete=False) as f:
@@ -466,13 +477,17 @@ def isolated_launch(catalog, ref, session=None):
     if session and not re.fullmatch(r"[A-Za-z0-9_-]{8,128}",session):
         raise Conflict("invalid native session id")
     validate_bound(catalog,r)
+    return _provider_command(catalog,r,session)
+
+
+def _provider_command(catalog,r,session=None):
     direct = r["source"]=="direct"
     if direct:
-        config, key = direct_provider(catalog, r["name"][7:])
-        if config["url"] != r["url"] or config["kind"] != r["kind"] or r["model"] not in config["models"]:
-            raise Conflict("Provider 配置已改变，请重新选择")
+        credential = r.get("credential","token")
+        if not re.fullmatch(r"direct-[a-z][a-z0-9_-]{0,23}",r["name"]) or not re.fullmatch(r"token(-[a-f0-9-]{36})?",credential):
+            raise Conflict("Provider 配置无效")
         base=r["url"]
-        token=read_key(key)
+        token=read_key(catalog/".providers"/r["name"][7:]/credential)
     else:
         g=r["gateway"]
         token=read_key(g.get("keyFile")) or "magpie"
@@ -501,8 +516,48 @@ def isolated_launch(catalog, ref, session=None):
     else:
         env["CLAUDE_CONFIG_DIR"]=str(home)
         env["ANTHROPIC_BASE_URL"]=base
-        env["ANTHROPIC_AUTH_TOKEN"]=token
+        env["ANTHROPIC_API_KEY" if direct else "ANTHROPIC_AUTH_TOKEN"]=token
         argv=list(r["argv"])
         if session:
             argv.extend(["--resume",session])
     return argv,env
+
+
+def app_providers(catalog, native):
+    """Give Bots the same isolated provider arguments without storing credentials in Bot records."""
+    if not native or not ((catalog/".providers").exists() or (catalog/GATEWAY_FILE).exists()):
+        return
+    base=catalog/".provider-bin"
+    base.mkdir(mode=0o700,exist_ok=True)
+    programs={r["id"]:r["program"] for r in native}
+    for c in discover(catalog)["choices"]:
+        if not c["ready"] or c["source"] not in ("direct","magpie"):
+            continue
+        kind=c["kind"]
+        program=programs.get("native:"+kind)
+        if not program:
+            continue
+        entry="import sys; sys.path.insert(0,sys.argv[1]); from chief_time.execution_choices import app_exec; app_exec(*sys.argv[2:])"
+        args=[sys.executable,"-I","-c",entry,str(Path(__file__).resolve().parents[1]),str(catalog),c["id"],kind,program]
+        target=base/(c["id"].replace(":","-"))
+        command=_launcher(base,target,"#!/bin/sh\nexec "+shlex.join(args)+' "$@"\n')
+        yield {"id":c["id"],"agent":NATIVE[kind],"program":command,"requiresModel":True,
+               "models":[m["id"] for m in c["models"]]}
+
+
+def app_exec(catalog,choice,kind,program,*args):
+    catalog=Path(catalog)
+    if choice.startswith("direct-"):
+        config,key=direct_provider(catalog,choice[7:])
+        if config["kind"]!=kind:
+            raise Conflict("Provider 协议已改变")
+        record=dict(name=choice,source="direct",providerId="hoopoe_direct_"+choice[7:],url=config["url"],credential=key.name)
+        if "--model" in args and args[args.index("--model")+1] not in config["models"]:
+            raise Conflict("模型已移除")
+    else:
+        g=gateway(catalog)
+        if not g:
+            raise Conflict("Magpie 已断开")
+        record=dict(name=choice,source="magpie",providerId=_provider(g),gateway=g)
+    argv,env=_provider_command(catalog,dict(record,kind=kind,argv=[program]))
+    os.execve(program,[*argv,*args],env)

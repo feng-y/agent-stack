@@ -194,6 +194,33 @@ class AppsTest(test_web_api.WebApiTest):
         self.server.bot_tasks.tick()
         self.assertEqual(listed(), [])
 
+    def test_a_bot_uses_the_selected_provider_and_keeps_the_key_out_of_its_store(self):
+        directory = self.catalog/".providers"/"demo"
+        directory.mkdir(parents=True)
+        (directory/"config.json").write_text(json.dumps({"kind":"claude-code","url":"https://example.invalid","models":["org/example"]}))
+        key = directory/"token"
+        key.write_text("private-fixture")
+        key.chmod(0o600)
+        cli = self.base/"claude"
+        cli.write_text(FAKE_CLAUDE.replace("const id =", """
+if (process.env.ANTHROPIC_API_KEY !== 'private-fixture' || process.env.ANTHROPIC_BASE_URL !== 'https://example.invalid' ||
+    !args.includes('org/example') || args.includes('private-fixture')) process.exit(2);
+const id ="""))
+        cli.chmod(0o700)
+        with patch.object(execution_choices,"executable",lambda kind,inventory=None: str(cli) if kind=="claude-code" else None):
+            self.login()
+            bot = self.api("bots",{"name":"示例","job":"答疑","duty":"回答问题","choice":"direct-demo","model":"org/example"})[1]["id"]
+            self.api("bots/%s/say"%bot,{"request":"request-demo","text":"你好"})
+            for _ in range(150):
+                talk = self.api("bots/%s/talk"%bot)[1]
+                if not talk["busy"]:
+                    break
+                time.sleep(.05)
+            self.assertIn("我派一个",json.dumps(talk,ensure_ascii=False))
+            self.assertNotIn("private-fixture",json.dumps(talk))
+            for file in (self.catalog.parent/"bots").glob("bot.sqlite*"):
+                self.assertNotIn(b"private-fixture",file.read_bytes())
+
     def test_bots_see_only_the_runtimes_of_this_machine(self):
         self.login()
         ask = {"name": "写作", "job": "改稿", "duty": "帮我改稿", "choice": "native:codex", "zone": "Asia/Shanghai"}

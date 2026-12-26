@@ -49,9 +49,8 @@ export function WorkflowPage({ host, page: asked, run, onOpen }: { host: Workflo
 
   const [runtimes, setRuntimes] = useState<RuntimeOption[] | null>(null), [failed, setFailed] = useState(false), [model, setModel] = useState(() => keep.get(MODEL) ?? '');
   useEffect(() => { const abort = new AbortController(); host.runtimes(abort.signal).then(setRuntimes, () => { if (!abort.signal.aborted) setFailed(true); }); return () => abort.abort(); }, [host]);
-  // A model that is gone falls back to automatic, and the picker shows it.
   const chosen = runtimes?.some(r => r.ready && ['', ...r.models.map(m => m.id)].some(id => JSON.stringify([r.id, id]) === model)) ? model : '';
-  const models = { runtimes, failed, value: chosen, onChange: (value: string) => { setModel(value); keep.set(MODEL, value); } };
+  const models = { runtimes, failed, missing: !!model && !chosen, value: chosen, onChange: (value: string) => { setModel(value); keep.set(MODEL, value); } };
 
   const ownId = (d: Definition, all = saved): Definition => { const taken = (id: string) => id === templates.build.id || all.some(s => s.id === id); let id = d.id; for (let n = 2; taken(id); n++) id = `${d.id}-${n}`; return { ...d, id }; };
   const stopAsking = () => { asking.current = null; setBusy(false); };
@@ -65,6 +64,7 @@ export function WorkflowPage({ host, page: asked, run, onOpen }: { host: Workflo
   const send = async () => {
     const fresh = !draft, text = (fresh ? home : prompt).trim();
     if (asking.current) return;
+    if (models.missing) { toast('原执行入口或模型不可用，请重新选择。'); return; }
     if (!text) { if (fresh) toast('先描述你希望怎样工作，或选择一个示例。'); return; }
     if (messages.some(m => m.change && !m.settled)) { toast('先应用或放弃上面的变更'); return; }
     const turn = asking.current = {}, history = messages.slice(-12).map(m => (m.role === 'user' ? '用户：' : 'Bot：') + m.text + (m.settled ? `（${m.settled}）` : ''));

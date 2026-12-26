@@ -66,8 +66,8 @@ function write(value: unknown) { process.stdout.write(JSON.stringify(value) + '\
 
 async function main() {
   if (cmd === 'save-provider' && key && !rest.length) {
-    const { addProvider } = await import('./provider.js');
-    write(await addProvider(key, await input()));
+    const { providerAction } = await import('./provider.js');
+    write(await providerAction(key, await input()));
     return;
   }
   if (!cmd || ['help', '--help', '-h', '--full'].includes(cmd)) { process.stdout.write(process.argv.includes('--full') ? HELP.replace(/全部命令：.*\n/, '') + FULL : HELP); return; }

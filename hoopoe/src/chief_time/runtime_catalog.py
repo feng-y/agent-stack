@@ -168,6 +168,10 @@ def set_default(catalog,role,ref,expected):
             record=_load(catalog/CATALOG_FILE).get(ref)
             if not record or record.get("retired") or record["machine"]!=identity(catalog) or public(record)["entryStatus"]!="entry-verified":
                 raise Conflict("默认入口不是此 Core 上已登记的 Runtime 版本")
+            if record.get("source")=="direct":
+                from .execution_choices import direct_provider
+                if direct_provider(catalog,record["name"][7:])[0].get("revision","") != record.get("revision",""):
+                    raise Conflict("Provider 已变更，请重新选择")
             current[role]={"ref":ref,"machine":record["machine"],"kind":record["kind"],
                            "source":record.get("source","custom"),"model":record.get("model") or None}
         atomic_json(catalog/DEFAULTS_FILE,current)

@@ -64,8 +64,15 @@ try {
   const add = page.getByRole('form', {name:'添加 Provider'});
   await add.getByLabel('名称').fill('fixture-direct');
   await add.getByLabel('协议').selectOption('anthropic');
-  await add.getByLabel('Base URL').fill('https://example.invalid');
+  await add.getByLabel('Base URL').fill(choices.magpieProvider.endpoint);
   await add.getByLabel('Token').fill('fixture-token');
+  await add.getByRole('button',{name:'获取模型'}).click();
+  await add.getByLabel('dummy/model').check();
+  assert.equal(await add.getByLabel('模型 ID').inputValue(),'dummy/model');
+  await add.getByRole('button',{name:'检测协议'}).click();
+  await add.getByRole('button',{name:'Anthropic Messages'}).click();
+  await add.getByRole('button',{name:'测试连接'}).click();
+  await add.getByText(/连接测试通过/).waitFor();
   await add.getByLabel('模型 ID').fill('org/test, other');
   const savedProvider = response('providers', 'POST');
   await add.getByRole('button', {name:'保存 Provider'}).click();
@@ -84,6 +91,18 @@ try {
   const clear = response('runtime-default', 'POST');
   await chief.getByRole('button', {name:'保存', exact:true}).click();
   assert.equal((await read(clear)).chief, undefined);
+  const direct = page.getByRole('region',{name:'直连 Provider'});
+  await direct.getByRole('button',{name:'编辑 fixture-direct'}).click();
+  const editing = direct.getByRole('form');
+  assert.equal(await editing.getByLabel('Token').inputValue(),'');
+  await editing.getByLabel('模型 ID').fill('other');
+  const edited = response('providers','POST');
+  await editing.getByRole('button',{name:'保存 Provider'}).click();
+  assert.deepEqual(await read(edited), {saved:'fixture-direct'});
+  await direct.getByText('1 个模型',{exact:true}).waitFor();
+  await direct.getByRole('button',{name:'删除',exact:true}).click();
+  await direct.getByRole('button',{name:'确认删除'}).click();
+  await direct.getByRole('button',{name:'编辑 fixture-direct'}).waitFor({state:'detached'});
   const entry = {id:'legacy@0123456789abcdef', name:'legacy', kind:'claude-code', source:'custom',
     ready:true, models:[], modelPolicy:'hidden', configuredProvider:'dummy', configuredModel:'dummy/model'};
   await page.route('**/runtime-choices', route => route.fulfill({json:{...choices, choices:[...choices.choices, entry],

@@ -162,7 +162,7 @@ def route(handler, method, parts, query):
     elif method == "POST" and tail == ["channels","remove"]:
         op,args="channel-unlink",handler.body({"name":str,"repo":str})
     elif method == "POST" and tail == ["providers"]:
-        op,args="provider-add",handler.body({"name":str,"url":str,"protocol":str,"token":str,"models":str})
+        op,args="provider-add",handler.body({"name":str,"url":str,"protocol":str,"token":str,"models":str}, optional={"action":str,"expect":str,"admin":str})
     elif method == "POST" and tail == ["runtimes"]:
         op,args="runtime-add",handler.body({"name":str,"kind":str,"executable":str,"args":str})
     elif method == "POST" and tail == ["runtimes","remove"]:

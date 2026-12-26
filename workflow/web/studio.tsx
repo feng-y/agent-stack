@@ -17,14 +17,18 @@ const SUGGEST: Partial<Record<TemplateKey, string[]>> = { release: ['取消 X �
 const STARTERS: [TemplateKey, string, string][] = [['release', '渐进式发布', '镜像 → 工单 → 审批 → Canary'], ['build', '构建镜像', '分支 → 编译 → 版本'], ['delivery', '研发交付', '开发 → Review → 回测 → 合入'], ['support', '客户支持', '问题调查 → 审核 → 答复']];
 const sendKey = (send: () => void) => (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') send(); };
 
-export type ModelChoice = { runtimes: RuntimeOption[] | null; failed: boolean; value: string; onChange: (value: string) => void };
+export type ModelChoice = { runtimes: RuntimeOption[] | null; failed: boolean; missing?: boolean; value: string; onChange: (value: string) => void };
 /** The value is [runtime id, model id] as JSON, or empty for automatic. */
-export function ModelPicker({ runtimes, failed, value, onChange }: ModelChoice) {
+export function ModelPicker({ runtimes, failed, missing, value, onChange }: ModelChoice) {
   const usable = runtimes?.some(r => r.ready) ?? false;
   const [choice = '', model = ''] = JSON.parse(usable && value ? value : '[]') as string[], picked = runtimes?.find(r => r.id === choice);
-  return <span className="modelpick"><select aria-label="执行入口" disabled={!usable} value={choice} onChange={e => onChange(e.target.value && JSON.stringify([e.target.value, '']))}>
+  return <span className="modelpick"><select aria-label="执行入口" disabled={!usable} value={missing ? ':missing' : choice} onChange={e => {
+      const next = runtimes?.find(r => r.id === e.target.value);
+      onChange(next ? JSON.stringify([next.id, next.requiresModel ? next.models[0]!.id : '']) : '');
+    }}>
+      {missing && <option disabled value=":missing">请重新选择</option>}
       <option value="">{failed ? '暂不可读' : !runtimes ? '正在读取…' : usable ? '自动选择' : '没有可用的程序'}</option>{usable && runtimes!.map(r => <option key={r.id} value={r.id} disabled={!r.ready}>{r.name}{!r.ready && '（不可用）'}</option>)}</select>
-    {picked && <select aria-label="模型" value={model} onChange={e => onChange(JSON.stringify([choice, e.target.value]))}><option value="">默认模型</option>{picked.models.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</select>}</span>;
+    {picked && <select aria-label="模型" value={model} onChange={e => onChange(JSON.stringify([choice, e.target.value]))}>{!picked.requiresModel && <option value="">默认模型</option>}{picked.models.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</select>}</span>;
 }
 
 export function Welcome({ text, setText, note, busy, models, onSend, onStarter, onMemory }: { text: string; setText: (text: string) => void; note: string; busy: boolean; models: ModelChoice; onSend: () => void; onStarter: (key: TemplateKey) => void; onMemory: () => void }) {

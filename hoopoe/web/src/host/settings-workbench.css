@@ -212,3 +212,7 @@ button.devbot-row { cursor: pointer; }
 [data-chief-time] .peer-settings-v4 .devbot-row:has(.devbot-pick) small { margin-inline-start: 4px; }
 .peer-settings-v4 > section.devbots { margin-block-start: 16px; }
 .peer-settings-v4 .devbot-edit > footer p:empty { flex-basis: 0; }
+
+.peer-provider-fields { min-width: 0; border: 0; padding: 0; margin: 0; display: grid; gap: 12px; }
+.peer-provider-list { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,220px),1fr)); max-height: 200px; overflow: auto; gap: 6px; overflow-wrap: anywhere; }
+.peer-settings-v4 .peer-provider-fields input[type=checkbox] { width: auto; height: auto; margin-right: 6px; }

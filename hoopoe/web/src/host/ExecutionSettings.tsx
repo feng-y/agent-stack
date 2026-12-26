@@ -106,9 +106,12 @@ export function ExecutionSettings({ machine, label }: { machine: string; label: 
         </div>
       </section>
       <section className="peer-settings-card" aria-label="直连 Provider">
-        <h2>直连 Provider</h2>
-        <ul className="peer-exec-table">{data.choices.filter(c => c.source === 'direct').map(row)}</ul>
-        <AddProvider machine={machine} disabled={down} onAdded={reload}/>
+        <h2>Provider</h2>
+        {data.choices.filter(c => c.source === 'direct').map(c => <div key={c.id}>
+          <ul className="peer-exec-table">{row(c)}</ul>
+          <ProviderEditor machine={machine} disabled={down} onAdded={reload} entry={c} connected={!!data.magpie}/>
+        </div>)}
+        <ProviderEditor machine={machine} disabled={down} onAdded={reload} connected={!!data.magpie}/>
       </section>
       <MagpieSettings {...{ machine, data, down, reload, row }}/>
       <section className="peer-settings-card" aria-label="可用的执行入口">
@@ -161,41 +164,93 @@ function DefaultRow({ machine, role, name, job, data, down, reload }: {
   </form>;
 }
 
-function AddProvider({ machine, disabled, onAdded }: { machine: string; disabled: boolean; onAdded: () => void }) {
+const protocols: Record<string,string> = {
+  responses:'OpenAI Responses', anthropic:'Anthropic Messages', chat:'OpenAI Chat Completions', gemini:'Gemini',
+};
+
+function ProviderEditor({ machine, disabled, onAdded, entry, connected }: {
+  machine: string; disabled: boolean; onAdded: () => void; entry?: Choice; connected: boolean;
+}) {
   const [open, setOpen] = useState(false), [busy, setBusy] = useState(false);
   const [protocol, setProtocol] = useState('responses'), [note, say] = useState('');
-  if (!open) return <div><button type="button" className="ct-button" disabled={disabled}
-    onClick={() => { say(''); setOpen(true); }}>添加 Provider</button>{note && <p role="status">{note}</p>}</div>;
-  return <form className="peer-settings-inset" aria-label="添加 Provider" autoComplete="off" onSubmit={async e => {
+  const [gateway, setGateway] = useState(false), [found, setFound] = useState<string[]>([]);
+  const [models, setModels] = useState(''), [detected, setDetected] = useState<string[]>([]);
+  const [expect, setExpect] = useState('');
+  const via = gateway || protocol === 'chat' || protocol === 'gemini';
+  const label = entry ? '编辑 ' + entry.name : '添加 Provider';
+  const empty = {url:'',token:'',models:'',protocol:''};
+  if (!open) return <div className="peer-provider-actions">
+    <button type="button" className="ct-button" disabled={disabled} onClick={() => {
+      say(''); setOpen(true); setFound([]); setDetected([]); setGateway(false);
+      setProtocol(entry?.kind === 'claude-code' ? 'anthropic' : 'responses');
+      setModels(entry?.models.map(m => m.id).join(', ') ?? ''); setExpect(entry?.revision ?? '');
+    }}>{label}</button>
+    {entry && <Confirm label="删除" disabled={disabled} ask={'从可选列表删除 ' + entry.name + '？已绑定的 Task 继续使用原配置和凭据。对应的 Bot 需要重新选择模型。'}
+      act={async () => {
+        const r = await peers.provider(machine, {...empty,name:entry.name,action:'delete',expect:entry.revision});
+        if (r.removed !== entry.name) throw Error('请刷新后核对。');
+      }} done={onAdded}/>}
+    {note && <p role="status">{note}</p>}
+  </div>;
+  return <form className="peer-settings-inset" aria-label={label} autoComplete="off" onChange={() => say('')} onSubmit={async e => {
     e.preventDefault();
     if (busy || disabled) return;
+    const action = (e.nativeEvent as SubmitEvent).submitter?.getAttribute('value') || 'save';
     const fields = new FormData(e.currentTarget);
     const get = (key: string) => String(fields.get(key) ?? '').trim();
     const name = get('name');
     setBusy(true); say('');
     try {
-      const receipt = await peers.addProvider(machine, {name, protocol, url:get('url'), token:get('token'), models:get('models')});
-      if (receipt?.saved !== name) throw Error('请刷新后核对 Provider。');
-      setOpen(false); say('已保存。请为主控或开发选择模型。尚未验证连接。'); onAdded();
+      const r = await peers.provider(machine, {name, protocol, url:get('url'), token:get('token'), models, action, expect,
+        admin:action === 'save' && via ? get('admin') : ''});
+      if (action === 'list' && r.models) {
+        setFound(r.models); say(r.models.length ? '勾选要使用的模型。' : '服务没有返回模型，可手动填写。');
+      } else if (action === 'detect' && r.protocols) {
+        setDetected(r.protocols); say(r.protocols.length ? '点击检测通过的协议即可选择。' : '没有协议通过测试，请核对模型和 Token。');
+      } else if (action === 'test' && r.tested) say(protocols[protocol] + ' 连接测试通过，模型为 ' + r.tested + '。');
+      else if (action === 'save' && r.saved === name) {
+        setOpen(false); say(via ? '已保存到 Magpie。请在 Magpie 的模型列表里选择。' : '已保存。请为主控或开发选择模型。'); onAdded();
+      } else throw Error('请刷新后核对 Provider。');
     } catch (reason) { say(reason instanceof Error ? reason.message : '请刷新后核对 Provider。'); }
     finally { setBusy(false); }
   }}>
-    <div className="peer-settings-grid">
-      <label>名称<input name="name" required maxLength={24} pattern="[a-z][a-z0-9_\-]{0,23}" placeholder="my-provider"/></label>
-      <label>协议<select value={protocol} onChange={e => setProtocol(e.target.value)}>
-        <option value="responses">OpenAI Responses · Codex</option>
-        <option value="anthropic">Anthropic Messages · Claude Code</option>
-      </select></label>
-      <label>Base URL<input name="url" type="url" required placeholder={protocol === 'responses' ? 'https://example.com/v1' : 'https://example.com'}/></label>
-      <label>Token<input name="token" type="password" required autoComplete="new-password" maxLength={4096}/></label>
-      <label>模型 ID<input name="models" required placeholder="多个模型用逗号分隔"/></label>
-    </div>
-    <p>Token 保存在执行机器上。保存后，已有任务和默认模型保持不变。</p>
-    <div className="peer-provider-actions">
-      <button type="submit" className="ct-button" disabled={busy || disabled}>保存 Provider</button>
-      <button type="button" className="ct-button" disabled={busy} onClick={() => setOpen(false)}>取消</button>
-    </div>
-    {note && <p role="alert">{note}</p>}
+    <fieldset disabled={busy || disabled} className="peer-provider-fields">
+      <div className="peer-settings-grid">
+        <label>名称<input name="name" required readOnly={!!entry} defaultValue={entry?.name} maxLength={24} pattern="[a-z][a-z0-9_\-]{0,23}" placeholder="my-provider"/></label>
+        <label>协议<select value={protocol} onChange={e => { setProtocol(e.target.value); setFound([]); }}>
+          {Object.entries(protocols).map(([key,title]) => <option key={key} value={key} disabled={!!entry && ['chat','gemini'].includes(key)}>{title}</option>)}
+        </select></label>
+        <label>Base URL<input name="url" type="url" required defaultValue={entry?.url} onChange={() => {setFound([]); setDetected([]);}}
+          placeholder={protocol === 'anthropic' ? 'https://example.com' : protocol === 'gemini' ? 'https://example.com/v1beta' : 'https://example.com/v1'}/></label>
+        <label>Token<input name="token" type="password" required={!entry} autoComplete="new-password" maxLength={4096}
+          onChange={() => {setFound([]); setDetected([]);}} placeholder={entry ? '留空沿用原 Token' : ''}/></label>
+        <label>模型 ID<input required value={models} onChange={e => {setModels(e.target.value);setDetected([]);}} placeholder="多个模型用逗号分隔"/></label>
+      </div>
+      <div className="peer-provider-actions">
+        <button type="submit" className="ct-button" formNoValidate value="list">获取模型</button>
+        <button type="submit" className="ct-button" formNoValidate value="detect">检测协议</button>
+        <button type="submit" className="ct-button" formNoValidate value="test">测试连接</button>
+      </div>
+      <p>检测协议会用首个模型试调四种协议。未填写模型时，Hoopoe 会先获取列表。测试连接只试调当前协议。试调可能计费。</p>
+      {found.length > 0 && <div className="peer-provider-list">{found.map(id => {
+        const current = models.split(/[,，\s]+/).filter(Boolean);
+        return <label key={id}><input type="checkbox" checked={current.includes(id)} onChange={e => {
+          setModels((e.target.checked ? [...current,id] : current.filter(x => x !== id)).join(', ')); setDetected([]);
+        }}/>{id}</label>;
+      })}</div>}
+      {detected.map(api => <button key={api} type="button" className="ct-button" disabled={!!entry && ['chat','gemini'].includes(api)}
+        onClick={() => {setProtocol(api);say('');}}>{protocols[api]}</button>)}
+      {!entry && !['chat','gemini'].includes(protocol) && <label><input type="checkbox" checked={gateway} onChange={e => setGateway(e.target.checked)}/>通过 Magpie 使用两个 Runtime</label>}
+      {via ? <>
+        <p>Magpie 负责协议转换和保存。请在 Magpie 中编辑或删除。Hoopoe 不保存管理密钥。</p>
+        {connected ? <label>Magpie 管理密钥<input type="password" autoComplete="new-password" name="admin" required/></label> : <p>请先在下方连接 Magpie。</p>}
+      </> : <p>{protocol === 'responses' ? 'Codex' : 'Claude Code'} 直连。执行机器保存 Token。已绑定的 Task 沿用原配置。</p>}
+      <div className="peer-provider-actions">
+        <button type="submit" value="save" className="ct-button" disabled={via && !connected}>{via ? '保存到 Magpie' : '保存 Provider'}</button>
+        <button type="button" className="ct-button" onClick={() => {setOpen(false);say('');}}>取消</button>
+      </div>
+    </fieldset>
+    {(busy || note) && <p role="status">{busy ? '正在处理…' : note}</p>}
   </form>;
 }
 

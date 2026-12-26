@@ -184,9 +184,20 @@ def local_call(catalog, op, args):
             data = unlink(catalog,args["name"],args["repo"])
         elif op == "provider-add":
             from .core_bridge import run
-            if set(args) != {"name","url","protocol","token","models"} or not all(isinstance(v,str) for v in args.values()):
+            from .handoff import catalog_lock
+            from .runtime_catalog import defaults
+            fields = {"name","url","protocol","token","models"}
+            if not fields <= set(args) <= fields | {"action","expect","admin"} or not all(isinstance(v,str) for v in args.values()):
                 return fail(400,"invalid Provider request")
-            data = run("save-provider", str(catalog), body=args)
+            if args.get("admin") and (args.get("action")!="save" or args.get("expect")):
+                return fail(400,"invalid Magpie request")
+            if args.get("action","save") in ("save","delete") and not args.get("admin"):
+                with catalog_lock(Path(catalog)):
+                    if args.get("expect") and any(b.get("source")=="direct" and b["ref"].split("@")[0]=="direct-"+args["name"] for b in defaults(catalog).values()):
+                        return fail(409,"请先切换或清除使用这个 Provider 的默认模型。")
+                    data = run("save-provider", str(catalog), body=args)
+            else:
+                data = run("save-provider", str(catalog), body=args)
             if not isinstance(data, dict):
                 return fail(503,"无法确认 Provider 是否已保存，请刷新后核对。")
             if "error" in data:

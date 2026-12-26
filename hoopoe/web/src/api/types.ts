@@ -365,6 +365,7 @@ export interface RuntimeChoicesDto {
     id: string; name: string; kind: RuntimeDto['kind']; source: ExecutionSource; ready: boolean;
     models: {id: string; label: string; efforts?: string[]}[];
     modelPolicy: 'optional' | 'required' | 'hidden';
+    url?: string; revision?: string;
     configuredProvider?: string;
     configuredModel?: string;
     reason: string | null;
