@@ -3,6 +3,7 @@ import runpy
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
+import venv
 import zipfile
 
 INSTALLER = Path(__file__).resolve().parents[2] / "scripts/install-hoopoe-workbench.py"
@@ -32,6 +33,23 @@ assert importlib.metadata.version('chief-time') == '1'
 assert importlib.util.find_spec('pip') is None
 assert os.access(Path(chief_time.__file__).parent/'tools/hc-session', os.X_OK)
 """], check=True)
+
+    def test_install_from_copied_interpreter_survives_removing_old_release(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old, new = root / "old", root / "new"
+            venv.EnvBuilder(symlinks=False).create(old)
+            wheel = root / "chief_time-1-py3-none-any.whl"
+            with zipfile.ZipFile(wheel, "w") as archive:
+                archive.writestr("chief_time/__init__.py", "value = 42")
+            subprocess.run([old / "bin/python", "-I", "-c", """
+from pathlib import Path
+import runpy, sys
+runpy.run_path(sys.argv[1])['install_python'](Path(sys.argv[2]), Path(sys.argv[3]))
+""", INSTALLER, new, wheel], check=True)
+            old.rename(root / "retired")
+            subprocess.run([new / "venv/bin/python", "-I", "-c",
+                            "import chief_time; assert chief_time.value == 42"], check=True)
 
     def test_only_package_and_metadata_may_be_written(self):
         for name in ("chief_time/../../escape", "/absolute", "other.pth", "chief_time-1.data/scripts/bad"):
