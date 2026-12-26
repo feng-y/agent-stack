@@ -365,6 +365,8 @@ export interface RuntimeChoicesDto {
     id: string; name: string; kind: RuntimeDto['kind']; source: ExecutionSource; ready: boolean;
     models: {id: string; label: string; efforts?: string[]}[];
     modelPolicy: 'optional' | 'required' | 'hidden';
+    configuredProvider?: string;
+    configuredModel?: string;
     reason: string | null;
   }[];
   magpie: boolean;
@@ -381,6 +383,7 @@ export interface RuntimeDto {
 }
 
 export interface ThreadDto {
+  chiefSessionModel?: string | null;
   runtimeBindings?: Record<string,RuntimeBindingDto>;
   workbenchStart?: "observe" | "configure" | "start" | "resume" | "running" | "lost" | "waiting" | "inactive";
   pipeline?: PipelineDto | null;

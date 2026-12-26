@@ -27,10 +27,18 @@ try {
   };
 
   await page.goto(new URL(launch).origin);
-  await page.getByRole('button', {name:'请求登录'}).waitFor();
+  const connect = page.getByRole('button', {name:'连接本机 Core'});
+  await connect.waitFor();
   assert.equal(await page.getByText('hoopoe-core open').isVisible(), false);
-  await page.goto(launch);
-  await page.waitForFunction(() => !location.hash);
+  await page.route('**/session/open', route => route.fulfill({status:202, json:{opened:true}}));
+  await connect.click();
+  await page.getByText(/请查看默认浏览器/).waitFor();
+  assert.equal(await connect.isVisible(), true);
+  const opened = await context.newPage();
+  await opened.goto(launch);
+  await opened.waitForFunction(() => !location.hash);
+  await opened.getByText('此工作区还没有 Channel').waitFor();
+  await opened.close();
   await page.getByText('此工作区还没有 Channel').waitFor();
   assert.equal(await page.getByRole('button', { name: '交办任务', exact: true }).count(), 0);
   await shot('01-empty-workspace');
@@ -52,6 +60,28 @@ try {
     await entries.filter({ hasText: choice.name + '原生程序' }).getByText(choice.ready ? '可用' : '未安装', { exact: true }).waitFor();
   }
   await shot('02-owner-core-settings');
+  const entry = {id:'iscc@0123456789abcdef', name:'iscc', kind:'claude-code', source:'custom',
+    ready:true, models:[], modelPolicy:'hidden', configuredProvider:'dummy', configuredModel:'dummy/model'};
+  await page.route('**/runtime-choices', route => route.fulfill({json:{...choices, choices:[...choices.choices, entry],
+    defaults:{chief:{ref:entry.id, kind:entry.kind, source:entry.source}}}}));
+  await page.reload();
+  const chief = page.getByRole('form', {name:'主控的默认执行'});
+  await chief.getByText('入口 · iscc', {exact:true}).waitFor();
+  assert.equal(await chief.getByLabel('主控的Runtime').inputValue(), 'claude-code');
+  assert.equal(await chief.getByLabel('主控的Runtime').getByText('iscc').count(), 0);
+  assert.equal(await chief.getByLabel('主控的Provider').inputValue(), 'dummy');
+  assert.equal(await chief.getByLabel('主控的模型').inputValue(), 'dummy/model');
+  const listed = async () => chief.getByLabel('主控的模型').locator('option').evaluateAll(rows => rows.map(o => o.value).filter(Boolean));
+  const modelsFor = id => choices.magpieProvider.models.map(m => m.id).filter(model => model.startsWith(id + '/'));
+  assert.deepEqual(await listed(), modelsFor('dummy'));
+  await chief.getByLabel('主控的Provider').selectOption('auto');
+  assert.equal(await chief.getByLabel('主控的模型').inputValue(), '');
+  assert.deepEqual(await listed(), modelsFor('auto'));
+  await chief.getByLabel('主控的模型').selectOption('auto/group');
+  await chief.getByText('入口 · Claude Code · Magpie', {exact:true}).waitFor();
+  await chief.getByRole('button', {name:'取消'}).click();
+  await chief.getByText('入口 · iscc', {exact:true}).waitFor();
+  await page.unroute('**/runtime-choices');
   await page.getByRole('button', { name: '返回工作台', exact: true }).click();
 
   await page.getByRole('main').getByRole('button', { name: '关联已有项目', exact: true }).click();
@@ -155,8 +185,14 @@ try {
   await editor.fill('keep my draft');
   const picker = page.getByRole('dialog', {name:'任务模型'});
   await page.getByRole('button', {name:/^任务模型/}).click();
+  await picker.getByRole('combobox', {name:'Runtime', exact:true}).selectOption('codex');
+  await picker.getByLabel('Provider', {exact:true}).selectOption('dummy');
+  await picker.getByLabel('模型', {exact:true}).selectOption('dummy/model');
   await shot('model-dialog');
-  await picker.getByRole('combobox', {name:'入口', exact:true}).selectOption('native:codex');
+  await picker.getByLabel('Provider', {exact:true}).selectOption('auto');
+  assert.equal(await picker.getByLabel('模型', {exact:true}).inputValue(), '');
+  assert.equal(await picker.getByRole('button', {name:'绑定到任务'}).isDisabled(), true);
+  await picker.getByRole('combobox', {name:'Provider', exact:true}).selectOption(':native');
   await picker.getByRole('combobox', {name:'模型', exact:true}).selectOption('sample-model');
   await picker.getByRole('combobox', {name:'推理强度', exact:true}).selectOption('high');
   await picker.getByRole('combobox', {name:'模型', exact:true}).selectOption('simple-model');
@@ -172,7 +208,7 @@ try {
   assert.equal(await editor.inputValue(), 'keep my draft');
   await page.getByRole('button', {name:/^任务模型/}).click();
   await picker.getByRole('combobox', {name:'任务角色', exact:true}).selectOption('development');
-  await picker.getByRole('combobox', {name:'入口', exact:true}).selectOption('native:codex');
+  await picker.getByRole('combobox', {name:'Runtime', exact:true}).selectOption('codex');
   await picker.getByRole('combobox', {name:'模型', exact:true}).selectOption('simple-model');
   const worker = response('goals/' + created.thread + '/runtime-selection', 'POST');
   await picker.getByRole('button', {name:'绑定到任务'}).click();

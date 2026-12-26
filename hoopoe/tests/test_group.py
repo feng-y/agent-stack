@@ -36,6 +36,38 @@ class GroupTests(unittest.TestCase):
     def member(self,address="t2"):
         return next(m for m in g.members(self.s) if m["address"]==address)
 
+    def test_chief_model_uses_only_captured_records_of_current_session(self):
+        sid = str(uuid.uuid4())
+        profile = dict(self.s.profile(), native_session="claude:id:" + sid)
+        root = Path(self.temp.name)
+        path = root / (sid + ".jsonl")
+        row = {"timestamp":"2099-01-01T00:00:00Z", "type":"assistant", "sessionId":sid,
+               "message":{"role":"assistant", "model":"vendor/model"}}
+        other = {**row, "message":{"role":"assistant", "model":"other/model"}}
+        path.write_text("".join(json.dumps(r) + "\n" for r in
+                                [row, {**other,"isSidechain":True}, {**other,"sessionId":str(uuid.uuid4())}]))
+        st = path.stat()
+        with path.open("a") as f:
+            f.write(json.dumps(other) + "\n")
+        self.s.db.execute("INSERT INTO group_streams(member,session_id,path,format,cursor,inode) VALUES(?,?,?,?,?,?)",
+                          (self.member("t1")["key"], sid, str(path), "claude", st.st_size, f"{st.st_dev}:{st.st_ino}"))
+        with patch.object(g, "roots", return_value=(root,root)):
+            self.assertEqual(g.chief_model(self.s, profile), "vendor/model")
+            self.assertIsNone(g.chief_model(self.s, dict(profile, native_session="claude:id:other")))
+            self.s.db.execute("UPDATE group_streams SET inode='replaced'")
+            self.assertIsNone(g.chief_model(self.s, profile))
+
+    def test_codex_model_comes_from_turn_context(self):
+        sid = str(uuid.uuid4())
+        root = Path(self.temp.name)
+        path = root / ("rollout-" + sid + ".jsonl")
+        path.write_text(json.dumps({"timestamp":"2099-01-01T00:00:00Z", "type":"turn_context",
+                                    "payload":{"model":"codex/model"}}) + "\n")
+        st = path.stat()
+        with patch.object(g, "roots", return_value=(root,root)):
+            self.assertEqual(g._observed_model("codex", sid, path, f"{st.st_dev}:{st.st_ino}", st.st_size, 1),
+                             "codex/model")
+
     def test_human_group_input_and_ambiguous_mention(self):
         with patch.dict("os.environ",{"HC_TERMINAL_ID":""}):
             r=g.say(self.s,None,"@chief","review both")

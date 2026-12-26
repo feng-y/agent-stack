@@ -15,7 +15,7 @@ import { peers } from '../api/http.ts';
 import { useRead } from './useRead.ts';
 import { FoundProjects } from './Discovery.tsx';
 import { Machines } from './Machines.tsx';
-import { choiceId, ExecutionSettings, RUNTIME_GROUPS } from './ExecutionSettings.tsx';
+import { choiceId, ExecutionSettings, ModelFields } from './ExecutionSettings.tsx';
 import { WorkbenchPanels } from './WorkbenchPanels.tsx';
 import { WORKBENCH_DRAWER_QUERY } from './workbenchLayout.ts';
 import { versionNumber } from './bot-files.ts';
@@ -231,8 +231,9 @@ function RuntimePicker({ machine, goal, state, changed, initialRole, composer, d
   const [open, setOpen] = useState(false);
   const direct = state.thread.pipeline?.directRuntime;
   const chief = state.thread.runtimeBindings?.chief;
-  const label = direct ? '直连模型' : !chief ? '选择模型' : chief.model ||
-    (chief.source === 'native' ? agentRuntimeName(chief.kind) + ' 默认' : chief.ref.split('@')[0]);
+  const model = state.thread.chiefSessionModel || chief?.model;
+  const label = direct ? '直连模型' : model?.replace('/', ' / ') || (!chief ? '选择模型' :
+    chief.source === 'custom' ? '模型未确认' : agentRuntimeName(chief.kind) + ' 默认');
   const title = composer ? '任务模型' : '选择执行入口';
   const id = useId();
   return <>
@@ -256,7 +257,7 @@ function RuntimePickerFields({machine,goal,state,changed,initialRole}:{machine:s
   const [load]=useState(()=>(signal:AbortSignal)=>peers.choices(machine,signal));
   const {data,down}=useRead(load);
   const [role,setRole]=useState(initialRole);
-  const [edit,setEdit]=useState<{choice:string;model:string;effort:string;expect:string}>();
+  const [edit,setEdit]=useState<{choice:string;model:string;provider?:string;effort:string;expect:string}>();
   const [feedback,report]=useState('');
   const [saving,setSaving]=useState(false);
   const locked=useRef(false);
@@ -265,8 +266,8 @@ function RuntimePickerFields({machine,goal,state,changed,initialRole}:{machine:s
   const chosen = edit?.choice ?? choiceId(saved);
   const model = edit?.model ?? saved?.model ?? '';
   const effort = edit?.effort ?? saved?.effort ?? '';
-  const change = (choice:string, model:string, effort:string) => {
-    setEdit({choice, model, effort, expect:edit?.expect ?? bound?.ref ?? ''});
+  const change = (choice:string, model:string, effort:string, provider?:string) => {
+    setEdit({choice, model, provider, effort, expect:edit?.expect ?? bound?.ref ?? ''});
     report('');
   };
   const c=data?.choices.find(c=>c.id===chosen);
@@ -297,27 +298,15 @@ function RuntimePickerFields({machine,goal,state,changed,initialRole}:{machine:s
     <label>任务角色<select disabled={saving} value={role} onChange={e=>{setRole(e.target.value);setEdit(undefined);report('');}}>
       {RUNTIME_ROLES.map(([id,name])=><option key={id} value={id}>{name}</option>)}
     </select></label>
+    {role === 'chief' && state.profile.bindingPresent && <p>主控最近使用的模型 · {state.thread.chiefSessionModel?.replace('/', ' / ') || '尚未确认'}</p>}
     {frozen ? <p>主控已有会话，不能直接换模型。你可以选择开发等其他角色。</p>
       : <p>设置只用于这个任务新建的会话。已有 Worker 继续使用原模型。</p>}
-    <label>入口<select disabled={off} value={chosen} onChange={e=>change(e.target.value,'','')}>
-      <option value="" disabled>选择入口…</option>
-      {chosen && !c && <option value={chosen} disabled>{chosen.split('@')[0]}</option>}
-      {RUNTIME_GROUPS.map(([group,label])=><optgroup key={group} label={label}>
-        {data?.choices.filter(c=>c.source===group).map(c=><option key={c.id} value={c.id} disabled={!c.ready}>
-          {c.name}{c.ready?'':' · '+c.reason}
-        </option>)}
-      </optgroup>)}
-    </select></label>
-    {c && c.modelPolicy!=='hidden' && <label>模型<select disabled={off} value={model} onChange={e=>change(chosen,e.target.value,'')}>
-      <option value="">{c.modelPolicy==='optional'?'沿用原生默认':'选择 Magpie 模型…'}</option>
-      {model && !selected && <option value={model} disabled>{model}（不可用）</option>}
-      {c.models.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}
-    </select></label>}
+    {data && <ModelFields choices={data.choices} choice={chosen} model={model} provider={edit?.provider}
+      disabled={off} change={(choice, value, provider) => change(choice, value, '', provider)}/>}
     {selected?.efforts?.length ? <label>推理强度<select disabled={off} value={effort} onChange={e=>change(chosen,model,e.target.value)}>
       <option value="">模型默认</option>
       {selected.efforts.map(level=><option key={level} value={level}>{level}</option>)}
     </select></label> : null}
-    {c?.modelPolicy==='hidden' && <p className="peer-muted">模型由此入口自己管理。</p>}
     {c?.source==='native' && !c.models.length && <p className="peer-muted">没有本机模型列表，仍可沿用原生默认。</p>}
     {feedback && <p role="status">{feedback}</p>}
     {!frozen && <button type="submit" className="ct-button" disabled={!modified || !valid || off}>绑定到任务</button>}

@@ -1,5 +1,6 @@
 """Chief group timeline: native messages are facts, not generated summaries."""
 from contextlib import closing
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -26,6 +27,59 @@ def marked(body,kind,ident):
 def member_key(role,todo,binding,joined):
     # Full stable hc identity and membership epoch, not a reusable terminal name.
     return key(role,todo,binding,joined)
+
+
+def chief_model(s, profile):
+    binding = profile["binding"]
+    if not binding or "/" in binding["address"]:
+        return None
+    member = member_key("chief", None, binding, profile["activated_at"])
+    stream = s.row("SELECT format,session_id,path,inode,cursor FROM group_streams WHERE member=?", (member,))
+    if not stream or profile["native_session"] not in (f"{stream['format']}:{kind}:{stream['session_id']}" for kind in ("id", "thread")):
+        return None
+    return _observed_model(stream["format"], stream["session_id"], Path(stream["path"]),
+                           stream["inode"], stream["cursor"], profile["activated_at"])
+
+
+@lru_cache(maxsize=128)
+def _observed_model(fmt, sid, path, inode, cursor, joined):
+    from .execution_choices import model_id
+    if fmt not in ("claude", "codex") or session_id(path, fmt) != sid:
+        return None
+    # Only inspect the part already captured for this local membership.
+    try:
+        root = roots()[0 if fmt == "claude" else 1]
+        if not path.resolve().is_relative_to(root.resolve()) or not path.is_file():
+            return None
+        with path.open("rb") as f:
+            st = os.fstat(f.fileno())
+            if inode != f"{st.st_dev}:{st.st_ino}" or not 0 < cursor <= st.st_size:
+                return None
+            start = max(0, cursor - 512 * 1024)
+            f.seek(start)
+            lines = f.read(cursor - start).splitlines()
+    except (OSError, RuntimeError, ValueError):
+        return None
+    for line in reversed(lines[1:] if start else lines):
+        try:
+            row = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(row, dict) or (ts(row.get("timestamp")) or 0) < joined:
+            continue
+        if fmt == "claude":
+            if row.get("sessionId") != sid or row.get("type") != "assistant" or row.get("isSidechain") or row.get("isMeta"):
+                continue
+            msg = row.get("message")
+            if not isinstance(msg, dict) or msg.get("role") != "assistant":
+                continue
+        else:
+            msg = row.get("payload")
+            if row.get("type") != "turn_context" or not isinstance(msg, dict):
+                continue
+        if model_id(msg.get("model")):
+            return msg["model"]
+    return None
 
 
 def members(s):

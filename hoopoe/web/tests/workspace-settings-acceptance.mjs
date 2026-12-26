@@ -72,15 +72,24 @@ try {
   assert.equal((await read('magpie-config', () => button('保存').click())).saved, true);
   const defaults = name => page.getByRole('form', { name: name + '的默认执行' });
   const assertDefault = async name => {
-    await defaults(name).getByLabel(name + '的执行入口').locator('option[value="magpie:claude-code"]:checked').waitFor({ state: 'attached' });
+    await defaults(name).getByLabel(name + '的Runtime').locator('option[value="claude-code"]:checked').waitFor({ state: 'attached' });
+    assert.equal(await defaults(name).getByLabel(name + '的Provider').inputValue(), 'dummy');
     assert.equal(await defaults(name).getByLabel(name + '的模型').inputValue(), 'dummy/model');
     assert.equal(await defaults(name).getByRole('button', { name: '保存' }).count(), 0);
   };
   const saveRuntime = async (role, name) => {
     const row = defaults(name);
-    await row.getByLabel(name + '的执行入口').selectOption('magpie:claude-code');
-    assert.equal(await row.getByRole('button', { name: '保存' }).isDisabled(), true); // Magpie needs an explicit model
-    await row.getByLabel(name + '的模型').selectOption('dummy/model');
+    await row.getByLabel(name + '的Runtime').selectOption('claude-code');
+    await row.getByLabel(name + '的Provider').selectOption('auto');
+    assert.equal(await row.getByRole('button', { name: '保存' }).isDisabled(), true);
+    const providerField = row.getByLabel(name + '的Provider');
+    const modelField = row.getByLabel(name + '的模型');
+    await modelField.selectOption('auto/group');
+    await providerField.selectOption('dummy');
+    assert.equal(await modelField.inputValue(), '');
+    assert.equal(await modelField.locator('option[value="auto/group"]').count(), 0);
+    assert.equal(await row.getByRole('button', { name: '保存' }).isDisabled(), true);
+    await modelField.selectOption('dummy/model');
     const saved = (await read('runtime-default', () => row.getByRole('button', { name: '保存' }).click()))[role];
     await row.getByText('已保存，下一个新任务生效。').waitFor();
     await assertDefault(name);
@@ -109,6 +118,8 @@ try {
   await page.getByRole('navigation', { name: '设置', exact: true }).getByRole('button', { name: 'Fixture Core', exact: true }).click();
   await button('模型与默认执行').click();
   const executionUrl = page.url();
+  await assertDefault('主控');
+  await assertDefault('开发');
   await shot('settings-02-execution');
 
   await button('Pipeline').click();
