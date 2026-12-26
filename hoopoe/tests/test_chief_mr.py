@@ -357,6 +357,7 @@ class ChiefMrTests(unittest.TestCase):
 
     def test_what_a_person_changes_after_the_last_check_still_stops_the_push(self):
         for reason, change in (("撤回了授权", lambda: chief_mr.revoke(self.s, TODO)),
+                               ("已经结束", lambda: self.s.change_todo(TODO, self.todo()["revision"], status="cancelled")),
                                ("Goal 在决定", lambda: self.s.change_todo(TODO, self.todo()["revision"], goal="Changed")),
                                ("改了", lambda: chief_mr.grant(self.s, TODO, GRANT[0], GRANT[1], ["other"])),
                                ("已经登记了 MR", lambda: delivery.register_target(self.s, TODO, *GRANT[:2], 9, ["build"]))):
@@ -373,6 +374,17 @@ class ChiefMrTests(unittest.TestCase):
         with self.between(lambda: self.s.set_mode("manual")):
             self.assertEqual(self.open(effect), (0, {"status": "deferred"}))
         self.assertEqual((self.log("push"), self.rows()), (0, []))
+
+    def test_an_identical_new_grant_does_not_revive_a_revoked_push(self):
+        effect = self.decide()
+
+        def renew():
+            chief_mr.revoke(self.s, TODO)
+            chief_mr.grant(self.s, TODO, *GRANT)
+        with self.between(renew):
+            self.assertNotPushed(effect, "撤回了授权")
+        self.assertEqual(self.open(self.decide())[0], 0)
+        self.assertRegistered()
 
     def test_a_revocation_says_when_a_push_may_already_be_out(self):
         self.assertEqual(chief_mr.revoke(self.s, TODO), {"revoked": TODO})

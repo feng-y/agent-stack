@@ -66,10 +66,15 @@ def basis(s, todo, operation, expected):
     return {"refused": refused, "facts": facts} if refused else pinned
 
 
-def _ungranted(s, todo, pinned):
+def _ungranted(s, t, pinned):
+    todo = t["id"]
+    reason = chief_dispatch.gone(s, t) or chief_dispatch.unready(s, t, {"worktree", "launch"})
+    if reason:
+        return reason
     if s.row("SELECT 1 FROM delivery_targets WHERE todo_id=?", (todo,)):
         return "这个 Task 已经登记了 MR"
-    if not pinned["grant"] or granted(s, todo) != pinned["grant"]:
+    if not pinned["grant"] or granted(s, todo) != pinned["grant"] or not s.row(
+            "SELECT 1 FROM mr_grants WHERE todo_id=? AND created=? AND revoked IS NULL", (todo, pinned["facts"]["granted"])):
         return "用户还没有授权开 MR，或者改了、撤回了授权: grant-mr"
     return None
 
@@ -79,10 +84,7 @@ def blocked(s, todo, pinned):
     if pinned.get("refused"):
         return pinned["refused"]
     t = s.todo(todo)
-    reason = chief_dispatch.gone(s, t) or chief_dispatch.unready(s, t, {"worktree", "launch"})
-    if reason:
-        return reason
-    reason = _ungranted(s, todo, pinned)
+    reason = _ungranted(s, t, pinned)
     if reason:
         return reason
     root, candidate = pinned["worktree"], pinned["candidate"]
@@ -110,13 +112,18 @@ def blocked(s, todo, pinned):
 
 def admit(s, todo, pinned):
     """What a person can take back at any moment. Asked in the transaction that starts a push, a revocation that returned first stops it."""
-    reason = _ungranted(s, todo, pinned)
+    t = s.todo(todo)
+    reason = _ungranted(s, t, pinned)
     if reason:
         raise Conflict(reason)
-    if delivery.contract(s.todo(todo)) != pinned["contract"]:
+    if delivery.contract(t) != pinned["contract"]:
         raise Conflict("Goal 在决定开 MR 之后改了")
     if s.profile()["mode"] != "auto":
         raise Held("Profile 已暂停")
+    try:
+        rook.gate(s, t, "launch")
+    except Conflict as exc:
+        raise Held(str(exc)) from exc
 
 
 def permit(s, todo, pinned):
@@ -127,10 +134,6 @@ def permit(s, todo, pinned):
     if reason:
         raise Conflict(reason)
     admit(s, todo, pinned)
-    try:
-        rook.gate(s, s.todo(todo), "launch")
-    except Conflict as exc:
-        raise Held(str(exc)) from exc
 
 
 def authorize(s, effect):
