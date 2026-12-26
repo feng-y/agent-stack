@@ -376,7 +376,7 @@ def native_request(h,address,request):
 
 
 def worker_source_request(s,h,m,request):
-    # Magpie launches set an isolated HOME. Resolve from the immutable launch
+    # Provider launches set an isolated HOME. Resolve from the immutable launch
     # reference, not a role's new pin or process environment containing secrets.
     if m["role"]=="worker" and "/" not in m["address"]:
         from . import runtime_catalog
@@ -384,7 +384,7 @@ def worker_source_request(s,h,m,request):
                 "AND state='confirmed' AND association='bound' ORDER BY created DESC,rowid DESC LIMIT 1",
                 (m["todo_id"],m["member_id"]))
         runtime=(decode(a["intent"]).get("runtime") or {}) if a else {}
-        if runtime.get("source")=="magpie":
+        if runtime.get("source") in ("magpie","direct"):
             try:
                 catalog=s.root.parent
                 record=runtime_catalog._load(catalog/runtime_catalog.CATALOG_FILE).get(runtime.get("ref"))

@@ -60,17 +60,39 @@ try {
     await entries.filter({ hasText: choice.name + '原生程序' }).getByText(choice.ready ? '可用' : '未安装', { exact: true }).waitFor();
   }
   await shot('02-owner-core-settings');
-  const entry = {id:'iscc@0123456789abcdef', name:'iscc', kind:'claude-code', source:'custom',
+  await page.getByRole('button', {name:'添加 Provider'}).click();
+  const add = page.getByRole('form', {name:'添加 Provider'});
+  await add.getByLabel('名称').fill('fixture-direct');
+  await add.getByLabel('协议').selectOption('anthropic');
+  await add.getByLabel('Base URL').fill('https://example.invalid');
+  await add.getByLabel('Token').fill('fixture-token');
+  await add.getByLabel('模型 ID').fill('org/test, other');
+  const savedProvider = response('providers', 'POST');
+  await add.getByRole('button', {name:'保存 Provider'}).click();
+  assert.deepEqual(await read(savedProvider), {saved:'fixture-direct'});
+  const chief = page.getByRole('form', {name:'主控的默认执行'});
+  await chief.getByLabel('主控的Runtime').selectOption('claude-code');
+  await chief.getByLabel('主控的Provider').selectOption(':direct-fixture-direct');
+  await chief.getByText('请选择模型后再保存。').waitFor();
+  await chief.getByLabel('主控的模型').selectOption('org/test');
+  const savedDefault = response('runtime-default', 'POST');
+  await chief.getByRole('button', {name:'保存', exact:true}).click();
+  assert.equal((await read(savedDefault)).chief.model, 'org/test');
+  await page.reload();
+  await chief.getByLabel('主控的模型').locator('option:checked').filter({hasText:'org/test'}).waitFor({state:'attached'});
+  await chief.getByLabel('主控的Runtime').selectOption('');
+  const clear = response('runtime-default', 'POST');
+  await chief.getByRole('button', {name:'保存', exact:true}).click();
+  assert.equal((await read(clear)).chief, undefined);
+  const entry = {id:'legacy@0123456789abcdef', name:'legacy', kind:'claude-code', source:'custom',
     ready:true, models:[], modelPolicy:'hidden', configuredProvider:'dummy', configuredModel:'dummy/model'};
   await page.route('**/runtime-choices', route => route.fulfill({json:{...choices, choices:[...choices.choices, entry],
     defaults:{chief:{ref:entry.id, kind:entry.kind, source:entry.source}}}}));
   await page.reload();
-  const chief = page.getByRole('form', {name:'主控的默认执行'});
-  await chief.getByText('入口 · iscc', {exact:true}).waitFor();
-  assert.equal(await chief.getByLabel('主控的Runtime').inputValue(), 'claude-code');
-  assert.equal(await chief.getByLabel('主控的Runtime').getByText('iscc').count(), 0);
-  assert.equal(await chief.getByLabel('主控的Provider').inputValue(), 'dummy');
-  assert.equal(await chief.getByLabel('主控的模型').inputValue(), 'dummy/model');
+  await chief.getByText(/当前沿用旧配置/).waitFor();
+  assert.equal(await page.getByText(/legacy|已配置的入口|添加程序/).count(), 0);
+  assert.equal(await chief.getByLabel('主控的Provider').inputValue(), ':custom');
+  await chief.getByLabel('主控的Provider').selectOption('dummy');
   const listed = async () => chief.getByLabel('主控的模型').locator('option').evaluateAll(rows => rows.map(o => o.value).filter(Boolean));
   const modelsFor = id => choices.magpieProvider.models.map(m => m.id).filter(model => model.startsWith(id + '/'));
   assert.deepEqual(await listed(), modelsFor('dummy'));
@@ -78,9 +100,9 @@ try {
   assert.equal(await chief.getByLabel('主控的模型').inputValue(), '');
   assert.deepEqual(await listed(), modelsFor('auto'));
   await chief.getByLabel('主控的模型').selectOption('auto/group');
-  await chief.getByText('入口 · Claude Code · Magpie', {exact:true}).waitFor();
+  assert.ok(await chief.getByRole('button', {name:'保存'}).isEnabled());
   await chief.getByRole('button', {name:'取消'}).click();
-  await chief.getByText('入口 · iscc', {exact:true}).waitFor();
+  await chief.getByText(/当前沿用旧配置/).waitFor();
   await page.unroute('**/runtime-choices');
   await page.getByRole('button', { name: '返回工作台', exact: true }).click();
 

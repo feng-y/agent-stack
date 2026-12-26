@@ -28,7 +28,7 @@ export function sshArgs(alias: string, home = homedir()): Promise<string[]> {
 export interface Peer { key: string; label: string; ssh: string; node: string; cli: string }
 /** The most one request may hold: a Workflow draft with its conversation. */
 export const REQUEST_LIMIT = 512 * 1024;
-export type PeerOperation = 'app' | 'status' | 'goals' | 'channels' | 'channel-link' | 'channel-unlink' | 'runtime-add' | 'runtime-remove' | 'state' | 'skills' | 'agent' | 'artifact' | 'message' | 'decision' | 'goal' | 'runtimes' | 'discover' | 'runtime-choices' | 'task-options' | 'pipeline-default' | 'pipeline-templates' | 'pipeline-template-write' | 'bot-templates' | 'bot-template-write' | 'bot-settings' | 'bot-save' | 'runtime-select' | 'runtime-default' | 'magpie-connect' | 'task-create' | 'task-start' | 'native-runtime-state' | 'native-runtime-select' | 'native-runtime-submit' | 'native-runtime-answer' | 'native-runtime-interrupt' | 'native-runtime-queue';
+export type PeerOperation = 'app' | 'status' | 'goals' | 'channels' | 'channel-link' | 'channel-unlink' | 'provider-add' | 'runtime-add' | 'runtime-remove' | 'state' | 'skills' | 'agent' | 'artifact' | 'message' | 'decision' | 'goal' | 'runtimes' | 'discover' | 'runtime-choices' | 'task-options' | 'pipeline-default' | 'pipeline-templates' | 'pipeline-template-write' | 'bot-templates' | 'bot-template-write' | 'bot-settings' | 'bot-save' | 'runtime-select' | 'runtime-default' | 'magpie-connect' | 'task-create' | 'task-start' | 'native-runtime-state' | 'native-runtime-select' | 'native-runtime-submit' | 'native-runtime-answer' | 'native-runtime-interrupt' | 'native-runtime-queue';
 type Args = Record<string, string>;
 export interface PeerResponse { status: number; data?: unknown; error?: string }
 type Invoke = (peer: Peer, request: string, timeout: number) => Promise<string>;
@@ -74,7 +74,7 @@ export async function callPeer(peer: Peer, op: PeerOperation, args: Args, invoke
     return reply.status === 200 ? { status: 200, data: reply.data } : { status: reply.status, error: reply.error };
   } catch {
     // Never reroute a write or mint a new message ID on a dropped connection.
-    return ['channel-unlink','runtime-add','runtime-remove','runtime-select','runtime-default','pipeline-default','pipeline-template-write','bot-template-write','bot-save','magpie-connect','channel-link','task-create','task-start','native-runtime-select','native-runtime-submit','native-runtime-answer','native-runtime-interrupt','native-runtime-queue'].includes(op) ? { status: 502, error: 'Configuration outcome unknown; reload before retrying' }
+    return ['channel-unlink','provider-add','runtime-add','runtime-remove','runtime-select','runtime-default','pipeline-default','pipeline-template-write','bot-template-write','bot-save','magpie-connect','channel-link','task-create','task-start','native-runtime-select','native-runtime-submit','native-runtime-answer','native-runtime-interrupt','native-runtime-queue'].includes(op) ? { status: 502, error: 'Configuration outcome unknown; reload before retrying' }
       : op === 'app' && args.method === 'POST' ? { status: 502, error: '那台机器没有回应，结果未知，请重新读取' }
       : op === 'app' ? { status: 503, error: '连接不上那台机器' }
       : op === 'goal' ? { status: 502, error: 'Goal outcome unknown; read back before acting again' }

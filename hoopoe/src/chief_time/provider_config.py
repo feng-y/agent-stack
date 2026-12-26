@@ -78,16 +78,6 @@ def _native(kind):
     return provider.get("wire_api", "responses"), provider.get("base_url"), token, data.get("model")
 
 
-def _wrapper(path):
-    # Never source a wrapper or expand its variables.
-    env = {}
-    for line in _text(path, 65536).splitlines():
-        match = re.fullmatch(r"""(?:export )?(ANTHROPIC_(?:BASE_URL|AUTH_TOKEN|API_KEY|MODEL|DEFAULT_(?:OPUS|SONNET|HAIKU)_MODEL))=(["']?)([^\s"'$`\\;]+)\2""", line)
-        if match:
-            env[match[1]] = match[3]
-    return _claude(env)
-
-
 def _identify(settings, providers, ids, gateway):
     if not settings:
         return None
@@ -120,7 +110,7 @@ def _identify(settings, providers, ids, gateway):
     return provider, listed["id"] if listed else None
 
 
-def annotate(choices, records, models, gateway):
+def annotate(choices, models, gateway):
     ids = {item["id"]: item for item in models}
     if not ids:
         return
@@ -129,14 +119,9 @@ def annotate(choices, records, models, gateway):
     if not isinstance(providers, list):
         providers = []
     for choice in choices:
-        if not choice["ready"]:
+        if not choice["ready"] or choice["source"] != "native":
             continue
-        if choice["source"] == "native":
-            settings = _native(choice["kind"])
-        elif choice["source"] == "custom" and choice["kind"] == "claude-code" and choice["id"] in records:
-            settings = _wrapper(records[choice["id"]]["argv"][0])
-        else:
-            continue
+        settings = _native(choice["kind"])
         match = _identify(settings, providers, ids, gateway)
         if match:
             choice["configuredProvider"], model = match

@@ -1,4 +1,4 @@
-"""Exec a pinned Magpie preset without changing the native agent configuration."""
+"""Exec a pinned Provider without changing the native agent configuration."""
 import argparse
 import os
 import sys
@@ -19,7 +19,7 @@ def main():
             argv=[*argv,READY_PROMPT]
         os.execve(argv[0],argv,env)
     except (OSError,Conflict):
-        print("Pinned Magpie execution unavailable; no native fallback was used.",file=sys.stderr)
+        print("Pinned Provider execution unavailable; no native fallback was used.",file=sys.stderr)
         return 2
 
 if __name__=="__main__":

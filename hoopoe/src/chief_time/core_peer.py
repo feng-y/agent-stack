@@ -182,6 +182,15 @@ def local_call(catalog, op, args):
             if set(args) != {"name","repo"} or not all(isinstance(v,str) for v in args.values()):
                 return fail(400,"invalid Channel request")
             data = unlink(catalog,args["name"],args["repo"])
+        elif op == "provider-add":
+            from .core_bridge import run
+            if set(args) != {"name","url","protocol","token","models"} or not all(isinstance(v,str) for v in args.values()):
+                return fail(400,"invalid Provider request")
+            data = run("save-provider", str(catalog), body=args)
+            if not isinstance(data, dict):
+                return fail(503,"无法确认 Provider 是否已保存，请刷新后核对。")
+            if "error" in data:
+                return fail(400,data["error"])
         elif op == "runtime-add":
             from .runtime_catalog import register
             if set(args) != {"name","kind","executable","args"} or not all(isinstance(v,str) for v in args.values()):
@@ -401,9 +410,9 @@ def goal_skills(store):
     home = ""
     if binding:
         record = runtime_catalog.bound_record(store.root, binding)
-        if record.get("source") == "magpie":
+        if record.get("source") in ("magpie", "direct"):
             if record["kind"] != kind:
-                raise Conflict("pinned Magpie Runtime differs from the active Chief")
+                raise Conflict("pinned Runtime differs from the active Chief")
             home = str(execution_choices.magpie_home(store.root.parent, record))
     result = core_bridge.run("skill-catalog", kind, body={
         "cwd": profile["worktree"] or str(store.root / "workspace"),

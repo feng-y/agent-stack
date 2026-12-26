@@ -55,7 +55,7 @@ def register(catalog, name, kind, executable, args):
     from .core_peer import identity
     from .deployment import atomic_json
     from .handoff import catalog_lock
-    if not NAME.fullmatch(name) or name.startswith(("built-in-","magpie-")) or kind not in KINDS:
+    if not NAME.fullmatch(name) or name.startswith(("built-in-","magpie-","direct-")) or kind not in KINDS:
         raise Conflict("invalid Runtime name or kind")
     if not isinstance(args, list) or len(args) > 32 or any(not isinstance(a, str) or len(a) > 512 or
              not a or any(ord(c) < 32 for c in a) for a in args):
@@ -119,7 +119,7 @@ def validate_bindings(value):
     for role,item in value.items():
         if (not isinstance(role,str) or not NAME.fullmatch(role) or not isinstance(item,dict)
             or not {"ref","machine","kind"}.issubset(item) or set(item)-{"ref","machine","kind","source","model","effort"} or item["kind"] not in KINDS
-            or item.get("source","custom") not in ("native","magpie","custom")
+            or item.get("source","custom") not in ("native","magpie","direct","custom")
             or ("effort" in item and (item["effort"] not in EFFORTS or item["kind"] != "codex"
                                      or item.get("source") != "native" or not item.get("model")))
             or ("model" in item and item["model"] is not None and (not isinstance(item["model"],str) or len(item["model"])>160))

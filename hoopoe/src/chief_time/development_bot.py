@@ -148,7 +148,7 @@ def bootstrap(runtime):
     # Never append positional arguments to an arbitrary registered command.
     if runtime.get("source") == "native":
         return [*runtime["argv"], READY_PROMPT]
-    if runtime.get("source") == "magpie":
+    if runtime.get("source") in ("magpie", "direct"):
         return [*runtime["argv"], "--hoopoe-development-ready"]
     return runtime["argv"]
 

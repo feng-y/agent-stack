@@ -19,11 +19,14 @@ curl -fsSL https://github.com/feng-y/agent-stack/releases/latest/download/instal
 如果要使用其他浏览器，展开「使用其他浏览器或无法打开工作台」，在本机确认当前浏览器。Linux 图形桌面需要 Zenity 才能显示确认窗口。
 浏览器会保留登录状态。升级或重启服务时请保留服务目录和访问地址。
 
-在 Task 输入框右侧点模型名或「选择模型」。你可以分别为主控、开发和其他角色设置入口与模型。
-Runtime 选择 Codex 或 Claude Code。已经配置好的命令显示在「入口」里。
-Hoopoe Core 在本机用 URL 和 Token 匹配 Magpie Provider。页面只显示匹配结果，模型列表来自 Magpie 查询。
-选择其他 Provider 或模型并保存后，新会话使用对应的 Magpie 入口。输入框优先显示主控会话最近使用的模型。
-新建会话使用新设置。已有主控和 Worker 保持原模型。自定义入口自己管理模型。
+在「设置」中选择执行机器，打开「模型与默认执行」，点「添加 Provider」。
+填写名称、协议、Base URL、Token 和模型 ID。多个模型 ID 用逗号分隔。
+Codex 使用 OpenAI Responses，Base URL 通常以 `/v1` 结尾。Claude Code 使用 Anthropic Messages，填写服务根地址。
+执行机器单独保存 Token。保存时 Hoopoe 只检查格式，不调用模型。
+
+为主控和开发分别选择 Runtime、Provider 和模型，点「保存」。新 Task 使用这些默认设置。
+你也可以选择原生配置，或连接 Magpie 后从它的模型列表中选择。旧配置在你切换前继续生效。
+在 Task 输入框右侧点模型名或「选择模型」，可以单独调整各角色的模型。新会话使用新设置，已有会话保持原模型。
 原生 Codex 报告模型支持的推理强度后，页面才显示相应选项。
 
 直接运行 `hoopoe-core` 会显示当前状态和常用命令。`hoopoe-core help --full` 和 `hoopoe-cli help --full` 列出全部命令。

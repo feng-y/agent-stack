@@ -352,7 +352,7 @@ export interface ManagementActionDto {
   created: Epoch;
 }
 
-export type ExecutionSource = 'native' | 'magpie' | 'custom';
+export type ExecutionSource = 'native' | 'magpie' | 'direct' | 'custom';
 export interface RuntimeBindingDto {
   ref: string; kind: RuntimeDto['kind']; effort?: string; source?: ExecutionSource; model?: string | null;
 }
