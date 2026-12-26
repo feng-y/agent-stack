@@ -49,6 +49,12 @@ else
   echo "#!/bin/sh" > "$core"
   env -u HC_TERMINAL_ID HOME="$home" HOOPOE_RELEASE_URL="$url" HOOPOE_NO_SERVICE=1 sh "$v1/install.sh"
   expect "$(cat "$old/previous") $(ls "$home/.local/bin" | grep -c 'hoopoe-core.old-')" "old 1"
+  # One machine, one Hoopoe: next to one that works elsewhere, nothing is installed.
+  mkdir -p "$home/other/.local/bin"
+  printf '#!/bin/sh\nexit 0\n' > "$home/other/.local/bin/hoopoe-core"
+  chmod 700 "$home/other/.local/bin/hoopoe-core"
+  if HOME="$home/other" HOOPOE_RELEASE_URL="$url" HOOPOE_NO_SERVICE=1 sh "$v1/install.sh"; then exit 1; fi
+  expect "$(ls -A "$home/other/.local")" "bin"
   hoopoe start --port 18797
 fi
 one="$(field "$v1" version)"
