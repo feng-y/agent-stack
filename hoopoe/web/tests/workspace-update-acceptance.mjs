@@ -14,6 +14,10 @@ try {
   if (process.argv[2] === 'old') {
     await page.goto(new URL('/?machine=dev', launch).href);
     await page.getByRole('heading', { name: 'Task of the old one' }).waitFor();
+    // The whole row of the list opens the Task, not only its name.
+    await button('全部任务').click();
+    await page.locator('.peer-thread-table tbody td').last().click();
+    await page.getByRole('heading', { name: 'Task of the old one' }).waitFor();
   }
   await page.getByRole('link', { name: '设置', exact: true }).click();
   if (process.argv[2] === 'old') {

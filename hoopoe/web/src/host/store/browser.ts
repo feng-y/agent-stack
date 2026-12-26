@@ -34,7 +34,7 @@ const WIDTH_KEY = 'hoopoe.workbench.widths.v1';
 export const readWidths = () => read(WIDTH_KEY);
 export const writeWidths = (value: object) => write(WIDTH_KEY, JSON.stringify(value));
 
-export type ProjectPreference = { expanded?: boolean; pinned?: boolean };
+export type ProjectPreference = { expanded?: boolean; pinned?: boolean; full?: boolean };
 export type ProjectPreferences = Record<string, ProjectPreference>;
 const projectsKey = (machine: string) => `hoopoe.project-navigation:${machine}`;
 export const readProjects = (store: DraftStore, machine: string) => record(store.get(projectsKey(machine))) as ProjectPreferences;
