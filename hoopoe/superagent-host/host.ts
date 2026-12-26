@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { isSuperAgentError, SuperAgent, SuperAgentError, type AgentDefinition, type EffectIntent, type Scope } from '@superagent/core';
 import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
-import { claudeChief, codexChief, decideNative, DISPATCH, hoopoeDefinition, hoopoeExecutors, type Bridge, type PersonDecision } from './chief.ts';
+import { claudeChief, codexChief, decideNative, DISPATCH, hoopoeDefinition, hoopoeExecutors, OPEN_MR, type Bridge, type PersonDecision } from './chief.ts';
 
 import { bridgeFor } from './bridge.ts';
 import { followLanes, type Lane } from './receipts.ts';
@@ -51,15 +51,16 @@ export async function resolveFromInbox(agent: SuperAgent, scope: Scope, payload:
   return agent.resolveEffect(scope, operationId, outcome, evidence);
 }
 
-/** Closes a person's action only for this settlement, or for a crash replay of the same persisted one. */
+/** Closes the action row of a person's message or of the Chief's push, only for this settlement, or for a crash replay of the same persisted one. */
 export async function settleFromInbox(agent: SuperAgent, bridge: Bridge, scope: Scope, payload: unknown) {
   const resolved = await resolveFromInbox(agent, scope, payload);
   const { operationId, outcome, evidence } = payload as { operationId: string; outcome: 'confirmed' | 'absent'; evidence: string };
   const effect = resolved ?? await agent.effects.get(scope, operationId);
   const replay = !resolved && effect?.settledBy === 'person' && effect.personEvidence === evidence.trim()
     && effect.state === (outcome === 'confirmed' ? 'confirmed' : 'failed');
-  if (effect?.kind !== 'hoopoe.human' || !(resolved || replay)) return { state: effect?.state ?? 'unchanged' };
-  const { code, reply } = await bridge({ op: 'human_settle', actionId: (effect.input as { actionId?: string }).actionId, outcome, evidence });
+  if (!effect || !['hoopoe.human', OPEN_MR].includes(effect.kind) || !(resolved || replay)) return { state: effect?.state ?? 'unchanged' };
+  const { code, reply } = await bridge({ op: 'human_settle', outcome, evidence,
+    ...(effect.kind === OPEN_MR ? { todo: scope.workRef, turn: operationId } : { actionId: (effect.input as { actionId?: string }).actionId }) });
   if (code !== 0) throw new Error('human_settle: ' + reply.message);
   return { state: effect.state, humanAction: reply.state as string };
 }
@@ -155,7 +156,7 @@ async function main() {
         summary: outcome.state === 'completed' ? outcome.summary : undefined,
         effects: outcome.state === 'completed' ? outcome.effects?.map(effect => effect.operationId) : undefined,
         error: outcome.state === 'failed' ? outcome.error : undefined }) },
-    effects: { ...hoopoeExecutors(bridge, () => agent), [DISPATCH]: dispatchExecutor(bridge) } });
+    effects: { ...hoopoeExecutors(bridge, () => agent), [DISPATCH]: dispatchExecutor(bridge), [OPEN_MR]: dispatchExecutor(bridge, 'open_mr') } });
   const receipts = followLanes(agent, bridge, log);
   let started = false;
   let supervision: Promise<void> | undefined;

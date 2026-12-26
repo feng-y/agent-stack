@@ -16,7 +16,7 @@ import type { BridgeReply } from './host.ts';
 
 export type Bridge = (request: Record<string, unknown>) => Promise<BridgeReply>;
 
-type ActionKind = 'send' | 'dispatch' | 'check' | 'update' | 'ask' | 'followup' | 'repair' | 'permission' | 'pipeline';
+type ActionKind = 'send' | 'dispatch' | 'open_mr' | 'check' | 'update' | 'ask' | 'followup' | 'repair' | 'permission' | 'pipeline';
 const PIPELINE_OPERATIONS = ['phase', 'review', 'merge', 'reconcile', 'spec'] as const;
 export type Action = {
   kind: ActionKind; target: string | null; text: string | null; argv: string[] | null; status: string | null;
@@ -35,7 +35,7 @@ export const DECISION_SCHEMA = {
       type: 'object', additionalProperties: false,
       required: ['kind', 'target', 'text', 'argv', 'status', 'nextAction', 'evidence', 'delivery', 'question', 'basis', 'options', 'seconds', 'operation', 'phaseKey'],
       properties: {
-        kind: { type: 'string', enum: ['send', 'dispatch', 'check', 'update', 'ask', 'followup', 'repair', 'permission', 'pipeline'] },
+        kind: { type: 'string', enum: ['send', 'dispatch', 'open_mr', 'check', 'update', 'ask', 'followup', 'repair', 'permission', 'pipeline'] },
         target: nullable({ type: 'string' }), text: nullable({ type: 'string' }), argv: nullable(strings),
         status: nullable({ type: 'string', enum: ['active', 'reviewing', 'blocked', 'completed'] }),
         nextAction: nullable({ type: 'string' }), evidence: nullable(strings), delivery: nullable({ type: 'string' }), question: nullable({ type: 'string' }),
@@ -129,7 +129,8 @@ export function claudeChief(dir: string, bin = process.env.CHIEF_CLAUDE_BIN ?? '
 
 const OPEN = new Set(['pending', 'claimed', 'unknown']);
 export const DISPATCH = 'hoopoe.dispatch';
-type DispatchInput = { refused?: string; facts?: unknown };
+export const OPEN_MR = 'hoopoe.open_mr';
+type PinnedInput = { refused?: string; facts?: unknown };
 /** The native events a question can be about; Core withdraws that question once the event is over. */
 const ASKED_ABOUT = new Set(['native.request', 'native.unconfirmed']);
 // Effects whose receipt may move the Todo revision; a later effect of the same run chains on their fences.
@@ -178,24 +179,25 @@ export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () =
         intents.push({ operationId, kind: 'hoopoe.send', target: action.target,
           input: { todo, revision, text: action.text, worker_id: worker.reply.workerId, route_epoch: worker.reply.routeEpoch },
           authorization });
-      } else if (action.kind === 'dispatch' && action.text) {
-        const dispatches = effects.filter(effect => effect.kind === DISPATCH);
-        if (dispatches.some(effect => OPEN.has(effect.state)) || intents.some(intent => intent.kind === DISPATCH)) {
-          dropped.push('dispatch dropped: an earlier dispatch is unresolved');
+      } else if (action.kind === 'open_mr' || action.kind === 'dispatch' && action.text) {
+        const kind = action.kind === 'open_mr' ? OPEN_MR : DISPATCH;
+        const earlier = effects.filter(effect => effect.kind === kind);
+        if (earlier.some(effect => OPEN.has(effect.state)) || intents.some(intent => intent.kind === kind)) {
+          dropped.push(`${action.kind} dropped: an earlier ${action.kind} is unresolved`);
           continue;
         }
-        const basis = await bridge({ op: 'dispatch_basis', todo, operationId });
-        if (basis.code !== 0) return { state: 'failed', retryable: true, error: 'dispatch_basis: ' + basis.reply.message };
-        const { refused, facts } = basis.reply as DispatchInput;
-        const last = dispatches.slice(-2);
+        const basis = await bridge({ op: action.kind + '_basis', todo, operationId });
+        if (basis.code !== 0) return { state: 'failed', retryable: true, error: `${action.kind}_basis: ` + basis.reply.message };
+        const { refused, facts } = basis.reply as PinnedInput;
+        const last = earlier.slice(-2);
         if (last.length === 2 && last.every(effect => effect.state === 'failed' && effect.error === last[0].error
-          && isDeepStrictEqual((effect.input as DispatchInput).facts, facts) && (effect.input as DispatchInput).refused === refused)) {
-          dropped.push(`dispatch dropped: it failed twice for the same reason and nothing changed since: ${last[0].error}`);
+          && isDeepStrictEqual((effect.input as PinnedInput).facts, facts) && (effect.input as PinnedInput).refused === refused)) {
+          dropped.push(`${action.kind} dropped: it failed twice for the same reason and nothing changed since: ${last[0].error}`);
           continue;
         }
         // A refusal is recorded too: its failure wakes this session with the reason.
-        intents.push({ operationId, kind: DISPATCH, target: todo, authorization, maxAttempts: 1,
-          input: refused === undefined ? { ...basis.reply, text: action.text } : { refused, facts } });
+        intents.push({ operationId, kind, target: todo, authorization, maxAttempts: 1,
+          input: refused !== undefined ? { refused, facts } : kind === DISPATCH ? { ...basis.reply, text: action.text } : basis.reply });
       } else if (action.kind === 'check' && action.target && action.argv?.length) {
         intents.push({ operationId, kind: 'hoopoe.check', target: action.target, input: { todo, argv: action.argv }, authorization });
       } else if (action.kind === 'repair' && action.target) {

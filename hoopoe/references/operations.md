@@ -304,6 +304,15 @@ explicit merge scope on that Todo is required for automated merge. Choose a
 distinct authorized independent review goal and bound reviewer, not an
 implementation Worker or the same native conversation relabeled.
 
+On the SuperAgent engine a human can let the Chief open that MR: C grant-mr TODO
+HOST NAMESPACE/PROJECT --check JOB [--check JOB]; C revoke-mr TODO takes it back.
+GitLab only. The grant covers one push of the managed worktree's checked commit,
+one MR and its registration, not a merge and not a later commit: a human pushes
+those. A push whose outcome stays unknown is read back from GitLab. If that never
+settles it, look in GitLab, then run C resolve-effect --todo TODO --operation ID
+--outcome confirmed|absent --evidence TEXT; after confirmed, register the MR with
+C delivery-target.
+
 C review-open TODO REVIEWER_HANDLE --generation G --wake WAKE reads the actual
 remote candidate SHA, target branch, base and goal contract, and returns an
 exact review request. Use mention/send on the independent review goal to

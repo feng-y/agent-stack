@@ -203,6 +203,24 @@ def dispatch_status(req):
     return native_pipeline.dispatch_status(req, _plan_host(req), ruled_out)
 
 
+def open_mr_basis(req):
+    from . import chief_mr
+    with closing(managed_store(req["root"])) as store:
+        return chief_mr.basis(store, req["todo"], req["operationId"])
+
+
+def open_mr(req):
+    from . import chief_mr
+    with closing(managed_store(req["root"])) as store:
+        return chief_mr.open_mr(store, req)
+
+
+def open_mr_status(req):
+    from . import chief_mr
+    with closing(managed_store(req["root"])) as store:
+        return chief_mr.status(store, req)
+
+
 def bound(store, todo_id, address):
     for w in store.workers():
         if w["todo_id"] == todo_id and w["address"] == address:
@@ -342,6 +360,10 @@ def authorize(req):
         # A direct Pipeline has no terminal Chief, so its Profile need not be on the SuperAgent engine.
         with closing(web_api.open_store(Path(req["root"]))) as store:
             return {"decision": native_pipeline.authorize_dispatch(store, req)}
+    if req["kind"] == "hoopoe.open_mr":
+        from . import chief_mr
+        with closing(managed_store(req["root"])) as store:
+            return {"decision": chief_mr.authorize(store, req)}
     store = managed_store(req["root"])
     p = store.profile()
     if p["transfer_id"]:
@@ -561,16 +583,22 @@ def human_status(req):
 
 
 def human_settle(req):
-    """A person's effect resolution also closes the action row that keeps the Todo blocked."""
+    """A person's effect resolution also closes the action row that keeps the Todo blocked: their own send, or the Chief's push."""
     store = managed_store(req["root"])
     outcome, evidence, aid = req.get("outcome"), req.get("evidence"), req.get("actionId")
     if outcome not in ("confirmed", "absent") or not isinstance(evidence, str) or not evidence.strip():
         raise Rejected("a human action settlement needs confirmed or absent and concrete evidence")
-    a = store.row("SELECT state FROM actions WHERE id=? AND sender='human' AND kind='send'", (aid,))
+    if req.get("turn"):
+        a = store.row("SELECT id,state,receipt FROM actions WHERE todo_id=? AND kind='push' AND json_extract(intent,'$.review_turn')=?",
+                      (req["todo"], req["turn"]))
+        # The MR number stays, so that a later request does not end on the same closed MR.
+        aid, known = a and a["id"], a and decode(a["receipt"])
+    else:
+        a, known = store.row("SELECT state FROM actions WHERE id=? AND sender='human' AND kind='send'", (aid,)), {}
     if not a:
         return {"action": aid, "state": "missing"}
     if a["state"] == "unknown":
-        store.action_result(aid, outcome, {"evidence": evidence.strip()})
+        store.action_result(aid, outcome, {**known, "evidence": evidence.strip()})
         return {"action": aid, "state": outcome}
     return {"action": aid, "state": a["state"]}
 
@@ -853,6 +881,7 @@ OPS = {"poll": poll, "ack": ack, "brief": brief, "authorize": authorize, "send":
        "native_receipt": native_receipt, "worker_inbox_reconcile": worker_inbox_reconcile,
        "delivery_reconcile": delivery_reconcile, "pipeline_followup": pipeline_followup,
        "dispatch_basis": dispatch_basis, "dispatch": dispatch, "dispatch_status": dispatch_status,
+       "open_mr_basis": open_mr_basis, "open_mr": open_mr, "open_mr_status": open_mr_status,
        "update": update, "ask": ask, "withdraw_question": withdraw_question, "pipeline": pipeline, "pipeline_status": pipeline_status, "check": check}
 
 

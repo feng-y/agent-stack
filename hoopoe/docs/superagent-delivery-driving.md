@@ -13,7 +13,7 @@ Rule: [mechanism first](../../AGENTS.md#核心机制先选实现再写代码) an
 - **The receipt exists but nobody is told.** The native host persists every turn event in `runtime_event` with a sequence number (`core/src/native/host.ts:603-622`), including `settled` (`claude.ts:69`, `codex.ts:47`). Readers fetch them by cursor. The host pushes nothing.
 - **`native_pipeline._step` is a deterministic stage machine** with its own state in `inbox` markers: dispatch rows, verdicts, repair requests and `pipeline.native_verified` receipts (`native_pipeline.py:19-401`). It drives Development, local Review, opening the MR, formal Review and repair.
 - **Merge is already a SuperAgent Effect** (`hoopoe.pipeline` op `merge` → `delivery.merge`, fenced by `pipeline.guard_merge`). Multica is entered only through operator commands.
-- **The SuperAgent Chief starts only native Workers.** Its `dispatch` action becomes a `hoopoe.dispatch` Effect (`chief_dispatch.py`): the first one creates the Todo's worktree and native session, a later one continues that session. HC Worker launch exists only in the CLI engine (`ct launch`, association in `reconcile_launches`).
+- **The SuperAgent Chief starts only native Workers.** Its `dispatch` action becomes a `hoopoe.dispatch` Effect (`chief_dispatch.py`): the first one creates the Todo's worktree and native session, a later one continues that session. Its `open_mr` action becomes a `hoopoe.open_mr` Effect (`chief_mr.py`): under a person's `grant-mr` it pushes that worktree's commit and registers one GitLab MR. HC Worker launch exists only in the CLI engine (`ct launch`, association in `reconcile_launches`).
 - **Dead path.** `host.ts:65-75` handles `delivery.reconcile` in scope `{module:'hoopoe'}` and calls `resume_review`. The only timer that reached it (`hoopoe.delivery`) is cancelled at `supervision.ts:53`.
 - **Only timers reach `control`.** `run.ts:349-352` routes an event to the model-free `control` handler only if it is `timer.due`. Any other event starts a Chief Run.
 
@@ -100,7 +100,7 @@ So A, as written above, changes. `_step` keeping its own state in `inbox` marker
 | Kind | Does | Receipt | `status` probe | idempotent |
 | --- | --- | --- | --- | --- |
 | `hoopoe.dispatch` | Submit one turn to a native Worker: a Pipeline stage turn (development, local-review, review or repair) in scope module `hoopoe-followup`, or the Chief's own text in `hoopoe`. | Host turn id and epoch | The pinned host shows the turn, or withdraws its id and refuses it from then on (`absent`); no host leaves it unknown, and so does another host unless a person recorded that no Worker of the pinned one is running | false: unknown is never resent. A withdrawn turn is dispatched under a new id, at most three times |
-| `hoopoe.open_mr` | `delivery.open_candidate_mr` | MR iid, head and base | Forge readback by source branch | false |
+| `hoopoe.open_mr` | `delivery.open_chief_mr`, once per commit the Chief decided on, under a person's grant. Core's Pipeline calls `delivery.open_candidate_mr` itself, without an Effect. Both share the push, the creation and the registration. | MR iid, head and base | Forge readback by source branch. The ledger row in `actions` records whether it was pushed; 150 s after a push that left no MR the probe pushes once more, if the grant and the commit still stand. A refusal, a closed MR or an MR at another commit is `absent` with that reason | false |
 | `hoopoe.pipeline` (exists) | phase, review, merge, reconcile | existing | existing | true |
 
 ### Events
@@ -136,6 +136,7 @@ Phase A:
 2. `hoopoe.dispatch` Effect and the deterministic decider. Migrate the dispatch marker and delete it, with all its readers. Counterexamples 2-4 and 6-8 again on the Effect path.
    Done. Old-engine dispatch rows are not read: an in-flight old dispatch is not migrated. The repair marker stays (decided 2026-12-21): it records a decision before any dispatch exists, and Python only reads Effects, so it cannot become one. A native Pipeline now runs only while the Profile is in auto mode; in manual mode `ct native-pipeline` fails with a Conflict.
 3. The Chief's own `hoopoe.dispatch` and the `hoopoe.open_mr` Effect. Counterexample 5.
+   Done.
 4. Plan start from the SuperAgent Chief. Then delete `ct native-pipeline`, `host.ts` `deliveryControl` and `resume_review`, under the condition below.
 5. Real 1c acceptance on SuperAgent with Claude and Codex Workers.
 

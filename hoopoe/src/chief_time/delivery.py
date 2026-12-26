@@ -96,21 +96,29 @@ class GlabTransport:
     def committed(self, host, project, sha):
         return self._get(host, f"projects/{quote(project, safe='')}/repository/commits/{sha}")["committed_date"]
 
-    def mrs(self, host, project, branch):
-        return self._get(host, f"projects/{quote(project, safe='')}/merge_requests?state=opened&per_page=2"
+    def mrs(self, host, project, branch, state="opened", limit=2):
+        return self._get(host, f"projects/{quote(project, safe='')}/merge_requests?state={state}&per_page={limit}"
                                f"&source_branch={quote(branch, safe='')}")
 
     def create_mr(self, host, project, branch, title):
         return self._get(host, f"projects/{quote(project, safe='')}/merge_requests", "-X", "POST",
                          "-f", "source_branch=" + branch, "-f", "target_branch=main", "-f", "title=" + title)
 
+    def request_mr(self, host, project, branch, title):
+        """`create_mr` that tells a refusal from a lost response: (HTTP status or None, body)."""
+        return self._send(host, "POST", f"projects/{quote(project, safe='')}/merge_requests", 60,
+                          "source_branch=" + branch, "target_branch=main", "title=" + title)[:2]
+
     def jobs(self, host, project, pipeline_id):
         return self._get(host, f"projects/{quote(project, safe='')}/pipelines/{pipeline_id}/jobs?per_page=100", "--paginate")
 
     def _put(self, host, path, sha):
+        return self._send(host, "PUT", path, 120, "sha=" + sha)
+
+    def _send(self, host, method, path, timeout, *fields):
         """Return (HTTP status or None, body, response head). None means no status was observed."""
         try:
-            p = self._run(host, ["-i", "-X", "PUT", path, "-f", "sha=" + sha], 120)
+            p = self._run(host, ["-i", "-X", method, path, *(arg for field in fields for arg in ("-f", field))], timeout)
         except (OSError, subprocess.TimeoutExpired) as e:
             return None, {"error": str(e)}, ""
         m = re.match(r"HTTP/[\d.]+ (\d{3})", p.stdout)
@@ -278,12 +286,71 @@ def check_open_mr(config):
     _check_project(config["host"], config["project"])
     _check_names(config["required_checks"])
     if config["host"] == GITHUB:
-        raise Conflict("native Pipeline MR creation requires GitLab")
+        raise Conflict("MR creation requires GitLab")
+
+
+def _push_url(root, host, project):
+    from .lifecycle import _read
+    remotes = (_read(root, "remote", "get-url", "--push", "--all", "origin") or "").splitlines()
+    endpoints = {prefix + project + suffix for prefix in
+                 ("https://" + host + "/", "ssh://git@" + host + "/", "git@" + host + ":")
+                 for suffix in ("", ".git")}
+    if len(remotes) != 1 or remotes[0] not in endpoints:
+        raise Conflict("origin push URL does not match the authorized GitLab project")
+    return remotes[0]
+
+
+def _project_id(transport, host, project):
+    owner = transport.project(host, project)
+    project_id = owner.get("id") if isinstance(owner, dict) and owner.get("path_with_namespace") == project else None
+    if type(project_id) is not int or project_id <= 0:
+        raise Conflict("GitLab did not confirm the authorized project")
+    return project_id
+
+
+def _open_mr(transport, host, project, project_id, branch):
+    """The iid of the one open MR of this source branch, or None."""
+    matches = transport.mrs(host, project, branch)
+    if (not isinstance(matches, list) or len(matches) > 1
+            or (matches and not _owned_mr(matches[0], project_id, branch))):
+        raise Conflict("ambiguous GitLab MR ownership for the Todo's source branch")
+    return matches[0]["iid"] if matches else None
+
+
+def _record_push(s, ident, current, ref, intent, receipt, sender, state="unknown"):
+    """Inside a tx: the row that stands for one push and one MR, written before either happens."""
+    if state == "unknown" and s.row("SELECT 1 FROM actions WHERE todo_id=? AND state IN ('prepared','unknown')", (current["id"],)):
+        raise Conflict("reconcile unresolved Todo actions before creating a GitLab MR")
+    s.db.execute("INSERT INTO actions(id,todo_id,generation,revision,kind,target,intent,state,receipt,updated,sender,created)"
+                 " VALUES(?,?,?,?,'push',?,?,?,?,?,?,?)",
+                 (ident, current["id"], s.profile()["generation"], current["revision"], encode(ref),
+                  encode(intent), state, encode(receipt), now(), sender, now()))
+
+
+def _push(root, url, sha, branch):
+    from .lifecycle import git
+    return git(root, "push", "--porcelain", "--no-follow-tags", url, sha + ":refs/heads/" + branch)
+
+
+def _title(t):
+    return t["goal"].strip().splitlines()[0][:200]
+
+
+def _bind_mr(s, todo, ident, grant, project_id, mr):
+    """Inside a tx: settle the push and register the MR it opened."""
+    from . import pipeline_observed
+    receipt = {"mr": mr["iid"], "project_id": project_id, "head": mr["sha"],
+               "base": mr["diff_refs"]["base_sha"], "target_branch": mr["target_branch"]}
+    if not s.db.execute("UPDATE actions SET state='confirmed',receipt=?,updated=? WHERE id=? AND state='unknown'",
+                        (encode(receipt), now(), ident)).rowcount:
+        raise Conflict("the original MR action is no longer in flight")
+    register_target(s, todo, grant["host"], grant["project"], mr["iid"], grant["required_checks"], _already_in_tx=True)
+    pipeline_observed.observe_forge(s, todo, {**grant, "mr": mr["iid"]}, mr)
 
 
 def open_candidate_mr(s, todo, root, grant, local, transport):
     """Resume one explicitly authorized GitLab MR action for a local Review receipt."""
-    from . import lifecycle, pipeline_observed
+    from . import lifecycle
     host, project = grant["host"], grant["project"]
     worktree = s.row("SELECT * FROM worktrees WHERE path=? AND todo_id=? AND state='owned'", (root, todo))
     facts = lifecycle.checkout_facts(worktree["repo"], root) if worktree else None
@@ -292,32 +359,20 @@ def open_candidate_mr(s, todo, root, grant, local, transport):
             or lifecycle._read(root, "status", "--porcelain") != ""):
         raise Conflict("MR creation requires the locally reviewed candidate in the clean owned worktree")
     branch = worktree["branch"]
-    remotes = (lifecycle._read(root, "remote", "get-url", "--push", "--all", "origin") or "").splitlines()
-    endpoints = {prefix + project + suffix for prefix in
-                 ("https://" + host + "/", "ssh://git@" + host + "/", "git@" + host + ":")
-                 for suffix in ("", ".git")}
-    if len(remotes) != 1 or remotes[0] not in endpoints:
-        raise Conflict("origin push URL does not match the authorized GitLab project")
+    url = _push_url(root, host, project)
     ref = {**grant, "source_branch": branch, "target_branch": "main", "worktree": root}
     intent = {"op": "push-open", "sha": local["candidate"], "base": local["base"],
               "contract": local["contract"], "review_turn": local["turn"]}
     ident = action_key(todo, 0, "push", ref, intent)
     action = s.row("SELECT state,receipt FROM actions WHERE id=?", (ident,))
     try:
-        owner = transport.project(host, project)
-        project_id = owner.get("id") if isinstance(owner, dict) and owner.get("path_with_namespace") == project else None
-        if type(project_id) is not int or project_id <= 0:
-            raise Conflict("GitLab did not confirm the authorized project")
+        project_id = _project_id(transport, host, project)
         receipt = decode(action["receipt"]) if action else None
         if receipt and receipt["project_id"] != project_id:
             raise Conflict("the GitLab MR's project identity changed")
         iid = receipt["mr"] if receipt else None
         if iid is None:
-            matches = transport.mrs(host, project, branch)
-            if (not isinstance(matches, list) or len(matches) > 1
-                    or (matches and not _owned_mr(matches[0], project_id, branch))):
-                raise Conflict("ambiguous GitLab MR ownership for the Todo's source branch")
-            iid = matches[0]["iid"] if matches else None
+            iid = _open_mr(transport, host, project, project_id, branch)
     except TransportError as exc:
         raise Conflict("cannot read GitLab MR ownership: " + str(exc)) from exc
     if action and action["state"] != "unknown":
@@ -328,25 +383,18 @@ def open_candidate_mr(s, todo, root, grant, local, transport):
                 or s.row("SELECT 1 FROM delivery_targets WHERE todo_id=?", (todo,))
                 or lifecycle._read(root, "rev-parse", "HEAD") != local["candidate"]):
             raise Conflict("Todo, target or candidate changed during MR readback")
-        receipt = encode({"mr": iid, "project_id": project_id})
+        receipt = {"mr": iid, "project_id": project_id}
         if action:
             s.db.execute("UPDATE actions SET receipt=?,updated=? WHERE id=? AND state='unknown' AND receipt<>?",
-                         (receipt, now(), ident, receipt))
+                         (encode(receipt), now(), ident, encode(receipt)))
         else:
-            if s.row("SELECT 1 FROM actions WHERE todo_id=? AND state IN ('prepared','unknown')", (todo,)):
-                raise Conflict("reconcile unresolved Todo actions before creating a GitLab MR")
-            s.db.execute("INSERT INTO actions(id,todo_id,generation,revision,kind,target,intent,state,receipt,updated,sender,created)"
-                         " VALUES(?,?,?,?,'push',?,?,'unknown',?,?,'human',?)",
-                         (ident, todo, s.profile()["generation"], current["revision"], encode(ref),
-                          encode(intent), receipt, now(), now()))
+            _record_push(s, ident, current, ref, intent, receipt, "human")
     if iid is None:
         if not action:
             try:
-                pushed = lifecycle.git(root, "push", "--porcelain", "--no-follow-tags", remotes[0],
-                                       local["candidate"] + ":refs/heads/" + branch)
-                if pushed.returncode:
+                if _push(root, url, local["candidate"], branch).returncode:
                     raise Conflict("Git push unconfirmed; reading back the original MR action only")
-                transport.create_mr(host, project, branch, current["goal"].strip().splitlines()[0][:200])
+                transport.create_mr(host, project, branch, _title(current))
             except (OSError, subprocess.TimeoutExpired, TransportError):
                 pass  # Only the next readback can settle the in-flight action.
         return "waiting for the authorized GitLab MR to appear"
@@ -365,14 +413,142 @@ def open_candidate_mr(s, todo, root, grant, local, transport):
                 or s.row("SELECT 1 FROM delivery_targets WHERE todo_id=?", (todo,))
                 or lifecycle._read(root, "rev-parse", "HEAD") != local["candidate"]):
             raise Conflict("Todo, target or candidate changed before binding the GitLab MR")
-        receipt = {"mr": iid, "project_id": project_id, "head": mr["sha"],
-                   "base": mr["diff_refs"]["base_sha"], "target_branch": mr["target_branch"]}
-        if not s.db.execute("UPDATE actions SET state='confirmed',receipt=?,updated=? WHERE id=? AND state='unknown'",
-                            (encode(receipt), now(), ident)).rowcount:
-            raise Conflict("the original MR action is no longer in flight")
-        register_target(s, todo, host, project, iid, grant["required_checks"], _already_in_tx=True)
-        pipeline_observed.observe_forge(s, todo, tgt, mr)
+        _bind_mr(s, todo, ident, grant, project_id, mr)
     return None
+
+
+# Longer than one push and one creation may take, so no earlier bridge still runs them.
+RETRY_AFTER = 150
+
+
+def _said(text):
+    """The end of what Git or GitLab answered, without the credentials a URL in it may carry."""
+    return re.sub(r"(\w+://)[^/\s]+@", r"\1", text).strip()[-1000:]
+
+
+def _chief_push(todo, pinned):
+    """The ledger row of one `hoopoe.open_mr`: (id, target, intent). The turn is the Effect's own."""
+    ref = {**pinned["grant"], "source_branch": pinned["branch"], "target_branch": "main", "worktree": pinned["worktree"]}
+    intent = {"op": "push-open", "sha": pinned["candidate"], "base": pinned["base"],
+              "contract": pinned["contract"], "review_turn": pinned["turn"]}
+    return action_key(todo, 0, "push", ref, intent), ref, intent
+
+
+def _push_and_create(root, url, pinned, title, transport):
+    """What the ledger row learns from one push and one creation. Nothing means their outcome is unknown."""
+    try:
+        pushed = _push(root, url, pinned["candidate"], pinned["branch"])
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    if pushed.returncode:
+        # A signal ended Git: what the remote did is unknown.
+        return {"refused": _said(pushed.stdout + pushed.stderr) or "git push failed"} if pushed.returncode > 0 else {}
+    status, body = transport.request_mr(pinned["grant"]["host"], pinned["grant"]["project"], pinned["branch"], title)
+    if status in REJECTED:
+        return {"refused": "GitLab refused the MR (HTTP %d): %s" % (status, _said(encode(body)))}
+    return {"mr": body["iid"]} if status == 201 and isinstance(body, dict) and type(body.get("iid")) is int else {}
+
+
+def withhold_chief_push(s, todo, pinned):
+    """Settle a request that has no row yet: a bridge that outlived its lease can then no longer start the push."""
+    ident, ref, intent = _chief_push(todo, pinned)
+    with s.tx():
+        _record_push(s, ident, s.todo(todo), ref, intent, {"mr": None}, "chief", "absent")
+
+
+def open_chief_mr(s, todo, pinned, permit, transport=None):
+    """Push the commit the Chief pinned and open its MR, or read back what became of that.
+
+    None: the MR is registered. A string: nobody can tell yet. A Conflict: this request opened no MR to register.
+    `permit` raises unless this commit may be pushed now. A readback does not ask it: the push may have happened."""
+    transport = transport or GlabTransport()
+    host, project, root, branch = pinned["grant"]["host"], pinned["grant"]["project"], pinned["worktree"], pinned["branch"]
+    ident, ref, intent = _chief_push(todo, pinned)
+
+    def note(facts, state="unknown"):
+        with s.tx():
+            s.db.execute("UPDATE actions SET state=?,receipt=json_patch(receipt,?) WHERE id=? AND state='unknown'",
+                         (state, encode(facts), ident))
+
+    if not s.row("SELECT 1 FROM actions WHERE id=?", (ident,)):
+        permit()
+        url = _push_url(root, host, project)
+        try:
+            project_id = _project_id(transport, host, project)
+            iid = _open_mr(transport, host, project, project_id, branch)
+        except TransportError as exc:
+            raise Conflict("cannot read GitLab MR ownership: " + _said(str(exc))) from exc
+        # Those reads take long enough for a person to revoke the grant or change the Todo.
+        permit()
+        with s.tx():
+            current = s.todo(todo)
+            _record_push(s, ident, current, ref, intent, {"mr": iid, "project_id": project_id}, "chief")
+        if iid is None:
+            note(_push_and_create(root, url, pinned, _title(current), transport))
+    while True:
+        row = s.row("SELECT state,receipt,updated FROM actions WHERE id=?", (ident,))
+        receipt = decode(row["receipt"])
+        if row["state"] == "confirmed":
+            return None
+        if row["state"] != "unknown":
+            raise Conflict(receipt.get("reason") or "this MR request is already settled")
+        try:
+            iid = (receipt["mr"] or _open_mr(transport, host, project, receipt["project_id"], branch)
+                   or _closed_mr(s, todo, transport, pinned, receipt["project_id"]))
+            if iid:
+                note({"mr": iid})
+                waiting = _register_chief_mr(s, todo, ident, pinned, receipt["project_id"], transport.mr(host, project, iid))
+                if waiting:
+                    return waiting
+                continue
+            if receipt.get("refused"):
+                raise Conflict(receipt["refused"])
+            if now() - row["updated"] <= RETRY_AFTER:
+                return "waiting for the authorized GitLab MR to appear"
+            if receipt.get("retried"):
+                raise Conflict("no MR appeared after the push and the creation were tried twice")
+            permit()
+            url = _push_url(root, host, project)
+        except TransportError as exc:
+            return "cannot read the GitLab MR: " + _said(str(exc))
+        except Conflict as exc:
+            note({"reason": str(exc)}, "absent")
+            continue
+        with s.tx():
+            retrying = s.db.execute("UPDATE actions SET receipt=json_patch(receipt,?),updated=? WHERE id=? AND state='unknown' AND updated=?",
+                                    (encode({"retried": True}), now(), ident, row["updated"])).rowcount
+        if retrying:
+            note(_push_and_create(root, url, pinned, _title(s.todo(todo)), transport))
+
+
+def _closed_mr(s, todo, transport, pinned, project_id):
+    """The newest MR of the pinned commit that is no longer open and that no earlier request of this Todo ended on."""
+    ended = {decode(r["receipt"]).get("mr") for r in s.rows(
+        "SELECT receipt FROM actions WHERE todo_id=? AND kind='push' AND state='absent'", (todo,))}
+    for mr in transport.mrs(pinned["grant"]["host"], pinned["grant"]["project"], pinned["branch"], "all", 100):
+        if (mr["sha"] == pinned["candidate"] and mr["iid"] not in ended
+                and _owned_mr({**mr, "state": "opened"}, project_id, pinned["branch"])):
+            return mr["iid"]
+    return None
+
+
+def _register_chief_mr(s, todo, ident, pinned, project_id, mr):
+    """Register the MR if it is what was pinned. Returns what GitLab has not computed yet; a contradiction is a Conflict."""
+    grant, name = pinned["grant"], "GitLab MR !%s" % mr["iid"]
+    if mr["state"] != "opened":
+        raise Conflict(name + " is " + mr["state"])
+    if mr.get("sha") and mr["sha"] != pinned["candidate"]:
+        raise Conflict(name + " is at another commit: " + mr["sha"])
+    try:
+        mr = _exact_mr(mr, {**grant, "mr": mr["iid"]}, owned=(project_id, pinned["branch"]))
+    except PendingDiffRefs as exc:
+        return str(exc)
+    if mr["diff_refs"].get("head_sha") != pinned["candidate"]:
+        return "waiting for the diff_refs of " + name + " at its current head"
+    if mr["diff_refs"]["base_sha"] != pinned["base"]:
+        raise Conflict(name + " has another base: " + mr["diff_refs"]["base_sha"])
+    with s.tx():
+        _bind_mr(s, todo, ident, grant, project_id, mr)
 
 
 def _owned_mr(mr, project_id, branch):
@@ -386,6 +562,10 @@ def _remote_mr(transport, tgt, *, owned=None):
         mr = transport.mr(tgt["host"], tgt["project"], tgt["mr"])
     except Exception as e:
         raise Conflict("blocked: cannot read remote MR: " + str(e)) from e
+    return _exact_mr(mr, tgt, owned=owned)
+
+
+def _exact_mr(mr, tgt, *, owned=None):
     if not isinstance(mr, dict):
         raise Conflict("blocked: remote MR response is not an object")
     url = urlparse(str(mr.get("web_url", "")))

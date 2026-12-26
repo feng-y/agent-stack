@@ -229,6 +229,22 @@ test('F6b: a person proves a native call absent and the effect stays failed with
   first.store.close();
 });
 
+test('F6c: the reason of an absent status is kept on the effect and wakes the Run with it', async () => {
+  const clock = { now: 1_000_000 };
+  const once = async (input: RuntimeInput): Promise<RuntimeOutcome> => input.event.kind === 'worker.blocked'
+    ? { state: 'completed', effects: [{ ...intent('op:refused'), maxAttempts: 1 }] } : { state: 'completed' };
+  const { agent, store } = host(dbPath(), clock, once, { 'worker.send': { idempotent: false, authorize: () => 'allow',
+    execute: async () => { throw new Error('receipt lost'); }, status: async () => ({ status: 'absent', error: 'the receiver refused it: read only' }) } });
+  await agent.submit(todoA, observation('obs-1'));
+  await agent.drain(todoA);
+  for (let pass = 0; pass < 2; pass++) { await agent.dispatchEffects(); clock.now += 1_000; }
+  const settled = await agent.effects.get(todoA, 'op:refused');
+  assert.deepEqual([settled?.state, settled?.settledBy, settled?.error], ['failed', 'status', 'the receiver refused it: read only']);
+  const receipt = (await agent.events.list(todoA)).find(event => event.kind === 'effect.failed');
+  assert.equal((receipt?.payload as Record<string, unknown>).error, 'the receiver refused it: read only');
+  store.close();
+});
+
 test('uncertain: an idempotent retry that is then denied stays unknown, never denied', async () => {
   const clock = { now: 1_000_000 };
   const path = dbPath();

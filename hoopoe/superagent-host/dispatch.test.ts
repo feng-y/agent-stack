@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { listCommittedEffects, SuperAgent, type Scope } from '@superagent/core';
 import { openSqliteDocumentReader, SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
-import { DISPATCH, hoopoeDefinition, hoopoeExecutors, type Action, type Bridge, type NativeChief } from './chief.ts';
+import { DISPATCH, hoopoeDefinition, hoopoeExecutors, OPEN_MR, type Action, type Bridge, type NativeChief } from './chief.ts';
 import { dispatchExecutor, supervise } from './supervision.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'hoopoe-dispatch-'));
@@ -130,17 +130,17 @@ const action = (kind: Action['kind'], fields: Partial<Action> = {}): Action => (
   nextAction: null, evidence: null, delivery: null, question: null, basis: null, options: null, seconds: null, ...fields });
 const facts = { work_revision: 1, answered: '', message: '', turn: null as string[] | null };
 
-/** A Chief that returns the same actions on every event, over a Core that answers `dispatch_basis` with `basis()`. */
+/** A Chief that returns the same actions on every event, over a Core that answers `dispatch_basis` and `open_mr_basis` with `basis()`. */
 function chiefHost(name: string, actions: Action[], basis: () => { code: number; reply: Record<string, unknown> },
   execute: (input: Record<string, unknown>) => { code: number; reply: Record<string, unknown> } = () => ({ code: 0, reply: { status: 'confirmed', receipt } })) {
   const calls: Array<Record<string, any>> = [];
   const bridge: Bridge = async request => {
     calls.push(request);
     if (request.op === 'brief') return { code: 0, reply: { inspect: { todo: { revision: 1 } } } };
-    if (request.op === 'dispatch_basis') return basis();
+    if (request.op === 'dispatch_basis' || request.op === 'open_mr_basis') return basis();
     if (request.op === 'authorize') return { code: 0, reply: { decision: 'allow' } };
-    if (request.op === 'dispatch') return execute(request.input as Record<string, unknown>);
-    if (request.op === 'dispatch_status') return { code: 0, reply: { status: 'unknown' } };
+    if (request.op === 'dispatch' || request.op === 'open_mr') return execute(request.input as Record<string, unknown>);
+    if (request.op === 'dispatch_status' || request.op === 'open_mr_status') return { code: 0, reply: { status: 'unknown' } };
     if (request.op === 'ask' || request.op === 'update') return { code: 0, reply: { status: 'confirmed', receipt: { revision: 1 } } };
     return { code: 2, reply: { message: 'unexpected ' + request.op } };
   };
@@ -150,13 +150,13 @@ function chiefHost(name: string, actions: Action[], basis: () => { code: number;
   const agent: SuperAgent = new SuperAgent({ store, instanceId: name, scopes: [chiefScope], effectRetryDelayMs: 10,
     definition: { ...hoopoeDefinition(bridge, chief, () => agent, 'soul'),
       onOutcome: (_scope, _event, outcome) => { summaries.push(outcome.state === 'completed' ? outcome.summary ?? '' : outcome.state); } },
-    effects: { ...hoopoeExecutors(bridge, () => agent), [DISPATCH]: dispatchExecutor(bridge) } });
+    effects: { ...hoopoeExecutors(bridge, () => agent), [DISPATCH]: dispatchExecutor(bridge), [OPEN_MR]: dispatchExecutor(bridge, 'open_mr') } });
   const wake = async (eventId: string, kind = 'human.message', before: string[] = []) => {
     for (const earlier of before) await agent.submit(chiefScope, { eventId: earlier, source: 'hoopoe', kind: earlier, occurredAt: 1, payload: {} });
     await agent.submit(chiefScope, { eventId, source: 'hoopoe', kind, occurredAt: 1, payload: {} });
     for (let round = 0; round < 6; round++) { await agent.drain(); await agent.dispatchEffects(); }
   };
-  const dispatches = async () => (await agent.effects.list(chiefScope)).filter(effect => effect.kind === DISPATCH);
+  const dispatches = async (kind = DISPATCH) => (await agent.effects.list(chiefScope)).filter(effect => effect.kind === kind);
   return { wake, dispatches, summaries, ops: (op: string) => calls.filter(call => call.op === op) };
 }
 
@@ -200,6 +200,36 @@ test('a refusal is a failed Effect whose reason wakes the Chief, and a Chief tha
     refused = undefined;
     assert.equal(await settle('timer-2'), 6);
   });
+});
+
+test('one decision opens at most one MR, with the facts Core pinned, and none while that one is unresolved', async () => {
+  const commit = { candidate: 'c1', turn: 'operation', facts: { candidate: 'c1', grant: null, answered: '' } };
+  const { wake, dispatches, summaries, ops } = chiefHost('mr', [action('open_mr'), action('open_mr'), action('dispatch', { text: 'Go on' })],
+    () => ({ code: 0, reply: commit }), input => input.text ? { code: 0, reply: { status: 'confirmed', receipt } } : { code: 3, reply: { message: 'unconfirmed' } });
+  await wake('message-1');
+  await wake('message-2');
+  const recorded = await dispatches(OPEN_MR);
+  assert.deepEqual(recorded.map(effect => [effect.input, effect.target, effect.maxAttempts, effect.state]), [[commit, 'work', 1, 'unknown']]);
+  assert.equal(ops('open_mr_basis')[0]!.operationId, recorded[0]!.operationId);
+  assert.deepEqual([ops('open_mr').length, ops('open_mr')[0]!.operationId], [1, recorded[0]!.operationId]);
+  assert.match(summaries[0]!, /open_mr dropped: an earlier open_mr is unresolved/);
+  assert.ok((await dispatches()).length > 1, 'an open MR request does not hold back a dispatch');
+});
+
+test('an MR request that fails twice for the same reason is stopped until the commit, the grant or an answer changes', async () => {
+  const start = { candidate: 'c1', grant: { host: 'h', project: 'p', required_checks: ['build'] }, answered: '' };
+  let now: Record<string, unknown> = start;
+  const { wake, dispatches, summaries, ops } = chiefHost('mr-refused', [action('open_mr'), action('update', { nextAction: 'wait' })],
+    () => ({ code: 0, reply: { candidate: now.candidate, facts: now } }), () => ({ code: 2, reply: { message: 'pre-receive hook declined' } }));
+  await wake('message-1');
+  await wake('timer-1');
+  assert.deepEqual((await dispatches(OPEN_MR)).map(effect => [effect.state, effect.error]), Array(2).fill(['failed', 'pre-receive hook declined']));
+  assert.ok(summaries.some(summary => summary.includes('open_mr dropped: it failed twice for the same reason')));
+  for (const [change, pushes] of [[{ candidate: 'c2' }, 4], [{ grant: { ...start.grant, required_checks: ['lint'] } }, 6], [{ answered: 'q1' }, 8]] as const) {
+    now = { ...now, ...change };
+    await wake('timer-' + pushes);
+    assert.equal(ops('open_mr').length, pushes, Object.keys(change)[0]);
+  }
 });
 
 test('Core not answering dispatch_basis fails the run, not the dispatch', async () => {
