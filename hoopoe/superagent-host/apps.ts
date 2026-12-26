@@ -7,7 +7,7 @@ import { mkdir, rm } from 'node:fs/promises';
 import { createServer, type IncomingMessage } from 'node:http';
 import { join, resolve } from 'node:path';
 import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
-import { BotDesk, fitInput } from '@feng-y/bot';
+import { BotDesk, fitInput, readPlan } from '@feng-y/bot';
 import { chat, WORKFLOW_BOT, WORKFLOW_ROLE, WorkflowService } from '@feng-y/workflow';
 
 const [workflowDir, botDir, socket] = process.argv.slice(2);
@@ -30,6 +30,10 @@ async function route(method: string, [app, ...path]: string[], b: any): Promise<
   const by = typeof b.by === 'string' && b.by ? b.by : 'unknown', runtimes = Array.isArray(b.runtimes) ? b.runtimes : [];
   if (app === 'bots') {
     const [id = '', verb] = path;
+    if (method === 'POST' && path.join('/') === 'chief/import') {
+      try { return await readPlan(b.url); }
+      catch (error) { throw new Invalid(error instanceof Error ? error.message : '无法读取方案'); }
+    }
     if (method === 'POST') await bots.seen(runtimes, b.zone, b.channels);
     switch (`${method} ${id && ':id'}${verb ? '/' + verb : ''}`) {
       case 'GET ': return bots.list();
@@ -41,7 +45,7 @@ async function route(method: string, [app, ...path]: string[], b: any): Promise<
       case 'POST :id/say': return bots.say(id, String(b.request), b.text);
       case 'POST :id/run': return bots.run(id, String(b.request), String(b.routine));
       case 'POST :id/card': return bots.card(id, String(b.entry), b.act, b.repo);
-      case 'POST :id/task': return bots.task(id, String(b.entry), b.act);
+      case 'POST :id/task': return bots.task(id, String(b.entry), b.act, b.messages);
       case 'POST :id/settle': return bots.settle(id, String(b.entry), b.keep);
       case 'POST :id/remember': return bots.remember(id, String(b.request), String(b.text ?? ''), b.everyone === true);
       case 'POST :id/forget': return bots.forget(id, String(b.note));

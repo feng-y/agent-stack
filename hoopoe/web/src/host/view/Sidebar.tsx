@@ -1,9 +1,9 @@
 import type { RefObject } from 'react';
-import { ArrowUpRight, Folder, FolderOpen, Inbox, ListTodo, Pin, Plus, Search } from 'lucide-react';
+import { ArrowUpRight, MessagesSquare, Folder, FolderOpen, Inbox, ListTodo, Pin, Plus, Search } from 'lucide-react';
 import type { SidebarModel, TaskFilter } from '../model/sidebar.ts';
 
-export function Sidebar({ model, open, fresh, notice, projectNotice, filter, query, searchBox, canLink, canCreate, onQuery, onFilter, onCreate, onLink, onExpand, onAll, onPin, onProject, onThread }: {
-  model: SidebarModel; open: boolean; fresh: boolean; notice: string; projectNotice: string; filter: TaskFilter | null; query: string;
+export function Sidebar({ onChief, model, open, fresh, notice, projectNotice, filter, query, searchBox, canLink, canCreate, onQuery, onFilter, onCreate, onLink, onExpand, onAll, onPin, onProject, onThread }: {
+  onChief: () => void; model: SidebarModel; open: boolean; fresh: boolean; notice: string; projectNotice: string; filter: TaskFilter | null; query: string;
   searchBox: RefObject<HTMLInputElement | null>; canLink: boolean; canCreate: boolean;
   onQuery: (value: string) => void; onFilter: (filter: TaskFilter) => void; onCreate: () => void; onLink: () => void;
   onExpand: (project: string, expanded: boolean) => void; onAll: (project: string) => void; onPin: (project: string, pinned: boolean) => void;
@@ -12,6 +12,7 @@ export function Sidebar({ model, open, fresh, notice, projectNotice, filter, que
   const { projects, attention } = model;
   return <nav id="peer-workspace-sidebar" className="peer-tasks" data-mobile-open={open || undefined} aria-label="项目与任务">
     <div className="peer-entries">
+      <button type="button" className="peer-entry" onClick={onChief}><MessagesSquare size={16} aria-hidden="true"/><span>找总管</span></button>
       <button type="button" className="peer-entry" disabled={!canCreate} title={canCreate ? undefined : '先关联一个项目'} onClick={onCreate}><Plus size={16} aria-hidden="true"/><span>交办一件事</span></button>
       <label className="peer-entry peer-search"><Search size={16} aria-hidden="true"/>
         <input ref={searchBox} type="search" aria-label="搜索任务" placeholder="搜索" value={query} onChange={e => onQuery(e.target.value)}/>

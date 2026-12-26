@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { join } from 'node:path';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { gather, isPublic, nextAt, readFrom, readPage, readSource, sayWhen } from '../dist/index.js';
+import { gather, isPublic, nextAt, readFrom, readPage, readPlan, readSource, sayWhen } from '../dist/index.js';
 
 const utc = t => new Date(t).toISOString().slice(0, 16), signal = AbortSignal.timeout(5000);
 
@@ -41,4 +41,10 @@ test('files: Markdown only, also through links; secrets are hidden, long text is
   assert.deepEqual([folder.text, folder.note], ['- a/SKILL.md use ［已隐去］ now\n## b.md\nnote', '2 个文件']); assert.deepEqual([link.ok, link.note, gone.ok], [false, '只读 .md 文件', false]);
   const [small, large] = await gather([{ kind: 'web', url: 'https://a.example/s', name: '' }, { kind: 'web', url: 'https://a.example/l', name: '' }], async s => ({ note: '', text: s.url.endsWith('s') ? '短' : '长'.repeat(1000) }), 1000);
   assert.equal(small.text, '短'); assert.match(large.text, /^长{332}\n［后面的内容太长，没有读］$/);
+});
+
+test('import only reads an explicit public HTTPS source without credentials', async () => {
+  for (const url of [null, ['https://example.org'], 'file:///plan', 'http://example.org', 'https://user:pass@example.org', 'https://127.0.0.1/', 'https://[::1]/', 'https://localhost/', 'https://example.org/#private']) {
+    await assert.rejects(readPlan(url), /公开|登录/);
+  }
 });

@@ -81,7 +81,7 @@ searches for one.
 - **One conversation per Bot**, kept in the store. What is said or due is first written down and then answered, one turn
   at a time per Bot and three at a time in all, so it goes on after a restart. Each turn is its own work. A turn with an
   unknown outcome is reported and never sent again.
-- **总管** is built in. It proposes Bots and changes to them. Every proposal is a card; only the person's click changes anything.
+- **总管** is built in. It proposes a Task for a one-off request in a linked project, or a Bot for recurring work. Every proposal is a card; only the person's click changes anything.
 - **Schedules** (`schedule.ts`) are one-shot SuperAgent timers on the control lane, set again with each delivery, on the
   clock of the person's browser. Missed times while the host was off become one late turn.
 - **Sources** (`sources.ts`): the host reads GitHub through the machine's `gh`, public https pages and feeds, and Markdown
@@ -93,7 +93,7 @@ searches for one.
 - **Tasks**: when the host passes `channels`, a Bot may propose a Task (`task` in its answer). It becomes a card; only
   the person's click writes the request down. The host that owns Tasks takes it from `taskRequests`, answers with
   `taskMade`, and tells the end once with `taskReport`. The report enters the conversation as data: the Bot speaks about
-  it, and nothing is remembered from it. The Task gets the goal and the acceptance, never the Bot's notes.
+  it, and nothing is remembered from it. The person can register without granting development authority or start with the existing development scope. The Task gets the goal, acceptance and original messages selected on the card. The host provides the link, status and feedback controls for the same Task. The Bot's notes stay private.
 - **Built in** (`templates.ts`, `main`): Poteto Bot and 小闸 are listed from the start, asleep until a person binds a Runtime. The other ten are
   templates to create a Bot from, adapted from Orca (MIT, Copyright (c) 2026 Lovecast Inc.).
 

@@ -397,3 +397,7 @@ td > .ct-mark { margin-inline-end: 6px; }
 .peer-model small { font: inherit; color: var(--peer-muted); }
 .peer-model:enabled:hover { background: var(--peer-soft); }
 .peer-model:disabled { opacity: .6; cursor: default; }
+
+[data-chief-time].ct-root.peer-root.peer-apple.bot-task-compose { display: block; height: auto; overflow: visible; margin-top: 8px; }
+.bot-task-compose .peer-compose { width: 100%; margin: 0; }
+.bot-task-compose .peer-compose-row { flex-wrap: wrap; }

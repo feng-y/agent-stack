@@ -19,12 +19,19 @@ await mkdir(join(orcaBot, 'memory'), {recursive:true});
 await Promise.all([['SOUL.md','Keep the storage layer simple.'],['MEMORY.md','- Orders: see memory/orders.md'],['memory/orders.md','Split by month.'],['bot.json','{}']]
   .map(([file, text]) => writeFile(join(orcaBot, file), text)));
 execFileSync('git', ['init', '-q', repo]);
-const env = { PATH: process.env.PATH, HOME: home, PYTHONPATH: src, XDG_STATE_HOME: join(home,'state'), XDG_CONFIG_HOME: join(home,'config') };
+const env = { PATH: process.env.PATH, HOME: home, PYTHONPATH: src, HOOPOE_APPS_HOST: join(src, "../superagent-host/apps.ts"), XDG_STATE_HOME: join(home,'state'), XDG_CONFIG_HOME: join(home,'config') };
 const core = spawn('python3', ['-u', '-c', `
 import sys
 from pathlib import Path
 from chief_time import channels, web_api
 base, repo, worktrees = [Path(v) for v in sys.argv[1:]]
+from chief_time import execution_choices
+sys.path.insert(0, str(Path(web_api.__file__).resolve().parents[2] / "tests"))
+from test_apps import FAKE_CLAUDE
+claude = base / "claude"
+claude.write_text(FAKE_CLAUDE.replace("channel: 'shop'", "channel: 'fixture'"))
+claude.chmod(0o700)
+execution_choices.executable = lambda kind, inventory=None: str(claude) if kind == "claude-code" else None
 catalog = base / "goals"
 channels.link(catalog, "fixture", str(repo), str(worktrees))
 web_api.Handler.log_message = lambda *args: None
@@ -176,7 +183,89 @@ try {
   await stale.close();
   assert.ok(!(await get('task-options')).developmentBotVersions.some(v=>v.id===id));
   assert.equal((await get('goals/'+created.json.thread+'/state')).thread.developmentBot.id,id);
-  console.log(JSON.stringify({realCore:true, publish:true, folder:true, orca:true, default:true, taskPinned:id, retire:true, rejectedStaleSelection:true}));
+  await page.goto(new URL('/?machine=local', launch).href);
+  await button('找总管').click();
+  const plan = '按这份方案排查结算超时。只登记，暂时不要启动。';
+  const draft = page.locator('.bot-write textarea');
+  await draft.fill('先评估');
+  const html = '<article data-role="user">旧讨论</article><article data-role="assistant"><header>昨天</header><p>结算防重</p><pre>  retry()</pre><script>window.importRan=true</script><img src="https://asset.invalid/private"></article>';
+  let requested = false;
+  await page.route('https://asset.invalid/**', route => { requested = true; return route.abort(); });
+  await button('导入方案').click();
+  await page.getByLabel('选择方案文件').setInputFiles({name:'chat.html',mimeType:'text/html',buffer:Buffer.from(html)});
+  const choose = page.getByRole('checkbox',{name:/结算防重/});
+  await choose.waitFor();
+  assert.ok(await button('加入草稿').isDisabled());
+  await choose.check();
+  await shot('import');
+  await button('加入草稿').click();
+  assert.equal(await draft.inputValue(),'先评估\n\n结算防重\n  retry()');
+  assert.equal(await page.evaluate(()=>window.importRan),undefined);
+  assert.equal(requested,false);
+  await button('导入方案').click();
+  const fileInput = page.getByLabel('选择方案文件');
+  await fileInput.setInputFiles({name:'login.html',mimeType:'text/html',buffer:Buffer.from('<form>登录</form>')});
+  await page.getByText(/没有找到对话正文/).waitFor();
+  await fileInput.setInputFiles({name:'long.txt',mimeType:'text/plain',buffer:Buffer.from('字'.repeat(20000))});
+  await page.getByText(/合并后超过/).waitFor();
+  await field('分享链接').fill('https://127.0.0.1/');
+  await button('读取').click();
+  await page.getByRole('dialog').getByRole('alert').filter({hasText:/公开/}).waitFor();
+  await page.route('**/apps/bots/chief/import', route => route.fulfill({json:{html:true,body:html}}));
+  await field('分享链接').fill('https://example.org/share');
+  await button('读取').click();
+  await choose.check();
+  await page.setViewportSize({width:390,height:844});
+  await shot('import-mobile');
+  await button('取消').click();
+  assert.equal(await draft.inputValue(),'先评估\n\n结算防重\n  retry()');
+  await page.setViewportSize({width:1512,height:900});
+  await draft.fill('');
+  await button('导入方案').click();
+  await page.getByLabel('选择方案文件').setInputFiles({name:'plan.md',mimeType:'text/markdown',buffer:Buffer.from(plan)});
+  await page.waitForFunction(text => document.querySelector('.bot-write textarea')?.value === text, plan);
+  await button('发送').click();
+  await button('仅登记').waitFor();
+  assert.equal((await get('goals')).length, 1);
+  await shot('handoff');
+  await page.setViewportSize({width:390,height:844});
+  await page.getByText(/随任务发送 1 条消息/).click();
+  assert.ok(await page.getByRole('checkbox', {name:plan}).isChecked());
+  await button('仅登记').evaluate(el => el.scrollIntoView({block:'end'}));
+  await shot('handoff-mobile');
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.setViewportSize({width:1512,height:900});
+  await button('仅登记').click();
+  const card = page.getByRole('region', {name:'查超时'});
+  await card.getByText('追加要求').waitFor({timeout:25000});
+  const link = card.getByRole('link',{name:'打开任务'});
+  const thread = new URL(await link.getAttribute('href'),page.url()).searchParams.get('thread');
+  const state = await get('goals/'+thread+'/state');
+  assert.ok(state.todos[0].goal.endsWith(plan));
+  assert.deepEqual(state.todos[0].authority, []);
+  await card.getByText('追加要求').click();
+  await card.getByRole('textbox',{name:'任务反馈'}).fill('补充一个无效输入的反例');
+  const receipt=page.waitForResponse(r=>r.request().method()==='POST' && r.url().endsWith('/goals/'+thread+'/messages'));
+  await card.getByRole('button',{name:'发送到远端'}).click();
+  assert.equal((await (await receipt).json()).state,'received');
+  await card.getByText(/Hoopoe 已收件/).waitFor();
+  assert.equal((await get('goals')).length,2);
+  await shot('follow');
+  await page.setViewportSize({width:390,height:844});
+  await card.evaluate(el => el.scrollIntoView({block:'center'}));
+  await shot('follow-mobile');
+  assert.ok(await card.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  await page.setViewportSize({width:1512,height:900});
+  await link.click();
+  await page.getByRole('heading',{name:'查超时'}).waitFor();
+  await page.getByText('补充一个无效输入的反例',{exact:true}).first().waitFor();
+  await button('找总管').click();
+  await field('发给 总管').fill('另开一项任务，按新方案排查。');
+  await button('发送').click();
+  await button('开始执行').click();
+  await page.getByText('派出的 Task 没有启动').waitFor({timeout:25000});
+  assert.equal((await get('goals')).length,3);
+  console.log(JSON.stringify({startRefusal:true,handoff:true,follow:true,realCore:true, publish:true, folder:true, orca:true, default:true, taskPinned:id, retire:true, rejectedStaleSelection:true}));
 } finally {
   await browser?.close();
   core.kill();

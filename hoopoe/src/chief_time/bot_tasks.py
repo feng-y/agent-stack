@@ -35,13 +35,17 @@ class BotTasks:
         name = "task-" + wanted["request"]
         if not channels.find(self.catalog, wanted["channel"]):
             return self._own("POST", "bot-tasks/made", {"request": wanted["request"], "error": "这个项目没有在这台机器上登记"})
+        scope = wanted.get("scope", "develop")
         try:
             web_api.register_workbench_task(self.catalog, {
                 "requestId": wanted["request"], "title": wanted["title"], "project": wanted["channel"], "channel": wanted["channel"],
-                "goal": wanted["goal"], "acceptance": wanted["acceptance"], "scope": "develop",
-                "pipeline": pipeline.default_for(self.catalog)}, source=source(wanted["bot"], wanted["request"]))
+                "goal": wanted["goal"], "acceptance": wanted["acceptance"], "scope": scope,
+                "pipeline": pipeline.default_for(self.catalog)}, source=source(wanted["bot"], wanted["request"]),
+                material=wanted.get("material", ""))
         except (web_api.ApiError, web_api.Conflict, KeyError) as e:
             return self._own("POST", "bot-tasks/made", {"request": wanted["request"], "error": str(e) or "Hoopoe 没有接受这个 Task"})
+        if scope == "observe":
+            return self._own("POST", "bot-tasks/made", {"request": wanted["request"], "thread": name})
         problem = ""
         try:
             # Started before the Bot is told: a Core that dies in between starts it again, which changes nothing.

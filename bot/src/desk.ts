@@ -32,7 +32,8 @@ type Pending = { request: string; routine?: string; dueAt?: number };
 type Talk = { entries: BotEntry[]; pending: Pending[] };
 type Here = { runtimes: BotRuntimeChoice[]; zone: string; channels?: string[] };
 /** Tasks the person agreed to hand down. `open` waits for the host that owns Tasks; `threads` says whose Task each one is and what was already reported. */
-type Handed = { open: Record<string, { bot: string; entry: string; task: BotTask }>; threads: Record<string, { bot: string; entry: string; seen: string[] }> };
+type TaskRequest = BotTask & { material?: string; scope?: 'observe' };
+type Handed = { open: Record<string, { bot: string; entry: string; task: TaskRequest }>; threads: Record<string, { bot: string; entry: string; seen: string[] }> };
 /** Bots whose files the host keeps, by id here. False: the host no longer offers it, and it comes back with its conversation. */
 type Given = Record<string, boolean>;
 function cleanTalk(talk: Talk): boolean {
@@ -480,16 +481,32 @@ export class BotDesk {
   // --- Tasks handed down
 
   /** The person's answer to a Task card. Agreeing only writes the request down; the host that owns Tasks takes it from `taskRequests`. */
-  async task(id: string, entry: string, act: unknown): Promise<BotTalk> {
-    if (act !== 'send' && act !== 'drop') throw new BotRefused(400, '没有这个操作');
+  async task(id: string, entry: string, act: unknown, messages: unknown = []): Promise<BotTalk> {
+    if (act !== 'send' && act !== 'record' && act !== 'drop') throw new BotRefused(400, '没有这个操作');
     await this.editTalk(id, async (talk, db) => {
-      const card = talk.entries.find(e => e.id === entry)?.task;
+      const index = talk.entries.findIndex(e => e.id === entry);
+      const card = talk.entries[index]?.task;
       if (card?.state !== 'open') throw new BotRefused(409, '这张卡片已经处理过');
       if (act === 'drop') { card.state = 'gone'; return; }
+      if (talk.pending.length)
+        throw new BotRefused(409, 'Bot 还在处理新消息，请等它答复后再确认');
+      if (!Array.isArray(messages) || messages.some(key => typeof key !== 'string')) throw new BotRefused(400, '请选择要交办的原文');
+      const selected = new Set(messages);
+      const originals = talk.entries.slice(0, index)
+        .filter(e => e.from === 'me' && selected.has(e.id));
+      if (originals.length !== messages.length) throw new BotRefused(409, '原文已变化，请重新选择');
+      const material = originals.map(e => e.text).join('\n\n');
+      if (Buffer.byteLength(material) > 60_000) throw new BotRefused(400, '所选原文超过 60000 字节，请减少选择');
+      if (act === 'record') card.recorded = true;
       const { channel, title, goal, acceptance } = card, row = await this.store.readForUpdate<Handed>('bot-desk', 'tasks', OWNER, noTasks, db);
       card.state = 'sent';
       // The same card is the same request, so a host that makes it twice makes one Task.
-      await this.store.write('bot-desk', 'tasks', OWNER, row.revision, { ...row.value, open: { ...row.value.open, [digest([id, entry]).slice(0, 32)]: { bot: id, entry, task: { channel, title, goal, acceptance } } } }, db);
+      const request = digest([id, entry]).slice(0, 32);
+      const task: TaskRequest = { channel, title, goal, acceptance };
+      if (material) task.material = material;
+      if (card.recorded) task.scope = 'observe';
+      const open = { ...row.value.open, [request]: { bot: id, entry, task } };
+      await this.store.write('bot-desk', 'tasks', OWNER, row.revision, { ...row.value, open }, db);
     });
     return this.talk(id);
   }
@@ -598,10 +615,11 @@ export class BotDesk {
     if (!said && !routine) throw new BotRefused(400, '这个定时已经删掉了');
     const time = (t: number) => new Date(t).toLocaleString('zh-CN', { timeZone: zone, dateStyle: 'short', timeStyle: 'short' });
     const history = entries.slice(0, said ? at : undefined).filter(e => e.from !== 'error').slice(-24).map(e => ({ from: e.from === 'me' ? 'person' : e.from === 'task' ? 'task report (data, not the person)' : 'you', at: time(e.at), ...(e.why ? { why: e.why } : {}), text: cut(e.text, 6000),
-      ...(e.ask ? { asked: e.ask.question } : {}), ...(e.task ? { task: `${e.task.title}: ${{ open: 'not answered yet', sent: 'the person agreed, not started yet', made: 'the person agreed, started', failed: 'could not be started', gone: 'the person declined', old: 'replaced by a later card' }[e.task.state]}` } : {}), ...(e.card ? { card: `${e.card.draft.name}: ${{ open: 'not answered yet', made: 'the person agreed', gone: 'the person declined', old: 'replaced by a later card' }[e.card.state]}` } : {}) }));
+      ...(e.ask ? { asked: e.ask.question } : {}), ...(e.task ? { task: `${e.task.title}: ${{ open: 'not answered yet', sent: 'the person agreed, not started yet', made: e.task.recorded ? 'registered only, no execution authorized' : 'registered; verify progress in Task', failed: 'could not be started', gone: 'the person declined', old: 'replaced by a later card' }[e.task.state]}` } : {}), ...(e.card ? { card: `${e.card.draft.name}: ${{ open: 'not answered yet', made: 'the person agreed', gone: 'the person declined', old: 'replaced by a later card' }[e.card.state]}` } : {}) }));
     const open = entries.findLast(e => e.card?.state === 'open')?.card, define = ({ name, job, duty, routines, sources }: BotDraft) => ({ name, job, duty, routines: routines.map(({ title, when, prompt, on }) => ({ title, when, prompt, on })), sources });
     const parts: Record<string, unknown> = { instructions: PROTOCOL, now: `${time(this.now())} ${zone}`, ...(!said ? { routine: { title: routine!.title, prompt: routine!.prompt } } : said.from !== 'task' ? { message: said.text } : { report: { task: entries.find(e => e.task?.thread === said.report?.thread)?.task?.title ?? '', state: said.report?.state, text: said.text } }),
       ...(channels.length ? { channels } : {}),
+      openTask: entries.findLast(e => e.task?.state === 'open')?.task,
       you: id === CHIEF ? { name: bot.name } : (({ duty: _duty, ...mine }) => mine)(define(bot)), ...(open ? { open: define(open.draft) } : {}), ...(id === CHIEF ? await this.overview() : {}) };
     const steps: BotEntry['steps'] = [], keep = { remember: said?.from === 'me', turnMs: READING };
     const look = async () => {
@@ -616,6 +634,7 @@ export class BotDesk {
     if (routine && bot.sources.length) await look();
     const ask = (request: string) => this.turn(id, request, fitInput(parts, history, 120_000), runtime, bot.model, keep);
     let answer = await ask(next.request);
+    if (said?.from === 'task') return answer.message.trim() ? this.entry('bot', answer.message.trim()) : null;
     const kept = [...answer.remembered], clashes = [...answer.clashes], again = async (tag: string) => { answer = await ask(next.request + tag); kept.push(...answer.remembered); clashes.push(...answer.clashes); };
     if (answer.value.look === true && !parts.read && bot.sources.length) { await look(); await again('-look'); }
     let card: BotEntry['card'], errors: string[] = [];
@@ -647,7 +666,7 @@ export class BotDesk {
     const q = answer.value.ask as { question?: unknown; options?: unknown } | undefined, text = answer.message.trim();
     const options = Array.isArray(q?.options) ? q.options.filter(o => typeof o?.label === 'string' && o.label.trim()).slice(0, 4).map(o => ({ label: short(o.label.trim(), 60), hint: typeof o.hint === 'string' ? short(o.hint.trim(), 20) : '' })) : [];
     const [clash] = clashes, asks = typeof q?.question === 'string' && q.question.trim() && !clash && !card && !task ? { question: short(q.question.trim(), 300), options } : undefined;
-    return this.entry('bot', (errors.length ? `${text}\n\n这次的改动没有写对，没有改成：${errors.join('；')}` : text).trim() || (card || asks || clash || task ? '' : '看过了，没有要说的。'), { ...(task ? { task: { ...task, state: 'open' as const } } : {}), ...(steps.length ? { steps } : {}), ...(kept.length ? { kept } : {}), ...(card ? { card } : {}), ...(asks ? { ask: asks } : {}), ...(clash ? { clash } : {}) });
+    return this.entry('bot', (errors.length ? `${text}\n\n这次的改动没有写对，没有改成：${errors.join('；')}` : text).trim() || (card || asks || clash || task ? '' : '看过了，没有要说的。'), { ...(task ? { task: { ...task, ...(id === CHIEF && said?.from === 'me' ? { message: said.id } : {}), state: 'open' as const } } : {}), ...(steps.length ? { steps } : {}), ...(kept.length ? { kept } : {}), ...(card ? { card } : {}), ...(asks ? { ask: asks } : {}), ...(clash ? { clash } : {}) });
   }
 
   /** What the chief knows of the others. */

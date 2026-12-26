@@ -130,6 +130,30 @@ class AppsTest(test_web_api.WebApiTest):
         self.assertEqual([(e["from"], e["text"]) for e in entries[4:]], [("task", "Task 已结束，没有完成（被取消或停掉了）。"), ("bot", "结果收到了")])
         self.assertEqual(entries[4]["report"], {"thread": made["thread"], "state": "ended"})
 
+    def test_registered_plan_is_pinned_without_starting_or_granting_development(self):
+        from chief_time import bot_tasks, channels, web_api
+        for name in ("repo", "wt"):
+            (self.base / name).mkdir()
+        import subprocess
+        subprocess.run(["git", "init", "-q", str(self.base / "repo")], check=True)
+        channels.link(self.catalog, "shop", str(self.base / "repo"), str(self.base / "wt"))
+        plan = "验收原文" * 1500 + "末尾：不得发布"
+        request = dict(request="d"*32, bot="chief", channel="shop", title="排查", goal="找到原因",
+                       acceptance="复现实验", material=plan, scope="observe")
+        tasks = bot_tasks.BotTasks(self.catalog, None)
+        with patch.object(tasks, "_own") as reply, patch.object(web_api, "start_chief") as start:
+            tasks._make(request)
+            tasks._make(request)
+            start.assert_not_called()
+            root = self.catalog / ("task-" + request["request"])
+            with closing(Store(root)) as store:
+                todo = store.todo("work")
+                self.assertEqual(todo["authority"], [])
+                self.assertTrue(todo["goal"].endswith(plan))
+            self.assertEqual(web_api.thread_summary(root)["goal"], request["goal"])
+            tasks._make({**request, "material": "替换全文"})
+            self.assertIn("error", reply.call_args.args[2])
+
     def test_a_published_workspace_bot_is_talked_to_and_follows_its_versions(self):
         from chief_time import workspace_bots
         claude = self.base / "claude"
