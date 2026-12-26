@@ -140,7 +140,7 @@ function chiefHost(name: string, actions: Action[], basis: () => { code: number;
   const state = { actions, once: false, native: {} as object, down: false, decided: [] as string[] };
   const bridge: Bridge = async request => {
     calls.push(request);
-    if (request.op === 'brief') return { code: 0, reply: { inspect: { todo: { revision: 1 } }, native: state.native } };
+    if (request.op === 'brief') return { code: 0, reply: { inspect: { todo: { revision: 3, goal_revision: 1 } }, native: state.native } };
     if (request.op === 'dispatch_basis' || request.op === 'open_mr_basis') return basis();
     if (request.op === 'authorize') return { code: 0, reply: { decision: 'allow' } };
     if (request.op === 'dispatch' || request.op === 'open_mr') return execute(request.input as Record<string, unknown>);
@@ -184,7 +184,7 @@ test('one decision records at most one dispatch, with the facts Core pinned and 
   assert.deepEqual(recorded.map(effect => [effect.input, effect.target, effect.maxAttempts, effect.state]),
     [[{ ...pinned, text: 'First' }, 'work', 1, 'unknown']]);
   assert.match(summaries[0]!, /dispatch dropped: an earlier dispatch is unresolved/);
-  assert.equal(ops('dispatch_basis')[0]!.revision, 1);
+  assert.equal(ops('dispatch_basis')[0]!.goal_revision, 1);
   assert.equal(ops('dispatch_basis')[0]!.operationId, recorded[0]!.operationId, 'the turn is derived from the Effect that sends it');
 
   await t.test('and none while that one is unresolved', async () => {
@@ -225,7 +225,7 @@ test('one decision opens at most one MR, with the facts Core pinned, and none wh
   await wake('message-2');
   const recorded = await dispatches(OPEN_MR);
   assert.deepEqual(recorded.map(effect => [effect.input, effect.target, effect.maxAttempts, effect.state]), [[commit, 'work', 1, 'unknown']]);
-  assert.equal(ops('open_mr_basis')[0]!.revision, 1);
+  assert.equal(ops('open_mr_basis')[0]!.goal_revision, 1);
   assert.equal(ops('open_mr_basis')[0]!.operationId, recorded[0]!.operationId);
   assert.deepEqual([ops('open_mr').length, ops('open_mr')[0]!.operationId], [1, recorded[0]!.operationId]);
   assert.match(summaries[0]!, /open_mr dropped: an earlier open_mr is unresolved/);

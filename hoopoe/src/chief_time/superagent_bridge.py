@@ -179,7 +179,7 @@ def _plan_host(req):
 def dispatch_basis(req):
     from . import chief_dispatch
     with closing(managed_store(req["root"])) as store:
-        return chief_dispatch.basis(store, req["todo"], req["operationId"], req["revision"])
+        return chief_dispatch.basis(store, req["todo"], req["operationId"], req["goal_revision"])
 
 
 def dispatch(req):
@@ -207,7 +207,7 @@ def dispatch_status(req):
 def open_mr_basis(req):
     from . import chief_mr
     with closing(managed_store(req["root"])) as store:
-        return chief_mr.basis(store, req["todo"], req["operationId"], req["revision"])
+        return chief_mr.basis(store, req["todo"], req["operationId"], req["goal_revision"])
 
 
 def open_mr(req):

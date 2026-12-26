@@ -163,6 +163,7 @@ export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () =
     catch (error) { return { state: 'failed', retryable: true, error: 'chief: ' + (error as Error).message.slice(0, 500) }; }
 
     const revision = facts.reply.inspect.todo.revision as number;
+    const goal_revision = facts.reply.inspect.todo.goal_revision;
     const intents: EffectIntent[] = [];
     const waits: RuntimeWait[] = [];
     const dropped: string[] = [];
@@ -195,7 +196,7 @@ export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () =
           dropped.push(`${action.kind} dropped: an earlier ${action.kind} is unresolved`);
           continue;
         }
-        const basis = await bridge({ op: action.kind + '_basis', todo, revision, operationId });
+        const basis = await bridge({ op: action.kind + '_basis', todo, goal_revision, operationId });
         if (basis.code !== 0) return { state: 'failed', retryable: true, error: `${action.kind}_basis: ` + basis.reply.message };
         const { refused, facts } = basis.reply as PinnedInput;
         const last = earlier.slice(-2);
