@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chat, WORKFLOW_ROLE } from '../dist/index.js';
+import { chat, check, WORKFLOW_ROLE } from '../dist/index.js';
 import { release, world } from '../test/fixture.mjs';
 import { compare, grade, passed, type Case, type Definition, type Out, type Results } from './grade.ts';
 
@@ -21,7 +21,21 @@ const read = async (file: string) => JSON.parse(await readFile(file, 'utf8')) as
 let results: Results;
 if (flags.regrade) {
   const stored = (await read(flags.regrade)).cases;
-  results = Object.fromEntries(cases.filter(item => stored[item.id]).map(item => [item.id, stored[item.id]!.map(({ out }) => ({ out, failures: grade(item.expect, out, draftOf(item)) }))]));
+  const after: (() => Promise<void>)[] = [], w = await world({ after: (fn: () => Promise<void>) => after.push(fn) });
+  try {
+    const { ops } = await w.service.catalog();
+    results = {};
+    for (const item of cases) {
+      if (!stored[item.id]) {
+        console.log(`skip ${item.id}: no stored answers`);
+        continue;
+      }
+      results[item.id] = stored[item.id].map(({ out }) => {
+        if (out.workflow) out.errors = check(out.workflow, ops);
+        return { out, failures: grade(item.expect, out, draftOf(item)) };
+      });
+    }
+  } finally { for (const fn of after) await fn(); }
 } else {
   if (!flags.label) { console.error('usage: run.ts --label NAME [--runs 3] [--model M] [--case ID] [--baseline FILE] | --regrade FILE'); process.exit(2); }
   const after: (() => Promise<void>)[] = [], w = await world({ after: (fn: () => Promise<void>) => after.push(fn) });
