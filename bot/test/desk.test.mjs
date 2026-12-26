@@ -3,8 +3,9 @@ import { test } from 'node:test';
 import { join } from 'node:path';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { OutboxStore, scopeId } from '@superagent/core';
 import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
-import { applyChange, BOT_TEMPLATES, BotDesk, fitInput, readAnswer, sayWhen } from '../dist/index.js';
+import { applyChange, BOT_TEMPLATES, BotDesk, digest, fitInput, readAnswer, sayWhen } from '../dist/index.js';
 
 const runtimes = [{ id: 'native:claude-code', agent: 'claude', program: '/c', models: ['opus'] }, { id: 'native:codex', agent: 'codex', program: '/x', models: [] }];
 const daily = { title: '早报', when: { days: [1, 2, 3, 4, 5], at: ['09:00'] }, prompt: '写早报' };
@@ -12,7 +13,7 @@ const mine = { name: '写作', job: '改稿', duty: '帮我改稿', choice: 'nat
 /** `w.say` is the answer, or a function of what the Bot was given. */
 async function desk(t) {
   const root = await mkdtemp(join(tmpdir(), 'bot-desk-')), w = { seen: [], say: { message: '好' }, now: Date.parse('2026-12-23T00:00:00Z') };
-  const store = new SqliteDocumentStore(join(root, 'bot.sqlite'));
+  const store = w.store = new SqliteDocumentStore(join(root, 'bot.sqlite'));
   w.open = async () => { w.desk = new BotDesk(store, root, { 'workflow-bot': { name: 'Workflow Bot', role: 'plan' } }, { clock: () => w.now, pollMs: 3_600_000, read: async s => { if (s.url?.includes('bad')) throw Error('网页没有读到'); return { note: '2 条', text: `text of ${s.url ?? s.repo}` }; },
     runtimeOf: r => ({ check() {}, async turn(x) {
       const input = JSON.parse(x.data.work.text), seen = { program: r.program, model: x.bot.launch?.model, role: x.instructions, notes: x.data.notes, input }; w.seen.push(seen);
@@ -117,6 +118,41 @@ test('memory: shared notes reach every Bot, a contradiction waits for the person
   assert.deepEqual((await d.undo(id, rows[0].id)).notes.map(n => [n.text, n.from]), [['叫我名字', 'talk'], ['标题不用感叹号', 'talk']]);
   await assert.rejects(d.undo(id, rows[0].id), { status: 409 }); await assert.rejects(d.undo(id, rows[2].id), { status: 409 });
   assert.equal((await d.memoryHistory(other))[0].by, 'undo');
+});
+
+test('secrets in memory proposals never reach the native turn, outbox or Bot memory', async t => {
+  const w = await desk(t), { desk: d, store } = w, { id } = await d.make(mine);
+  const secret = 'API_KEY=sk-proj-abcdefghijklmnopqrstuvwxyz0123456789';
+  await assert.rejects(d.remember(id, 'request-manual', secret), { status: 400, message: '记忆不能包含密钥、令牌或密码' });
+  await d.remember(id, 'request-original', '称呼用名字');
+  w.say = { message: '好', remember: [secret, { text: secret, against: '称呼用名字' }, { text: '称呼用昵称', against: secret }, '用中文回复'] };
+  const entry = await w.tell(id, '记住这些偏好');
+  assert.equal(entry.text, '好');
+  assert.equal(entry.clash, undefined);
+  assert.deepEqual(entry.kept.map(note => note.text), ['用中文回复']);
+  const scope = { module: 'bot', owner: id, workRef: 'chat-request-1' };
+  const [outbox] = await new OutboxStore(store).list(scope);
+  const native = await store.read('bot-native-turn', digest([scopeId(scope), 'message']), id, () => null);
+  for (const reply of [outbox.body, native.value.outcome.reply.body]) {
+    assert.deepEqual(JSON.parse(reply), { message: '好', remember: ['用中文回复'] });
+  }
+  const retried = await d.turn(id, 'request-1', '{}', runtimes[1]);
+  assert.deepEqual([retried.message, retried.remembered, retried.clashes, w.seen.length], ['好', [], [], 1]);
+
+  assert.equal(JSON.stringify(await store.snapshot()).includes(secret), false);
+  const old = (await d.read(id)).notes.find(note => note.text === '称呼用名字');
+  const legacy = await store.read('bot-talk', digest(id), 'bot-desk', () => null);
+  const last = legacy.value.entries.at(-1);
+  last.kept.push({ ...old, id: 'legacy', text: secret });
+  last.clash = { old, text: secret, everyone: false };
+  await store.write('bot-talk', digest(id), 'bot-desk', legacy.revision, legacy.value);
+  const visible = (await d.talk(id)).entries.at(-1);
+  assert.deepEqual(visible.kept, entry.kept);
+  assert.equal(visible.clash, undefined);
+  const cleaned = await store.read('bot-talk', digest(id), 'bot-desk', () => null);
+  assert.equal(JSON.stringify(cleaned.value).includes(secret), false);
+  await assert.rejects(d.settle(id, entry.id, 'new'), { status: 409 });
+  assert.deepEqual((await d.read(id)).notes.map(note => note.text).sort(), ['用中文回复', '称呼用名字'].sort());
 });
 
 test('a Task is handed down only by the click, is made once, and its report comes back as data', async t => {
