@@ -13,7 +13,6 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import venv
 import zipfile
 
 COMMIT = re.compile(r"[0-9a-f]{40}")
@@ -106,8 +105,14 @@ def activate(home, commit):
 
 def install_python(dest, wheel):
     """Hoopoe ships one dependency-free pure Python wheel, already verified by unpack."""
-    venv.EnvBuilder(symlinks=True).create(dest/"venv")
+    # Python 3.10 can report a copied venv executable as its own _base_executable.
+    base = Path(sys.executable)
+    if sys.prefix != sys.base_prefix:
+        base = Path(sys.base_prefix)/"bin"/f"python{sys.version_info.major}.{sys.version_info.minor}"
+    subprocess.run([base, "-I", "-m", "venv", "--without-pip", "--symlinks", dest/"venv"], check=True)
     py = dest/"venv/bin/python"
+    if py.resolve(strict=True).is_relative_to(dest.parent.resolve()):
+        raise ValueError("Python must be independent of Hoopoe releases")
     site = Path(subprocess.check_output([py, "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
                                         text=True).strip())
     if not site.resolve().is_relative_to((dest/"venv").resolve()):
