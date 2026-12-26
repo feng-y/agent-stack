@@ -34,7 +34,7 @@ def local_request(path, request):
         raise Conflict("native request exceeds size limit")
     try:
         with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as peer:
-            peer.settimeout(5 if request.get("op") in ("state","inventory") else 95)
+            peer.settimeout(5 if request.get("op") in ("state","inventory","instance") else 95)
             peer.connect(str(path))
             peer.sendall(body)
             # Leave the stream writable until a result is observed. A timeout

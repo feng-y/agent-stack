@@ -60,8 +60,8 @@ export type EffectResult =
   | { status: 'confirmed'; receipt?: unknown }
   | { status: 'failed'; retryable: boolean; error?: string }
   | { status: 'deferred' };
-/** `absent` is allowed only when no earlier attempt can still reach the receiver. */
-export type EffectProbe = { status: 'confirmed'; receipt?: unknown } | { status: 'absent' } | { status: 'unknown' };
+/** `absent` is allowed only when no earlier attempt can still reach the receiver. Its `error` says why, when the receiver knows. */
+export type EffectProbe = { status: 'confirmed'; receipt?: unknown } | { status: 'absent'; error?: string } | { status: 'unknown' };
 
 export interface EffectExecutor {
   /** Two executions with the same operationId have one external effect. */
@@ -154,6 +154,8 @@ export class EffectStore {
 
   /** Claims due pending effects. An expired claim is never re-claimed: it becomes unknown. */
   async claim(scope: Scope, options: { instance: string; limit?: number; leaseMs?: number; now?: number;
+    /** Operations to leave pending in this claim. */
+    exclude?: ReadonlySet<string>;
     /** Runs in the claim transaction for each expired claim that became unknown. */
     onExpired?: (record: EffectRecord, db: TransactionContext) => Promise<void> | void }):
   Promise<Array<EffectRecord & { claim: NonNullable<EffectRecord['claim']> }>> {
@@ -177,7 +179,7 @@ export class EffectStore {
           await options.onExpired?.(expired, db);
           continue;
         }
-        if (value.state !== 'pending' || value.dueAt > now || value.attempts >= value.maxAttempts) continue;
+        if (value.state !== 'pending' || value.dueAt > now || value.attempts >= value.maxAttempts || options.exclude?.has(operationId)) continue;
         const claim = { id: randomUUID(), instance: options.instance, until: now + leaseMs };
         const next: EffectRecord = { ...value, state: 'claimed', claim, attempts: value.attempts + 1, updatedAt: now };
         await this.documents.write(effectScope, id, scope.owner, revision, next, db, { clearPrevious: true });
@@ -238,7 +240,7 @@ export class EffectStore {
    * executors and keeps the record uncertain. Returns undefined when nothing changed.
    */
   async resolve(scope: Scope, operationId: string,
-    answer: { status: 'confirmed'; receipt?: unknown; evidence?: string } | { status: 'absent'; evidence?: string } | { status: 'requeue' },
+    answer: { status: 'confirmed'; receipt?: unknown; evidence?: string } | { status: 'absent'; error?: string; evidence?: string } | { status: 'requeue' },
     by: 'status' | 'person', connection?: TransactionContext): Promise<EffectRecord | undefined> {
     checkedScope(scope);
     let changed = true;
@@ -256,7 +258,8 @@ export class EffectStore {
       }
       const statusRetries = by === 'status' && canRetry;
       return { ...value, state: statusRetries ? 'pending' : 'failed', uncertain: false,
-        dueAt: now, settledBy: by, ...(answer.evidence ? { personEvidence: answer.evidence } : {}), updatedAt: now };
+        dueAt: now, settledBy: by, ...(answer.error ? { error: answer.error } : {}),
+        ...(answer.evidence ? { personEvidence: answer.evidence } : {}), updatedAt: now };
     });
     return changed ? record : undefined;
   }
@@ -310,12 +313,15 @@ export class EffectDispatcher {
   constructor(private readonly options: EffectDispatcherOptions) {}
 
   async dispatch(scope: Scope, signal: AbortSignal = new AbortController().signal): Promise<void> {
-    const claimed = await this.options.effects.claim(scope, {
-      instance: this.options.instance, ...(this.options.leaseMs ? { leaseMs: this.options.leaseMs } : {}),
-      onExpired: (record, db) => this.options.onSettled?.(scope, record, db),
-    });
-    for (const effect of claimed) {
-      if (signal.aborted) break;
+    // One claim per execution: a batch shares one lease, and a slow effect would expire the ones behind it.
+    const attempted = new Set<string>();
+    while (!signal.aborted) {
+      const [effect] = await this.options.effects.claim(scope, {
+        instance: this.options.instance, limit: 1, exclude: attempted, ...(this.options.leaseMs ? { leaseMs: this.options.leaseMs } : {}),
+        onExpired: (record, db) => this.options.onSettled?.(scope, record, db),
+      });
+      if (!effect) return;
+      attempted.add(effect.operationId);
       await this.attempt(scope, effect, signal).catch(error => this.log('superagent_effect_failed', error));
     }
   }

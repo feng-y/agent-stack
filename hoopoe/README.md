@@ -31,6 +31,82 @@ curl -fsSL https://github.com/feng-y/agent-stack/releases/latest/download/instal
 发布：在 `main` 的提交上推送 `v0.2.0` 形式的标签。GitHub Actions 构建安装包，试装、升级和退回，再发布到 GitHub Releases。
 Linux 试装和浏览器测试通过就发布。Mac 试装只报告结果，不拦发布；新版本打不开时，`update` 会自动退回。
 
+## Core 运行 SuperAgent 引擎的 Chief
+
+`hoopoe-cli start --engine superagent` 之后，Core 为这个 Profile 启动 Driver，Driver 再启动 Host。Driver 不需要 `hc` 终端。
+Core 每 5 秒检查一遍 Goal 目录里的 Profile 和默认 Profile：引擎是 SuperAgent、没有 `stop`、也没有 Driver 在运行时，Core 就启动一个。
+Driver 和 Host 的输出在 Profile 目录的 `superagent/driver.log`。
+
+- Core 停止时，Chief 也停止。native host 里的 Worker 继续运行，Core 再次启动后，Chief 读回它们的结果。
+- Core 停止时，Host 最多等 5 秒。没跑完的 Chief 回合会被结束。Host 再次启动后，等它的租约到期（最长 2 分钟）再重跑。
+- Core 停止时，正在跑的 `check` 和 `send` 不会中断。`check` 跑完后，结果会唤醒 Chief。
+- 以前用 systemd 开启过开机自启的，升级后再运行一次 `hoopoe-core enable`。旧的服务定义会在 Core 停止时结束 `check` 和 `send`。
+- 升级 Core 时，Driver 也换成新版本。
+- 已经在 `hc` 里运行的 SuperAgent Driver 不受影响。它结束后，由 Core 接管。
+- Core 没有运行时，`start` 提示运行 `hoopoe-core start`。
+- `--root` 指向其他目录时，Core 不管理那个 Profile。`start` 以非零退出码结束，并给出需要自己运行的 `driver` 命令。
+
+`CHIEF_SUPERAGENT_RUNTIME` 决定 Chief 自己用 Codex（默认）还是 Claude Code（`claude-code`）。
+Driver 从 Core 的环境里读它，所以它对这个 Core 上的所有 Profile 都一样。用开机自启时，先设置它，再运行 `hoopoe-core enable`。
+
+## 托管 native host
+
+native host 运行不经过 `hc` 的 Claude Code 和 Codex Worker。它和 Core 分开运行，所以重启或升级 Core 不会中断 Worker。
+Core 不启动它，也不升级它。请用 systemd 或 supervisord 运行它，并设置崩溃后重启：
+
+```sh
+hoopoe-core native-host <数据库> <programs.json> <socket>
+```
+
+`programs.json` 写明两个程序的绝对路径，`claude` 和 `codex` 都必须有；`args` 可选，是启动时附加的参数：
+
+```json
+{
+  "claude": { "executable": "/绝对路径/claude" },
+  "codex": { "executable": "/绝对路径/codex", "args": [] }
+}
+```
+
+- `executable` 必须是程序本身，或者用 `exec` 启动它的包装脚本。native host 记录这个进程的 pid 和启动时间，崩溃后只有它已经退出，才认为回合结束。npm 安装的 `codex` 命令不符合：它是一个 Node 脚本，把真正的程序作为子进程启动。这时请填包里那个 `codex` 二进制文件的路径。
+- `programs.json` 只能由当前用户读写（`chmod 600`），不超过 16 KB。
+- socket 所在的目录只能由当前用户访问（`chmod 700`）。
+- Core 默认使用 `~/.local/state/hoopoe/native/runtime.sock`。用别的位置时，给 Core 设置 `HOOPOE_NATIVE_RUNTIME_SOCKET`。
+- native host 崩溃后留下的 socket 文件，由下一次启动自己清理，不要在启动前删除它。另一个 native host 正在使用这个 socket 时，启动会失败。
+
+systemd 用户服务，保存为 `~/.config/systemd/user/hoopoe-native.service`，再运行 `systemctl --user enable --now hoopoe-native`：
+
+```ini
+[Unit]
+Description=Hoopoe native host
+
+[Service]
+# Worker 从这里找 git、node 等命令
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/share/hoopoe-workbench/current/bin/hoopoe-core native-host %h/.local/state/hoopoe/native/runtime.db %h/.local/state/hoopoe/native/programs.json %h/.local/state/hoopoe/native/runtime.sock
+Restart=always
+RestartSec=2
+# 崩溃后，让还在运行的 Claude Code 有时间存下结果
+KillMode=process
+UMask=0077
+
+[Install]
+WantedBy=default.target
+```
+
+supervisord，把 `<用户>` 和 `<HOME>` 换成实际的值：
+
+```ini
+[program:hoopoe-native]
+command=/bin/sh -c 'exec "$HOME/.local/share/hoopoe-workbench/current/bin/hoopoe-core" native-host "$HOME/.local/state/hoopoe/native/runtime.db" "$HOME/.local/state/hoopoe/native/programs.json" "$HOME/.local/state/hoopoe/native/runtime.sock"'
+user=<用户>
+environment=HOME="<HOME>",PATH="<HOME>/.local/bin:/usr/local/bin:/usr/bin:/bin"
+umask=077
+autostart=true
+autorestart=true
+```
+
+启动后，`hoopoe-core status` 的“执行入口”显示 Claude Code 和 Codex 是否可用。
+
 ## 安装：Python Package + 原生 Skill
 
 `hoopoe-cli` 是正式命令。`chief-time` 已废弃，只保留为旧部署的兼容入口；
@@ -216,8 +292,8 @@ hoopoe-cli serve --port 8768
 打开打印的启动 URL。页面会用 URL fragment 换取 HttpOnly Cookie，
 并从地址栏清除 fragment。启动 URL 拥有该用户对这个 Goal 目录的
 浏览器访问权限。请当作本地凭据保管。按 Ctrl+C 停止 Web。
-Chief 和 Driver 可以继续接收 CLI、Worker 和定时事件。重启 Web 后
-用新启动 URL 重新打开原 Goal。
+native 引擎的 Chief 和 Driver 可以继续接收 CLI、Worker 和定时事件；
+SuperAgent 引擎的 Chief 随 Core 停止。重启 Web 后用新启动 URL 重新打开原 Goal。
 
 已启动的 Chief 可通过现有 `settle` 将回执显示在时间线中。若要同时记录
 Pi 的原生助手回复，给新的专用 Pi Chief 使用现有 Session 扩展与私有
@@ -317,7 +393,7 @@ Driver 每完成一次事实对账写入 `driver.heartbeat`；`doctor` 的 `driv
 运行旧 Driver。可加 `--wait 60` 有界等待（未验收则非零退出），或用 `--retry` 重启已过期或明确失败的切换请求。只有目标包写入首个成功对账心跳后才
 返回 `verified`。此命令不退出 Chief/Worker，也不迁移仍有旧 Driver 持锁的数据库。
 没有版本心跳的旧版 Driver 返回 `unconfirmed_driver`，不能自动切换；需要经原有
-维护流程迁移一次。SuperAgent Host 生命周期不归此命令。
+维护流程迁移一次。SuperAgent 引擎的 Driver 由 Core 启动，不归此命令。
 
 实现参考：[systemd.service](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html)
 的服务准备确认与 [Temporal Worker Versioning](https://docs.temporal.io/production-deployment/worker-deployments/worker-versioning)
@@ -340,7 +416,7 @@ Worker，即使旧 Driver 看起来仍然健康。
 
 开发阶段交付什么，由 Agent 留下的结果决定，任务不需要选类型：
 
-- 有提交：Core 运行验证命令，Review 审这个提交。提交至少需要一条验证命令。每条命令最多跑 2 小时，在后台运行，不挡别的任务；重启 Core 不影响它。页面会显示正在跑第几条、跑了多久，跑完立即进入下一步。
+- 有提交：Core 运行验证命令，Review 审这个提交。提交至少需要一条验证命令。每条命令最多跑 2 小时，在后台运行，不挡别的任务；重启 Core 不影响它。页面会显示正在跑第几条、跑了多久，跑完立即进入下一步。验证命令以 Worker 的身份运行，不能运行只接受人执行的命令，例如 `hoopoe-cli grant-mr`。
 - 没有提交，工作区也没有改动：Agent 的回答就是交付。Core 把它存成“交付的回答”，Review 先判断目标是否真的不需要改文件，再核对回答。
 - 有改动但没有提交，或者既没有提交也没有回答：阶段停住。
 - “Rook 研发交付”以合入结束，仍然必须有提交。
@@ -356,8 +432,9 @@ Worker，即使旧 Driver 看起来仍然健康。
 
 - `post @chief`、`respond`、`mail --request`：本机 Worker 主动求助与关联回复；同一回执只能经主动领取或 hc 投递之一确认。
 - `survey-watch`、`adopt`：持续观察目录变化，按明确授权的 survey_id 批量接管；观察本身不授予控制权。
-- `worktree-create`、`worktree-cleanup`、`recover-plan`、`recover-worker`：归属明确的 Git 工作区与逻辑 Worker 恢复。
+- `worktree-create`、`worktree-cleanup`、`recover-plan`、`recover-worker`：归属明确的 Git 工作区与逻辑 Worker 恢复。已知限制：仓库的 `post-checkout` hook 如果留下常驻进程，这个工作区的锁会一直被它占着，建立、清理和主控派活都会等它退出。
 - `coordinate`：将实际 Worker 消息关联至另一已授权目标。
+- `grant-mr`、`revoke-mr`：用户允许或撤回主控为一个 Task 推送受管 worktree 的提交并开 GitLab MR；检查名由用户给出，用于之后的合入。只有用户能运行，不包含合入授权。
 - `delivery-target`、`review-open`、`review-status --refresh`、`delivery-merge`、`delivery-reconcile`：GitLab MR 或 GitHub PR（host 为 `github.com`）的独立评审、版本校验与授权合入。需要已有 glab 或 gh 认证、明确 MR/PR 与必要 CI 检查（GitHub 为 check run 名或 status context，且 PR 非 draft、mergeable_state 为 clean/has_hooks/unstable）；不自动推断合入授权。
 
 详细命令、权限与恢复边界见 [操作契约](references/operations.md)。

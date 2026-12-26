@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { DeferredRequests, operationDigest, type DeferredChoice, type DeferredDecision, type DeferredDelivery, type DeferredOperation,
   type DeferredQuestion } from './deferred.js';
 import { SuperAgentError } from './errors.js';
-import type { AckOutcome, AgentEvent, ControlEvent, EventLog, EventRecord } from './event-log.js';
+import type { AckOptions, AckOutcome, AgentEvent, ControlEvent, EventLog, EventRecord, RetryRule } from './event-log.js';
 import type { Clock, DocumentStore, Logger, TransactionContext } from './ports.js';
 import { checkedScope, scopeId, type Scope } from './scope.js';
 import type { EffectIntent, EffectStore } from './effects.js';
@@ -65,6 +65,11 @@ export type AgentDefinition = {
   /** Rechecks an approval against current permission before the resume Run consumes it. */
   approve?(scope: Scope, event: AgentEvent, operation: DeferredOperation): Promise<'allow' | 'deny'> | 'allow' | 'deny';
   runtime(scope: Scope): RuntimeAdapter;
+  /**
+   * With it, a Run that failed with `retryable: true` is retried until it succeeds, and any other failure ends its events at once.
+   * Without it, every failure is retried up to `defaultMaxAttempts`. Control events keep their own rule.
+   */
+  retry?: RetryRule;
   /**
    * The application writes its own business state here; the component never interprets it.
    * The Run may lose its lease while this callback works: fence each business write with
@@ -479,11 +484,17 @@ export class RunPipeline {
       await this.options.store.transaction(async db => {
         await this.options.runs.release(scope, lease, 'failed', 'outcome_failed', db);
         for (const record of held) {
-          await this.options.events.ack(scope, record.eventId, record.claim!.id, 'failed', { detail }, db);
+          await this.options.events.ack(scope, record.eventId, record.claim!.id, 'failed', this.failure(true, detail), db);
         }
       }).catch(ackError => (this.options.logger ?? console).error('superagent_outcome_failed', ackError));
       throw error;
     }
+  }
+
+  /** What the application's retry rule makes of a failed Run. A thrown error counts as retryable, like one from the runtime. */
+  private failure(retryable: boolean | undefined, detail: string | undefined): AckOptions {
+    const { retry } = this.options.definition;
+    return { ...(detail ? { detail } : {}), ...(!retry ? {} : retryable ? { retry } : { maxAttempts: 0 }) };
   }
 
   private async fence(scope: Scope, lease: RunLease): Promise<void> {
@@ -574,8 +585,7 @@ export class RunPipeline {
     await this.options.store.transaction(async db => {
       await this.options.runs.release(scope, lease, 'failed', outcome.error, db);
       for (const record of records) {
-        await this.options.events.ack(scope, record.eventId, record.claim!.id, 'failed',
-          outcome.error ? { detail: outcome.error } : {}, db);
+        await this.options.events.ack(scope, record.eventId, record.claim!.id, 'failed', this.failure(outcome.retryable, outcome.error), db);
       }
     });
   }

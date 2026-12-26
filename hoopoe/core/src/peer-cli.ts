@@ -90,7 +90,10 @@ async function main() {
     };
     const host=new NativeRuntimeHost(key,{claude:load('claude'),codex:load('codex')},{claude:openClaude,codex:openCodex},true);
     if (rest[1]) await serveNativeSocket(host,rest[1]);
-    else await serveNativeRuntime(host,process.stdin,process.stdout);
+    else await serveNativeRuntime(host,process.stdin,process.stdout).catch(e=>{
+      process.stderr.write((e as Error).message+'\n');
+      process.exit(1); // A Worker that did not stop would hold this process open.
+    });
     return;
   }
   if (cmd === 'peer' && !key) {

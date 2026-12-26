@@ -143,6 +143,22 @@ store.close();
 A host that wants continuous operation calls `agent.start()` and `agent.stop()`, or drives
 `agent.tick()` from its own scheduler.
 
+### Failed Runs
+
+By default every failed Run is tried up to five times, 5, 10, 15 and 20 seconds apart, and then its
+events end as `failed`. Set `retry` on the definition when an event must outlive a long outage:
+
+```ts
+retry: { delayMs: attempts => Math.min(5_000 * 2 ** (attempts - 1), 30 * 60_000) },
+```
+
+- A Run that returns `failed` with `retryable: true` is tried again after `delayMs(attempts)`
+  milliseconds, however often it failed before. `attempts` counts the tries so far, from 1.
+- A Run that returns `failed` without `retryable: true` ends its events as `failed` at once.
+- An error thrown by the runtime, or while the outcome is stored, counts as retryable.
+- Control events keep their own rule. So does an error thrown before the runtime starts: with or
+  without `retry`, the claim expires and the event is claimed again.
+
 ## Repository layout
 
 ```

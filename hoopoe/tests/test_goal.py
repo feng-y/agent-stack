@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from chief_time.store import Conflict, Store
@@ -215,6 +216,13 @@ class GoalTest(unittest.TestCase):
                          ("update", "t", "--revision", revision, "--allow", "merge")):
                 code, reply = cli(*args, term=agent)
                 self.assertNotEqual(0, code, (agent, args, reply))
+        for args in (("goal-confirm", "t", "2"), ("answer", "t", "d", "yes", "--revision", revision),
+                     ("resolve-effect", "--todo", "t", "--operation", "o", "--outcome", "absent", "--evidence", "e"),
+                     ("worktree-cleanup", "/w", "main"), ("native-execution", "t", "submit", "-"), ("native-pipeline", "t", "-")):
+            with mock.patch.dict(os.environ, {"HOOPOE_NATIVE_WORKER": "1"}):
+                code, reply = cli(*args)
+            self.assertEqual(2, code, args)
+            self.assertRegex(reply["error"], "belongs to a person|local operator", args)
         self.assertEqual("ship A", self.s.todo("t")["goal"])
         code, reply = cli("goal-confirm", "t", "2")
         self.assertEqual((0, "ship B", 2), (code, reply["goal"], reply["goal_revision"]))
