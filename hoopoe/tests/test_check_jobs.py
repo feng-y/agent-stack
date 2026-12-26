@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import time
@@ -38,7 +39,7 @@ class CheckJobs(unittest.TestCase):
         self.fail(what)
 
     def job(self):
-        return next((self.s.root / "checks").iterdir())
+        return next(path for path in (self.s.root / "checks").iterdir() if path.is_dir())
 
     def runner(self):
         for entry in Path("/proc").glob("[0-9]*/cmdline"):
@@ -249,6 +250,9 @@ class CheckJobs(unittest.TestCase):
         self.go.touch()
         self.assertEqual((1, "x\n"), (ask("op-1"), self.ran.read_text()))
         self.assertEqual((0, "x\nx\n"), (ask("op-2"), self.ran.read_text()))
+        self.assertEqual((1, "x\nx\n"), (ask("op-1"), self.ran.read_text()))
+
+        subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", "next"], cwd=self.plan["worktree"], check=True)
         self.assertEqual((1, "x\nx\n"), (ask("op-1"), self.ran.read_text()))
 
     def test_another_request_after_a_failure_that_was_only_told_by_the_event_runs_the_command_anew(self):

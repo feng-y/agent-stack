@@ -232,27 +232,31 @@ def criterion(s, todo, argv, cwd, *, wait=45, source=None):
 
     `source` names the request: the same one, asked again after its asker was lost, takes the result it already has."""
     import uuid
+    from .handoff import atomic_json
     from .lifecycle import _read
-    source = source or uuid.uuid4().hex
+    # A replay belongs to the original Effect even when HEAD or the Goal has moved.
+    if source:
+        if s.row("SELECT 1 FROM inbox WHERE id=?", ("check-finished:" + source,)):
+            return RUNNING
+        saved = directory(s.root, "receipt", todo, source).with_suffix(".json")
+        receipt = _json(saved)
+        if receipt is not None:
+            return receipt
+    record = source or uuid.uuid4().hex
     t, head = s.todo(todo), _read(cwd, "rev-parse", "HEAD")
     job = directory(s.root, ["criterion", todo, head], [argv], str(cwd), t["work_revision"])
-    def previous(record):
-        return job / ("result-" + hashlib.sha256(record.encode()).hexdigest() + ".json")
-
-    if s.row("SELECT 1 FROM inbox WHERE id=?", ("check-finished:" + source,)):
-        return RUNNING
-    saved = _json(previous(source))
-    if saved:
-        return saved["receipt"]
     if (job / DETACHED).exists():
         _settle(s, job)  # its asker is told before the directory is used again
-        if (_json(job / SPEC) or {}).get("record") == source:
+        if (_json(job / SPEC) or {}).get("record") == record:
             return RUNNING
-    if (job / RESULT).exists() and (record := (_json(job / SPEC) or {}).get("record")) != source:
-        os.replace(job / RESULT, previous(record) if record else job / "last-result.json")
+    if (job / RESULT).exists() and (_json(job / SPEC) or {}).get("record") != record:
+        os.replace(job / RESULT, job / "last-result.json")
         (job / SPEC).unlink(missing_ok=True)
-    got = follow(s.root, todo, t["work_revision"], ["criterion", todo, head], [argv], cwd, record=source, wait=wait)
+    got = follow(s.root, todo, t["work_revision"], ["criterion", todo, head], [argv], cwd, record=record, wait=wait)
     if "running" in got:
         (job / DETACHED).touch()
         return RUNNING  # also when it has just ended: its process may be sending the event already
-    return got.get("receipt") or {"exit": None, "tail": got["error"], "evidence": "not recorded: " + got["error"]}
+    receipt = got.get("receipt") or {"exit": None, "tail": got["error"], "evidence": "not recorded: " + got["error"]}
+    if source:
+        atomic_json(saved, receipt)
+    return receipt
