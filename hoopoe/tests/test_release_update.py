@@ -141,6 +141,7 @@ class AutostartTests(unittest.TestCase):
         self.assertIn("[Unit]\nDescription=Hoopoe\nStartLimitIntervalSec=0\n", unit)
         self.assertIn('ExecStart="/home/me/my apps/hoopoe-core" "serve"', unit)
         self.assertIn('Environment="CHIEF_TIME_CATALOG=/data/a \\"b\\" 100%%/$x"', unit)
+        self.assertIn("\nKillMode=process\n", unit)
         self.assertNotIn("SECRET", unit + str(mac))
 
 

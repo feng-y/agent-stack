@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import select
 import shutil
 import sqlite3
 import subprocess
@@ -238,7 +239,10 @@ def import_profile(root,archive):
     return result
 
 def driver_locked(s):
-    with (s.root/"driver.lock").open("a") as f:
+    return lock_held(s.root/"driver.lock")
+
+def lock_held(path):
+    with path.open("a") as f:
         try:fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:return True
         return False
@@ -474,36 +478,61 @@ def start_superagent(s,h):
             raise
         return {"state":"started","engine":"superagent","chief":p,"driver":start_driver(s,h)}
 
-def supervise_superagent(s,lock):
+def supervise_superagent(s,lock,with_core=False):
     """Run this Profile's SuperAgent host until stop; the inherited lock keeps it the single owner."""
+    def core_gone(seconds):
+        """Wait up to this long. True when the Core that started this Driver has ended."""
+        if not with_core:
+            time.sleep(seconds)
+            return False
+        # The Host makes this shared pipe non-blocking, so an empty read is None; only b"" is its end.
+        return bool(select.select([sys.stdin],[],[],seconds)[0]) and sys.stdin.buffer.raw.read(1)==b""
     host=Path(os.environ.get("CHIEF_SUPERAGENT_HOST") or skill_path()/"superagent-host"/"host.ts")
     env=dict(os.environ,CHIEF_PYTHON=sys.executable,PYTHONPATH=os.pathsep.join(filter(None,[str(Path(__file__).resolve().parents[1]),os.environ.get("PYTHONPATH")])))
     env["CHIEF_SUPERAGENT_SKILL"]=str(skill_path()/"SKILL.md")
     delay=1
-    while s.profile()["mode"]!="stopped" and engine(s.root)=="superagent":
+    while not core_gone(0) and s.profile()["mode"]!="stopped" and engine(s.root)=="superagent":
         began=time.monotonic()
-        code=subprocess.run([os.environ.get("CHIEF_SUPERAGENT_NODE","node"),str(host),"--root",str(s.root)],
-                            env=env,pass_fds=(lock.fileno(),)).returncode
+        child=subprocess.Popen([os.environ.get("CHIEF_SUPERAGENT_NODE","node"),str(host),"--root",str(s.root),
+                                *(["--with-core"] if with_core else [])],env=env,pass_fds=(lock.fileno(),))
+        try:
+            while child.poll() is None and not core_gone(1):pass
+        finally:
+            if child.poll() is None:child.terminate()
+            code=child.wait()
         if code==0:continue
         delay=1 if time.monotonic()-began>60 else min(delay*2,30)
         print(json.dumps({"error":"superagent host exited","code":code,"restartIn":delay}),flush=True)
-        time.sleep(delay)
+        core_gone(delay)
     return {"state":"stopped","engine":"superagent"}
+
+def driver_command(root):
+    prefix=Path(sys.prefix).parent
+    cli=prefix/"bin"/"hoopoe-cli"
+    # A fresh process, wherever it starts. The installed CLI supplies its bundled host and Node.
+    command=[str(cli)] if (prefix/"release-id").is_file() and cli.is_file() else [sys.executable,"-m","chief_time"]
+    return [*command,"--root",str(root),"driver"]
+
+def core_driver(root):
+    """Whether the Core starts this Profile's Driver: it looks at its catalog and its own default Profile."""
+    from . import cli, service
+    from .views import goal_roots
+    core=service.running(cli.CATALOG)
+    default=((core.get("env") or {}).get("CHIEF_HOME") or cli.STATE/"default") if core else cli.ROOT
+    if root.resolve() not in {Path(p).resolve() for p in (*goal_roots(cli.CATALOG),default)}:return {"state":"needs_driver","root":str(root)}
+    return {"state":"core" if core else "waiting_for_core"}
 
 def start_driver(s,h):
     if driver_locked(s):return {"state":"already_running"}
     p=s.profile()
     if engine(s.root)=="superagent":
         if p["mode"]=="stopped":raise Conflict("start the SuperAgent engine before starting its driver")
+        return core_driver(s.root)
     elif (p["mode"]=="stopped" or not p["binding"]) and not start_intent(s.root):
         raise Conflict("activate a Chief before starting driver")
-    prefix=Path(sys.prefix).parent
-    cli=prefix/"bin"/"hoopoe-cli"
-    # Herdr starts a fresh process. The installed CLI supplies its bundled host and Node.
-    command=[str(cli)] if (prefix/"release-id").is_file() and cli.is_file() else [sys.executable,"-m","chief_time"]
     return h.call("run","--json","--bg","--no-parent","--outlive-parent","--no-notify",
                   "--name","chief-loop-"+p["id"][:16],"--cwd",str(s.root),
-                  "--",*command,"--root",str(s.root),"driver",timeout=20)
+                  "--",*driver_command(s.root),timeout=20)
 
 def takeover(s, generation, reason):
     native_only(s)

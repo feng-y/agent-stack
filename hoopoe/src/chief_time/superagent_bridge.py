@@ -841,9 +841,8 @@ def check(req):
     cwd = owned["path"] if owned else cwd_of(bound(store, req["todo"], req["target"])["address"])
     if paused(store):
         return DEFERRED
-    from . import acceptance
-    return {"status": "confirmed", "receipt": {"argv": argv, **acceptance.run_check(
-        store, req["todo"], argv, cwd, req.get("operationId") or os.urandom(16).hex(), run)}}
+    from . import check_jobs
+    return {"status": "confirmed", "receipt": {"argv": argv, **check_jobs.criterion(store, req["todo"], argv, cwd, source=req.get("operationId"))}}
 
 
 OPS = {"poll": poll, "ack": ack, "brief": brief, "authorize": authorize, "send": send, "status": status,

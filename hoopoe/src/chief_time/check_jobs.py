@@ -180,7 +180,7 @@ def _criterion(job, spec):
     def runner(argv, cwd):
         done = _run(job, spec)
         last = done["results"][-1] if done["results"] else {"exit": None, "output": done.get("output", "") + "\n" + done["error"]}
-        return {"exit": last["exit"], "tail": last["output"][-2000:].strip()}
+        return {"exit": last["exit"], "tail": last["output"][-5000:].strip("\n")}
     with closing(Store(Path(spec["root"]))) as s:
         receipt = acceptance.run_check(s, spec["todo"], spec["commands"][0], spec["cwd"], source, runner)
     return {"passed": receipt["exit"] == 0 and not receipt.get("why"), "receipt": receipt, "results": []}
@@ -198,16 +198,19 @@ def main(folder, lock):
                     {"command": spec["commands"][0], "receipt": done["receipt"]})
 
 
-def criterion(s, todo, argv, cwd, *, wait=45):
-    """Runs a criterion's command. One that takes longer goes on by itself; Core records it and wakes the Chief."""
+def criterion(s, todo, argv, cwd, *, wait=45, source=None):
+    """Runs a criterion's command. One that takes longer goes on by itself; Core records it and wakes the Chief.
+
+    `source` names the request: the same one, asked again after its asker was lost, takes the result it already has."""
     import uuid
     from .lifecycle import _read
+    source = source or uuid.uuid4().hex
     t, head = s.todo(todo), _read(cwd, "rev-parse", "HEAD")
     job = directory(s.root, ["criterion", todo, head], [argv], str(cwd), t["work_revision"])
-    if (_json(job / RESULT) or {}).get("passed"):
+    if (_json(job / RESULT) or {}).get("passed") and (_json(job / SPEC) or {}).get("record") != source:
         os.replace(job / RESULT, job / "last-result.json")  # asked for by name, it is run anew
         (job / SPEC).unlink(missing_ok=True)
-    got = follow(s.root, todo, t["work_revision"], ["criterion", todo, head], [argv], cwd, record=uuid.uuid4().hex, wait=wait)
+    got = follow(s.root, todo, t["work_revision"], ["criterion", todo, head], [argv], cwd, record=source, wait=wait)
     if "running" in got:
         (job / DETACHED).touch()
         if _json(job / RESULT) is None:

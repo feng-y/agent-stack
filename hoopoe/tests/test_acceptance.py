@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from chief_time import acceptance, core_peer, delivery, handoff, lifecycle, pipeline, rook, superagent_bridge, workspace_pipelines
+from chief_time import acceptance, check_jobs, core_peer, delivery, handoff, lifecycle, pipeline, rook, superagent_bridge, workspace_pipelines
 from chief_time.store import Conflict, Store
 from goal_fixture import accept, confirm
 import test_dispatch_effect
@@ -25,6 +25,11 @@ def publish(catalog, slug, **extra):
                                            {"id": "review", "title": "Review", "acceptance": "a verdict"}], **extra}
     workspace_pipelines.update(catalog, {"action": "draft", "slug": slug, "expect": 0, "definition": definition})
     return workspace_pipelines.update(catalog, {"action": "publish", "slug": slug, "expect": 1})["versions"][0]["id"]
+
+
+def ran_by(run):
+    """The bridge's `check`, with `run` in place of the command's own process."""
+    return mock.patch.object(check_jobs, "criterion", side_effect=lambda s, todo, argv, cwd, source: acceptance.run_check(s, todo, argv, cwd, source, run))
 
 
 class Case(unittest.TestCase):
@@ -70,7 +75,7 @@ class Case(unittest.TestCase):
                 (Path(cwd) / touch).write_text("x")
             return {"exit": exit, "tail": "ran"}
         with mock.patch.object(superagent_bridge, "cwd_of", return_value=str(self.repo)), \
-                mock.patch.object(superagent_bridge, "run", side_effect=run):
+                ran_by(run):
             return call({"op": "check", "root": str(self.root), "todo": "work", "target": "t1", "argv": argv, "operationId": op})[1]["receipt"]
 
     def complete(self, op="op-complete", revision=None):
@@ -543,7 +548,7 @@ class GrantedPipelineTests(unittest.TestCase):
                              (t["decision_kind"], s.open_decisions("work")[0]["checklist"][-1]), "a grant does not cover it")
             s.answer("work", t["revision"], t["decision_id"], acceptance.REJECT)
             subprocess.run(["git", "-C", str(root), "reset", "-q", "--hard", "HEAD~1"], check=True)
-            with mock.patch.object(superagent_bridge, "run", side_effect=passing):
+            with ran_by(passing):
                 got = call({"op": "check", "root": str(s.root), "todo": "work", "target": str(root), "argv": CHECK, "operationId": "op"})[1]
             self.assertEqual("recorded", got["receipt"]["evidence"], "Core's own Pipeline has no Worker to name")
             second = Path(d) / "second"

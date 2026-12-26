@@ -111,6 +111,12 @@ class CheckJobs(unittest.TestCase):
         self.assertEqual((0, "recorded"), (lambda r: (r["exit"], r["evidence"]))(ask(20)), "a quick one answers at once")
         self.assertEqual((1, "x\nx\n"), (self.s.row("SELECT count(*) AS n FROM inbox WHERE kind='criterion.check_finished'")["n"], self.ran.read_text()))
 
+    def test_a_request_whose_asker_was_lost_takes_the_result_it_already_has(self):
+        self.go.touch()
+        ask = lambda source: check_jobs.criterion(self.s, "work", self.slow, self.plan["worktree"], source=source)["exit"]
+        self.assertEqual((0, 0, "x\n"), (ask("op-1"), ask("op-1"), self.ran.read_text()))
+        self.assertEqual((0, "x\nx\n"), (ask("op-2"), self.ran.read_text()), "another request runs it anew")
+
     def test_a_waiting_core_turns_the_end_of_a_check_into_one_receipt(self):
         self.assertIn("running", check_jobs.follow(self.s.root, "work", 1, "k", [self.slow], self.plan["worktree"], wait=0))
         core = native_pipeline.Runner(self.d, request=lambda *a: self.fail("a check is not a native turn"))

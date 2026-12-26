@@ -396,7 +396,19 @@ def watch_events(h,profile_id,changed,stop):
         stop.wait(5)
 
 
-def driver(s,h,interval,handoff_fd=None):
+def needs_attention(driver):
+    """Say when the Chief is not running yet; 2 when no Core will ever start it."""
+    state=(driver or {}).get("state")
+    if state=="waiting_for_core":
+        print(json.dumps({"notice":"Hoopoe Core is not running; run `hoopoe-core start` to run this Chief"}),file=sys.stderr)
+    elif state=="needs_driver":
+        print(json.dumps({"error":"Chief is not running: Hoopoe Core does not manage this Profile directory; keep `hoopoe-cli --root "
+                                  +shlex.quote(str(driver["root"]))+" driver` running yourself"},ensure_ascii=False),file=sys.stderr)
+        return 2
+    return 0
+
+
+def driver(s,h,interval,handoff_fd=None,with_core=False):
     # A separate non-LLM driver watches facts. The database is authoritative
     # even when the event stream disconnects or a process dies.
     path=s.root/"driver.lock"
@@ -415,7 +427,8 @@ def driver(s,h,interval,handoff_fd=None):
             raise Conflict("driver already running")
         from . import deployment
         if deployment.engine(s.root)=="superagent":
-            return deployment.supervise_superagent(s,lock)
+            return deployment.supervise_superagent(s,lock,with_core)
+        if with_core:raise Conflict("the Core runs only SuperAgent Drivers")
         instance=uuid.uuid4().hex
         release=deployment.installed_driver_release()
         deployment.heartbeat(s.root,interval,instance,release,reconciled=False)
@@ -741,7 +754,7 @@ def parser():
     p=cmd("note","id","kind","scope","body","source");p.add_argument("--generation",type=int)
     p=cmd("notes");p.add_argument("--scope")
     cmd("note-show","id");cmd("forget-note","id")
-    cmd("tick");p=cmd("driver");p.add_argument("--interval",type=float,default=300);p.add_argument("--handoff-fd",type=int,help=argparse.SUPPRESS)
+    cmd("tick");p=cmd("driver");p.add_argument("--interval",type=float,default=300);p.add_argument("--handoff-fd",type=int,help=argparse.SUPPRESS);p.add_argument("--with-core",action="store_true",help=argparse.SUPPRESS)
     cmd("start-driver")
     p=cmd("rollout-driver");p.add_argument("--wait",type=float,default=0,metavar="SECONDS");p.add_argument("--retry",action="store_true")
     p=cmd("doctor");p.add_argument("--runtime-profile")
@@ -906,7 +919,9 @@ def main():
             group_chat.human_only(s);out(identity.attach(s,h,a.member,a.address));page(s);return 0
         if c=="start":
             group_chat.human_only(s)
-            if a.engine=="superagent":out(deployment.start_superagent(s,h))
+            if a.engine=="superagent":
+                result=deployment.start_superagent(s,h)
+                out(result);page(s);return needs_attention(result.get("driver"))
             else:
                 from .runtime_catalog import bindings
                 selected=a.profile
@@ -1548,9 +1563,10 @@ def main():
                 out(tick(s,h))
         elif c=="driver":
             if a.interval<1:raise Conflict("interval must be >= 1 second")
-            driver(s,h,a.interval,a.handoff_fd)
+            driver(s,h,a.interval,a.handoff_fd,a.with_core)
         elif c=="start-driver":
-            out(deployment.start_driver(s,h))
+            result=deployment.start_driver(s,h)
+            out(result);return needs_attention(result)
         elif c=="rollout-driver":
             if not 0<=a.wait<=300:raise Conflict("rollout wait must be between 0 and 300 seconds")
             deadline=time.monotonic()+a.wait

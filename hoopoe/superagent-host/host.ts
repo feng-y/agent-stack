@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { isSuperAgentError, SuperAgent, SuperAgentError, type AgentDefinition, type EffectIntent, type Scope } from '@superagent/core';
@@ -126,8 +127,13 @@ export async function reconcileWorkerInbox(agent: SuperAgent, bridge: Bridge, po
 }
 
 async function main() {
-  const { values } = parseArgs({ options: { root: { type: 'string' }, interval: { type: 'string', default: '10' } } });
+  const { values } = parseArgs({ options: { root: { type: 'string' }, interval: { type: 'string', default: '10' }, 'with-core': { type: 'boolean' } } });
   if (!values.root) throw new Error('--root is required');
+  const ending = new AbortController();
+  // This process holds driver.lock, so it does not stay for a slow Effect: its bridge goes on, and its lease decides what is run again.
+  const end = () => { if (!ending.signal.aborted) { ending.abort(); setTimeout(() => process.exit(0), 5000); } };
+  process.on('SIGTERM', end).on('SIGINT', end);
+  if (values['with-core']) process.stdin.resume().on('end', end).on('error', end);
   const root = resolve(values.root);
   const bridge = bridgeFor(root);
   const intervalMs = Number(values.interval) * 1000;
@@ -153,8 +159,9 @@ async function main() {
   const receipts = followLanes(agent, bridge, log);
   let started = false;
   let supervision: Promise<void> | undefined;
-  for (;;) {
+  while (!ending.signal.aborted) {
     const { code, reply } = await bridge({ op: 'poll' });
+    if (ending.signal.aborted) break;
     if (code !== 0) {
       log({ poll: 'failed', code, error: reply.message });
     } else {
@@ -181,13 +188,14 @@ async function main() {
         log({ human: poll.human.map(human => human.id) });
       }
     }
-    await new Promise(wake => setTimeout(wake, intervalMs));
+    await sleep(intervalMs, undefined, { signal: ending.signal }).catch(() => {});
   }
   await receipts.stop();
   await agent.stop();
   await supervision;
   store.close?.();
   log({ stopped: root });
+  process.exit(0);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

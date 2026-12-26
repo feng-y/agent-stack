@@ -1,5 +1,5 @@
 """Local loopback HTTP surface for the Chief Web: allowlisted DTOs over the existing core."""
-from . import acceptance, apps, bot_tasks, deployment, pipeline, runtime_catalog, web_session
+from . import acceptance, apps, bot_tasks, deployment, drivers, pipeline, runtime_catalog, web_session
 from contextlib import closing
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1432,6 +1432,7 @@ class Server(ThreadingHTTPServer):
     def server_close(self):
         super().server_close()
         if getattr(self, "apps", None):
+            self.drivers.close()
             self.apps.close()
 
 
@@ -1451,7 +1452,7 @@ def make_server(catalog, host="127.0.0.1", port=8765):
         raise StartupError("cannot listen on %s:%d: %s" % (host, port, e.strerror or e))
     server.catalog, server.capability, server.sessions = catalog, secrets.token_urlsafe(32), set()
     server.session_key = None
-    server.apps = apps.Apps(catalog)
+    server.apps, server.drivers = apps.Apps(catalog), drivers.Drivers(catalog)
     try:
         server.public_origin = push_bridge.public_origin(os.environ.get("CHIEF_WEB_ORIGIN", ""))
         server.push = push_bridge.PushBridge(catalog, lambda: push_snapshot(catalog))
@@ -1510,6 +1511,7 @@ def serve(catalog, host, port, *, start_file=None):
             print("Hoopoe Core ready on %s" % origin, flush=True)
         handoff.record_web_url(server.catalog, origin)
         server.apps.resume()
+        server.drivers.start()
         server.push.start()
         server.bot_tasks.start()
         native_runner = Runner(server.catalog)
