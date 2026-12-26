@@ -184,6 +184,9 @@ def worktree_lock(s,path):
 
 
 def _read(cwd,*args):
+    if args[:2] in (("status","--porcelain"),("status","--porcelain=v1")):
+        # Git passes -c to submodules too. Display preferences must not hide uncommitted files.
+        args=("-c","status.showUntrackedFiles=normal",*args,"--ignore-submodules=none")
     p=git(cwd,*args)
     return p.stdout.strip() if p.returncode==0 else None
 
