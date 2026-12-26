@@ -13,6 +13,7 @@ from unittest.mock import patch
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import goal_fixture
 from chief_time import schema11
 from chief_time.store import Conflict, Store, decode, encode
 

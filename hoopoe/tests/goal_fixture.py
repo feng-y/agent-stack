@@ -1,6 +1,11 @@
 """Shared test seams."""
+import os
+
 from chief_time import acceptance
 from chief_time.store import encode
+
+# The tests act as a person, also when a native Worker runs them.
+os.environ.pop("HOOPOE_NATIVE_WORKER", None)
 
 
 def grant(s, todo, authority):

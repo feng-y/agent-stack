@@ -1,13 +1,17 @@
 """P0 lifecycle primitives: explicit batch adoption, managed Worker worktrees, recovery plans.
 
 hc owns execution facts, Git owns checkout facts, Store owns transitions.
-Nothing here launches, kills, force-removes or retries.
+Nothing here launches, kills or retries; only what an interrupted creation left is force-removed.
 """
+from contextlib import contextmanager, nullcontext
+import fcntl
 import json
 import os
 from pathlib import Path
 import re
 import shlex
+import shutil
+import signal
 import subprocess
 
 from .store import Conflict, decode, encode, now
@@ -36,6 +40,7 @@ TERMINAL = ("completed","cancelled")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 SHA = re.compile(r"[0-9a-f]{40}")
 MAX_RECOVERY_LAUNCHES = 2
+CHECKOUT_TIMEOUT = 600
 
 
 # ---------------------------------------------------------------- adoption
@@ -138,10 +143,44 @@ def adopt_batch(s,h,plan):
 
 # ---------------------------------------------------------------- worktrees
 
-def git(cwd,*args):
+def git(cwd,*args,lock=None):
     env={k:v for k,v in os.environ.items() if k not in ("GIT_DIR","GIT_WORK_TREE","GIT_INDEX_FILE")}
-    return subprocess.run(["git","-C",str(cwd),*args],capture_output=True,text=True,timeout=60,
-                          env={**env,"GIT_TERMINAL_PROMPT":"0","GIT_OPTIONAL_LOCKS":"0"})
+    # LANGUAGE: `_finished` reads a word that Git translates.
+    env={**env,"GIT_TERMINAL_PROMPT":"0","GIT_OPTIONAL_LOCKS":"0","LANGUAGE":"en"}
+    if lock is None:
+        return subprocess.run(["git","-C",str(cwd),*args],capture_output=True,text=True,timeout=60,env=env)
+    # Git inherits the worktree lock, so it outlives a killed caller exactly as long as Git still writes. Git's own daemons must not.
+    argv=["git","-C",str(cwd),"-c","core.fsmonitor=false","-c","gc.auto=0","-c","maintenance.auto=false",*args]
+    p=subprocess.Popen(argv,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,env=env,pass_fds=(lock,),start_new_session=True)
+    try:
+        out,err=p.communicate(timeout=CHECKOUT_TIMEOUT)
+    except BaseException as exc:
+        _end_group(p)
+        out,err=p.communicate()
+        if not isinstance(exc,subprocess.TimeoutExpired):raise
+        err+="git did not finish in "+str(CHECKOUT_TIMEOUT)+" seconds"
+    if p.returncode:_end_group(p)
+    return subprocess.CompletedProcess(argv,p.returncode,out,err)
+
+
+def _end_group(p):
+    try:os.killpg(p.pid,signal.SIGKILL)
+    except ProcessLookupError:pass
+
+
+class Busy(Conflict):
+    """Another process still writes this worktree."""
+
+
+@contextmanager
+def worktree_lock(s,path):
+    """Held from the first read to the last commit about one worktree path. Holding it proves nothing else writes there."""
+    fd=os.open(s.root/("worktree-"+Path(path).name+".lock"),os.O_RDWR|os.O_CREAT,0o600)
+    try:
+        try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:raise Busy("another process is still creating or removing worktree "+str(path))
+        yield fd
+    finally:os.close(fd)
 
 
 def _read(cwd,*args):
@@ -202,15 +241,101 @@ def _admit(s,key,todo_id,target,intent,authorization,generation,revision,wake):
 
 def _settle(s,key,state,receipt,path,worktree_state):
     with s.tx(allow_frozen=True):
-        s.db.execute("UPDATE actions SET state=?,receipt=?,updated=? WHERE id=? AND state='unknown'",(state,encode(receipt),now(),key))
+        s.db.execute("UPDATE actions SET state=?,receipt=?,updated=? WHERE id=? AND state IN ('prepared','unknown')",(state,encode(receipt),now(),key))
         if worktree_state is None:s.db.execute("DELETE FROM worktrees WHERE path=? AND action_id=?",(str(path),key))
         else:s.db.execute("UPDATE worktrees SET state=?,evidence=?,updated=? WHERE path=?",(worktree_state,encode(receipt),now(),str(path)))
     return s.row("SELECT * FROM worktrees WHERE path=?",(str(path),))
 
 
+def _finished(top,path,branch):
+    """Facts of a checkout Git finished, or None. What changed since is somebody's work.
+
+    Git holds `locked` with the reason `initializing` until the last file is written. Nobody can lock the worktree before that,
+    so any other reason is a person's."""
+    facts=checkout_facts(top,path)
+    if not facts:return None
+    locked=Path(_read(path,"rev-parse","--path-format=absolute","--git-dir") or "")/"locked"
+    if locked.exists() and locked.read_text().strip()=="initializing":return None
+    if facts["branch"]!=branch:
+        raise Conflict("worktree "+str(path)+" is on "+(facts["branch"] or "a detached HEAD")+" instead of "+branch+
+                       "; switch it back to "+branch+", or remove it with git worktree remove, then try again")
+    return facts
+
+
+def _last_action(s,path,op):
+    """The latest confirmed create or remove of path. The worktrees row is overwritten by a rebuild; the ledger is not."""
+    row=s.row("SELECT id FROM actions WHERE kind='worktree' AND state='confirmed' AND json_extract(target,'$.path')=?"
+              " AND json_extract(intent,'$.op')=? ORDER BY updated DESC LIMIT 1",(str(path),op))
+    return row and row["id"]
+
+
+def _discard(s,top,path,lock):
+    """Remove what an unfinished creation left. Keeps the branch."""
+    if path.parent!=s.root/"worktrees" or s.row("SELECT 1 FROM worktrees WHERE path=? AND state IN ('owned','removing')",(str(path),)):
+        raise Conflict("not an unfinished managed worktree: "+str(path))
+    git(top,"worktree","remove","--force","--force",str(path),lock=lock)
+    if path.is_symlink():path.unlink()
+    elif path.exists():shutil.rmtree(path)
+    # Git refuses to remove a directory whose .git file is missing, but not a registration whose directory is.
+    if _listed(top,path):git(top,"worktree","remove","--force","--force",str(path),lock=lock)
+
+
+def _settle_interrupted(s,todo_id,held,lock):
+    """Settle this Todo's unfinished creations from Git facts, whichever commit the interruption came after."""
+    unfinished=("SELECT * FROM actions WHERE todo_id=? AND kind='worktree' AND json_extract(intent,'$.op')='create' AND "
+                "(state IN ('prepared','unknown') OR id IN (SELECT action_id FROM worktrees WHERE state='creating'))")
+    for found in s.rows(unfinished,(todo_id,)):
+        path=Path(decode(found["target"])["path"])
+        with nullcontext(lock) if path==held else worktree_lock(s,path) as own:
+            a=s.row(unfinished+" AND id=?",(todo_id,found["id"]))
+            if not a:continue
+            key,top,intent=a["id"],decode(a["target"])["repo"],decode(a["intent"])
+            # Git starts only after this action has reserved the path. Someone else may own it by now.
+            if not s.row("SELECT 1 FROM worktrees WHERE path=? AND action_id=? AND state='creating'",(str(path),key)):
+                _settle(s,key,"cancelled" if a["state"]=="prepared" else "absent",{"evidence":"checkout never started"},path,None)
+                continue
+            if path.exists() and not _common(top):raise Conflict("cannot read repository "+top+"; worktree "+str(path)+" is kept")
+            facts=_finished(top,path,intent["branch"])
+            if facts:
+                _settle(s,key,"confirmed",{**facts,"recovered":True},path,"owned")
+            else:
+                _discard(s,top,path,own)
+                _settle(s,key,"cancelled" if a["state"]=="prepared" else "absent",{"evidence":"unfinished checkout removed after interruption"},path,None)
+
+
+def _creating(s,path,todo_id,top,branch,commit,key):
+    s.db.execute("INSERT OR REPLACE INTO worktrees(path,todo_id,repo,branch,base,state,action_id,updated) VALUES(?,?,?,?,?,'creating',?,?)",
+                 (str(path),todo_id,top,branch,commit,key,now()))
+
+
 def create_worktree(s,todo_id,repo,commit,name,*,authorization=None,generation=None,revision=None,wake=None):
-    """Create <profile>/worktrees/<name> on new branch chief/<name> at an exact commit."""
+    """Create <profile>/worktrees/<name> on branch chief/<name> at an exact commit."""
     if not NAME.fullmatch(name or ""):raise Conflict("worktree name must be a simple directory name")
+    path=s.root/"worktrees"/name
+    with worktree_lock(s,path) as lock:
+        _settle_interrupted(s,todo_id,path,lock)
+        return _create(s,todo_id,repo,commit,path,lock,authorization,generation,revision,wake)
+
+
+def fetch_origin(repo,*refs):
+    from .delivery import _said
+    fetched=git(repo,"fetch","origin",*refs)
+    if fetched.returncode:raise Conflict("git fetch "+" ".join(("origin",*refs))+" failed: "+_said(fetched.stderr)[-300:])
+
+
+def ensure_worktree(s,todo_id,repo,name,*,generation,revision):
+    """The Todo's owned worktree, created from the fetched origin/main when it has none."""
+    fetch_origin(repo)
+    path=s.root/"worktrees"/name
+    with worktree_lock(s,path) as lock:
+        _settle_interrupted(s,todo_id,path,lock)
+        owned=s.row("SELECT * FROM worktrees WHERE todo_id=? AND state='owned'",(todo_id,))
+        if owned:return owned
+        commit=_read(repo,"rev-parse","--verify","--quiet","refs/remotes/origin/main^{commit}")
+        return _create(s,todo_id,repo,commit,path,lock,None,generation,revision,None)
+
+
+def _create(s,todo_id,repo,commit,path,lock,authorization,generation,revision,wake):
     if not SHA.fullmatch(commit or ""):raise Conflict("worktree base must be an exact 40-hex commit id")
     if not Path(repo).is_absolute():raise Conflict("repo must be an explicit absolute path")
     top=_read(repo,"rev-parse","--show-toplevel")
@@ -222,39 +347,33 @@ def create_worktree(s,todo_id,repo,commit,name,*,authorization=None,generation=N
     if pipeline and pipeline.get("id")==ROOK and pipeline.get("ownerTodoId") in (None,todo_id):
         if _read(top,"rev-parse","--verify","--quiet","refs/remotes/origin/main^{commit}")!=commit:
             raise Conflict("Rook development worktree must start at the locally fetched origin/main; refresh main before creating it")
-    path=s.root/"worktrees"/name;branch="chief/"+name
+    branch="chief/"+path.name
     if path.parent.is_symlink() or path.parent.resolve()!=path.parent:
         raise Conflict("managed worktree parent is not the private profile directory")
-    target={"repo":top,"path":str(path)};intent={"op":"create","commit":commit,"branch":branch}
-    key=action_key(todo_id,0,"worktree",target,intent)
     row=s.row("SELECT * FROM worktrees WHERE path=?",(str(path),))
     if row and row["state"]=="owned" and (row["todo_id"],row["repo"],row["base"],row["branch"])==(todo_id,top,commit,branch):
         return row
-    if row and row["state"]=="creating":
-        # An interrupted creation: settle it from actual Git facts, never by retrying blindly.
-        if row["action_id"]!=key:raise Conflict("another creation of this path is unresolved")
-        facts=checkout_facts(top,path)
-        if facts and facts["head"]==commit and facts["branch"]==branch:
-            return _settle(s,key,"confirmed",{**facts,"recovered":True},path,"owned")
-        if path.exists() or _branch_exists(top,branch):raise Conflict("interrupted creation left partial state; inspect "+str(path))
-        _settle(s,key,"absent",{"evidence":"no checkout or branch after interruption"},path,None)
-    elif row and row["state"]!="removed":
+    if row and row["state"]!="removed":
         raise Conflict("path is already managed as "+row["state"])
     if path.exists() or os.path.lexists(path):raise Conflict("path exists and is not a managed worktree")
-    if _branch_exists(top,branch):raise Conflict("branch "+branch+" already exists; choose another name")
+    existing=_branch_exists(top,branch)
+    if existing and git(top,"merge-base","--is-ancestor","refs/heads/"+branch,commit).returncode:
+        raise Conflict("分支上有没合入的提交: "+branch)
+    target={"repo":top,"path":str(path)};intent={"op":"create","commit":commit,"branch":branch}
+    cleaned=_last_action(s,path,"remove")
+    if cleaned:intent["after_cleanup"]=cleaned
+    key=action_key(todo_id,0,"worktree",target,intent)
     _admit(s,key,todo_id,target,intent,authorization,generation,revision,wake)
-    with s.tx():
-        s.db.execute("INSERT OR REPLACE INTO worktrees(path,todo_id,repo,branch,base,state,action_id,updated) VALUES(?,?,?,?,?,'creating',?,?)",
-                     (str(path),todo_id,top,branch,commit,key,now()))
+    with s.tx():_creating(s,path,todo_id,top,branch,commit,key)
     path.parent.mkdir(mode=0o700,exist_ok=True)
-    p=git(top,"worktree","add","-b",branch,str(path),commit)
-    facts=checkout_facts(top,path)
-    if facts and facts["head"]==commit and facts["branch"]==branch:
+    # Quiet, so Git does not die writing to the pipe of a killed caller.
+    p=git(top,"worktree","add","--quiet","-B" if existing else "-b",branch,str(path),commit,lock=lock)
+    facts=_finished(top,path,branch)
+    if facts:
         return _settle(s,key,"confirmed",facts,path,"owned")
-    if not path.exists() and not _branch_exists(top,branch):
-        _settle(s,key,"absent",{"error":p.stderr.strip()[-500:]},path,None)
-        raise Conflict("worktree not created: "+p.stderr.strip()[-300:])
-    raise Conflict("worktree creation "+key+" is uncertain; inspect "+str(path)+" before retrying")
+    _discard(s,top,path,lock)
+    _settle(s,key,"absent",{"error":p.stderr.strip()[-500:]},path,None)
+    raise Conflict("worktree not created: "+p.stderr.strip()[-300:])
 
 
 def _inside(cwd,path):
@@ -272,9 +391,27 @@ def _live_in(h,path,machine="*"):
     return found
 
 
+def _lane_idle(s,todo_id):
+    """The Todo's native lane and its Pipeline's, if it has them, must be readable and have no turn in flight."""
+    from . import native_execution
+    lane=native_execution.active_pipeline_lane(s,todo_id) or {}
+    own=s.row("SELECT 1 FROM inbox WHERE id=?",("direct-runtime:"+todo_id,)) and s.profile()["id"]+":"+todo_id
+    for task in filter(None,(own,lane.get("task"))):
+        try:pending=native_execution.local_request(native_execution.configured_socket() or "",{"op":"state","task":task})["pending"]
+        except Conflict as e:
+            if str(e)=="native_task_not_registered":continue
+            raise Conflict("cannot verify that no native Worker uses this worktree: "+str(e))
+        if pending:raise Conflict("a native Worker turn is still running in this worktree")
+
+
 def cleanup_worktree(s,h,path,ref,*,authorization=None,generation=None,revision=None,wake=None):
     """Remove an owned, clean worktree whose HEAD is integrated into ref. Keeps the branch; never forces."""
     path=Path(path)
+    with worktree_lock(s,path) as lock:
+        return _cleanup(s,h,path,ref,lock,authorization,generation,revision,wake)
+
+
+def _cleanup(s,h,path,ref,lock,authorization,generation,revision,wake):
     row=s.row("SELECT * FROM worktrees WHERE path=?",(str(path),))
     if not row or row["state"] not in ("owned","removing"):raise Conflict("not an owned managed worktree")
     top=row["repo"]
@@ -290,6 +427,7 @@ def cleanup_worktree(s,h,path,ref,*,authorization=None,generation=None,revision=
     except (HCError,KeyError,TypeError) as e:
         raise Conflict("cannot verify that no live terminal uses this worktree: "+str(e))
     if occupants:raise Conflict("live terminal "+occupants[0]+" is in this worktree")
+    _lane_idle(s,row["todo_id"])
     if s.row("SELECT id FROM actions WHERE todo_id=? AND state IN ('prepared','unknown') LIMIT 1",(row["todo_id"],)):
         raise Conflict("reconcile unresolved effects on this Todo first")
     facts=checkout_facts(top,path)
@@ -303,11 +441,13 @@ def cleanup_worktree(s,h,path,ref,*,authorization=None,generation=None,revision=
         raise Conflict("worktree HEAD "+facts["head"]+" is not integrated into "+ref)
     target={"repo":top,"path":str(path)}
     intent={"op":"remove","head":facts["head"],"ref":ref,"ref_commit":ref_commit}
+    created=_last_action(s,path,"create")
+    if created:intent["created_by"]=created
     key=action_key(row["todo_id"],0,"worktree",target,intent)
     _admit(s,key,row["todo_id"],target,intent,authorization,generation,revision,wake)
     with s.tx():
         s.db.execute("UPDATE worktrees SET state='removing',action_id=?,updated=? WHERE path=?",(key,now(),str(path)))
-    p=git(top,"worktree","remove",str(path))
+    p=git(top,"worktree","remove",str(path),lock=lock)
     if not path.exists() and not _listed(top,path):
         return _settle(s,key,"confirmed",{**intent,"removed":str(path),"branch_kept":_branch_exists(top,row["branch"])},path,"removed")
     if path.exists() and _listed(top,path):

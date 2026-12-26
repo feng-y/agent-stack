@@ -6,11 +6,12 @@ import time
 import unittest
 from unittest.mock import patch
 
-from chief_time import acceptance, delivery, followup, handoff, native_execution, native_pipeline, pipeline, pipeline_observed, rook, task_feedback
+from chief_time import acceptance, delivery, followup, handoff, lifecycle, native_execution, native_pipeline, pipeline, pipeline_observed, rook, task_feedback
 from chief_time.store import Conflict
 from test_delivery import A, B, DeliveryCase, FakeGitLab, HOST, IID, PROJECT
 import test_delivery_reconcile
 import test_dispatch_effect
+from test_lifecycle import FakeHC
 
 
 def new_goal(s, todo="work", goal="A different goal"):
@@ -184,6 +185,23 @@ class GoalRevisionDeliveryTests(unittest.TestCase):
             self.check(s, self.settled())
             self.assertEqual(["completed", "completed", "pending"], self.stages(s))
             self.assertEqual(self.wire.sends[-1], native_execution.active_pipeline_lane(s, "work")["task"])
+
+    def test_cleanup_refuses_while_the_turn_of_a_later_goal_runs(self):
+        with TemporaryDirectory() as d:
+            s, _, plan = self.goal(d)
+            new_goal(s)
+            self.check(s, "timer:hoopoe.followup:0")
+            self.agent.dispatch_effects(s, self.wire)
+            task = self.turn()[0]
+            self.assertEqual(s.profile()["id"] + ":work:2", task)
+            def cleanup():
+                return lifecycle.cleanup_worktree(s, FakeHC(), plan["worktree"], "chief/isolated", authorization="ok")["state"]
+            self.wire.sessions[task]["pending"] = [{"id": "turn"}]
+            with self.assertRaisesRegex(Conflict, "still running"):
+                cleanup()
+            self.assertTrue(Path(plan["worktree"]).is_dir())
+            self.wire.sessions[task]["pending"] = []
+            self.assertEqual("removed", cleanup())
 
     def routed(self, s, op):
         """The native task the user's command reaches."""

@@ -159,11 +159,12 @@ def observe_workers(s,h,stall_seconds=900):
 
 
 def tick(s,h):
-    from . import native_execution
+    from . import check_jobs, native_execution
     native_execution.refresh_configured(s)
     from .retirement import advance
     advance(s,h)
     observe_workers(s,h)
+    check_jobs.reconcile(s)
     p=s.profile()
     if p["mode"]!="auto" or not p["binding"]:
         s.set_health("automatic management "+p["mode"])
@@ -396,7 +397,19 @@ def watch_events(h,profile_id,changed,stop):
         stop.wait(5)
 
 
-def driver(s,h,interval,handoff_fd=None):
+def needs_attention(driver):
+    """Say when the Chief is not running yet; 2 when no Core will ever start it."""
+    state=(driver or {}).get("state")
+    if state=="waiting_for_core":
+        print(json.dumps({"notice":"Hoopoe Core is not running; run `hoopoe-core start` to run this Chief"}),file=sys.stderr)
+    elif state=="needs_driver":
+        print(json.dumps({"error":"Chief is not running: Hoopoe Core does not manage this Profile directory; keep `hoopoe-cli --root "
+                                  +shlex.quote(str(driver["root"]))+" driver` running yourself"},ensure_ascii=False),file=sys.stderr)
+        return 2
+    return 0
+
+
+def driver(s,h,interval,handoff_fd=None,with_core=False):
     # A separate non-LLM driver watches facts. The database is authoritative
     # even when the event stream disconnects or a process dies.
     path=s.root/"driver.lock"
@@ -415,7 +428,8 @@ def driver(s,h,interval,handoff_fd=None):
             raise Conflict("driver already running")
         from . import deployment
         if deployment.engine(s.root)=="superagent":
-            return deployment.supervise_superagent(s,lock)
+            return deployment.supervise_superagent(s,lock,with_core)
+        if with_core:raise Conflict("the Core runs only SuperAgent Drivers")
         instance=uuid.uuid4().hex
         release=deployment.installed_driver_release()
         deployment.heartbeat(s.root,interval,instance,release,reconciled=False)
@@ -549,7 +563,7 @@ GROUPS = {
     "派活给 Agent": "launch send bind unbind adopt recover-plan recover-worker worker-inbox reconcile-action resolve-effect",
     "对话": "chat group group-sync group-members group-message say post mail respond coordinate mention ack",
     "执行入口": "runtimes runtime-choices runtime-select runtime-register runtime-pin runtime-bindings magpie-connect profiles profile-add native-execution",
-    "授权": "grant-environment revoke-environment permission-show grant-permission revoke-permission dispatch-permission-show",
+    "授权": "grant-environment revoke-environment grant-mr revoke-mr permission-show grant-permission revoke-permission dispatch-permission-show",
     "代码和合入": "worktrees worktree-create worktree-cleanup delivery-target review-open review-status delivery-merge delivery-reconcile",
     "流程": "pipeline-bind pipeline-set pipeline-receipt pipeline-enter-review pipeline-return-development pipeline-observe-release pipeline-caster-preflight pipeline-caster-readback native-pipeline",
     "产物和记忆": "artifact-pin artifacts artifact-show artifact-rebuild note notes note-show forget-note",
@@ -732,6 +746,8 @@ def parser():
     p.add_argument("--outcome",choices=["confirmed","absent"],required=True);p.add_argument("--evidence",required=True)
     p=cmd("grant-environment");p.add_argument("--todo",required=True);p.add_argument("--runtime",choices=["claude-code"],required=True);p.add_argument("--home",required=True);p.add_argument("--claude-dir",required=True);p.add_argument("--operation",choices=["install"],required=True)
     cmd("revoke-environment","grant")
+    p=cmd("grant-mr","id","host","project");p.add_argument("--check",action="append",required=True)
+    cmd("revoke-mr","id")
     p=cmd("dispatch-permission-show");p.add_argument("--dispatch",required=True)
     p.add_argument("--generation",type=int,required=True);p.add_argument("--wake",required=True)
     p=cmd("permission-show");p.add_argument("--todo",required=True);p.add_argument("--worker",required=True)
@@ -741,7 +757,7 @@ def parser():
     p=cmd("note","id","kind","scope","body","source");p.add_argument("--generation",type=int)
     p=cmd("notes");p.add_argument("--scope")
     cmd("note-show","id");cmd("forget-note","id")
-    cmd("tick");p=cmd("driver");p.add_argument("--interval",type=float,default=300);p.add_argument("--handoff-fd",type=int,help=argparse.SUPPRESS)
+    cmd("tick");p=cmd("driver");p.add_argument("--interval",type=float,default=300);p.add_argument("--handoff-fd",type=int,help=argparse.SUPPRESS);p.add_argument("--with-core",action="store_true",help=argparse.SUPPRESS)
     cmd("start-driver")
     p=cmd("rollout-driver");p.add_argument("--wait",type=float,default=0,metavar="SECONDS");p.add_argument("--retry",action="store_true")
     p=cmd("doctor");p.add_argument("--runtime-profile")
@@ -791,11 +807,11 @@ def main():
             elif c=="runtime-choices":
                 out(execution_choices.discover(CATALOG))
             elif c=="magpie-connect":
-                if os.environ.get("HC_TERMINAL_ID"):
+                if group_chat.agent_shell():
                     raise Conflict("configure Magpie from a separate operator shell")
                 out(execution_choices.configure_gateway(CATALOG,a.port,a.key_file))
             elif c=="runtime-register":
-                if os.environ.get("HC_TERMINAL_ID"):
+                if group_chat.agent_shell():
                     raise Conflict("register Runtimes from a separate operator shell")
                 out(runtime_catalog.register(CATALOG,a.name,a.kind,a.executable,json.loads(a.args_json)))
             else:
@@ -900,7 +916,7 @@ def main():
     h=HC()
     try:
         automatic_add = c=="add" and a.generation is not None
-        if os.environ.get("HC_TERMINAL_ID") and a.goal_profile and (c in ("start","bind","unbind","answer","goal-accept","transfer-todo") or (c=="add" and not automatic_add)):
+        if group_chat.agent_shell() and a.goal_profile and (c in ("start","bind","unbind","answer","goal-accept","transfer-todo") or (c=="add" and not automatic_add)):
             # Setup/handoff must come from a user's local CLI or Herdr.
             raise Conflict("set up local Goal ownership from a user shell outside hc")
         if c in ("start","answer","bind","unbind","transfer-todo","goal-confirm","goal-discard","goal-accept","pipeline-bind") or (c in ("add","update") and a.generation is None):
@@ -915,7 +931,9 @@ def main():
             group_chat.human_only(s);out(identity.attach(s,h,a.member,a.address));page(s);return 0
         if c=="start":
             group_chat.human_only(s)
-            if a.engine=="superagent":out(deployment.start_superagent(s,h))
+            if a.engine=="superagent":
+                result=deployment.start_superagent(s,h)
+                out(result);page(s);return needs_attention(result.get("driver"))
             else:
                 from .runtime_catalog import bindings
                 selected=a.profile
@@ -924,7 +942,7 @@ def main():
                 out(deployment.start(s,h,a.terminal,selected,a.cwd,not a.manual,a.replace,a.pi_ref))
             page(s);return 0
         if c=="native-pipeline":
-            if os.environ.get("HC_TERMINAL_ID"):
+            if group_chat.agent_shell():
                 raise Conflict("native Pipeline requires local operator invocation")
             from . import native_execution, native_pipeline
             path=a.socket or native_execution.configured_socket()
@@ -948,7 +966,7 @@ def main():
                     out(result);return 0
                 time.sleep(1)
         if c=="native-execution":
-            if os.environ.get("HC_TERMINAL_ID"):
+            if group_chat.agent_shell():
                 raise Conflict("native execution currently accepts local operator input only")
             from . import native_execution
             path=a.socket or native_execution.configured_socket()
@@ -964,7 +982,7 @@ def main():
             out(native_execution.command(s,a.id,a.operation,body,lambda req:native_execution.local_request(path,req)))
             return 0
         if c=="takeover":
-            if os.environ.get("HC_TERMINAL_ID"):
+            if group_chat.agent_shell():
                 raise Conflict("takeover requires a local operator shell outside hc")
             group_chat.human_only(s)
             out(deployment.takeover(s,a.generation,a.reason));page(s);return 0
@@ -1131,13 +1149,13 @@ def main():
         elif c in ("pipeline-caster-readback","pipeline-caster-preflight"):
             from .caster_observed import observe,preflight
             group_chat.human_only(s)
-            if os.environ.get("HC_TERMINAL_ID"):
+            if group_chat.agent_shell():
                 raise Conflict("Caster release callback requires a local operator shell")
             out(observe(s,a.id,a.stage,a.deployment) if c=="pipeline-caster-readback" else preflight(s,a.id,a.stage,a.commit))
         elif c=="pipeline-observe-release":
             from .pipeline_observed import record_release
             group_chat.human_only(s)
-            if os.environ.get("HC_TERMINAL_ID"):
+            if group_chat.agent_shell():
                 raise Conflict("release observation requires a local operator shell")
             with open(a.file,encoding="utf-8") as f:
                 data=f.read(16385)
@@ -1168,7 +1186,7 @@ def main():
                 actor(s,h,a.generation)
                 coordinator=(a.generation,a.wake)
             else:
-                if os.environ.get("HC_TERMINAL_ID"):
+                if group_chat.agent_shell():
                     raise Conflict("Pipeline takeover requires a local operator shell outside hc")
                 group_chat.human_only(s)
             b=handoff.meta(s.root).get("pipeline")
@@ -1493,6 +1511,10 @@ def main():
             out({**s.grant_environment(a.todo,platform.node(),a.runtime,home,claude_dir,a.operation,health["version"],fingerprint),"doctor":health})
         elif c=="revoke-environment":
             group_chat.human_only(s);s.revoke_environment(a.grant);out({"revoked":a.grant})
+        elif c in ("grant-mr","revoke-mr"):
+            from . import chief_mr
+            group_chat.human_only(s)
+            out(chief_mr.grant(s,a.id,a.host,a.project,a.check) if c=="grant-mr" else chief_mr.revoke(s,a.id))
         elif c=="dispatch-permission-show":
             from .native_approval import dispatch_approval
             actor(s,h,a.generation)
@@ -1522,7 +1544,7 @@ def main():
             if s.row("SELECT id FROM actions WHERE id=? AND kind='merge'",(a.action,)):
                 raise Conflict("use delivery-reconcile for actual remote merge evidence")
             if s.row("SELECT id FROM actions WHERE id=? AND kind='push'",(a.action,)):
-                raise Conflict("the native Pipeline reconciles the original GitLab MR action by readback")
+                raise Conflict("Core reconciles the original GitLab MR action by readback; a person settles an unknown hoopoe.open_mr with resolve-effect")
             if s.row("SELECT id FROM actions WHERE id=? AND kind='retire'",(a.action,)):
                 raise Conflict("retirement is verified by hc terminal readback, never by a manual success claim")
             if a.state=="confirmed" and s.row("SELECT id FROM actions WHERE id=? AND kind='rook'",(a.action,)):
@@ -1532,7 +1554,8 @@ def main():
             s.action_result(a.action,a.state,{"evidence":a.evidence});out({"action":a.action,"state":a.state})
         elif c=="resolve-effect":
             group_chat.human_only(s)
-            out(s.queue_effect_resolution(a.todo,a.operation,a.outcome,a.evidence))
+            queued=s.queue_effect_resolution(a.todo,a.operation,a.outcome,a.evidence)
+            out({**queued,"next":"MR 还没有登记。结算之后运行 delivery-target 登记它"} if a.outcome=="confirmed" and a.operation.endswith(":open_mr") else queued)
         elif c=="note":
             if a.generation is not None:actor(s,h,a.generation)
             s.note(a.id,a.kind,a.scope,a.body,a.source);out({"note":a.id})
@@ -1557,9 +1580,10 @@ def main():
                 out(tick(s,h))
         elif c=="driver":
             if a.interval<1:raise Conflict("interval must be >= 1 second")
-            driver(s,h,a.interval,a.handoff_fd)
+            driver(s,h,a.interval,a.handoff_fd,a.with_core)
         elif c=="start-driver":
-            out(deployment.start_driver(s,h))
+            result=deployment.start_driver(s,h)
+            out(result);return needs_attention(result)
         elif c=="rollout-driver":
             if not 0<=a.wait<=300:raise Conflict("rollout wait must be between 0 and 300 seconds")
             deadline=time.monotonic()+a.wait

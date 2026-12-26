@@ -167,10 +167,8 @@ def select(root, role):
     return select_exact(root,bound)
 
 
-def select_exact(root, bound, native_session=None):
-    """Use the immutable dispatch version, not a newer role binding, on recovery."""
+def bound_record(root, bound):
     from .core_peer import identity
-    from .execution_choices import argv_for
     bound={k:v for k,v in bound.items() if k!="role"}
     validate_bindings({"dispatch":bound})
     catalog=Path(root).parent
@@ -184,7 +182,14 @@ def select_exact(root, bound, native_session=None):
     state=public(record)["entryStatus"]
     if state!="entry-verified":
         raise Conflict("Runtime " + record["ref"] + " is " + state + "; no fallback to another version")
-    return {**bound,"argv":argv_for(catalog,record,native_session)}
+    return record
+
+
+def select_exact(root, bound, native_session=None):
+    """Use the immutable dispatch version, not a newer role binding, on recovery."""
+    from .execution_choices import argv_for
+    record=bound_record(root,bound)
+    return {**{k:v for k,v in bound.items() if k!="role"},"argv":argv_for(Path(root).parent,record,native_session)}
 
 
 def pin(root, role, ref, expected=None, enforce_expected=False, replace_stopped=False):

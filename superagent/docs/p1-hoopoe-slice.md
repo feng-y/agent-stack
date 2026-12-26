@@ -73,7 +73,8 @@ Executor contract (`EffectExecutor`):
 - `execute(effect)`: returns `confirmed` with a receipt, or `failed` only when it can prove the
   external call did not happen (`retryable` decides retry). Throwing means unknown.
 - `status(effect)` (optional): `confirmed`, `absent` or `unknown`. It may answer `absent` only when
-  no earlier execute can still land (for HC: after the send's draft-wait horizon). Without
+  no earlier execute can still land (for HC: after the send's draft-wait horizon). An `absent` may
+  carry an `error` with the reason; it becomes the effect's `error` and reaches its receipt event. Without
   `status` and without `idempotent`, `unknown` waits for `SuperAgent.resolveEffect` by a person.
 
 ## 3. Invariants (checked by `formal/component/Effect.tla`)

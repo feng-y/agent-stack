@@ -1,4 +1,5 @@
 import { waitForWriterExit } from './writer-exit.js';
+import { identify } from './process.js';
 import { fileURLToPath } from "node:url";
 import { claudeInputId } from "./claude-receipt.js";
 import { spawn } from "node:child_process";
@@ -46,8 +47,9 @@ export async function openClaude(options: NativeOpen, emit: NativeEmit): Promise
   const relay = options.claudeReceiptDir;
   const child = spawn(relay ? process.execPath : options.executable,
     relay ? [fileURLToPath(new URL('./claude-relay.js',import.meta.url)),relay,sessionId,auto?"auto":"",options.executable,...launch] : launch,
-    { cwd: options.cwd, env: options.env ?? process.env, stdio: ["pipe", "pipe", "pipe"], shell: false });
-  child.stderr.resume(); // Native stderr may contain sensitive local configuration.
+    { cwd: options.cwd, env: options.env ?? process.env, stdio: ["pipe", "pipe", "ignore"], shell: false }); // Native stderr may contain sensitive local configuration.
+  const processes = child.pid ? [identify(child.pid)] : [];
+  if (child.pid) options.onSpawn?.([...processes]);
   const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
   type Pending = { ok: (response: Json) => void; fail: (error: Error) => void; timer: NodeJS.Timeout };
   const controls = new Map<string, Pending>();
@@ -116,6 +118,11 @@ export async function openClaude(options: NativeOpen, emit: NativeEmit): Promise
     let packet: Json;
     try { packet = object(JSON.parse(line)); } catch {
       stop("Claude Code emitted invalid stream-json");
+      return;
+    }
+    if (relay && processes.length === 1 && packet.type === "claude_process" && typeof packet.pid === "number") {
+      processes.push(identify(packet.pid));
+      options.onSpawn?.([...processes]);
       return;
     }
     if (packet.type === "control_response") {

@@ -10,7 +10,7 @@ import time
 import fcntl
 import uuid
 
-from .store import Conflict, now, encode, decode, QUIET_PATROL_WAKES
+from .store import Conflict, now, encode, decode, engine, QUIET_PATROL_WAKES
 from .bridge import HCError
 from .native_reader import (UUID,MARKER,READ_BYTES,text_of,ts,parse_record,roots,format_for,session_id,exact_paths,tail_records,candidates,exact,scan,read_exact,survey_records)
 
@@ -62,7 +62,14 @@ def resolve(s,mention,automatic=False):
     return matches[0]
 
 
+def agent_shell():
+    """The hc terminal or native host Worker this command runs in, if any."""
+    return os.environ.get("HC_TERMINAL_ID") or os.environ.get("HOOPOE_NATIVE_WORKER")
+
+
 def human_only(s):
+    if os.environ.get("HOOPOE_NATIVE_WORKER"):
+        raise Conflict("this command belongs to a person, not a native Worker")
     term=os.environ.get("HC_TERMINAL_ID")
     if term and any(m["address"]==term for m in members(s)):
         raise Conflict("human group input must come from a separate user terminal, not a managed agent")
@@ -70,6 +77,8 @@ def human_only(s):
 
 def human_only_in(catalog):
     """The same rule for a write that belongs to the whole catalog: no Agent of any Thread may make it."""
+    if os.environ.get("HOOPOE_NATIVE_WORKER"):
+        raise Conflict("this command belongs to a person, not a native Worker")
     term=os.environ.get("HC_TERMINAL_ID")
     if not term:
         return
@@ -480,6 +489,7 @@ def sync(s,h):
         for m in members(s):
             try:count+=sync_member(s,h,m)
             except (OSError,ValueError,Conflict,HCError):continue
+        if engine(s.root)=="superagent":return count
         for r in s.rows("SELECT * FROM binding_history WHERE native_session IS NOT NULL ORDER BY retired_at DESC LIMIT 100"):
             b=decode(r["binding"])
             if b.get("address","").startswith("detached:"):continue
@@ -509,7 +519,6 @@ def timeline(s,limit=120,todo=None,thread=None,include_patrol=False):
     # One canonical copy of each direction: human input, action, native record,
     # management disposition. No model-generated imitation of Worker speech.
     rows=[]
-    from .store import engine
     from .worker_inbox import receipt as worker_receipt
     superagent=engine(s.root)=="superagent"
     visible_native="" if include_patrol else " AND NOT ("+PATROL_RECORD+")"

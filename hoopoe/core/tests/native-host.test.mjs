@@ -270,11 +270,13 @@ test('wait returns on the settled receipt itself, not on a poll, and times out w
   assert.deepEqual(await host.wait('dev',cursor,30),{settled:null},'no receipt: the wait times out');
   const started=Date.now();
   const waiting=host.wait('dev',cursor,10_000);
+  setTimeout(()=>emit({kind:'settled',turnId:'a',outcome:'unknown'}),10);
   setTimeout(()=>emit({kind:'settled',turnId:'a',outcome:'succeeded'}),20);
   const {settled}=await waiting;
   assert.ok(Date.now()-started<1000,'woken by the receipt, not by the 10 s deadline');
   assert.equal(settled.turn,'a');
-  assert.ok(settled.sequence>cursor);
+  const receipt=host.inspect('dev').events.find(e=>e.sequence===settled.sequence).event;
+  assert.equal(receipt.outcome,'succeeded','an unconfirmed end is not a receipt');
   assert.deepEqual(await host.wait('dev',cursor,10_000),{settled},'a receipt already after the cursor returns at once');
   assert.deepEqual(await host.wait('dev',settled.sequence,0),{settled:null});
   await host.submit('dev','b','Repair',1);
