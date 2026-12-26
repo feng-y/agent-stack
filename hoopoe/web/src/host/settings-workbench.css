@@ -62,8 +62,12 @@
 
 /* One grid for every row on the execution page, so names, entries, models and states line up between sections. */
 .peer-settings-v4 .peer-exec-row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) 96px; align-items: center; gap: 4px 16px; min-block-size: 48px; box-sizing: border-box; padding-block: 8px; border-block-end: 1px solid var(--peer-line); font-size: 13px; }
+.peer-settings-v4 form.peer-exec-row { grid-template-columns: minmax(0, 1fr) repeat(2, minmax(0, 1fr)) minmax(0, 1.35fr); }
+.peer-settings-v4 .peer-exec-row > label { display: grid; gap: 4px; min-width: 0; color: var(--peer-muted); font-size: 12px; }
+.peer-settings-v4 .peer-exec-row > label :is(input, select) { width: 100%; min-width: 0; color: var(--peer-text); }
 .peer-settings-v4 .peer-exec-row b { font-size: 14px; font-weight: 500; }
 .peer-settings-v4 .peer-exec-row > div > small { display: block; color: var(--peer-muted); font-size: 12px; }
+.peer-entry { grid-column: 2 / -1; color: var(--peer-muted); font-size: 12px; }
 .peer-settings-v4 .peer-exec-row > p { grid-column: 2 / -1; margin: 0; }
 .peer-settings-v4 .peer-exec-row > .peer-provider-actions { grid-column: 2 / -1; padding-block-start: 4px; }
 .peer-settings-v4 .peer-exec-row[data-off] { color: var(--peer-muted); }
@@ -90,8 +94,8 @@
   .peer-apple .peer-settings-nav { flex-flow: row nowrap; overflow-x: auto; border-inline-end: 0; border-block-end: 1px solid var(--peer-line); }
   .peer-settings-nav > :is(button, span) { flex: none; }
   .peer-settings-v4 { padding: 20px 16px; scrollbar-gutter: auto; }
-  .peer-settings-v4 :is(.peer-settings-grid, .peer-settings-template-layout, .peer-exec-row) { grid-template-columns: minmax(0, 1fr); }
-  .peer-settings-v4 .peer-exec-row > :is(p, .peer-provider-actions) { grid-column: 1; }
+  .peer-settings-v4 form.peer-exec-row, .peer-settings-v4 :is(.peer-settings-grid, .peer-settings-template-layout, .peer-exec-row) { grid-template-columns: minmax(0, 1fr); }
+  .peer-settings-v4 .peer-exec-row > :is(p, .peer-provider-actions, .peer-entry) { grid-column: 1; }
 }
 
 /* Hoopoe's settings inside another application's page. */

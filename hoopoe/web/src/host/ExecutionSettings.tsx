@@ -7,12 +7,70 @@ import { useRead } from './useRead.ts';
 
 type Choice = RuntimeChoicesDto['choices'][number];
 type Role = 'chief' | 'development';
-export const RUNTIME_GROUPS = [['native', '原生'], ['magpie', 'Magpie'], ['custom', '自定义']] as const;
 const ROLES = [['chief', '主控', '理解目标，拆分和安排工作，盯进度'], ['development', '开发', '写代码，跑测试']] as const;
 const KIND: Record<string, string> = { codex: 'Codex', 'claude-code': 'Claude Code' };
 
 // A custom entry is chosen by its exact version; the others by where the model comes from.
 export const choiceId = (saved?: RuntimeBindingDto) => !saved ? '' : saved.source === 'native' || saved.source === 'magpie' ? `${saved.source}:${saved.kind}` : saved.ref;
+
+const providerOf = (id: string) => id.includes('/') ? id.slice(0, id.indexOf('/')) : '';
+
+export function ModelFields({ choices, choice, model, provider, disabled, prefix = '', change }: {
+  choices: Choice[]; choice: string; model: string; provider?: string; disabled: boolean; prefix?: string;
+  change: (choice: string, model: string, provider?: string) => void;
+}) {
+  const entry = choices.find(c => c.id === choice);
+  const kind = entry?.kind ?? '';
+  const native = choices.find(c => c.source === 'native' && c.kind === kind);
+  const gateway = choices.find(c => c.source === 'magpie' && c.kind === kind);
+  const commands = choices.filter(c => c.source === 'custom' && c.kind === kind);
+  const runtimes = new Set(choices.map(c => c.kind));
+  const configured = !model && provider === undefined && entry?.source !== 'magpie' && entry?.configuredProvider;
+  const viaGateway = entry?.source === 'magpie' || Boolean(configured);
+  const current = configured ? entry?.configuredModel ?? '' : model;
+  const selected = provider ?? (configured || (viaGateway ? providerOf(model) : entry?.source === 'custom' ? ':custom' : ':native'));
+  const providers = new Set(gateway?.models.map(m => providerOf(m.id)));
+  const models = viaGateway ? gateway?.models.filter(m => providerOf(m.id) === selected) ?? [] : entry?.models ?? [];
+  const unavailable = current && !models.some(m => m.id === current);
+  const custom = entry?.source === 'custom';
+  return <>
+    <label>Runtime<select aria-label={prefix + 'Runtime'} disabled={disabled} value={kind} onChange={e => {
+      const next = e.target.value;
+      const target = choices.find(c => c.kind === next && c.source === 'native' && c.ready)
+        ?? choices.find(c => c.kind === next && c.ready);
+      change(target?.id ?? '', '');
+    }}>
+      <option value="" disabled={!prefix}>{choice && !entry ? '入口已失效' : '选择 Runtime'}</option>
+      {[...runtimes].map(k => <option key={k} value={k} disabled={!choices.some(c => c.kind === k && c.ready)}>{KIND[k] ?? k}</option>)}
+    </select></label>
+    {entry && <>
+      <label>Provider<select aria-label={prefix + 'Provider'} disabled={disabled} value={selected} onChange={e => {
+        const value = e.target.value;
+        if (value === ':native' && native) change(native.id, '', value);
+        else if (gateway) change(gateway.id, '', value);
+      }}>
+        {native && <option value=":native" disabled={!native.ready}>原生配置</option>}
+        {selected === ':custom' && <option disabled value=":custom">由入口管理</option>}
+        {viaGateway && !providers.has(selected) && <option disabled value={selected}>{selected || '选择 Provider'}（不可用）</option>}
+        {gateway && <optgroup label="Magpie">{[...providers].map(key =>
+          <option key={key} value={key} disabled={!gateway.ready}>{key || '未分组'}</option>)}</optgroup>}
+      </select></label>
+      <label>模型<select aria-label={prefix + '模型'} disabled={disabled || (viaGateway ? !gateway?.ready : custom)}
+        value={unavailable ? '' : current} onChange={e => change(viaGateway ? gateway!.id : entry.id, e.target.value, selected)}>
+        <option value="">{viaGateway ? '选择模型…' : custom ? '由入口管理' : '程序自己的默认模型'}</option>
+        {models.map(m => <option key={m.id} value={m.id}>{viaGateway && selected ? m.id.slice(selected.length + 1) : m.label}</option>)}
+      </select></label>
+      {unavailable && <p role="status">原模型 {current} 已不在列表中，请重新选择。</p>}
+      {commands.length > 0 && <details className="peer-entry"><summary>入口 · {entry.name}</summary>
+        <label>已配置的入口<select aria-label={prefix + '已配置的入口'} disabled={disabled}
+          value={custom ? entry.id : ''} onChange={e => change(e.target.value, '')}>
+          <option value="" disabled>选择已有入口</option>
+          {commands.map(c => <option key={c.id} value={c.id} disabled={!c.ready}>{c.name}</option>)}
+        </select></label>
+      </details>}
+    </>}
+  </>;
+}
 
 export function ExecutionSettings({ machine, label }: { machine: string; label: string }) {
   const [load] = useState(() => (signal: AbortSignal) => peers.choices(machine, signal));
@@ -45,17 +103,20 @@ export function ExecutionSettings({ machine, label }: { machine: string; label: 
           {ROLES.map(([role, name, job]) => <DefaultRow key={role} {...{ machine, role, name, job, data, down, reload }}/>)}
         </div>
       </section>
+      <MagpieSettings {...{ machine, data, down, reload, row }}/>
       <section className="peer-settings-card" aria-label="可用的执行入口">
         <h2>这台机器上的程序</h2>
         <p>展开模型，点「主控」或「开发」就会用它。</p>
         <ul className="peer-exec-table">
-          {data.choices.filter(c => c.source !== 'magpie').map(row)}
+          {data.choices.filter(c => c.source === 'native').map(row)}
         </ul>
         <p className="peer-settings-note">「可用」表示在这台机器上找到了程序，没有检查登录和实际调用。</p>
         {note && <p role="status">{note}</p>}
-        <AddProgram machine={machine} disabled={down} onAdded={reload}/>
+        <details><summary>高级 · 已配置的入口</summary>
+          <ul className="peer-exec-table">{data.choices.filter(c => c.source === 'custom').map(row)}</ul>
+          <AddProgram machine={machine} disabled={down} onAdded={reload}/>
+        </details>
       </section>
-      <MagpieSettings {...{ machine, data, down, reload, row }}/>
     </>}
   </>;
 }
@@ -64,7 +125,7 @@ function DefaultRow({ machine, role, name, job, data, down, reload }: {
   machine: string; role: Role; name: string; job: string; data: RuntimeChoicesDto; down: boolean; reload: () => void;
 }) {
   const saved = data.defaults?.[role];
-  const [edit, setEdit] = useState<{ choice: string; model: string; expect: string }>();
+  const [edit, setEdit] = useState<{ choice: string; model: string; provider?: string; expect: string }>();
   const [feedback, setFeedback] = useState('');
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
@@ -73,7 +134,7 @@ function DefaultRow({ machine, role, name, job, data, down, reload }: {
   const entry = data.choices.find(c => c.id === choice);
   const changed = Boolean(edit) && (choice !== choiceId(saved) || model !== (saved?.model ?? ''));
   const valid = !choice || Boolean(entry?.ready && (entry.modelPolicy !== 'required' || model) && (!model || entry.models.some(m => m.id === model)));
-  const change = (next: { choice: string; model: string }) => { setEdit({ ...next, expect: edit?.expect ?? saved?.ref ?? '' }); setFeedback(''); };
+  const change = (next: { choice: string; model: string; provider?: string }) => { setEdit({ ...next, expect: edit?.expect ?? saved?.ref ?? '' }); setFeedback(''); };
   const save = async () => {
     if (lock.current || !edit || !valid || down) return;
     lock.current = true; setBusy(true); setFeedback('');
@@ -87,20 +148,8 @@ function DefaultRow({ machine, role, name, job, data, down, reload }: {
   const off = busy || down || data.defaults === undefined;
   return <form className="peer-exec-row" aria-label={name + '的默认执行'} onSubmit={e => { e.preventDefault(); void save(); }}>
     <div><b>{name}</b><small>{job}</small></div>
-    <select aria-label={name + '的执行入口'} disabled={off} value={choice} onChange={e => change({ choice: e.target.value, model: '' })}>
-      <option value="">还没有选</option>
-      {choice && !entry && <option value={choice} disabled>{choice.split('@')[0]}（已失效）</option>}
-      {RUNTIME_GROUPS.map(([group, title]) => <optgroup key={group} label={title}>
-        {data.choices.filter(c => c.source === group).map(c => <option key={c.id} value={c.id} disabled={!c.ready}>{c.name}{!c.ready && '（不可用）'}</option>)}
-      </optgroup>)}
-    </select>
-    {entry && entry.modelPolicy !== 'hidden'
-      ? <select aria-label={name + '的模型'} disabled={off} value={model} onChange={e => change({ choice, model: e.target.value })}>
-        <option value="">{entry.modelPolicy === 'optional' ? '程序自己的默认模型' : '选择模型…'}</option>
-        {model && !entry.models.some(m => m.id === model) && <option value={model} disabled>{model}（已下线）</option>}
-        {entry.models.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
-      </select>
-      : <span className="peer-muted">{entry ? '模型由这个命令决定' : ''}</span>}
+    <ModelFields choices={data.choices} prefix={name + '的'} choice={choice} model={model} provider={edit?.provider}
+      disabled={off} change={(choice, model, provider) => change({ choice, model, provider })}/>
     {changed && <div className="peer-provider-actions">
       <button type="submit" className="ct-button" disabled={off || !valid}>{busy ? '正在保存…' : '保存'}</button>
       <button type="button" className="ct-button" disabled={busy} onClick={() => setEdit(undefined)}>取消</button>
@@ -133,9 +182,10 @@ type Use = (role: Role, model: string) => void;
 function EntryRow({ choice, defaults, off, onUse, remove }: { choice: Choice; defaults: RuntimeChoicesDto['defaults']; off: boolean; onUse: Use; remove: ReactNode }) {
   const roles = ROLES.filter(([role]) => choiceId(defaults?.[role]) === choice.id), usedBy = roles.map(([, name]) => name);
   return <li className="peer-exec-row" data-off={!choice.ready || undefined}>
-    <div><b>{choice.name}</b>{usedBy.map(name => <span key={name} className="peer-exec-tag">{name}默认</span>)}</div>
+    <div><b>{choice.name}</b>{usedBy.map(name => <span key={name} className="peer-exec-tag">{name}默认</span>)}
+      {choice.configuredModel && <small>{choice.configuredModel.replace('/', ' / ')}</small>}</div>
     <span>{choice.source === 'native' ? '原生程序' : choice.source === 'magpie' ? '经过 Magpie' : `自定义命令，运行 ${KIND[choice.kind] ?? choice.kind}`}</span>
-    {choice.models.length ? <Models choice={choice} defaults={defaults} off={off || !choice.ready} onUse={onUse}/> : <span className="peer-muted">{!choice.ready ? '' : choice.source === 'native' ? '程序自己的默认模型' : '模型由这个命令决定'}</span>}
+    {choice.models.length ? <Models choice={choice} defaults={defaults} off={off || !choice.ready} onUse={onUse}/> : <span className="peer-muted">{!choice.ready ? '' : choice.source === 'native' ? '程序自己的默认模型' : choice.configuredModel ? '沿用命令配置' : '模型由这个命令决定'}</span>}
     <span className="peer-exec-state" data-state={choice.ready ? 'ok' : undefined}>{choice.ready ? '可用' : choice.source === 'native' ? '未安装' : choice.reason ?? '不可用'}</span>
     {choice.source === 'custom' && <div className="peer-exec-own">{choice.ready && ROLES.map(([role, name]) => <button type="button" key={role} className="ct-button" aria-pressed={usedBy.includes(name)} disabled={off || usedBy.includes(name)} aria-label={`${name}用 ${choice.name}`} onClick={() => onUse(role, '')}>{name}</button>)}{remove}</div>}
   </li>;

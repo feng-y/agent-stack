@@ -870,6 +870,7 @@ def get_state(s, q):
                        "feedbackCandidate": task_feedback.current_candidate(s,pipeline_owner) if pipeline_owner else None,
                        "supervision": followup.projection(s,pipeline_owner) if pipeline_owner else None,
                        "supervisionBacklog": s.wake_backlog(wake,pipeline_owner) if pipeline_owner else None,
+                       "chiefSessionModel": group.chief_model(s, p),
                        "runtimeBindings": {role: {k: v[k] for k in ("ref", "kind", "source", "model", "effort") if k in v} for role, v in bindings.items()},
                        **({"workbenchStart": start_readiness} if start_readiness else {}),
                        "managementFacts": management_fact_list(s),
@@ -1215,9 +1216,12 @@ class Handler(BaseHTTPRequestHandler):
         parts = [unquote(p) for p in url.path[len(PREFIX):].split("/")]
         if method == "POST" and parts == ["session"] and not url.query:
             return self.session(self.body({"capability": str}))
-        if method == "POST" and parts == ["session", "local"] and not url.query:
+        if method == "POST" and parts in (["session", "local"], ["session", "open"]) and not url.query:
             if secure or host.lower() not in (f"localhost:{self.server.server_port}", f"127.0.0.1:{self.server.server_port}"):
                 raise ApiError(403, "forbidden", "请从本机网页请求登录。")
+            if parts[1] == "open":
+                self.body({})
+                return self.open_browser()
             return self.local_session(self.body({"code": str})["code"])
         if not self.authenticated():
             raise ApiError(401, "unauthenticated", "此浏览器尚未登录。")
@@ -1410,6 +1414,19 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.server.public_origin
         return origin if origin and host == urlsplit(origin).netloc.lower() else "http://" + host
 
+    def open_browser(self):
+        # Only the owner's default browser receives the same link as hoopoe-core open.
+        import webbrowser
+        with self.server.open_lock:
+            if time.monotonic() >= self.server.open_after:
+                if sys.platform != "darwin" and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+                    raise ApiError(503, "unavailable", "本机 Core 没有连接图形桌面。")
+                link = f"http://127.0.0.1:{self.server.server_port}/#cap={self.server.capability}"
+                if not webbrowser.open(link):
+                    raise ApiError(503, "unavailable", "本机 Core 无法打开默认浏览器。")
+                self.server.open_after = time.monotonic() + 10
+        self.reply(202, {"opened": True})
+
     def local_session(self, code):
         if not re.fullmatch("[0-9]{6}", code):
             raise ApiError(400, "invalid", "确认码格式不正确。")
@@ -1522,6 +1539,7 @@ def make_server(catalog, host="127.0.0.1", port=8765):
         raise StartupError("cannot listen on %s:%d: %s" % (host, port, e.strerror or e))
     server.catalog, server.capability, server.sessions = catalog, secrets.token_urlsafe(32), set()
     server.login_lock, server.login_after = threading.Lock(), 0
+    server.open_lock, server.open_after = threading.Lock(), 0
     server.session_key = None
     server.apps, server.drivers = apps.Apps(catalog), drivers.Drivers(catalog)
     try:

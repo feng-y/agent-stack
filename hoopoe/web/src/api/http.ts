@@ -37,7 +37,10 @@ function client(base: string) {
       if (signal?.aborted) throw error;
       throw new ChiefApiError(response.ok ? indefinite : STATUS[response.status] ?? indefinite, `HTTP ${response.status} without a readable body`);
     }
-    if (response.ok) { signIn.set(true); return payload as T; }
+    if (response.ok) {
+      if (path !== 'session/open') signIn.set(true);
+      return payload as T;
+    }
     if (response.status === 401) signIn.set(false);
     const error = (payload as { error?: { code?: unknown; message?: unknown } } | null)?.error;
     const message = error?.message;
@@ -50,6 +53,7 @@ function client(base: string) {
 }
 
 export const API_BASE = '/api/chief/v1';
+export const openLocalCore = () => client(API_BASE)<{ opened: true }>('session/open', {});
 export const requestLogin = (code: string) => client(API_BASE)<{ authenticated: true }>("session/local", { code });
 
 export function goalCatalog(base = API_BASE) {

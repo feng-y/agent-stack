@@ -391,7 +391,7 @@ td > .ct-mark { margin-inline-end: 6px; }
 .peer-task-acts > p { flex-basis: 100%; margin: 0; color: var(--stop); }
 
 .peer-compose-row .peer-model {
-  max-width: min(36%, 220px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  max-width: min(48%, 360px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   color: var(--peer-text); border: 0; border-radius: 12px; padding: 5px 8px; font: inherit; background: transparent; cursor: pointer;
 }
 .peer-model small { font: inherit; color: var(--peer-muted); }

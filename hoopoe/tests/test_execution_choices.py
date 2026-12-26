@@ -74,6 +74,63 @@ class ExecutionChoiceTests(unittest.TestCase):
         self.env=patch.dict(os.environ,{"PATH":str(self.base),"CODEX_HOME":str(self.home)})
         self.env.start();self.addCleanup(self.env.stop)
 
+    def test_gateway_catalog_does_not_depend_on_runtime_installation(self):
+        with fake_gateway(False) as port, patch.object(ec, "executable", return_value=None):
+            ec.configure_gateway(self.catalog, port)
+            snapshot = ec.discover(self.catalog)
+            self.assertTrue(snapshot["magpieProvider"]["models"])
+            for entry in snapshot["choices"]:
+                if entry["source"] == "magpie":
+                    self.assertFalse(entry["ready"])
+                    self.assertEqual(entry["models"], snapshot["magpieProvider"]["models"])
+
+    def test_provider_identity_requires_both_endpoint_and_token(self):
+        url = "https://fixture.invalid/v1"
+        fixture = self.base / "magpie"
+        fixture.mkdir()
+        config = fixture / "providers.json"
+        data = [{"id":"auto", "anthropic":url, "responses":url, "key":"wrong"},
+                {"id":"dummy", "anthropic":url, "responses":url, "keys":[{"key":"fixture-secret"}]}]
+        config.write_text(json.dumps({"providers":data}))
+        (self.home/"config.toml").write_text(f'model = "model"\nmodel_provider = "fixture"\n'
+            f'[model_providers.fixture]\nbase_url = "{url}/"\nenv_key = "FIXTURE_TOKEN"\n')
+        (self.home/"settings.json").write_text(json.dumps({"model":"sonnet", "env":{
+            "ANTHROPIC_DEFAULT_SONNET_MODEL":"model[1m]", "ANTHROPIC_BASE_URL":url,
+            "ANTHROPIC_AUTH_TOKEN":"fixture-secret"}}))
+        wrapper = self.base / "iscc"
+        wrapper.write_text(f'#!/bin/sh\nexport ANTHROPIC_BASE_URL="{url}"\n'
+                           'export ANTHROPIC_AUTH_TOKEN="fixture-secret"\nexport ANTHROPIC_MODEL="model"\n'
+                           f'touch "{self.base}/executed"\n')
+        wrapper.chmod(0o700)
+        custom = rt.register(self.catalog,"iscc","claude-code",str(wrapper),[])
+        with patch.dict(os.environ, {"CLAUDE_CONFIG_DIR":str(self.home),"XDG_CONFIG_HOME":str(self.base),
+                                    "FIXTURE_TOKEN":"fixture-secret"}), fake_gateway(False) as port:
+            ec.configure_gateway(self.catalog,port)
+            def configured():
+                snapshot = ec.discover(self.catalog)
+                self.assertNotIn("fixture-secret", json.dumps(snapshot))
+                self.assertNotIn(url, json.dumps(snapshot))
+                return {c["id"]:c["configuredModel"] for c in snapshot["choices"] if "configuredModel" in c}
+            self.assertEqual(configured(), {name:"dummy/model" for name in
+                                             ("native:claude-code","native:codex",custom["ref"])})
+            with patch.object(ec, "magpie_models", return_value=[{"id":"dummy/fresh","label":"dummy/fresh"}]):
+                snapshot = ec.discover(self.catalog)
+                command = next(c for c in snapshot["choices"] if c["id"] == custom["ref"])
+                self.assertEqual(command["configuredProvider"], "dummy")
+                self.assertNotIn("configuredModel", command)
+                self.assertEqual(command["models"], [])
+                with self.assertRaises(Conflict):
+                    ec.ensure_choice(self.catalog, "magpie:claude-code", "dummy/model")
+            self.assertFalse((self.base/"executed").exists())
+            self.assertNotIn("fixture-secret", (self.catalog/rt.CATALOG_FILE).read_text())
+            data[0]["key"] = "fixture-secret"
+            config.write_text(json.dumps({"providers":data}))
+            self.assertEqual(configured(), {})
+            data[0]["key"] = "wrong"
+            data[1]["anthropic"] = data[1]["responses"] = url + "/different"
+            config.write_text(json.dumps({"providers":data}))
+            self.assertEqual(configured(), {})
+
     def test_effort_is_bound_only_when_the_selected_model_offers_it(self):
         (self.home/"models_cache.json").write_text(json.dumps({"models":[
             {"slug":"sample","supported_reasoning_levels":[{"effort":"high"},{"effort":"bad flag"}]}]}))

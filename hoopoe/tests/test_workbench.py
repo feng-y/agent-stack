@@ -78,8 +78,9 @@ class WorkbenchTest(unittest.TestCase):
             env.pop("HC_TERMINAL_ID", None)
             tools = path/"tools"
             tools.mkdir()
-            (tools/"codex").write_text("#!/bin/sh\nexit 90\n")
-            (tools/"codex").chmod(0o700)
+            for name in ("codex", "claude"):
+                (tools/name).write_text("#!/bin/sh\nexit 90\n")
+                (tools/name).chmod(0o700)
             env["PATH"] = str(tools) + os.pathsep + env["PATH"]
             Path(env["CODEX_HOME"]).mkdir()
             (path/"codex/models_cache.json").write_text(json.dumps({"models":[

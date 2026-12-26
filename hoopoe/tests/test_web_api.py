@@ -102,6 +102,29 @@ class WebApiTest(unittest.TestCase):
         self.assertEqual(self.request("goals/other/todos/work")[1]["decisionMemory"]["notes"], [])
         self.assertEqual(self.request("goals/main/memory/limit")[1]["body"], "Stop after tests")
 
+    def test_local_open_only_connects_the_default_browser(self):
+        route = "session/open"
+        with patch.dict(os.environ, DISPLAY="fixture"), patch("webbrowser.open", return_value=True) as browser:
+            self.assertEqual(self.request(route, {}, origin="https://other.test")[0], 403)
+            self.server.public_origin = "https://example.test"
+            self.assertEqual(self.request(route, {}, host="example.test", origin="https://example.test")[0], 403)
+            self.assertEqual(self.request(route, {"url":"https://other.test"})[0], 400)
+            browser.assert_not_called()
+            self.server.login_after = time.monotonic() + 10
+            for _ in range(2):
+                self.assertEqual(self.request(route, {}), (202, {"opened":True}, None))
+            self.assertEqual(browser.call_count, 1)
+            self.assertTrue(browser.call_args.args[0] == f"http://127.0.0.1:{self.port}/#cap={self.server.capability}")
+            self.assertEqual(self.request("goals")[0], 401)
+            self.assertEqual(self.request("session", {"capability":self.server.capability})[0], 200)
+
+    def test_unavailable_desktop_does_not_open_a_session(self):
+        with patch.dict(os.environ, DISPLAY="fixture"), patch("webbrowser.open", return_value=False):
+            status, _, cookie = self.request("session/open", {})
+            self.assertEqual(status, 503)
+            self.assertIsNone(cookie)
+            self.assertEqual(self.request("goals")[0], 401)
+
     def test_desktop_login_requires_local_confirmation_and_issues_the_service_cookie(self):
         route, body = "session/local", {"code": "012345"}
         self.server.session_key = b"k"*32

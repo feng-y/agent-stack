@@ -279,7 +279,7 @@ def discover(catalog):
                         "ready":exists,"models":native_models(kind) if exists else [],
                         "modelPolicy":"optional","reason":None if exists else "未在执行 Core 找到原生 CLI"})
         entries.append({"id":"magpie:"+kind,"source":"magpie","kind":kind,"name":LABELS[kind]+" · Magpie",
-                        "ready":bool(g and exists and models and not problem),"models":models if exists else [],
+                        "ready":bool(g and exists and models and not problem),"models":models,
                         "modelPolicy":"required","reason":problem or ("未配置本机 Magpie 网关" if not g else
                           "未在执行 Core 找到原生 CLI" if not exists else "网关没有可选模型" if not models else None)})
     for r in rt.list_runtimes(catalog):
@@ -287,6 +287,8 @@ def discover(catalog):
             entries.append({"id":r["ref"],"source":"custom","kind":r["kind"],"name":r["name"],
                             "ready":r["entryStatus"]=="entry-verified","models":[],"modelPolicy":"hidden",
                             "reason":None if r["entryStatus"]=="entry-verified" else "入口已变更或不可用"})
+    from .provider_config import annotate
+    annotate(entries, rt._load(Path(catalog)/rt.CATALOG_FILE), models, g)
     return {"choices":entries,"magpie":g is not None,"nativeStartup":"not-tested","defaults":rt.defaults(catalog),
             "magpieProvider":{"endpoint":"http://127.0.0.1:"+str(g["port"] if g else 3425),
                               "state":"unconfigured" if not g else "unavailable" if problem else "ready",
