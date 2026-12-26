@@ -1,4 +1,5 @@
 """Updating from the page: it only asks for what `hoopoe-core update` does, apart from the service, and reads back what came of it."""
+import fcntl
 import os
 from pathlib import Path
 import time
@@ -37,13 +38,31 @@ class WebUpdateTest(test_web_api.WebApiTest):
         self.assertEqual(self.request("machines/update")[1], {"latest": "v9.0.0", "running": False, "text": "", "failed": False})
         self.program('sleep 0.4; echo "$@"')
         self.assertEqual(self.request("machines/update", {"key": "local", "version": "v9.0.0"})[:2], (200, {"started": True}))
-        self.assertEqual(self.request("machines/update", {"key": "local", "version": "v9.0.0"})[0], 409)
+        self.assertEqual(self.request("machines/update", {"key": "local", "version": "v9.0.0"})[0], 200)
         state = self.ended()
-        self.assertEqual((state["text"], state["failed"]), ("正在更新到 v9.0.0\nupdate --yes --version v9.0.0", False))
+        self.assertFalse(state["failed"])
+        self.assertIn("正在更新到 v9.0.0", state["text"])
+        self.assertEqual(state["text"].splitlines()[-1], "update --yes --version v9.0.0")
         self.program("echo 读不了 3 个现有任务 >&2; exit 1")
         self.request("machines/update", {"key": "local", "version": "v9.0.0"})
         state = self.ended()
         self.assertEqual((state["text"].splitlines()[-1], state["failed"]), ("读不了 3 个现有任务", True))
+        self.assertRegex(state["text"], r"v9\.0\.0.*\d\d:\d\d")
+
+    def test_the_page_follows_the_lock_holder_even_after_a_long_silence(self):
+        log = self.catalog / web_update.LOG
+        log.write_text("正在安装 v8.0.0…\n")
+        os.utime(log, (time.time() - 3600,) * 2)
+        with (self.root / ".update.lock").open("w") as lock, patch.object(web_update.subprocess, "Popen") as spawn:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            state = self.request("machines/update")[1]
+            self.assertTrue(state["running"])
+            self.assertFalse(state["failed"])
+            self.assertIn("正在安装 v8.0.0", state["text"])
+            self.assertEqual(self.request("machines/update", {"key": "local", "version": "v9.0.0"})[0], 200)
+            spawn.assert_not_called()
+            self.assertEqual(log.read_text(), "正在安装 v8.0.0…\n")
+        self.assertTrue(self.request("machines/update")[1]["failed"])
 
     def test_an_update_that_died_does_not_block_the_next(self):
         log = self.catalog / web_update.LOG

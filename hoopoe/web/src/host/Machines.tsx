@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { CircleCheck, Server, X } from 'lucide-react';
 import { peers, type MachineDto, type SshProbeDto } from '../api/http.ts';
 import { useRead } from './useRead.ts';
@@ -24,12 +24,20 @@ export function Machines({ machines, current, preferred, manual, onPrefer, onCha
 }) {
   const dialog = useRef<HTMLDialogElement>(null), [adding, setAdding] = useState(false);
   const [local] = useState(() => (signal: AbortSignal) => peers.status('local', signal)), { data: here } = useRead(local, 0, 600_000);
-  const [news] = useState(() => peers.updates), { data: updates } = useRead(news, 0, 600_000);
+  const [following, follow] = useState(false);
+  const { data: updates, setData, down } = useRead(peers.updates, 0, following ? 2000 : 600_000);
+  useEffect(() => {
+    if (!updates) return;
+    if (following && !updates.running && !updates.failed) location.reload();
+    follow(updates.running);
+  }, [following, updates]);
+  const started = () => setData({ latest: updates?.latest ?? null, running: true, failed: false, text: '正在更新…' });
+  const progress = updates?.running ? <span role="status">{updates.text}{down && ' 正在等待 Hoopoe 重新连接。'}</span> : null;
   // The newest version known: the published one, or this machine's own when that cannot be read.
   const newest = [updates?.latest, here?.version].filter((v): v is string => !!v && PUBLISHED.test(v)).sort((a, b) => before(a, b) ? 1 : -1)[0];
   return <>
     <ul className="machine-list" aria-label="工作区">
-      {machines.map(m => <Machine key={m.key} machine={m} current={m.key === current} preferred={m.key === preferred} ours={here?.version} newest={newest} onPrefer={() => onPrefer(m.key)} onConfigure={() => onConfigure(m.key)} onChanged={onChanged} onOpen={() => onOpen(m.key)} onRemoved={() => onRemoved(m.key)}/>)}
+      {machines.map(m => <Machine key={m.key} machine={m} progress={m.local && progress} updateError={m.local && updates?.failed ? updates.text : null} onStarted={started} current={m.key === current} preferred={m.key === preferred} ours={here?.version} newest={newest} onPrefer={() => onPrefer(m.key)} onConfigure={() => onConfigure(m.key)} onChanged={onChanged} onOpen={() => onOpen(m.key)} onRemoved={() => onRemoved(m.key)}/>)}
       <li><button type="button" className="ct-button" aria-haspopup="dialog" onClick={() => { setAdding(true); dialog.current?.showModal(); }}>添加工作区</button></li>
     </ul>
     <dialog ref={dialog} className="peer-progress-dialog peer-runtime-picker machine-dialog" aria-labelledby="add-machine" onClose={() => setAdding(false)}>
@@ -40,7 +48,7 @@ export function Machines({ machines, current, preferred, manual, onPrefer, onCha
   </>;
 }
 
-function Machine({ machine: m, current, preferred, ours, newest, onPrefer, onConfigure, onChanged, onOpen, onRemoved }: { machine: MachineDto; current: boolean; preferred: boolean; ours?: string; newest?: string; onPrefer: () => boolean; onConfigure: () => void; onChanged: () => void; onOpen: () => void; onRemoved: () => void }) {
+function Machine({ machine: m, progress, updateError, onStarted, current, preferred, ours, newest, onPrefer, onConfigure, onChanged, onOpen, onRemoved }: { machine: MachineDto; progress: ReactNode; updateError: string | null; onStarted: () => void; current: boolean; preferred: boolean; ours?: string; newest?: string; onPrefer: () => boolean; onConfigure: () => void; onChanged: () => void; onOpen: () => void; onRemoved: () => void }) {
   const [read] = useState(() => (signal: AbortSignal) => peers.status(m.key, signal)), { data, down } = useRead(read, 0, 15000);
   const [mode, setMode] = useState<'' | 'rename' | 'remove'>(''), [name, setName] = useState(m.label), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const act = async (work: () => Promise<unknown>, done: () => void) => { setBusy(true); setError(''); try { await work(); setMode(''); done(); onChanged(); } catch (e) { setError(why(e)); } finally { setBusy(false); } };
@@ -52,7 +60,8 @@ function Machine({ machine: m, current, preferred, ours, newest, onPrefer, onCon
         <button type="submit" className="ct-button" disabled={busy || !name.trim()}>保存</button><button type="button" className="ct-button" onClick={() => setMode('')}>取消</button></form>
       : <div className="machine-name"><b>{m.label}</b><small>{[m.ssh, down ? '连接不上' : data ? '已连接' : '正在连接…', data && 'Hoopoe ' + data.version.replace(/^v/, ''), current && '正在使用', preferred && '默认打开'].filter(Boolean).join(' · ')}</small>
         {!m.local && data && ours && older(data.version, ours) && <small className="machine-old">版本比本机旧，新功能在那边用不了。</small>}
-        {data && newest && (!m.local || PUBLISHED.test(data.version)) && before(data.version, newest) && <Update machine={m} version={data.version} to={newest} onMoved={moved}/>}
+        {progress || data && newest && (!m.local || PUBLISHED.test(data.version)) && before(data.version, newest) && <Update machine={m} version={data.version} to={newest} onStarted={onStarted} onMoved={moved}/>}
+        {updateError && <p role="alert">{updateError}</p>}
         {down && !m.local && <Reconnect machine={m} onMoved={moved}/>}</div>}
     {mode === '' && <div className="machine-actions">
       {!current && <button type="button" className="ct-button" aria-label={'打开 ' + m.label} onClick={onOpen}>打开</button>}
@@ -67,7 +76,7 @@ function Machine({ machine: m, current, preferred, ours, newest, onPrefer, onCon
 }
 
 /** Update one machine from here. Tasks an update cannot read stop it on that machine, and a release that does not serve is taken back there. */
-function Update({ machine: m, version, to, onMoved }: { machine: MachineDto; version: string; to: string; onMoved: () => void }) {
+function Update({ machine: m, version, to, onStarted, onMoved }: { onStarted: () => void; machine: MachineDto; version: string; to: string; onMoved: () => void }) {
   const [step, setStep] = useState<'' | 'ask' | 'busy' | 'done'>(''), [error, setError] = useState('');
   const go = async () => {
     setStep('busy'); setError('');
@@ -78,14 +87,7 @@ function Update({ machine: m, version, to, onMoved }: { machine: MachineDto; ver
         if (reply.moved) { onMoved(); return; }
         setStep('done'); return;
       }
-      for (const end = Date.now() + 360_000; Date.now() < end;) {
-        await new Promise(next => setTimeout(next, 2000));
-        const now = await peers.updates().catch(() => null); // it does not answer while it restarts
-        if (!now || now.running) continue;
-        if (now.failed) throw Error(now.text);
-        location.reload(); return; // the pages of the new version
-      }
-      throw Error('等了 6 分钟还没有结果。刷新后看版本');
+      onStarted();
     } catch (e) { setError(why(e)); setStep(''); }
   };
   const cancel = <button type="button" className="ct-button" onClick={() => { setStep(''); setError(''); }}>取消</button>;

@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from chief_time import autostart, release_update as update, service
+from chief_time import autostart, release_update as update, service, web_update
 
 OLD, NEW = "a" * 40, "b" * 40
 
@@ -69,6 +69,71 @@ class UpdateTests(unittest.TestCase):
             self.assertIn("已经是最新", self.said[-1])
             self.change(rollback=True)
         self.assertEqual((update.current(self.root), self.restarts), (OLD, [NEW, OLD]))
+
+    def test_another_update_can_finish_while_the_terminal_waits(self):
+        self.add(NEW)
+
+        def confirm(question):
+            self.change()
+            return True
+
+        self.change(agree=confirm)
+        self.assertEqual(update.current(self.root), NEW)
+        self.assertEqual((self.root / "previous").read_text().strip(), OLD)
+        self.assertIn("已经是最新", self.said[-1])
+
+    def test_a_confirmation_cannot_overwrite_a_different_update_or_rollback_target(self):
+        newer = "c" * 40
+        self.add(NEW)
+        self.add(newer)
+        with self.assertRaisesRegex(update.UpdateError, "已变"):
+            self.change(agree=lambda _: update._switch(self.root, newer) or True)
+        self.assertEqual(update.current(self.root), newer)
+        previous = self.root / "previous"
+        previous.write_text(OLD)
+        with self.assertRaisesRegex(update.UpdateError, "已变"):
+            self.change(rollback=True, agree=lambda _: previous.write_text(NEW))
+        self.assertEqual(update.current(self.root), newer)
+
+    def test_a_busy_update_identifies_its_target_and_start_time(self):
+        self.add(NEW)
+
+        def check_owner(root, release):
+            with self.assertRaisesRegex(update.UpdateError, r"v0\.2\.0.*\d{4}-\d\d-\d\d \d\d:\d\d:\d\d"):
+                self.change()
+
+        with patch.object(update, "_install", check_owner):
+            self.change()
+        self.assertIsNone(update.updating(self.root))
+
+    def test_a_terminal_cannot_overwrite_a_web_update_waiting_for_release_metadata(self):
+        self.add(NEW)
+        catalog = self.root / "goals"
+        catalog.mkdir()
+        with patch.object(web_update, "_launch"):
+            web_update.start(catalog, "v9.0.0")
+        log = catalog / web_update.LOG
+        original = log.read_text()
+        with self.assertRaisesRegex(update.UpdateError, r"v9\.0\.0.*\d\d:\d\d"):
+            self.change()
+        self.assertEqual(log.read_text(), original)
+        self.assertEqual(update.current(self.root), OLD)
+
+    def test_the_page_reports_a_terminal_failure_after_the_lock_is_released(self):
+        self.add(NEW, unreadable=1)
+        catalog = self.root / "goals"
+        catalog.mkdir()
+        log = catalog / web_update.LOG
+        log.write_text("旧进度\n")
+        os.utime(log, (1, 1))
+        with self.assertRaisesRegex(update.UpdateError, "读不了"):
+            self.change()
+        with patch.object(web_update, "latest", return_value=None):
+            state = web_update.state(catalog)
+        self.assertTrue(state["failed"])
+        self.assertIn("读不了 1 个现有任务", state["text"])
+        self.assertIn("v0.2.0", state["text"])
+        self.assertNotIn("旧进度", state["text"])
 
     def test_it_says_from_which_version_to_which_and_waits_for_a_yes(self):
         self.add(NEW)
