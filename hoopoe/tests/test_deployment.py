@@ -1,4 +1,7 @@
+import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -103,4 +106,31 @@ class MigrationTests(unittest.TestCase):
             self.assertIsNone(t.open_wake())
             self.assertGreater(t.row("SELECT COUNT(*) n FROM inbox WHERE settled=0 AND wake_id IS NULL")["n"],0)
         finally:t.close()
+
+class SuperAgentStartTests(unittest.TestCase):
+    """No Core runs here. tests/test_drivers.py starts a Chief that a running Core picks up."""
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        self.base=Path(self.tmp.name).resolve()
+        hc=self.base/"hc"
+        hc.write_text('#!/bin/sh\necho "$@" >> "%s"\nexit 1\n'%(self.base/"hc.log"));hc.chmod(0o700)
+        self.env={**{k:v for k,v in os.environ.items() if k!="HC_TERMINAL_ID"},"PYTHONPATH":str(Path(__file__).resolve().parents[1]/"src"),
+                  "CHIEF_HC":str(hc),"CHIEF_HOME":str(self.base/"default"),"CHIEF_TIME_CATALOG":str(self.base/"goals")}
+    def run_cli(self,*args):
+        return subprocess.run([sys.executable,"-m","chief_time",*args],env=self.env,text=True,capture_output=True,timeout=40)
+    def test_the_core_is_named_when_it_is_not_running(self):
+        done=self.run_cli("start","--engine","superagent")
+        self.assertEqual((0,{"state":"waiting_for_core"}),(done.returncode,json.loads(done.stdout)["driver"]))
+        self.assertIn("hoopoe-core start",done.stderr)
+        self.assertFalse((self.base/"hc.log").exists())
+    def test_a_profile_that_no_core_manages_is_not_reported_as_running(self):
+        root=self.base/"else where"
+        for command in (("start","--engine","superagent"),("start-driver",)):
+            done=self.run_cli("--root",str(root),*command)
+            self.assertEqual(2,done.returncode)
+            error=json.loads(done.stderr)["error"]
+            self.assertIn("Chief is not running",error)
+            self.assertIn("hoopoe-cli --root '%s' driver"%root,error)
+        self.assertFalse((self.base/"hc.log").exists())
+
 if __name__=="__main__":unittest.main()

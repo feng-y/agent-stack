@@ -48,9 +48,15 @@ export const DECISION_SCHEMA = {
 /** A real native agent that answers one decision per turn and keeps its own conversation per session. */
 export interface NativeChief { decide(sessionId: string, prompt: string, signal: AbortSignal): Promise<Decision> }
 
+const turns = new Set<number>();
+process.on('exit', () => { for (const pid of turns) try { process.kill(-pid, 'SIGKILL'); } catch { /* it ended first */ } });
+
+/** Its process group ends with this Host: the next one runs an unfinished turn again. */
 function exec(command: string, args: string[], stdin: string, signal: AbortSignal, cwd: string): Promise<string> {
   return new Promise((done, fail) => {
-    const child = spawn(command, args, { cwd, signal, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(command, args, { cwd, signal, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+    const { pid } = child;
+    if (pid) { turns.add(pid); child.on('exit', () => turns.delete(pid)); }
     let out = '';
     let err = '';
     child.stdout.on('data', chunk => { out += chunk; });

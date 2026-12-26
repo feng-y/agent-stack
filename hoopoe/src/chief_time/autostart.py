@@ -7,7 +7,8 @@ import sys
 
 LABEL = "dev.hoopoe.core"
 UNIT = "hoopoe.service"
-KEPT = ("PATH", "CHIEF_TIME_CATALOG", "CHIEF_HOME", "HOOPOE_PEERS", "HOOPOE_START_FILE", "HOOPOE_NATIVE_RUNTIME_SOCKET", "CHIEF_HC", "CODEX_HOME")
+KEPT = ("PATH", "CHIEF_TIME_CATALOG", "CHIEF_HOME", "HOOPOE_PEERS", "HOOPOE_START_FILE", "HOOPOE_NATIVE_RUNTIME_SOCKET", "CHIEF_HC", "CODEX_HOME",
+        "CHIEF_SUPERAGENT_RUNTIME")
 
 
 def path():
@@ -48,6 +49,7 @@ def _definition(program, port, start_file, log):
     env = {**{k: os.environ[k] for k in KEPT if os.environ.get(k)}, "HOOPOE_MANAGER": "systemd"}
     return "\n".join(["[Unit]", "Description=Hoopoe", "StartLimitIntervalSec=0", "", "[Service]", "ExecStart=" + " ".join(quote(a).replace("$", "$$") for a in argv),
                       *("Environment=" + quote(f"{k}={v}") for k, v in env.items()), "Restart=always", "RestartSec=2", "UMask=0077",
+                      "KillMode=process",  # its children end with its pipe; a check or a send that runs is finished
                       f"StandardOutput=append:{log}", f"StandardError=append:{log}", "", "[Install]", "WantedBy=default.target", ""]).encode()
 
 

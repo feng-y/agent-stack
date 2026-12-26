@@ -10,7 +10,7 @@ import time
 import fcntl
 import uuid
 
-from .store import Conflict, now, encode, decode, QUIET_PATROL_WAKES
+from .store import Conflict, now, encode, decode, engine, QUIET_PATROL_WAKES
 from .bridge import HCError
 from .native_reader import (UUID,MARKER,READ_BYTES,text_of,ts,parse_record,roots,format_for,session_id,exact_paths,tail_records,candidates,exact,scan,read_exact,survey_records)
 
@@ -480,6 +480,7 @@ def sync(s,h):
         for m in members(s):
             try:count+=sync_member(s,h,m)
             except (OSError,ValueError,Conflict,HCError):continue
+        if engine(s.root)=="superagent":return count
         for r in s.rows("SELECT * FROM binding_history WHERE native_session IS NOT NULL ORDER BY retired_at DESC LIMIT 100"):
             b=decode(r["binding"])
             if b.get("address","").startswith("detached:"):continue
@@ -509,7 +510,6 @@ def timeline(s,limit=120,todo=None,thread=None,include_patrol=False):
     # One canonical copy of each direction: human input, action, native record,
     # management disposition. No model-generated imitation of Worker speech.
     rows=[]
-    from .store import engine
     from .worker_inbox import receipt as worker_receipt
     superagent=engine(s.root)=="superagent"
     visible_native="" if include_patrol else " AND NOT ("+PATROL_RECORD+")"
