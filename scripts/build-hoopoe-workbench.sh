@@ -40,10 +40,19 @@ cp -R hoopoe/src/chief_time/web_dist "$build/source/hoopoe/src/chief_time/"
 "$python" -m pip wheel --no-index --no-build-isolation --no-deps --wheel-dir "$build/bundle/wheel" "$build/source/hoopoe"
 cp hoopoe/core/package.json "$build/bundle/core/"
 "$python" - "$build/bundle" "$commit" "${HOOPOE_VERSION:-}" <<'PY'
-import hashlib, json, sys, zipfile
+import configparser, hashlib, json, sys, zipfile
+from email.parser import BytesHeaderParser
 from pathlib import Path
 bundle=Path(sys.argv[1]); wheel,=list((bundle/"wheel").glob("*.whl"))
 with zipfile.ZipFile(wheel) as z:
+    # The standalone installer needs no pip while this is a pure, dependency-free CLI.
+    info, = [name[:-len("METADATA")] for name in z.namelist() if name.endswith(".dist-info/METADATA")]
+    metadata = BytesHeaderParser().parsebytes(z.read(info+"METADATA"))
+    entries = configparser.ConfigParser()
+    entries.read_string(z.read(info+"entry_points.txt").decode())
+    if (not wheel.name.endswith("-py3-none-any.whl") or "Requires-Dist" in metadata or
+            dict(entries["console_scripts"]) != {"chief-time":"chief_time.cli:legacy_main","hoopoe-cli":"chief_time.cli:main"}):
+        raise SystemExit("update the standalone installer for the new wheel contract")
     required={"chief_time/web_dist/index.html","chief_time/web_dist/.vite/manifest.json",
               "chief_time/core_peer.py","chief_time/pipeline.py"}
     if not required.issubset(z.namelist()):

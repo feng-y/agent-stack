@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import plistlib
 import sys
+from threading import Barrier
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -152,6 +153,20 @@ class UpdateTests(unittest.TestCase):
                 with patch("builtins.input", side_effect=[answer]), patch("builtins.print"):
                     self.assertEqual(update.ask("?"), agreed, answer)
         self.assertEqual((update.current(self.root), self.restarts), (OLD, []))
+
+    def test_parallel_downloads_verify_both_files_before_execution(self):
+        ready = Barrier(2, timeout=5)
+        fetch = update._fetch
+        release = update.published()
+        def download(url, limit):
+            ready.wait()
+            return fetch(url, limit)
+        (self.site / update.INSTALLER).write_text("changed")
+        with patch.object(update, "_fetch", download), patch.object(update.subprocess, "run") as execute:
+            with self.assertRaisesRegex(update.UpdateError, "校验值不符"):
+                update._install(self.root, release)
+            execute.assert_not_called()
+        self.assertFalse(list(self.root.glob(".update-*")))
 
     def test_nothing_is_switched_unless_the_new_release_is_whole_and_reads_every_task(self):
         with self.assertRaisesRegex(update.UpdateError, "安装失败"):
