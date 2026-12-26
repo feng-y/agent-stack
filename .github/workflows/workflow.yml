@@ -29,3 +29,5 @@ jobs:
         working-directory: superagent
       - run: npm ci && npm test
         working-directory: workflow
+      - run: npm run eval:check
+        working-directory: workflow

@@ -1,9 +1,14 @@
 import { isDeepStrictEqual } from 'node:util';
+import type { Definition } from '../src/definition.js';
+export type { Definition };
 
 /** What one proposal must look like. Every check is deterministic; `chat` has already run the compiler. */
 export type Expect = {
   /** `some`: a definition that compiles. `none`: no proposal. `same`: no proposal, or the draft unchanged. */
   workflow: 'some' | 'none' | 'same';
+  messageRequires?: string;
+  runtimeInputs?: string[];
+  onlyConfig?: boolean;
   calls?: string[];
   noCalls?: string[];
   /** Config a node must end up with, by node id. */
@@ -15,19 +20,40 @@ export type Expect = {
 };
 /** `source` says where the case came from: `seed`, or the failure or improvement proposal it was written for. */
 export type Case = { id: string; source: string; text: string; draft: string | null; expect: Expect };
-type Node = { id: string; call: string; config?: Record<string, unknown> };
-export type Definition = { nodes: Node[] };
 export type Out = { message: string; workflow: Definition | null; errors: string[] };
 export type Results = Record<string, { out: Out; failures: string[] }[]>;
+
+function normalized(definition: Definition | null) {
+  return definition && { ...definition, nodes: definition.nodes.map(node => ({ ...node, bindings: node.bindings ?? {}, config: node.config ?? {} })) };
+}
 
 export function grade(expect: Expect, out: Out, draft: Definition | null): string[] {
   const failures: string[] = [], proposed = out.workflow;
   if (out.errors.length) failures.push(`提案没有通过编译：${out.errors.join('；')}`);
   if (expect.workflow === 'some' && !proposed && !out.errors.length) failures.push('没有给出提案');
   if (expect.workflow === 'none' && proposed) failures.push('不该给出提案');
-  if (expect.workflow === 'same' && proposed && !isDeepStrictEqual(proposed, draft)) failures.push('不该改动草稿');
+  if (expect.workflow === 'same' && proposed && !isDeepStrictEqual(normalized(proposed), normalized(draft))) failures.push('不该改动草稿');
+  if (expect.messageRequires && !new RegExp(expect.messageRequires).test(out.message)) failures.push('回复缺少必要的追问');
   if (expect.messageForbids && new RegExp(expect.messageForbids).test(out.message)) failures.push(`回复里出现了不该有的说法：${expect.messageForbids}`);
   if (!proposed) return failures;
+  if (expect.runtimeInputs) {
+    const build = proposed.nodes.find(node => node.call === 'workflow.build@1' || node.call === 'git.checkout@1');
+    const used = new Set<string>();
+    for (const key of expect.runtimeInputs) {
+      const ref = build?.bindings?.[key] ?? '';
+      const input = ref.startsWith('$inputs.') && proposed.inputs[ref.slice(8)];
+      if (!input || input.default !== undefined || used.has(ref)) failures.push(`${key} 应绑定到独立且无默认值的运行输入`);
+      used.add(ref);
+    }
+  }
+  if (expect.onlyConfig && draft) {
+    const wanted = structuredClone(draft);
+    for (const node of wanted.nodes) {
+      const patch = expect.config?.[node.id];
+      if (patch) node.config = { ...node.config, ...patch };
+    }
+    if (!isDeepStrictEqual(normalized(proposed), normalized(wanted))) failures.push('提案与指定的配置修改不符');
+  }
   const calls = new Set(proposed.nodes.map(node => node.call));
   for (const call of expect.calls ?? []) if (!calls.has(call)) failures.push(`缺少 ${call}`);
   for (const call of expect.noCalls ?? []) if (calls.has(call)) failures.push(`不该有 ${call}`);
