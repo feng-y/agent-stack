@@ -39,6 +39,8 @@ class Host(Wire):
                 raise Conflict("native_unknown_operation")
             return self.instance
         if op == "submit":
+            if self.before_submit:
+                self.before_submit()
             self.texts = [*getattr(self, "texts", []), req["text"]]
         out = super().__call__(req)
         if op == "submit" and self.lost:
@@ -348,6 +350,38 @@ class ChiefDispatchTests(unittest.TestCase):
         self.assertEqual((self.authorize(effect), self.send(effect)[0]), ("allow", 0))
         self.assertEqual(len(self.s.rows("SELECT id FROM actions")), 1)
 
+    def cleanup(self):
+        return lifecycle.cleanup_worktree(self.s, FakeHC(), self.path, "origin/main", authorization="ok")
+
+    def test_a_cleanup_while_the_turn_is_sent_is_refused_and_the_directory_stays(self):
+        self.assertEqual(self.send(self.decide())[0], 0)
+        refused = []
+
+        def cleanup():
+            with self.assertRaises(lifecycle.Busy) as raised:
+                self.cleanup()
+            refused.append(raised.exception)
+        self.host.before_submit = cleanup
+        for first in (False, True):
+            with self.subTest(creates_the_worktree=first):
+                if first:
+                    self.host.before_submit = None
+                    self.cleanup()
+                    self.host.before_submit = cleanup
+                self.assertEqual(self.send(self.decide("More"))[0], 0)
+                self.assertTrue(Path(self.path).is_dir())
+        self.assertEqual(len(refused), 2)
+
+    def test_a_worktree_cleaned_after_the_decision_fails_the_dispatch_and_one_being_cleaned_defers_it(self):
+        self.assertEqual(self.send(self.decide())[0], 0)
+        effect = self.decide("More")
+        with lifecycle.worktree_lock(self.s, self.path):
+            self.assertEqual(self.send(effect), (0, {"status": "deferred"}))
+        self.cleanup()
+        code, reply = self.send(effect)
+        self.assertEqual((code, len(self.host.sends), Path(self.path).exists()), (2, 1, False))
+        self.assertIn("requires the Todo's owned worktree", reply["message"])
+
     def test_a_fetch_that_fails_or_never_ends_sends_nothing(self):
         run(self.repo, "remote", "set-url", "origin", str(self.dir/"missing"))
         self.assertNothingSent(self.decide(), "git fetch origin failed")
@@ -406,6 +440,10 @@ class ChiefDispatchTests(unittest.TestCase):
         self.host.lane(self.task)["turns"][-1]["body"] = self.host.texts[-1]
         self.assertEqual(self.send(self.decide("Next"))[0], 0)
         self.assertEqual(self.host.texts[-1], "Next", "said once per rebuild")
+        self.host.lane(self.task)["turns"][-1]["body"] = self.host.lane(self.task)["turns"][-2]["body"] = ""
+        run(self.path, "-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-qm", "work", "--allow-empty")
+        self.assertEqual(self.send(self.decide("Go on"))[0], 0)
+        self.assertEqual(self.host.texts[-1], "Go on", "the Worker has committed there since, although its old turns are gone")
 
     def test_commits_that_main_lacks_stop_the_rebuild_and_survive(self):
         self.assertEqual(self.send(self.decide())[0], 0)

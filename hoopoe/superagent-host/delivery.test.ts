@@ -74,8 +74,9 @@ async function goal(t: TestContext) {
   process.env.PYTHONPATH = pythonPath;
   process.env.PATH = [dir, env.PATH].join(delimiter);
   process.env.CHIEF_PYTHON = 'python3';
+  delete process.env.HOOPOE_NATIVE_WORKER; // The test acts as a person, also when a native Worker runs it.
   t.after(() => {
-    for (const key of ['PYTHONPATH', 'PATH', 'CHIEF_PYTHON']) {
+    for (const key of ['PYTHONPATH', 'PATH', 'CHIEF_PYTHON', 'HOOPOE_NATIVE_WORKER']) {
       if (env[key] === undefined) delete process.env[key];
       else process.env[key] = env[key];
     }

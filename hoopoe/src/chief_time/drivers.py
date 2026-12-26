@@ -21,8 +21,9 @@ def _wanted(root):
         return False
     # Not a Store: the Driver itself migrates an older Profile.
     with closing(sqlite3.connect((root / "chief.db").as_uri() + "?mode=ro", uri=True)) as db:
-        mode = db.execute("SELECT mode FROM chief WHERE slot=1").fetchone()[0]
-    return mode != "stopped" and not lock_held(root / "driver.lock")
+        mode, health = db.execute("SELECT mode,health FROM chief WHERE slot=1").fetchone()
+    # `start` writes engine.json before the Store accepts the switch. Only an accepted one has this health.
+    return health == "superagent" and mode != "stopped" and not lock_held(root / "driver.lock")
 
 
 class Drivers:

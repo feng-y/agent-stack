@@ -33,9 +33,9 @@ try {
   };
   if (args.includes('--admit')) {
     const [repo, trees] = args.slice(1);
-    const workspace = sidebar.getByRole('combobox', { name: '工作区', exact: true });
+    const workspace = page.getByRole('combobox', { name: '工作区', exact: true });
     await workspace.selectOption('fixture-host');
-    const connected = sidebar.getByText('已连接', { exact: true });
+    const connected = page.getByRole('banner').getByText('已连接', { exact: true });
     await connected.waitFor();
     assert.match(await connected.getAttribute('title'), /^Core v\S+/);
     await page.getByText('此工作区还没有 Channel', { exact: true }).waitFor();

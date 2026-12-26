@@ -1442,8 +1442,8 @@ def make_server(catalog, host="127.0.0.1", port=8765):
         raise StartupError("serve requires 127.0.0.1; use an authorized loopback tunnel for remote access")
     if not 0 <= port <= 65535:
         raise StartupError("port must be between 0 and 65535")
-    if "HC_TERMINAL_ID" in os.environ:
-        raise StartupError("start Web from a user shell outside hc")
+    if group.agent_shell():
+        raise StartupError("start Web from a user shell, not from an hc terminal or a native Worker")
     catalog = Path(catalog).expanduser().resolve()
     check_assets()
     try:

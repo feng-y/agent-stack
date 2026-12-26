@@ -67,6 +67,7 @@ hoopoe-core native-host <数据库> <programs.json> <socket>
 }
 ```
 
+- `executable` 必须是程序本身，或者用 `exec` 启动它的包装脚本。native host 记录这个进程的 pid 和启动时间，崩溃后只有它已经退出，才认为回合结束。npm 安装的 `codex` 命令不符合：它是一个 Node 脚本，把真正的程序作为子进程启动。这时请填包里那个 `codex` 二进制文件的路径。
 - `programs.json` 只能由当前用户读写（`chmod 600`），不超过 16 KB。
 - socket 所在的目录只能由当前用户访问（`chmod 700`）。
 - Core 默认使用 `~/.local/state/hoopoe/native/runtime.sock`。用别的位置时，给 Core 设置 `HOOPOE_NATIVE_RUNTIME_SOCKET`。

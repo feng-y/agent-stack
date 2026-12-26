@@ -16,9 +16,9 @@ from unittest.mock import patch
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(SRC))
-from chief_time import check_jobs, cli, drivers, handoff, service, web_api
+from chief_time import check_jobs, cli, deployment, drivers, handoff, service, web_api
 from chief_time.deployment import lock_held
-from chief_time.store import Store, encode
+from chief_time.store import Store, encode, engine
 from test_superagent_bridge import alive
 
 HOST = Path(__file__).resolve().parents[1] / "superagent-host/host.ts"
@@ -170,6 +170,20 @@ class DriversTests(Case):
         self.assertFalse(drivers._wanted(wanted[0]))
         d.close()
         self.gone(*(pid for root in wanted for pid in self.running(root)))
+
+    def test_a_switch_that_died_before_the_store_accepted_it_gets_no_driver(self):
+        root, d = self.profile("goal", engine="native"), self.drivers()
+        with closing(Store(root)) as s:
+            with patch.object(Store, "engage_superagent", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                deployment.start_superagent(s, None)
+            self.assertEqual(("superagent", "auto"), (engine(root), s.profile()["mode"]))
+            d.tick()
+            self.assertEqual({}, d.children)
+            s.set_mode("stopped")
+            deployment.start_superagent(s, None)
+        d.tick()
+        self.assertEqual({root}, set(d.children))
+        self.running(root)
 
     def test_a_dead_driver_leaves_its_host_and_the_core_starts_no_second_one(self):
         root, d = self.profile("goal"), self.drivers()

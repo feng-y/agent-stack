@@ -211,6 +211,7 @@ test('a Claude turn whose host was killed is interrupted after the grace, and it
 });
 
 for (const runtime of ['claude','codex']) test(`a ${runtime} Worker knows that a native host runs it, so human commands can refuse it`,async t=>{
+  delete process.env.HOOPOE_NATIVE_WORKER; // Set when a native Worker runs this test.
   const w=world(t), host=w.open();
   host.register('work',w.cwd,{runtime});
   assert.equal((await run(host,'one','go')).outcome,'succeeded');

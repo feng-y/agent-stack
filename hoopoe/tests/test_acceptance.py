@@ -150,12 +150,16 @@ class CriterionEvidenceTests(Case):
         self.assertRegex(self.failure(), "未通过 .*工作区有未提交的改动")
         self.assertEqual("asked", self.complete()["receipt"]["acceptance"], "the user can still judge it")
 
-    def test_a_check_that_commits_fails_on_the_commit_it_made(self):
+    def test_a_commit_made_during_the_check_leaves_both_commits_without_a_result(self):
         def runner(argv, cwd):
-            self.commit("made by the check")
+            self.commit("made during " + argv[0])
             return {"exit": 0, "tail": ""}
-        acceptance.run_check(self.s, "work", CHECK, str(self.repo), "op", runner)
-        self.assertRegex(self.failure(), "@" + self.git("rev-parse", "HEAD")[:12] + ".*命令改动了工作区")
+        for argv in (CHECK, ["git", "status"]):
+            before = self.git("rev-parse", "HEAD")
+            receipt = acceptance.run_check(self.s, "work", argv, str(self.repo), "op", runner)
+            after = self.git("rev-parse", "HEAD")
+            self.assertEqual({"exit": 0, "tail": "", "evidence": "not recorded: the commit changed during the check, from %s to %s" % (before[:12], after[:12])}, receipt)
+        self.assertEqual(0, self.s.row("SELECT count(*) AS n FROM criterion_evidence")["n"])
 
     def test_output_that_is_not_text_does_not_lose_the_result(self):
         self.assertEqual({"exit": 0, "tail": "\ufffd"}, superagent_bridge.run(["printf", "\\377"], str(self.repo)))

@@ -47,7 +47,8 @@ for (const event of events) appendFileSync(dir + '/chief', JSON.stringify({ ...e
   dispatches: effects.filter(e => e.kind === 'hoopoe.dispatch').map(e => e.state) }) + '\\n');
 const empty = { target: null, text: null, argv: null, status: null, nextAction: null, evidence: null, delivery: null, question: null,
   basis: null, options: null, seconds: null, operation: null, phaseKey: null };
-process.stdout.write(JSON.stringify({ structured_output: { summary: 'decided', actions: (rules[index]?.actions ?? []).map(a => ({ ...empty, ...a })) } }));
+const target = value => value === 'the open request' ? brief.native.requests.find(request => request.state === 'open').id : value ?? null;
+process.stdout.write(JSON.stringify({ structured_output: { summary: 'decided', actions: (rules[index]?.actions ?? []).map(a => ({ ...empty, ...a, target: target(a.target) })) } }));
 `;
 
 /** What both Workers share. The Chief's text is the last paragraph of a turn and says what to do. */
@@ -369,14 +370,17 @@ describe('native dispatch', { concurrency: 4, ...linux }, () => {
     await suspended.promise;
     w.passTime();
     w.host();
-    await until(() => w.chief('native.settled').length === 1, 'the repeated dispatch');
-    assert.deepEqual(w.dispatches().map(effect => [effect.state, effect.settledBy]), [['failed', 'status'], ['confirmed', 'execute']]);
+    await until(() => w.dispatches()[1]?.dueAt! > Date.now(), 'the repeated dispatch waits for the worktree the old bridge holds');
+    assert.deepEqual(w.dispatches().map(effect => [effect.state, effect.settledBy]), [['failed', 'status'], ['pending', undefined]]);
     const late = (w.dispatches()[0]!.input as any).turn;
     const submits = () => w.seen.filter(request => request.op === 'submit').map(request => request.turn);
     assert.equal(submits().includes(late), false);
     process.kill(old, 'SIGCONT');
     await until(() => !w.bridges().includes(old), 'the old bridge ends');
     assert.equal(submits().includes(late), true);
+    w.passTime();
+    await until(() => w.chief('native.settled').length === 1, 'the repeated dispatch');
+    assert.deepEqual(w.dispatches().map(effect => effect.state), ['failed', 'confirmed']);
     assert.equal(w.turns().length, 1);
     assert.match(w.turns()[0]!.text, /again$/);
     assert.deepEqual((await w.native('state')).turns.map((turn: any) => turn.id === late), [false]);
@@ -469,7 +473,7 @@ describe('native dispatch', { concurrency: 4, ...linux }, () => {
   test('an approval reaches the Chief once; answered on the lane, its question is withdrawn and work goes on', async t => {
     const w = await world(t, { kind: 'codex' });
     w.rules({ on: 'human.message', actions: [{ kind: 'dispatch', text: 'approve' }] },
-      { on: 'native.request', actions: [{ kind: 'ask', question: 'Answer it on the lane page', basis: 'Codex waits' }] },
+      { on: 'native.request', actions: [{ kind: 'ask', target: 'the open request', question: 'Answer it on the lane page', basis: 'Codex waits' }] },
       { on: 'native.settled', actions: [{ kind: 'dispatch', text: 'next' }] });
     const host = w.host();
     w.say('m1');

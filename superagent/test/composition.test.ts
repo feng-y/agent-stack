@@ -297,3 +297,34 @@ test('X07: onOutcome gets the live Run lease, so a business write it fences stop
   await agent.drain(scope);
   assert.deepEqual(checks, [true, false]);
 });
+
+test('X08: a retry rule keeps a retryable failure until it succeeds and ends any other failure at once', async () => {
+  const fail = (retryable?: boolean): RuntimeOutcome => ({ state: 'failed', error: 'down', ...(retryable === undefined ? {} : { retryable }) });
+  /** The states of one event after each of ten drains, `step` ms apart. */
+  const states = async (outcome: (run: number) => RuntimeOutcome, retry?: AgentDefinition['retry'], step = 60_000) => {
+    let now = 1_000_000, run = 0;
+    const agent = new SuperAgent({ store: new MemoryDocumentStore(), instanceId: 'x08', scopes: [scope], clock: () => now, logger: { error() {} },
+      definition: { ...definition(async () => outcome(++run)), ...(retry ? { retry } : {}) } });
+    await agent.submit(scope, event('e1'));
+    const seen: string[] = [];
+    for (let drain = 0; drain < 10; drain++, now += step) {
+      await agent.drain(scope);
+      seen.push((await agent.events.get(scope, 'e1'))!.state);
+    }
+    return { seen, run };
+  };
+  const minute = { delayMs: () => 60_000 };
+  const after = (count: number, state: string, last: string) => Array.from({ length: 10 }, (_, i) => i < count ? state : last);
+
+  assert.deepEqual(await states(run => run < 9 ? fail(true) : { state: 'completed' }, minute), { seen: after(8, 'retry', 'done'), run: 9 });
+  assert.deepEqual(await states(() => { throw new Error('crash'); }, minute), { seen: after(10, 'retry', ''), run: 10 });
+  const unconfigured: RuntimeOutcome = { state: 'completed', effects: [{ operationId: 'o', kind: 'k', target: 't', authorization: {} }] };
+  assert.deepEqual(await states(() => unconfigured, minute), { seen: after(10, 'retry', ''), run: 10 }, 'an outcome that could not be stored');
+  for (const retryable of [false, undefined]) {
+    assert.deepEqual(await states(() => fail(retryable), minute), { seen: after(10, 'failed', ''), run: 1 });
+  }
+  assert.equal((await states(() => fail(true), { delayMs: attempts => attempts * 60_000 }, 60_000)).run, 4, 'at minutes 0, 1, 3 and 6');
+  for (const retryable of [true, false, undefined]) {
+    assert.deepEqual(await states(() => fail(retryable)), { seen: after(4, 'retry', 'failed'), run: 5 }, 'without a rule: five attempts');
+  }
+});

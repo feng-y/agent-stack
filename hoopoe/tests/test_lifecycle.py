@@ -342,6 +342,66 @@ class InterruptedCreationTests(unittest.TestCase):
         self.assertEqual("b.txt",(self.path/"b.txt").read_text())
         self.assertEqual(1,len(self.s.rows("SELECT id FROM actions")))
 
+    def unsettled(self):
+        """A checkout Git finished whose creation nobody settled."""
+        self.assertEqual(-signal.SIGKILL,self.start(3).wait(30))
+        run(self.repo,"worktree","add","-q","-b","chief/w1",str(self.path),"origin/main")
+
+    def test_a_finished_checkout_with_work_in_it_is_kept_whatever_state_the_work_is_in(self):
+        for busy in (False,True):
+            with self.subTest(index_lock=busy):
+                self.doCleanups();self.setUp();self.unsettled()
+                (self.path/"done.txt").write_text("done")
+                run(self.path,"add","done.txt");run(self.path,"-c","user.email=t@example.invalid","-c","user.name=t","commit","-qm","work")
+                head=run(self.path,"rev-parse","HEAD")
+                (self.path/"draft.txt").write_text("draft")
+                if busy:(Path(run(self.path,"rev-parse","--absolute-git-dir"))/"index.lock").touch()
+                row=self.ensure()
+                self.assertEqual(("owned",True),(row["state"],decode(row["evidence"])["recovered"]))
+                self.assertEqual((head,"draft"),(run(self.path,"rev-parse","HEAD"),(self.path/"draft.txt").read_text()))
+                self.assertEqual(["confirmed"],[a["state"] for a in self.s.rows("SELECT state FROM actions")])
+
+    def test_a_finished_checkout_on_another_branch_is_left_to_the_person(self):
+        self.unsettled()
+        run(self.path,"switch","-qc","mine")
+        (self.path/"draft.txt").write_text("draft")
+        with self.assertRaisesRegex(Conflict,"is on mine instead of chief/w1; switch it back"):self.ensure()
+        self.assertEqual("draft",(self.path/"draft.txt").read_text())
+        run(self.path,"switch","-q","chief/w1")
+        self.assertEqual("owned",self.ensure()["state"])
+        self.assertEqual("draft",(self.path/"draft.txt").read_text())
+
+    def test_a_checkout_whose_repository_cannot_be_read_is_kept(self):
+        self.unsettled()
+        (self.path/"draft.txt").write_text("draft")
+        away=self.repo.with_name("away")
+        real=lifecycle._settle_interrupted
+        def unmounted(*args):
+            self.repo.rename(away)
+            try:return real(*args)
+            finally:away.rename(self.repo)
+        with patch.object(lifecycle,"_settle_interrupted",unmounted),self.assertRaisesRegex(Conflict,"cannot read repository"):self.ensure()
+        self.assertEqual("draft",(self.path/"draft.txt").read_text())
+        self.assertEqual("owned",self.ensure()["state"])
+
+    def test_what_a_killed_git_left_is_removed_and_nothing_else_of_the_repository(self):
+        import shutil
+        for left in ("no directory","no .git file"):
+            with self.subTest(left):
+                self.doCleanups();self.setUp()
+                other=Path(self.tmp.name).resolve()/"other"
+                run(self.repo,"worktree","add","-q","-b","other",str(other),"origin/main")
+                shutil.rmtree(other)
+                self.unsettled()
+                # `git worktree add` holds this file, with this text, until it is done.
+                (Path(run(self.path,"rev-parse","--absolute-git-dir"))/"locked").write_text("initializing")
+                if left=="no directory":shutil.rmtree(self.path)
+                else:(self.path/".git").unlink()
+                self.assertRebuilt(self.advance("later"))
+                listed=run(self.repo,"worktree","list","--porcelain").splitlines()
+                self.assertEqual(sorted("worktree "+str(p) for p in (self.repo,other,self.path)),sorted(l for l in listed if l.startswith("worktree ")))
+                self.assertEqual([],[l for l in listed if l.startswith("locked")])
+
     def test_a_suspended_caller_holds_the_lock_and_its_work_survives_when_it_resumes(self):
         caller=self.start(2,"SIGSTOP")
         self.until(lambda:self.s.rows("SELECT id FROM actions WHERE state='unknown'"))

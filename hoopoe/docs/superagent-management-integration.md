@@ -45,7 +45,7 @@ A Profile can run its management on SuperAgent. The user enters through the same
 ### Call and transaction boundaries
 
 - `chief-time start --engine superagent` is user-only. It holds `lifecycle.lock`. A rerun while the host holds `driver.lock` returns `already_running`; a native driver holding it is refused. The command writes `engine.json` first, which fences native Chief commands, then calls `Store.engage_superagent`. That transaction refuses an auto native Chief, an open wake, or a `prepared`/`unknown` action when switching from native, then sets `chief.mode='auto'`. On an owning SuperAgent Profile, resume skips that action check, because every in-flight action belongs to an Effect. On refusal the command writes back the previous owner, so a refused switch leaves the native path working. Then it calls `start_driver`.
-- A crash between the file write and the Store commit leaves `engine.json` at superagent with no SuperAgent store. A rerun treats that as a native owner: it either completes the switch or writes `native` back on refusal. A rerun on a Profile whose SuperAgent store exists keeps superagent on refusal.
+- A crash between the file write and the Store commit leaves `engine.json` at superagent with no SuperAgent store. The Core starts no Driver for it: `chief.health` is not `superagent` yet. A rerun treats that as a native owner: it either completes the switch or writes `native` back on refusal. A rerun on a Profile whose SuperAgent store exists keeps superagent on refusal.
 - `engine.json` that is unreadable or names an unknown engine raises `Conflict` in every reader. It never falls back to native.
 - `cli.driver` with the superagent engine keeps `driver.lock` and runs the host `superagent-host/host.ts` as a child. The lock fd passes to the child, so the lock stays held while the host lives, even if the Python parent dies. The parent restarts a crashed host with backoff while the Profile is not stopped.
 - The host calls `superagent_bridge.py` op `poll`. One Python process runs `identity.reconcile`, `group_chat.sync` and `observe_workers`. It returns the Profile mode and the pending inbox rows. Pending uses the same selection as `prepare_wake`, extracted to `Store.pending_events`.
@@ -125,7 +125,7 @@ Every SuperAgent Run of a Todo scope asks a real native Chief what to do next fr
    - `ask {question, basis, options}` becomes `hoopoe.ask`, which is idempotent. It calls `Store.ask` with `ask_key` set to the operation id.
    - `check {argv}` becomes `hoopoe.check`, which is idempotent. It runs only argv whose prefix is on an allowlist (`git diff|log|status|show`, `python3 -m pytest|unittest`, `pytest`, `node --test`, `npm test`), without a shell, in the bound Worker cwd, with a timeout. The output tail is the receipt.
    - `followup {seconds, reason}` calls `input.followUp`, a durable SuperAgent timer.
-5. Operation id is `hoopoe:<todo>:<eventDigest>:<index>:<kind>`, where `<eventDigest>` is the first 16 hex characters of sha256 over the Todo id and the first event id. A receipt event id embeds the operation id, so a raw event id would grow every turn past the 200-character limit. The follow-up timer id is `chief:<eventDigest>:<index>`, under the timer's 64-character limit. Effects are recorded with the event ack, so a Run that crashes records none, and a replayed Run cannot collide with them.
+5. Operation id is `hoopoe:<todo>:<eventDigest>:<index>:<kind>`, where `<eventDigest>` is the first 16 hex characters of sha256 over the Todo id and the first event id. A receipt event id embeds the operation id, so a raw event id would grow every turn past the 200-character limit. The follow-up timer id is `chief:<eventDigest>:<index>`, under the timer's 64-character limit. The timer `chief:fallback`, one per Todo, wakes the Chief an hour after a decision that left a native turn or a dispatch open without a `followup`; any other decision cancels it. Effects are recorded with the event ack, so a Run that crashes records none, and a replayed Run cannot collide with them.
 6. The runtime drops a `send` to a target that still has a pending, claimed or unknown `hoopoe.send` in this scope, and says so in the Run summary. This is the logical no-blind-resend guard.
 7. SuperAgent writes the receipt event `effect:<id>:<attempts>:<state>` to the source session. That event starts the next Run.
 
@@ -142,7 +142,7 @@ The P1 slice ops `setup`, `observe`, `todo` and `revoke` and `superagent/accepta
 
 ### Failure and recovery
 
-- Native Chief fails or times out: the Run fails retryable, and SuperAgent retries the events.
+- Native Chief fails or times out: the Run fails retryable, and SuperAgent retries the events until a Run succeeds, after 5 seconds at first and at most 30 minutes apart.
 - Host crash inside a Run: the claim expires, the Run replays, and no effect was recorded.
 - Lost session map entry: the next Run starts a new native session. The brief still carries every fact.
 

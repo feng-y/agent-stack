@@ -246,12 +246,14 @@ def _settle(s,key,state,receipt,path,worktree_state):
     return s.row("SELECT * FROM worktrees WHERE path=?",(str(path),))
 
 
-def _complete(top,path,commit,branch):
-    """Facts of a finished checkout, or None. HEAD and branch are right before the files are, so Git's own locks must be gone too."""
+def _finished(top,path,branch):
+    """Facts of a checkout Git finished, or None. Git holds `locked` until the last file is written; what changed since is somebody's work."""
     facts=checkout_facts(top,path)
-    if not facts or (facts["head"],facts["branch"])!=(commit,branch):return None
-    private=_read(path,"rev-parse","--path-format=absolute","--git-dir")
-    return facts if private and not any((Path(private)/name).exists() for name in ("locked","index.lock")) else None
+    if not facts or (Path(_read(path,"rev-parse","--path-format=absolute","--git-dir") or "")/"locked").exists():return None
+    if facts["branch"]!=branch:
+        raise Conflict("worktree "+str(path)+" is on "+(facts["branch"] or "a detached HEAD")+" instead of "+branch+
+                       "; switch it back to "+branch+", or remove it with git worktree remove, then try again")
+    return facts
 
 
 def _last_action(s,path,op):
@@ -268,9 +270,8 @@ def _discard(s,top,path,lock):
     git(top,"worktree","remove","--force","--force",str(path),lock=lock)
     if path.is_symlink():path.unlink()
     elif path.exists():shutil.rmtree(path)
-    # Git refuses to remove a checkout killed before its .git file existed, and prune skips a locked one.
-    git(top,"worktree","unlock",str(path))
-    git(top,"worktree","prune")
+    # Git refuses to remove a directory whose .git file is missing, but not a registration whose directory is.
+    if _listed(top,path):git(top,"worktree","remove","--force","--force",str(path),lock=lock)
 
 
 def _settle_interrupted(s,todo_id,held,lock):
@@ -283,7 +284,8 @@ def _settle_interrupted(s,todo_id,held,lock):
             a=s.row(unfinished+" AND id=?",(todo_id,found["id"]))
             if not a:continue
             key,top,intent=a["id"],decode(a["target"])["repo"],decode(a["intent"])
-            facts=_complete(top,path,intent["commit"],intent["branch"])
+            if path.exists() and not _common(top):raise Conflict("cannot read repository "+top+"; worktree "+str(path)+" is kept")
+            facts=_finished(top,path,intent["branch"])
             if facts:
                 with s.tx(allow_frozen=True):_creating(s,path,todo_id,top,intent["branch"],intent["commit"],key)
                 _settle(s,key,"confirmed",{**facts,"recovered":True},path,"owned")
@@ -352,7 +354,7 @@ def _create(s,todo_id,repo,commit,path,lock,authorization,generation,revision,wa
     path.parent.mkdir(mode=0o700,exist_ok=True)
     # Quiet, so Git does not die writing to the pipe of a killed caller.
     p=git(top,"worktree","add","--quiet","-B" if existing else "-b",branch,str(path),commit,lock=lock)
-    facts=_complete(top,path,commit,branch)
+    facts=_finished(top,path,branch)
     if facts:
         return _settle(s,key,"confirmed",facts,path,"owned")
     _discard(s,top,path,lock)
@@ -376,15 +378,16 @@ def _live_in(h,path,machine="*"):
 
 
 def _lane_idle(s,todo_id):
-    """The Todo's native lane, if it has one, must be readable and have no turn in flight."""
+    """The Todo's native lane and its Pipeline's, if it has them, must be readable and have no turn in flight."""
     from . import native_execution
-    if not s.row("SELECT 1 FROM inbox WHERE id=?",("direct-runtime:"+todo_id,)):return
-    try:pending=native_execution.local_request(native_execution.configured_socket() or "",
-                                               {"op":"state","task":s.profile()["id"]+":"+todo_id})["pending"]
-    except Conflict as e:
-        if str(e)=="native_task_not_registered":return
-        raise Conflict("cannot verify that no native Worker uses this worktree: "+str(e))
-    if pending:raise Conflict("a native Worker turn is still running in this worktree")
+    lane=native_execution.active_pipeline_lane(s,todo_id) or {}
+    own=s.row("SELECT 1 FROM inbox WHERE id=?",("direct-runtime:"+todo_id,)) and s.profile()["id"]+":"+todo_id
+    for task in filter(None,(own,lane.get("task"))):
+        try:pending=native_execution.local_request(native_execution.configured_socket() or "",{"op":"state","task":task})["pending"]
+        except Conflict as e:
+            if str(e)=="native_task_not_registered":continue
+            raise Conflict("cannot verify that no native Worker uses this worktree: "+str(e))
+        if pending:raise Conflict("a native Worker turn is still running in this worktree")
 
 
 def cleanup_worktree(s,h,path,ref,*,authorization=None,generation=None,revision=None,wake=None):
