@@ -1,0 +1,116 @@
+.skill-input {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  color: var(--text, var(--peer-text, inherit));
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+.skill-input :is(.skill-input-editor, .skill-input-mirror) {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 1px 3px;
+  border: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  tab-size: 8;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  scrollbar-gutter: stable;
+}
+
+.skill-input .skill-input-editor {
+  position: relative;
+  display: block;
+  margin: 0;
+  min-height: 1lh;
+  max-height: 30dvh;
+  color: inherit;
+  background: transparent;
+  resize: none;
+  overflow-y: auto;
+  field-sizing: content;
+}
+
+.skill-input-mirror {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+  color: transparent;
+}
+
+.skill-input-chip {
+  color: transparent;
+  background: color-mix(in srgb, var(--accent, #4e77c3) 21%, transparent);
+  border-radius: 4px;
+}
+
+.skill-input-chip[tabindex] {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.skill-input-menu {
+  position: absolute;
+  z-index: 10;
+  inset-inline-start: 0;
+  bottom: calc(100% + 8px);
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px;
+  border: 1px solid var(--border, var(--peer-line, #d6dce6));
+  border-radius: 10px;
+  background: var(--surface, var(--peer-bg, #fff));
+  box-shadow: 0 6px 24px #15243d26;
+  color: var(--text, var(--peer-text, #18202d));
+  font-size: 13px;
+}
+
+.skill-input-menu input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 5px;
+  font: inherit;
+  color: inherit;
+}
+
+.skill-input-options {
+  max-height: min(18rem, 36dvh);
+  overflow-y: auto;
+}
+
+.skill-input-menu button {
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 5px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.skill-input-options button {
+  display: block;
+  width: 100%;
+}
+
+.skill-input-options button:is(:hover, [aria-selected=true]),
+.skill-input-menu button:focus-visible {
+  background: color-mix(in srgb, var(--accent, #4e77c3) 16%, transparent);
+}
+
+.skill-input-menu span {
+  display: block;
+  overflow-wrap: anywhere;
+  color: var(--muted, var(--peer-muted, #526175));
+}
+
+.skill-input-menu [role=status],
+.skill-input-details {
+  padding: 6px 8px;
+}

@@ -304,7 +304,7 @@ def local_call(catalog, op, args):
                     task=snapshot["task"]
                     data={"runtime":task["runtime"],"model":task["model"],"epoch":task["epoch"],"pending":bool(snapshot["pending"]),"selection":snapshot.get("selection"),"turns":snapshot.get("turns",[]),"requests":snapshot.get("requests",[]),"stop":snapshot.get("stop"),"queue":snapshot.get("queue",[]),"queueBlock":snapshot.get("queueBlock"),"pipelineStage":snapshot.get("pipelineStage")}
         else:
-            fields = {"state": {"goal"}, "agent": {"goal", "agent"}, "message": {"goal", "profile", "messageId", "body"},
+            fields = {"state": {"goal"}, "skills": {"goal"}, "agent": {"goal", "agent"}, "message": {"goal", "profile", "messageId", "body"},
                       "artifact": {"goal", "profile", "artifact", "version"},
                       "decision": {"goal", "profile", "todoId", "decisionId", "expectedRevision", "answer"},
                       "goal": {"goal", "profile", "todoId", "action", "revision", "seen"},
@@ -329,6 +329,8 @@ def local_call(catalog, op, args):
                     group.human_only(store)
                     ref=ensure_choice(catalog,args["choice"],args["model"])
                     data=pin(root,args["role"],ref,args["expect"] or None,enforce_expected=True)
+                elif op == "skills":
+                    data = goal_skills(store)
                 elif op == "artifact":
                     from urllib.parse import urlencode
                     if store.profile()["id"] != args["profile"]:
@@ -369,6 +371,44 @@ def local_call(catalog, op, args):
         return fail(409, str(e))
     except (OSError, sqlite3.Error):
         return fail(502 if op in ("message", "decision", "goal") else 503, "Goal unavailable; read back before sending again")
+
+
+def goal_skills(store):
+    from . import core_bridge, execution_choices, handoff, runtime_catalog
+    from .store import Conflict
+    from .web_api import ApiError
+
+    profile = store.profile()
+    if profile["transfer_id"]:
+        raise Conflict("the Task moved to another Workspace")
+    metadata = handoff.meta(store.root)
+    kind = (profile["binding"] or {}).get("app")
+    binding = runtime_catalog.bindings(store.root).get("chief")
+    if not kind:
+        if binding:
+            kind = binding["kind"]
+        else:
+            launch = store.row("SELECT 1 FROM launch_profiles WHERE name=?", (handoff.CHIEF_PROFILE,))
+            executable = Path(store.launch_profile(handoff.CHIEF_PROFILE)[0]).name if launch else ""
+            kind = {"claude": "claude-code"}.get(executable, executable)
+    prefix = {"codex": "$", "claude-code": "/", "pi": "/skill:"}.get(kind, "$")
+    if kind not in ("codex", "claude-code", "pi"):
+        return {"skills": [], "prefix": prefix}
+    home = ""
+    if binding:
+        record = runtime_catalog.bound_record(store.root, binding)
+        if record.get("source") == "magpie":
+            if record["kind"] != kind:
+                raise Conflict("pinned Magpie Runtime differs from the active Chief")
+            home = str(execution_choices.magpie_home(store.root.parent, record))
+    result = core_bridge.run("skill-catalog", kind, body={
+        "cwd": profile["worktree"] or str(store.root / "workspace"),
+        "project": (metadata.get("channel") or {}).get("repo", ""),
+        "isolatedHome": home,
+    }, timeout=5)
+    if not isinstance(result, dict) or not isinstance(result.get("skills"), list):
+        raise ApiError(503, "unavailable", "Skill catalog unavailable on the owning Workspace")
+    return {"skills": result["skills"], "prefix": prefix}
 
 
 def stdio(catalog):

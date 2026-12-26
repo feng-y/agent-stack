@@ -154,6 +154,69 @@ class WebApiTest(unittest.TestCase):
             runner.assert_called_once_with("call", "linux", "decision",
                                            body={"goal": "goal", **decision, "expectedRevision": "7"})
 
+    def test_skills_route_uses_the_owning_workspace_and_task_chief(self):
+        from chief_time import core_bridge, core_peer
+
+        project = str(self.base / "linked-project")
+        root = handoff.create(self.catalog, "first", "Display title", "Task",
+                              chief_argv=["/bin/claude"], metadata={"channel": {"repo": project}})
+        with closing(Store(root)) as s:
+            s.activate({"address": "t-chief", "app": "codex"}, worktree=str(self.base / "chief-cwd"))
+        local = "machines/local/goals/first/skills"
+        remote = "machines/linux/goals/first/skills"
+        self.assertEqual(401, self.request(local)[0])
+        self.login()
+        self.assertEqual(404, self.request(local, {})[0])
+        self.assertEqual(404, self.request("machines/local/goals/missing/skills")[0])
+        self.assertEqual(400, self.request(local + "?cwd=/tmp")[0])
+        self.assertEqual(400, core_peer.local_call(self.catalog, "skills", {"goal": "first", "cwd": "/tmp"})["status"])
+        skills = [{"name": "review", "description": "Review a change"}]
+        data = {"skills": skills, "prefix": "$"}
+        with patch.object(core_bridge, "run", return_value={"skills": skills}) as runner:
+            self.assertEqual(data, self.request(local)[1])
+            runner.assert_called_once_with("skill-catalog", "codex", body={
+                "cwd": str(self.base / "chief-cwd"), "project": project, "isolatedHome": "",
+            }, timeout=5)
+        with patch.object(core_bridge, "run", return_value={"status": 200, "data": data}) as runner:
+            self.assertEqual(data, self.request(remote)[1])
+            runner.assert_called_once_with("call", "linux", "skills", body={"goal": "first"})
+        handoff.create(self.catalog, "pi", "Display title", "Pi Task", chief_argv=["/bin/pi"])
+        with patch.object(core_bridge, "run", return_value={"skills": []}):
+            self.assertEqual({"skills": [], "prefix": "/skill:"}, self.request("machines/local/goals/pi/skills")[1])
+        with closing(Store(root)) as s:
+            s.db.execute("UPDATE chief SET transfer_id='moved' WHERE slot=1")
+        with patch.object(core_bridge, "run") as runner:
+            self.assertEqual(409, self.request(local)[0])
+            runner.assert_not_called()
+
+    def test_skills_uses_magpie_session_home_without_launching_or_reading_credentials(self):
+        from chief_time import core_bridge, core_peer, execution_choices, runtime_catalog
+        from chief_time.deployment import atomic_json
+
+        root = self.create()
+        node = core_peer.identity(self.catalog, create=True)
+        provider = "hoopoe_magpie_" + "a" * 10
+        for kind, prefix in (("codex", "$"), ("claude-code", "/")):
+            with self.subTest(kind=kind):
+                name = "magpie-" + kind
+                version = "a" * 16
+                ref = name + "@" + version
+                record = {"name": name, "kind": kind, "version": version, "ref": ref, "registeredAt": 0,
+                          "argv": [sys.executable], "stamp": runtime_catalog._stamp(sys.executable), "machine": node,
+                          "source": "magpie", "providerId": provider}
+                atomic_json(self.catalog / runtime_catalog.CATALOG_FILE, {ref: record})
+                runtime_catalog.pin(root, "chief", ref)
+                home = self.catalog / ".magpie-sessions" / provider / kind
+                with patch.object(core_bridge, "run", return_value={"skills": []}) as runner, \
+                     patch.object(execution_choices, "read_key", side_effect=AssertionError("credential read")), \
+                     patch.object(execution_choices, "magpie_models", side_effect=AssertionError("network probe")):
+                    self.assertEqual({"status": 200, "data": {"skills": [], "prefix": prefix}},
+                                     core_peer.local_call(self.catalog, "skills", {"goal": "first"}))
+                    runner.assert_called_once_with("skill-catalog", kind, body={
+                        "cwd": str(root / "workspace"), "project": "", "isolatedHome": str(home),
+                    }, timeout=5)
+                self.assertFalse(home.exists())
+
     def test_the_user_confirms_discards_and_accepts_a_goal_on_the_web(self):
         from chief_time import acceptance
         root = self.create()

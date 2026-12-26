@@ -39,8 +39,8 @@ export function DecisionCard({ decisionId, state, created, fallback, disabled, f
   const [fallbackQuestion, ...fallbackBasis] = (fallback?.body ?? '').split('\n');
   const asked = decisionText(ask?.question ?? fallbackQuestion ?? '');
   // The question itself is the title; what follows it reads as the explanation.
-  const end = compact ? asked.search(/[？?](?![\w=])/) + 1 : 0;
-  const question = end ? asked.slice(0, end) : asked;
+  const end = compact ? asked.search(/\n|[？?](?![\w=])/) + 1 : 0;
+  const question = end ? asked.slice(0, end).trim() : asked;
   const basis = [end ? asked.slice(end).trim() : '', decisionText(ask?.basis ?? fallbackBasis.join('\n'))].filter(Boolean).join('\n\n');
 
   async function reply(text: string) {
