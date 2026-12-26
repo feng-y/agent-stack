@@ -4,6 +4,7 @@ import type { AnswerDecisionInput, ApiErrorCode, MessageDto, StateDto } from '..
 import { Markdown } from '../../components/Markdown.tsx';
 import { ERROR_TEXT, formatClock, label } from '../../components/ui.tsx';
 import { useChief } from '../../module/context.ts';
+import { acceptanceText, checkSummary } from './acceptanceText.ts';
 import { decisionText } from './provenance.ts';
 
 const RECEIPT: Record<string, string> = {
@@ -38,10 +39,12 @@ export function DecisionCard({ decisionId, state, created, fallback, disabled, f
   const [failure, setFailure] = useState<{ code: ApiErrorCode; message: string } | null>(null);
   const [fallbackQuestion, ...fallbackBasis] = (fallback?.body ?? '').split('\n');
   const asked = decisionText(ask?.question ?? fallbackQuestion ?? '');
+  const explanation = decisionText(ask?.basis ?? fallbackBasis.join('\n'));
+  const acceptance = compact && ask?.kind === 'accept' ? acceptanceText(asked, explanation) : undefined;
   // The question itself is the title; what follows it reads as the explanation.
   const end = compact ? asked.search(/\n|[？?](?![\w=])/) + 1 : 0;
-  const question = end ? asked.slice(0, end).trim() : asked;
-  const basis = [end ? asked.slice(end).trim() : '', decisionText(ask?.basis ?? fallbackBasis.join('\n'))].filter(Boolean).join('\n\n');
+  const question = acceptance?.title ?? (end ? asked.slice(0, end).trim() : asked);
+  const basis = [end ? asked.slice(end).trim() : '', explanation].filter(Boolean).join('\n\n');
 
   async function reply(text: string) {
     if (!ask || !text.trim() || sending || disabled) return;
@@ -67,6 +70,8 @@ export function DecisionCard({ decisionId, state, created, fallback, disabled, f
       <dd>{todo.acceptance || '未记录'}</dd>
     </dl>
   ) : null;
+  const checks = ask?.checklist ?? [];
+  const summaries = compact && ask?.kind === 'accept' ? checks.map(checkSummary) : checks;
   const card = (
     <section className="ct-card ct-ask" id={compact ? undefined : 'ask-' + decisionId} data-ask={decisionId} data-status={status}
       data-focused={focused || undefined} tabIndex={-1}>
@@ -78,12 +83,21 @@ export function DecisionCard({ decisionId, state, created, fallback, disabled, f
         <span className="ct-grow" />
       </div>
       <h3>{question}</h3>
-      <div className="ct-ask-basis"><span>Chief 说明</span>{basis.trim() ? <Markdown text={basis} /> : '未记录建议'}</div>
+      {acceptance ? <div className="peer-acceptance">
+        {acceptance.items.length ? <div className="peer-findings">{acceptance.items.map(({ title, text }, i) => <div key={i}>
+          {title && <strong>{title}</strong>}<Markdown text={text}/>
+        </div>)}</div> : <Markdown text={acceptance.evidence}/>}
+        <details><summary>原始任务要求</summary><Markdown text={acceptance.goal}/></details>
+      </div> : <div className="ct-ask-basis"><span>Chief 说明</span>{basis.trim() ? <Markdown text={basis} /> : '未记录建议'}</div>}
       {ask?.candidate ? <p className="ct-meta">候选：<b title={ask.candidate}>{compact ? ask.candidate.replace(/\b([0-9a-f]{8})[0-9a-f]{12,}\b/g, '$1') : ask.candidate}</b></p> : null}
-      {ask?.checklist.length ? (
+      {checks.length ? (
         <div className="ct-ask-basis">
-          <span>交付检查</span>
-          <ul className="ct-checklist">{ask.checklist.map((item, i) => <li key={i}>{item}</li>)}</ul>
+          {compact ? <strong>交付检查</strong> : <span>交付检查</span>}
+          <ul className="ct-checklist">{summaries.map((item, i) => <li key={i}>{item}</li>)}</ul>
+          {summaries.some((item, i) => item !== checks[i]) && <details className="ct-ask-scope">
+            <summary>查看检查命令与执行细节</summary>
+            <ul className="ct-checklist">{checks.map((item, i) => <li key={i}>{item}</li>)}</ul>
+          </details>}
         </div>
       ) : null}
       {ask?.reportRef ? (

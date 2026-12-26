@@ -236,18 +236,56 @@ try {
   for (const stage of ready.thread.pipeline.stages) stage.status = 'completed';
   ready.thread.workStatus = 'waiting';
   ready.thread.workbenchStart = null;
+  ready.messages.push({
+    id: 'long-report', speaker: 'worker', kind: 'worker_post', created: ready.served.servedAt - 1,
+    body: '总览：\n\n' + '已核对测试环境和副本状态。'.repeat(60) + '\n\n报告末尾仍有失败项。',
+  });
   ready.thread.asks = [{
     id: 'sample-accept', kind: 'accept', state: 'open', todoId: 'work', created: ready.served.servedAt,
-    question: '请验收目标：核对实例数。\n现状：已区分两种数据。', basis: '测试通过。', checklist: [], options: ['验收通过','暂不通过'],
+    question: '请验收目标（有 1 条未通过）：核对实例数。\n现状：已区分两种数据。', basis: 'Chief 说明：\n- 结论 1（实例数）：部分符合。生产部署失败，禁止上线。\n- 结论 2（副本数）：已验证。测试通过。\n- 风险：仍需复查。', checklist: [
+      'c1「构建」：命令 npm run build 通过 @0123456789ab 于 /work/fixture',
+      'c2「部署」：命令 npm run verify -- --target staging --check-replicas 未通过 @0123456789ab 于 /work/fixture，副本不足',
+      '注意：当前提交没有通过独立 Review',
+    ], options: ['验收通过','暂不通过'],
+  }, {
+    id: 'another-ask', kind: 'ask', state: 'open', todoId: 'work', created: ready.served.servedAt + 1,
+    question: '是否需要复查？', basis: '请核对后答复', checklist: [], options: ['复查'],
   }];
   await page.route('**/' + statePath, route => route.fulfill({json:ready}));
   await page.reload();
   await page.getByText('等待你验收', {exact:true}).first().waitFor();
   await page.locator('.peer-task-strip-line > strong').filter({hasText:'Pipeline 已完成'}).waitFor();
+  await page.getByText('报告末尾仍有失败项。', {exact:true}).waitFor();
   const card = page.locator('#ask-sample-accept');
-  await card.getByText(/现状：已区分两种数据/).waitFor();
+  await card.getByText('部分符合。生产部署失败，禁止上线。', {exact:true}).waitFor();
+  await card.getByText(/仍需复查/).first().waitFor();
+  assert.match(await card.innerText(), /部署」：未通过，副本不足/);
+  assert.match(await card.innerText(), /当前提交没有通过独立 Review/);
+  assert.doesNotMatch(await card.innerText(), /npm run|work\/fixture|现状：/);
+  for (const [title, content] of [['原始任务要求', /现状：已区分两种数据/], ['查看检查命令与执行细节', /npm run verify/]]) {
+    const toggle = card.getByText(title, {exact:true});
+    await toggle.click();
+    assert.match(await card.innerText(), content);
+    await toggle.click();
+  }
   assert.doesNotMatch(await card.locator(':scope > summary').innerText(), /现状/);
-  await shot('07-acceptance');
+  const pending = page.locator('.peer-bar').getByRole('button', {name:'2 待处理', exact:true});
+  assert.equal(await page.locator('.peer-compose .peer-waiting').count(), 0);
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({width, height: width === 390 ? 844 : 900});
+    await card.evaluate(el => { el.open = false; });
+    assert.ok(await pending.evaluate(el => {
+      const {left, right, top, height} = el.getBoundingClientRect();
+      return [left + 5, right - 5].every(x => document.elementFromPoint(x, top + height / 2) === el);
+    }), 'both ends of the pending button are unobstructed');
+    await pending.click();
+    await page.locator('#ask-sample-accept[open]').waitFor();
+    assert.ok(await page.locator('.peer-bar').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    for (const name of [/^关闭标签 /, /^新任务$/, /^查看交付$/]) {
+      await page.locator('.peer-bar').getByRole('button', {name}).first().click({trial:true, timeout:2500});
+    }
+    await shot(width === 1440 ? '07-acceptance' : '07-pending-' + width);
+  }
   await page.route('**/' + statePath, route => route.fulfill({status:404, json:{error:'not_found'}}));
   await page.reload();
   await page.getByText(/当前工作区找不到此任务/).waitFor();

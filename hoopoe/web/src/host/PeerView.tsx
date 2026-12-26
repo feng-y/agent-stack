@@ -7,8 +7,9 @@ import { NativeInteraction } from './NativeInteraction.tsx';
 import type { DirectRuntimeState } from '../api/http.js';
 
 import { SkillInput, type SkillInputHandle } from '../../../../ui/skill-input.tsx';
+import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useId, useRef, useState, type RefObject } from 'react';
-import { ArrowLeft, ArrowUp, PanelLeft, PanelRight, Plus, Settings, X } from 'lucide-react';
+import { ArrowLeft, ArrowUp, FileText, PanelLeft, PanelRight, Plus, Settings, X } from 'lucide-react';
 import { agentGroups, candidateEvidence, deliveryReport, evidenceLink } from './report.ts';
 import { peers } from '../api/http.ts';
 import { useRead } from './useRead.ts';
@@ -553,6 +554,7 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
   const [search, setSearch] = useState('');
   const [workspaceTab, setWorkspaceTab] = useState<WorkbenchTab>('all');
   const reportDialog = useRef<HTMLDialogElement>(null);
+  const [pendingSlot, setPendingSlot] = useState<HTMLSpanElement | null>(null);
   const [hasState, setHasState] = useState(false);
   const [narrowPanel, setNarrowPanel] = useState<'navigation' | 'details' | null>(null);
   const sidebarToggle = useRef<HTMLButtonElement>(null);
@@ -659,9 +661,11 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
       </button>
       <TabStrip tabs={openTabs} page={goal ? null : current === null ? '任务工作台' : current === UNOWNED ? '未归属' : current}
         onOpen={openFromTab} onClose={shutTab} onNew={channels.data?.length && canLink ? () => create({ project: info?.name ?? null }) : null}/>
-      <span className="peer-grow"/>
+      <span className="peer-grow peer-pending-slot" ref={setPendingSlot}/>
       {goal && <>
-        <button type="button" className="peer-plain" aria-haspopup="dialog" disabled={!hasState} onClick={openReport}>查看交付</button>
+        <button type="button" className="peer-plain" aria-haspopup="dialog" disabled={!hasState} onClick={openReport} aria-label="查看交付" title="查看交付">
+          <FileText size={18} aria-hidden="true"/><span>查看交付</span>
+        </button>
         <button ref={detailsToggle} type="button" className="peer-ctl peer-panel-toggle" onClick={() => togglePanel('details')} aria-controls="peer-task-context"
           aria-label={contextOpen ? '折叠任务详情' : '展开任务详情'} aria-expanded={contextOpen}
           title={contextOpen ? '折叠任务详情' : '展开任务详情'}>
@@ -688,7 +692,7 @@ export function PeerView({ machine, channel, goal, settings, onOpen, onChannel, 
           updateProject(entry.name, { expanded: true });
           pick(entry.name);
         }}/>
-    {goal ? <PeerThread key={JSON.stringify([machine, goal])} machine={machine} goal={goal} focus={focusCardId}
+    {goal ? <PeerThread pendingSlot={pendingSlot} key={JSON.stringify([machine, goal])} machine={machine} goal={goal} focus={focusCardId}
       channel={selected ? selected.channel ?? null : channel} onChannel={pick}
       title={selected && goalName(selected.thread, selected.title, selected.goal)} draftStore={draftStore} contextOpen={contextOpen} panelOpen={panelOpen}
       reportDialog={reportDialog} onReportReady={setHasState} onClosePanels={closePanels} onConfigure={() => openSettings('execution')}/> :
@@ -1167,9 +1171,10 @@ function StageTimes({ stage }: { stage: NonNullable<StateDto['thread']['pipeline
 
 const EVENTS_SHOWN = 8;
 
-function PeerThread({ machine, goal, focus, channel, onChannel, title, deepLink, draftStore, contextOpen, panelOpen, onConfigure, reportDialog, onReportReady, onClosePanels }: {
+function PeerThread({ pendingSlot, machine, goal, focus, channel, onChannel, title, deepLink, draftStore, contextOpen, panelOpen, onConfigure, reportDialog, onReportReady, onClosePanels }: {
   machine: string; goal: string; focus: string; channel?: string | null; onChannel: (channel: string) => void; title?: string; deepLink?: string; draftStore: DraftStore;
   contextOpen: boolean; panelOpen: boolean; onConfigure: () => void; reportDialog: RefObject<HTMLDialogElement | null>;
+  pendingSlot: HTMLSpanElement | null;
   onReportReady: (ready: boolean) => void; onClosePanels: () => void;
 }) {
   const [read] = useState(() => (signal: AbortSignal) => peers.state(machine, goal, signal));
@@ -1250,6 +1255,10 @@ function PeerThread({ machine, goal, focus, channel, onChannel, title, deepLink,
     <main className="ct-main peer-thread" inert={panelOpen}>
       {down && <p className="peer-offline" role="status">{error === 'not_found' ? '当前工作区找不到此任务，请到「全部任务」查看当前工作区的任务' : '任务 Core 暂不可用'}{state ? `，下方为 ${date(state.served.servedAt)} 同步的状态` : ''}。<button className="ct-button" type="button" onClick={() => reload(x => x + 1)}>重试</button></p>}
       {state ? <>
+        {pendingSlot && waiting.length > 0 && createPortal(
+          <button type="button" className="peer-waiting" title={waiting[0]!.text} onClick={() => focusCard(waiting[0]!.id)}>{waiting.length} 待处理</button>,
+          pendingSlot,
+        )}
         <header className="peer-chat-heading">
           <h1>{goalName(goal,state.thread.title,state.thread.goal)}</h1>
         </header>
@@ -1288,7 +1297,6 @@ function PeerThread({ machine, goal, focus, channel, onChannel, title, deepLink,
           </div>
           <MessageMap log={log} count={items.length + events.length}/>
           <PeerComposer key={state.served.profileId} state={state} machine={machine} goal={goal} store={draftStore} down={down}
-            waiting={waiting.length ? <button type="button" className="peer-waiting" title={waiting[0]!.text} onClick={() => focusCard(waiting[0]!.id)}>{waiting.length} 待处理</button> : null}
             onSent={id => { rememberSent(previous => new Set([...previous, `input:${id}`])); atBottom.current = true; follow.current = true; reload(x => x + 1); }} />
         </div>
       </> : <div className="peer-empty"><h2>{title || goal}</h2><p>{down ? '目前无法读取该任务。' : '正在读取任务…'}</p></div>}
@@ -1494,8 +1502,7 @@ function DirectRuntimeChat({machine,goal,profile,changed}:{
   </section>;
 }
 
-function PeerComposer({ state, machine, goal, store, down, waiting, onSent }: {
-  waiting: React.ReactNode;
+function PeerComposer({ state, machine, goal, store, down, onSent }: {
   state: StateDto; machine: string; goal: string; store: DraftStore; down: boolean; onSent: (id: string) => void;
 }) {
   const scope = JSON.stringify([machine, goal, state.served.profileId]);
@@ -1572,7 +1579,6 @@ function PeerComposer({ state, machine, goal, store, down, waiting, onSent }: {
       <SkillInput ref={editor} label={task ? '任务反馈' : '发给远端 Hoopoe 的消息'} placeholder="发消息，$ 选 Skill"
         value={draft} readOnly={Boolean(pending) || state.profile.frozen} loadSkills={loadSkills}
         onChange={value => { setDraft(value); store.set(dk, value); }} onSend={() => void send()}/>
-      {waiting}
       {(repair || pending?.candidate || candidate) && <button type="button" className="ct-button"
         aria-pressed={Boolean(repair || pending?.kind === 'repair')} disabled={Boolean(pending) || state.profile.frozen}
         onClick={() => setRepair(repair ? null : candidate)}>
