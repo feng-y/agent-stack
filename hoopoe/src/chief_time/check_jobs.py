@@ -239,12 +239,22 @@ def criterion(s, todo, argv, cwd, *, wait=45, source=None):
         if s.row("SELECT 1 FROM inbox WHERE id=?", ("check-finished:" + source,)):
             return RUNNING
         saved = directory(s.root, "receipt", todo, source).with_suffix(".json")
-        receipt = _json(saved)
-        if receipt is not None:
-            return receipt
+        prior = _json(saved)
+        if prior and "receipt" in prior:
+            return prior["receipt"]
     record = source or uuid.uuid4().hex
     t, head = s.todo(todo), _read(cwd, "rev-parse", "HEAD")
     job = directory(s.root, ["criterion", todo, head], [argv], str(cwd), t["work_revision"])
+    if source:
+        if not prior:
+            atomic_json(saved, {"head": head, "revision": t["work_revision"]})
+        elif (prior["head"], prior["revision"]) != (head, t["work_revision"]):
+            original = directory(s.root, ["criterion", todo, prior["head"]], [argv], str(cwd), prior["revision"])
+            if (_json(original / SPEC) or {}).get("record") != source:
+                return {"exit": None, "tail": "", "evidence": "no result: the original check is no longer available"}
+            (original / DETACHED).touch()
+            _settle(s, original)
+            return RUNNING
     if (job / DETACHED).exists():
         _settle(s, job)  # its asker is told before the directory is used again
         if (_json(job / SPEC) or {}).get("record") == record:
@@ -258,5 +268,5 @@ def criterion(s, todo, argv, cwd, *, wait=45, source=None):
         return RUNNING  # also when it has just ended: its process may be sending the event already
     receipt = got.get("receipt") or {"exit": None, "tail": got["error"], "evidence": "not recorded: " + got["error"]}
     if source:
-        atomic_json(saved, receipt)
+        atomic_json(saved, {"receipt": receipt})
     return receipt

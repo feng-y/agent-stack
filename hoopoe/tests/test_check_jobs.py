@@ -176,6 +176,16 @@ class CheckJobs(unittest.TestCase):
             check_jobs.reconcile(self.s)
         self.assertEqual([("op-1", {"exit": 0, "tail": "done"})], self.told())
 
+    def test_replaying_a_running_check_after_a_commit_keeps_the_original_job(self):
+        self.long_check("op-1")
+        self.until(self.ran.exists)
+        subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", "next"], cwd=self.plan["worktree"], check=True)
+        self.long_check("op-1")
+        self.go.touch()
+        self.until(lambda: not any(check_jobs.alive(p.parent) for p in (self.s.root / "checks").glob("*/job.json")))
+        self.assertEqual("x\n", self.ran.read_text())
+        self.assertEqual(["op-1"], [source for source, _ in self.told()])
+
     def test_a_check_that_could_not_be_recorded_wakes_the_chief(self):
         self.long_check("op-1")
         self.until(self.ran.exists)

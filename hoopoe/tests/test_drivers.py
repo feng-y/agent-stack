@@ -305,7 +305,7 @@ class HostTests(Case):
         d.close()
         self.assertLess(time.monotonic() - began, 7)
         self.assertFalse(lock_held(root / "driver.lock"))
-        job, = (root / "checks").iterdir()
+        job, = (path for path in (root / "checks").iterdir() if path.is_dir())
         self.assertTrue(check_jobs.alive(job))
         self.drivers().tick()
         wait(lambda: lock_held(root / "driver.lock"))
