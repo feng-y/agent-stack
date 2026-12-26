@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { conclusionText, nextActionText, recordText, speakerText, summaryText, threadName } from '../src/components/coreText.ts';
+import { conclusionText, nextActionText, recordText, speakerText, summaryText, threadName, checkingText } from '../src/components/coreText.ts';
 
 test('core next actions and record speakers read in Chinese; anything else is shown as written', () => {
   assert.equal(nextActionText('await user decision'), '等待用户决定');
@@ -32,4 +32,10 @@ test('overview summaries drop markdown and native paths without leaving gaps', (
   assert.equal(summaryText('原因是在 /tmp/rook-ap-nyxpkg.IMqh 里 cd 后 rm 相对路径。'), '原因是在该路径里 cd 后 rm 相对路径');
   assert.equal(summaryText('timer check-t1f4-stop1：仍停在同一个 Hook 确认。'), '仍停在同一个 Hook 确认');
   assert.equal(summaryText(''), '与 Chief 的协作记录');
+});
+
+test('a running check says which one it is and for how long', () => {
+  assert.equal(checkingText({ index: 2, total: 3, since: 0 }, 59), '正在跑检查 2/3');
+  assert.equal(checkingText({ index: 1, total: 1, since: 0 }, 720), '正在跑检查，已 12 分');
+  assert.equal(checkingText({ index: 1, total: 1, since: 0 }, 3_900), '正在跑检查，已 1 小时 5 分');
 });

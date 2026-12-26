@@ -1,7 +1,7 @@
 import type { ArtifactDto, PhaseDto, TodoDto } from '../../api/types.ts';
 import { formatTime, stalledText } from '../../components/ui.tsx';
 import { useChief } from '../../module/context.ts';
-import { nextActionText, workStatusText } from '../../components/coreText.ts';
+import { checkingText, nextActionText, workStatusText } from '../../components/coreText.ts';
 import { Criteria, GoalCard } from './GoalCard.tsx';
 import { goalStateText } from './goal.ts';
 
@@ -144,6 +144,7 @@ export function Progress() {
         <section className="ct-pipeline-observation" data-pipeline={pipeline.id} aria-label="Pipeline 当前证据">
           <h2 className="ct-h2">Pipeline 当前证据</h2>
           <p className="ct-meta">当前阶段：<b>{currentPipelineStage?.title ?? '未开始'}</b> · {currentPipelineStage?.status ?? 'pending'}</p>
+          {pipeline.checking ? <p className="ct-meta" role="status">{checkingText(pipeline.checking)}：<code>{pipeline.checking.command}</code></p> : null}
           {pipeline.observed?.blockedReason ? <p className="ct-warn-text">阻塞原因：{pipeline.observed.blockedReason}</p> : null}
           {pipeline.candidateIdentity ? (
             <p className="ct-meta">候选：<code>{pipeline.candidateIdentity.candidate ?? '未封存'}</code> · {pipeline.candidateIdentity.sealed ? '已封存' : '未封存'}</p>

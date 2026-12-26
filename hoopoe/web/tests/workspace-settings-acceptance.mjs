@@ -196,10 +196,20 @@ try {
   assert.equal(await page.getByRole('textbox', { name: '职责', exact: true }).inputValue(), role);
   await page.getByRole('navigation', { name: '文件' }).getByRole('button', { name: /^记忆/ }).click();
   assert.equal(await page.getByRole('textbox', { name: '记忆', exact: true }).inputValue(), common);
+  // The list of Tasks comes late: a project the person has opened by then stays open.
+  let listed, held = 0;
+  const release = new Promise(done => { listed = done; });
+  const slow = async route => { held += 1; await release; await route.continue(); };
+  await page.route(/\/machines\/fixture-host\/goals$/, slow);
   await page.getByRole('link', { name: '任务', exact: true }).click();
-  if (await button('返回工作台').count()) await button('返回工作台').click();
+  const back = button('返回工作台');
+  await back.or(button('打开 fixture 项目')).first().waitFor();
+  if (await back.count()) await back.click();
 
   await button('打开 fixture 项目').click();
+  await button('项目设置').waitFor();
+  assert.ok(held > 0, 'the list of Tasks was read again');
+  await read('goals', async () => listed(), 'GET');
   await button('交办任务').click();
   const task = page.getByRole('dialog', { name: '交办任务 · fixture' });
   await task.getByText('Rook 研发交付 · rook-delivery@1', { exact: true }).waitFor({ state: 'attached' });

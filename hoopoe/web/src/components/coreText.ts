@@ -84,3 +84,9 @@ export function summaryText(raw: string): string {
   const first = (clean.split(/[\n。]/)[0] ?? '').replace(/[；;，,·\s]+$/, '').trim();
   return first.slice(0, 120) || '与 Chief 的协作记录';
 }
+
+/** A verification command that runs now. It may take hours, so it says where it is and for how long. */
+export const checkingText = ({ index, total, since }: { index: number; total: number; since: number }, now = Date.now() / 1000) => {
+  const minutes = Math.floor(Math.max(0, now - since) / 60);
+  return `正在跑检查${total > 1 ? ` ${index}/${total}` : ''}${minutes ? `，已 ${minutes < 60 ? `${minutes} 分` : `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分`}` : ''}`;
+};

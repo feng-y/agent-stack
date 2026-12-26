@@ -189,6 +189,7 @@ export interface PipelineDto {
     report: { candidate: string; message: string } | null }>;
   delivery?: { status: "live"; version: string; run: string; verifiedAt: Epoch; unrecordedGates: string[] };
   observed?: { blockedReason: string | null };
+  /** The verification command that runs now, which may take hours. */ checking?: { command: string; index: number; total: number; since: Epoch };
   workerObservation?: { stage: string; runtime: string; dispatch: string; updatedAt: Epoch; source?: 'hc';
     state: 'dispatched' | 'received' | 'finished' | 'candidate_reported' | 'failed' | 'unconfirmed' };
   stages: Array<Omit<PhaseDto,'status'> & {

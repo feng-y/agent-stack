@@ -10,13 +10,15 @@ import signal
 import subprocess
 import sys
 
-from . import caster_observed, delivery, dispatch_receipts, handoff, native_execution, native_pipeline, pipeline, pipeline_observed, task_feedback
+from . import caster_observed, check_jobs, delivery, dispatch_receipts, handoff, native_execution, native_pipeline, pipeline, pipeline_observed, task_feedback
 from .resources import skill_path
 from .store import Conflict, decode, encode, now
 
 KIND = "pipeline.followup_checked"
 # Checkpoint states that end only with a native turn receipt; its reader, not a timer, triggers the check.
 NATIVE_WAIT = ("dispatched", "running", "waiting_native_receipt")
+# The task name of a wait for a running check rather than a native turn.
+CHECK = "check:"
 
 
 def target(s, todo):
@@ -41,7 +43,7 @@ def target(s, todo):
     # Nothing of a plan that Rook holds can advance, a queued repair included. A recorded dispatch it holds has a reason.
     held = checkpoint.get("state") == "waiting_rook" or checkpoint.get("state") == "dispatched" and checkpoint.get("reason")
     fast = plan and (changed or not held and (task_feedback.has_repair(s,todo) or
-        checkpoint.get("state") not in ("verified","blocked",*NATIVE_WAIT)
+        checkpoint.get("state") not in ("verified","blocked","checking",*NATIVE_WAIT)
         and (checkpoint.get("state") != "awaiting_forge_review" or mr or plan["config"].get("open_mr"))))
     return {"todo":todo,"intervalMs":3000 if fast else 60000,"plan":plan,"mr":mr}
 
@@ -74,6 +76,8 @@ def waits(s):
         checkpoint = plan.get("checkpoint") or {}
         if path and plan.get("socket") == path and checkpoint.get("state") in NATIVE_WAIT and checkpoint.get("nativeTask"):
             result.append({"todo":item["todo"],"task":checkpoint["nativeTask"],"socket":path})
+        elif path and plan.get("socket") == path and checkpoint.get("state") == "checking" and checkpoint.get("job"):
+            result.append({"todo":item["todo"],"task":CHECK+checkpoint["job"],"socket":path})
     return result
 
 
@@ -264,6 +268,13 @@ def _read_release(s,todo,facts,transport):
     return {"stage":stage,"run":read["run"],"revision":read["revision"],"status":read["status"]}
 
 
+def check_receipt(root,task):
+    """One per run of the job, for one that died is run again under its name."""
+    job = Path(root)/"checks"/task.removeprefix(CHECK)
+    spec = check_jobs._json(job/check_jobs.SPEC) or {}
+    return "check-job:%s:%s:ended" % (job.name,spec.get("tries",0))
+
+
 def receipt_id(task,turn):
     return "native-turn:%s:%s:settled" % (task,turn)
 
@@ -296,6 +307,10 @@ def tick(catalog,stop,receipts=(),catch_up=None):
                     pending = waits(s)
                     found = [{"todo":r["todo"],"eventId":r["eventId"]} for r in receipts if r["root"]==str(root)]
                     for w in pending if catch_up else ():
+                        if w["task"].startswith(CHECK):
+                            if check_jobs.ended(root,w["task"].removeprefix(CHECK)):
+                                found.append({"todo":w["todo"],"eventId":check_receipt(root,w["task"])})
+                            continue
                         try:settled = (catch_up(w["socket"],{"op":"wait","task":w["task"],"after":0,"timeoutMs":0}) or {}).get("settled")
                         except Conflict:settled = None
                         if settled:found.append({"todo":w["todo"],"eventId":receipt_id(w["task"],settled["turn"])})

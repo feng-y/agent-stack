@@ -1100,12 +1100,12 @@ def main():
         elif c=="criterion-check":
             if a.generation is not None:actor(s,h,a.generation)
             else:group_chat.human_only(s)
-            from . import acceptance as proven,superagent_bridge as host
+            from . import check_jobs,superagent_bridge as host
             t=s.todo(a.id)
             argv=next((x.get("check") for x in t["criteria"] if x["id"]==a.criterion),None)
             if t["goal_revision"] is None or not argv:raise Conflict("this criterion has no confirmed command")
             if not any(w["todo_id"]==a.id and w["address"]==a.worker for w in s.workers()):raise Conflict("worker is not bound to this Todo")
-            out(proven.run_check(s,a.id,argv,host.cwd_of(a.worker),uuid.uuid4().hex,host.run))
+            out(check_jobs.criterion(s,a.id,argv,host.cwd_of(a.worker)))
         elif c=="answer":out(s.answer(a.id,a.revision,a.decision_id,a.answer))
         elif c=="pipeline-bind":
             from . import handoff as pipeline_handoff, pipeline
