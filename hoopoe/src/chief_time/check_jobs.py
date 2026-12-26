@@ -23,6 +23,8 @@ ASK = 10  # seconds between looks at whether the Goal still wants it
 AT_ONCE = 5  # seconds a caller stays for a job that is quickly done
 # It is told where this code is, not through PYTHONPATH: the checks would inherit that.
 RUNNER = "import sys; sys.path.insert(0, sys.argv[1]); from chief_time.check_jobs import main; main(*sys.argv[2:])"
+RUNNING = {"running": True, "evidence": "not yet: the command goes on in the background. Core records its result and wakes you with "
+                                        "criterion.check_finished; settle this wake instead of waiting or asking again"}
 DETACHED, RESULT, SPEC, STATUS, LOCK = "detached", "result.json", "job.json", "status.json", "lock"
 
 
@@ -51,7 +53,6 @@ def alive(job):
 def _start(job, spec):
     from .handoff import atomic_json
     job.mkdir(mode=0o700, parents=True, exist_ok=True)
-    atomic_json(job / SPEC, spec)
     # The lock is taken here and handed over, so there is no moment in which a started job looks dead.
     with (job / LOCK).open("a") as lock:
         try:
@@ -60,6 +61,7 @@ def _start(job, spec):
             return
         (job / RESULT).unlink(missing_ok=True)
         (job / DETACHED).unlink(missing_ok=True)
+        atomic_json(job / SPEC, spec)  # after those two: `_settle` must not take what is left of an earlier run for this one's
         atomic_json(job / STATUS, {"index": 1, "since": now()})
         with (job / "runner.log").open("ab") as log:
             subprocess.Popen([sys.executable, *(["-I"] if sys.flags.isolated else []), "-c", RUNNER, str(Path(__file__).resolve().parents[1]), str(job), str(lock.fileno())],
@@ -194,8 +196,29 @@ def main(folder, lock):
     atomic_json(job / RESULT, done)
     if spec["record"] and (job / DETACHED).exists():
         with closing(Store(Path(spec["root"]))) as s:
-            s.event("check-finished:" + spec["record"], spec["todo"], "criterion.check_finished",
-                    {"command": spec["commands"][0], "receipt": done["receipt"]})
+            _tell(s, spec, done["receipt"])
+
+
+def _tell(s, spec, receipt):
+    s.event("check-finished:" + spec["record"], spec["todo"], "criterion.check_finished",
+            {"command": spec["commands"][0], "receipt": receipt})
+
+
+def _settle(s, job):
+    """Tells the Chief of a check it was told to wait for whose process ended without doing so. It runs nothing."""
+    spec = _json(job / SPEC) or {}
+    if (not spec.get("record") or s.row("SELECT 1 FROM inbox WHERE id=?", ("check-finished:" + spec["record"],))
+            or not s.row("SELECT 1 FROM todos WHERE id=?", (spec["todo"],)) or alive(job)):
+        return
+    done = _json(job / RESULT)  # read only now: a process that was just finishing has left it
+    if (job / DETACHED).exists():  # else it was started again meanwhile, or its asker got the result
+        _tell(s, spec, done["receipt"] if done else {"exit": None, "tail": "", "evidence": "no result: the check's process ended without one"})
+
+
+def reconcile(s):
+    # shortcut: looks at every check that ever outlasted its caller; clean up checks/ when a Profile has thousands
+    for flag in (s.root / "checks").glob("*/" + DETACHED):
+        _settle(s, flag.parent)
 
 
 def criterion(s, todo, argv, cwd, *, wait=45, source=None):
@@ -207,14 +230,15 @@ def criterion(s, todo, argv, cwd, *, wait=45, source=None):
     source = source or uuid.uuid4().hex
     t, head = s.todo(todo), _read(cwd, "rev-parse", "HEAD")
     job = directory(s.root, ["criterion", todo, head], [argv], str(cwd), t["work_revision"])
+    if (job / DETACHED).exists():
+        _settle(s, job)  # its asker is told before the directory is used again
+        if (_json(job / SPEC) or {}).get("record") == source:
+            return RUNNING
     if (_json(job / RESULT) or {}).get("passed") and (_json(job / SPEC) or {}).get("record") != source:
         os.replace(job / RESULT, job / "last-result.json")  # asked for by name, it is run anew
         (job / SPEC).unlink(missing_ok=True)
     got = follow(s.root, todo, t["work_revision"], ["criterion", todo, head], [argv], cwd, record=source, wait=wait)
     if "running" in got:
         (job / DETACHED).touch()
-        if _json(job / RESULT) is None:
-            return {"running": True, "evidence": "not yet: the command goes on in the background. Core records its result and wakes you with "
-                                                 "criterion.check_finished; settle this wake instead of waiting or asking again"}
-        got = _json(job / RESULT)
+        return RUNNING  # also when it has just ended: its process may be sending the event already
     return got.get("receipt") or {"exit": None, "tail": got["error"], "evidence": "not recorded: " + got["error"]}
