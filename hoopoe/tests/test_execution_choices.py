@@ -157,10 +157,7 @@ class ExecutionChoiceTests(unittest.TestCase):
                                              ("native:claude-code","native:codex")})
             with patch.object(ec, "magpie_models", return_value=[{"id":"dummy/fresh","label":"dummy/fresh"}]):
                 snapshot = ec.discover(self.catalog)
-                command = next(c for c in snapshot["choices"] if c["id"] == custom["ref"])
-                self.assertNotIn("configuredProvider", command)
-                self.assertNotIn("configuredModel", command)
-                self.assertEqual(command["models"], [])
+                self.assertNotIn(custom["ref"], json.dumps(snapshot))
                 with self.assertRaises(Conflict):
                     ec.ensure_choice(self.catalog, "magpie:claude-code", "dummy/model")
             self.assertFalse((self.base/"executed").exists())
@@ -187,18 +184,17 @@ class ExecutionChoiceTests(unittest.TestCase):
         self.assertEqual(saved["effort"], "high")
         self.assertIn('model_reasoning_effort="high"', saved["argv"])
 
-    def test_three_groups_and_model_boundaries(self):
+    def test_only_model_sources_are_offered(self):
         custom=rt.register(self.catalog,"mscc","claude-code",str(self.claude),["--different"])
         with fake_gateway() as port:
             ec.configure_gateway(self.catalog,port,str(self.key))
             all_choices=ec.discover(self.catalog)["choices"]
-            self.assertEqual({c["source"] for c in all_choices},{"native","magpie","custom"})
+            self.assertEqual({c["source"] for c in all_choices},{"native","magpie"})
             by={c["id"]:c for c in all_choices}
-            self.assertEqual(by[custom["ref"]]["models"],[])
-            self.assertEqual(by[custom["ref"]]["modelPolicy"],"hidden")
+            self.assertNotIn(custom["ref"], by)
             self.assertEqual(by["native:codex"]["models"],[{"id":"native-cached","label":"Native cached"}])
             self.assertEqual([m["id"] for m in by["magpie:codex"]["models"]],["dummy/model","auto/group"])
-            with self.assertRaisesRegex(Conflict,"must not override"):ec.ensure_choice(self.catalog,custom["ref"],"dummy/model")
+            with self.assertRaises(Conflict):ec.ensure_choice(self.catalog,custom["ref"],"dummy/model")
             with self.assertRaisesRegex(Conflict,"not in the native catalog"):ec.ensure_choice(self.catalog,"native:codex","dummy/model")
             with self.assertRaisesRegex(Conflict,"select a model"):ec.ensure_choice(self.catalog,"magpie:codex","")
             one=ec.ensure_choice(self.catalog,"native:codex","native-cached")
@@ -263,14 +259,16 @@ class ExecutionChoiceTests(unittest.TestCase):
             {"role":role,"choice":choice,"model":model,"expect":expect})
         self.assertEqual(request("chief","native:codex","native-cached")["status"],200)
         self.assertEqual(request("development",custom["ref"],"override")["status"],409)
-        self.assertEqual(request("development",custom["ref"])["status"],200)
+        self.assertEqual(request("development",custom["ref"])["status"],409)
+        self.assertEqual(request("development","native:claude-code")["status"],200)
+        development = rt.defaults(self.catalog)["development"]["ref"]
         self.assertEqual(rt.bindings(self.task),{})
         self.assertEqual(rt.defaults(self.base/"other"),{})
         delegated=handoff.create(self.catalog,"direct-handoff","fixture","Direct Goal")
         self.assertEqual(rt.bindings(delegated),rt.defaults(self.catalog))
         override=handoff.create(self.catalog,"explicit","fixture","Explicit Goal",chief_argv=[str(self.claude)])
         self.assertNotIn("chief",rt.bindings(override))
-        self.assertEqual(rt.bindings(override)["development"]["ref"],custom["ref"])
+        self.assertEqual(rt.bindings(override)["development"]["ref"],development)
         data={"requestId":"1"*32,"title":"new","project":"fixture","goal":"fixture goal",
               "acceptance":"fixture acceptance","pipeline":"rook-delivery@1","scope":"develop"}
         r=core_peer.local_call(self.catalog,"task-create",data)
@@ -279,7 +277,7 @@ class ExecutionChoiceTests(unittest.TestCase):
         first=self.catalog/r["data"]["thread"]
         old=rt.bindings(first)
         self.assertEqual(old["chief"]["model"],"native-cached")
-        self.assertEqual(old["development"]["ref"],custom["ref"])
+        self.assertEqual(old["development"]["ref"],development)
         chief=old["chief"]["ref"]
         self.assertEqual(request("chief","",expect="incorrect")["status"],409)
         self.assertEqual(request("chief","",expect=chief)["status"],200)

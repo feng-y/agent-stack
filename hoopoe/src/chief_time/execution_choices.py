@@ -313,11 +313,6 @@ def discover(catalog):
                         "url":config["url"],"revision":config.get("revision",""),
                         "ready":not reason,"models":[{"id":m,"label":m} for m in config["models"]],
                         "modelPolicy":"required","reason":reason})
-    for r in rt.list_runtimes(catalog):
-        if r.get("source","custom")=="custom":
-            entries.append({"id":r["ref"],"source":"custom","kind":r["kind"],"name":r["name"],
-                            "ready":r["entryStatus"]=="entry-verified","models":[],"modelPolicy":"hidden",
-                            "reason":None if r["entryStatus"]=="entry-verified" else "入口已变更或不可用"})
     from .provider_config import annotate
     annotate(entries, models, g)
     return {"choices":entries,"magpie":g is not None,"nativeStartup":"not-tested","defaults":rt.defaults(catalog),
@@ -350,12 +345,7 @@ def ensure_choice(catalog, choice, model, effort=""):
     elif choice.startswith(("magpie:","native:")):
         source,kind=choice.split(":",1)
     else:
-        if model:
-            raise Conflict("custom Runtime owns its model; Hoopoe must not override it")
-        record=rt._load(Path(catalog)/rt.CATALOG_FILE).get(choice)
-        if not record or record.get("source","custom")!="custom":
-            raise Conflict("unknown custom Runtime version")
-        return choice
+        raise Conflict("请选择 Provider 和模型")
     exe=executable(kind, inventory=_host_inventory())
     if not exe:
         raise Conflict("native Runtime is not installed on this Core")

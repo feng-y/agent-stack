@@ -17,6 +17,8 @@ curl -fsSL https://github.com/feng-y/agent-stack/releases/latest/download/instal
 
 首次访问时，点「连接本机 Core」。Hoopoe Core 会在本机默认浏览器打开工作台。同一浏览器中的原页面会自动恢复。
 如果要使用其他浏览器，展开「使用其他浏览器或无法打开工作台」，在本机确认当前浏览器。Linux 图形桌面需要 Zenity 才能显示确认窗口。
+在「设置 → 工作区」点「检查更新」。网页会重新查询正式版。点目标机器的「更新到」并确认，本机升级后网页会自动重连。
+
 浏览器会保留登录状态。升级或重启服务时请保留服务目录和访问地址。
 
 在「设置」中选择执行机器，打开「模型与默认执行」，点「添加 Provider」。
@@ -28,6 +30,7 @@ curl -fsSL https://github.com/feng-y/agent-stack/releases/latest/download/instal
   Chat Completions 和 Gemini 需要 Magpie 转换协议。保存时填写有管理权限的 Magpie 网关密钥。
   Hoopoe 只在这次保存时使用管理密钥。Magpie 保存上游 Token。请在 Magpie 中编辑或删除这些 Provider。
 
+旧的自定义命令只对已绑定的 Task 生效。新 Task 需要重新设置默认模型。
 主控和开发可以分别选择 Runtime、Provider 和模型。保存后，新 Task 使用这些默认设置。
 你也可以在 Task 输入框右侧单独选择模型。新会话使用新设置，已有会话保持原模型。
 Bot 和 Workflow 的「执行入口」会列出可用的 Runtime 和 Provider 组合。

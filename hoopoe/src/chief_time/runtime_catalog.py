@@ -93,8 +93,6 @@ def retire(catalog, ref):
         records = _load(catalog/CATALOG_FILE)
         if ref not in records or records[ref].get("source","custom") != "custom" or records[ref].get("retired"):
             raise Conflict("没有这个程序，请刷新")
-        if any(bound["ref"] == ref for bound in defaults(catalog).values()):
-            raise Conflict("主控或开发正在用它。先换成别的，再移除")
         records[ref] = {**records[ref], "retired":True}
         atomic_json(catalog/CATALOG_FILE,records)
     return {"removed":ref}
@@ -148,7 +146,8 @@ def defaults(catalog):
     value=validate_bindings(_load(Path(catalog)/DEFAULTS_FILE))
     if set(value)-set(DEFAULT_ROLES):
         raise Conflict("invalid Core Runtime defaults")
-    return value
+    # Existing Tasks keep their pinned commands. New Tasks only inherit model selections.
+    return {role: item for role, item in value.items() if item.get("source", "custom") != "custom"}
 
 
 def set_default(catalog,role,ref,expected):
@@ -168,6 +167,8 @@ def set_default(catalog,role,ref,expected):
             record=_load(catalog/CATALOG_FILE).get(ref)
             if not record or record.get("retired") or record["machine"]!=identity(catalog) or public(record)["entryStatus"]!="entry-verified":
                 raise Conflict("默认入口不是此 Core 上已登记的 Runtime 版本")
+            if record.get("source", "custom") == "custom":
+                raise Conflict("请选择 Provider 和模型")
             if record.get("source")=="direct":
                 from .execution_choices import direct_provider
                 if direct_provider(catalog,record["name"][7:])[0].get("revision","") != record.get("revision",""):

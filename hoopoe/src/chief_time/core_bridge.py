@@ -94,6 +94,11 @@ def route(handler, method, parts, query):
     if parts in (["machines", "ssh-probe"], ["machines", "ssh-add"]) and method == "POST":
         local_only(handler)
         return handler.reply(200, find_core(handler.server.catalog, handler.body({"ssh": str})["ssh"], parts[1] == "ssh-add"))
+    if parts == ["machines", "check-update"] and method == "POST":
+        from . import web_update
+        local_only(handler)
+        handler.body({})
+        return handler.reply(200, web_update.state(handler.server.catalog, refresh=True))
     if parts == ["machines", "update"]:
         from . import web_update
         if method == "GET":

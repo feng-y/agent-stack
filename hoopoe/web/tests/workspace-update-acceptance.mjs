@@ -1,5 +1,6 @@
 // A workspace saved with an old Hoopoe, or one that is gone. One click connects it to the Hoopoe its machine runs now.
 import assert from 'node:assert/strict';
+import { readFile, writeFile } from 'node:fs/promises';
 import { text } from 'node:stream/consumers';
 import { chromium } from 'playwright-core';
 const launch = (await text(process.stdin)).trim();
@@ -22,6 +23,14 @@ try {
   await page.getByRole('link', { name: '设置', exact: true }).click();
   if (process.argv[2] === 'old') {
     await page.getByRole('list', { name: '工作区' }).getByText('Hoopoe 0.1.0rc8').waitFor();
+    const manifest = process.argv[3], release = await readFile(manifest, 'utf8');
+    await button('更新 Dev 到 v9.0.0').waitFor();
+    await writeFile(manifest, '{}');
+    await button('检查更新').click();
+    await page.getByText('检查更新失败，请稍后重试。').waitFor();
+    await writeFile(manifest, release);
+    await button('检查更新').click();
+    await page.getByText('最新正式版 v9.0.0').waitFor();
     await button('更新 Dev 到 v9.0.0').click();
     await shot('update-1-ask');
     await button('确认更新').click();
