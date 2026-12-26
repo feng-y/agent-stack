@@ -66,7 +66,7 @@ def _reviews(s, t):
         p = decode(r["payload"])
         if (p.get("goal_revision"), p.get("contract")) == basis:
             out.append({"candidate": p["candidate"], "verdict": p.get("verdict"), "created": r["created"],
-                        "workspace": p["workspace"], "repository": p["repository"], "ref": r["id"]})
+                        "workspace": p["workspace"], "repository": p["repository"], "ref": r["id"], "answer": p.get("reviewed_answer")})
     return out
 
 
@@ -118,6 +118,9 @@ def read(s, t):
                     "review_exists": review_exists,
                     "why": decode(found["proof"]).get("why") if found and "proof" in found else None,
                     "candidate": found["candidate"] if found else None, "workspace": found["workspace"] if found else None})
+    if reviewed and verdict.get("answer"):
+        for row in out:
+            row["answer_turn"] = verdict["answer"]
     return out
 
 
@@ -171,6 +174,10 @@ def home(s, t):
 
 
 def current(s, t):
+    return assess(s, t)[0]
+
+
+def assess(s, t):
     """`read`, with every proof that names a workspace checked against what that workspace holds now."""
     rows, seen = read(s, t), {}
     for r in rows:
@@ -181,7 +188,19 @@ def current(s, t):
             r["result"] = r["why"] = None
         elif path and seen[path][1] != "" and r["result"] != "failed":
             r["result"], r["why"] = "failed", DIRTY
-    return rows
+    if rows and rows[0].get("answer_turn"):
+        from .native_pipeline import _recorded_answer
+        try:
+            answer = _recorded_answer(s, t["id"], rows[0]["answer_turn"])
+        except Conflict as exc:
+            for row in rows:
+                row["reviewed"] = None
+                if row["method"] == "review":
+                    row["result"], row["why"] = "failed", str(exc)
+        else:
+            if all(head == rows[0]["reviewed"] and status == "" for head, status in seen.values()):
+                return rows, answer
+    return rows, None
 
 
 def digest(rows):

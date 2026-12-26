@@ -483,6 +483,7 @@ def _step(s, todo, config, request, transport, socket_path, review_only, operato
                 "candidate": candidate, "base": owned["base"], "checks": results, "turn": turn_id,
                 "session": snap["task"]["session"], "runtime": snap["task"]["runtime"], "response": turn.get("response"),
                 **({"answer": hashlib.sha256(answer.encode()).hexdigest()} if answer else {}),
+                **({"reviewed_answer": proof["turn"]} if stage is review and proof.get("answer") else {}),
                 **({"repair_round":round_no,"rejected_candidate":repair["candidate"],"review_turn":repair["reviewTurn"]} if repair else {}),
                 **({"adopted_development":adoption} if adoption else {})}
     artifact_path = s.root / ("native-checks-" + turn_id + ".json")

@@ -89,7 +89,12 @@ def recall_memory(s,todo):
 
 
 def inspect_todo(s,todo_id,*,include_learning=False):
+    from . import acceptance, goal
     t=s.todo(todo_id)
+    answer = None
+    if t["goal_revision"] is not None and t["status"] not in ("completed", "cancelled"):
+        t["criterion_evidence"], answer = acceptance.assess(s, t)
+        t["goal_state"] = goal.state(t)
     scopes=tuple(dict.fromkeys(["global",todo_id,t["project"]]));marks=",".join("?" for _ in scopes)
     detail={"todo":t,"eligible":s.ready(t),
             "topic":s.row("SELECT * FROM topics WHERE id=?",(t["topic_id"],)) if t["topic_id"] else None,
@@ -108,6 +113,8 @@ def inspect_todo(s,todo_id,*,include_learning=False):
     # Only decision-context callers request bodies. The default Web Todo
     # and management overview continue exposing their existing memory views.
     if include_learning:
+        if answer is not None:
+            detail["reviewed_answer"] = answer
         detail["learning"]={"notes":recall_memory(s,t),"authority":"none"}
     return detail
 

@@ -17,7 +17,7 @@ function heading(m: MessageDto): string {
 }
 
 const ACTION: Record<string, string> = {
-  dispatch: '派发 / 跟进', launch: '启动 Agent', merge: '合入验收', retire: '退出 Agent',
+  dispatch: '派发 / 跟进', ci_feedback: 'CI 失败反馈', launch: '启动 Agent', merge: '合入验收', retire: '退出 Agent',
   review: '独立评审', decision: '决策', binding: '绑定 Agent',
 };
 const ACTION_STATE: Record<string, string> = {

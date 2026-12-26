@@ -145,6 +145,7 @@ export type DirectRuntimeRequest = {id:string; turn:string; kind:'approval'|'inp
 export type DirectQueueItem={id:string;body:string;revision:number};
 export type DirectQueueRequest={profile:string;action:'enqueue'|'edit'|'cancel'|'resume';epoch:string;turn:string;revision:string;text:string};
 export type DirectRuntimeState = { runtime:'claude'|'codex'; model:string|null; epoch:number; pending:boolean;
+  cwd?:string; readOnly?:boolean|null; permissionMode?:'auto'|null;
   requests?:DirectRuntimeRequest[]; stop?:{turn:string;requested:boolean}|null;
   selection?:{runtime:'claude'|'codex'; model:string|null; error:string|null}|null;
   turns?:Array<{id:string;body:string;response:string;state:string;outcome:string|null}>; queue?:DirectQueueItem[];queueBlock?:string|null; pipelineStage?:string|null };

@@ -1,3 +1,4 @@
+import { LaunchFacts } from './LaunchFacts.tsx';
 import { AlertCircle, ExternalLink, History, LocateFixed, LogOut, Monitor, Users, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { errorCode } from '../../api/error.ts';
@@ -175,6 +176,7 @@ function AgentFacts({ agent, events, review, onNative }: {
     <div className="ct-agent-facts">
       <dl>
         <dt>运行</dt><dd>{agent.runtime} · {label(agent.nativeStatus)} · {agent.routeState === 'bound' ? '已连接' : '已断开'}</dd>
+        <LaunchFacts launch={agent.launch}/>
         <dt>当前工作</dt><dd>{agent.goal || '未记录'}</dd>
         <dt>当前项</dt><dd>{agent.currentWorkItem ? agent.currentWorkItem.title : '尚未记录当前项'}</dd>
         <dt>事项状态</dt><dd>{agent.conclusion || '未记录'}</dd>

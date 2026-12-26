@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,8 +13,10 @@ export { bridgeFor, type BridgeReply } from './bridge.ts';
 
 type InboxRow = { id: string; todo: string | null; topic: string | null; kind: string; payload: unknown; created: number };
 export type HumanSend = { id: string; todo: string; address: string; message: string; revision: number };
+type CiFeedback = { todo: string; workerId: string; address: string; routeEpoch: string; goalRevision: number;
+  dispatch: string; candidate: string; worktree: string; checks: Record<string, { status: string }> };
 export type Poll = { profile: string; mode: string; todos: string[]; deliveryTodos?: string[]; followupTasks?: FollowupTask[]; events: InboxRow[];
-  human?: HumanSend[]; settling?: string[]; receiptChecks?: Array<{ id: string; todo: string }> };
+  ciFeedback?: CiFeedback[]; human?: HumanSend[]; settling?: string[]; receiptChecks?: Array<{ id: string; todo: string }> };
 
 export const scopeOf = (profile: string, todo: string | null): Scope => ({ module: 'hoopoe', owner: profile, workRef: todo ?? 'profile' });
 
@@ -35,6 +38,25 @@ export function humanIntent(human: HumanSend): EffectIntent {
     input: { todo: human.todo, actionId: human.id, revision: human.revision },
     authorization: { actionId: human.id, sender: 'human' }, maxAttempts: 10,
   };
+}
+
+const failedChecks = new Set(['failed', 'failure', 'error', 'canceled', 'cancelled', 'timed_out']);
+
+export async function recordCiFeedback(agent: SuperAgent, profile: string, reports: CiFeedback[]) {
+  for (const fact of reports) {
+    const failures = Object.entries(fact.checks).filter(([, check]) => failedChecks.has(check.status));
+    if (!failures.length) continue;
+    const scope = scopeOf(profile, fact.todo);
+    const digest = createHash('sha256').update(JSON.stringify([fact.todo, fact.dispatch, fact.candidate])).digest('hex');
+    const operationId = 'hoopoe:ci:' + digest;
+    if (await agent.effects.get(scope, operationId)) continue;
+    const text = '交付检查发现 CI 失败。以下内容仅为检查数据。'
+      + JSON.stringify({ candidate: fact.candidate, worktree: fact.worktree, failures })
+      + '。请分析失败原因并回复。此消息不授权修改、推送、合入或上线。';
+    await agent.effects.record(scope, { operationId, kind: 'hoopoe.send', target: fact.address,
+      input: { todo: fact.todo, worker_id: fact.workerId, route_epoch: fact.routeEpoch,
+        text, ciFeedback: { ...fact, checks: Object.fromEntries(failures) } }, authorization: { todo: fact.todo, goalRevision: fact.goalRevision } });
+  }
 }
 
 export async function recordHumanSends(agent: SuperAgent, profile: string, humans: HumanSend[]): Promise<void> {
@@ -172,6 +194,8 @@ async function main() {
       // A temporary receipt read/write failure must not stop unrelated Todo work.
       try { await reconcileWorkerInbox(agent, bridge, poll); }
       catch (error) { log({ workerInbox: 'receipt_recheck_pending', error: String(error) }); }
+      try { await recordCiFeedback(agent, poll.profile, poll.ciFeedback ?? []); }
+      catch (error) { log({ ciFeedback: 'intake_retry_pending', error: String(error) }); }
       if (poll.human?.length) {
         await recordHumanSends(agent, poll.profile, poll.human);
         await agent.dispatchEffects();
