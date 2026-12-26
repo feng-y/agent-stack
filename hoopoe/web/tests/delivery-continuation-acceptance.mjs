@@ -150,9 +150,9 @@ try {
       assert.equal(Date.parse(await next.getAttribute('datetime')), Number(due));
       await supervision.getByText('已到期').waitFor();
       await page.setViewportSize({ width: 390, height: 844 });
+      await page.getByRole('button', { name: '展开任务详情' }).click();
       await strip.locator('.peer-task-strip-line strong').filter({hasText: 'Review'}).waitFor();
       await shot('workflow-review-waiting-narrow');
-      await page.getByRole('button', { name: '展开任务详情' }).click();
       await supervision.getByText('下次核对').waitFor();
       console.log(`PASS Workbench browser: local Review, pending formal Review, active Todo, timer ${due} due`);
     }
