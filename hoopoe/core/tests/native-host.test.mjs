@@ -30,6 +30,8 @@ test('Review and Claude Development permissions survive an owner restart', async
   assert.equal(first.register('review',dir,{runtime:'codex'},true).readOnly,1);
   assert.throws(() => first.register('bad',dir,{runtime:'codex'},false,'auto'),/invalid_permissions/);
   assert.equal(first.register('development',dir,{runtime:'claude'},false,'auto').permissionMode,'auto');
+  first.register('reason',dir,{runtime:'codex',model:'sample'},false,undefined,'high');
+  assert.throws(() => first.register('bad-effort',dir,{runtime:'claude'},false,undefined,'high'),/invalid_effort/);
   await first.close();
   const resumed = new NativeRuntimeHost(path,programs,openers);
   t.after(async () => {
@@ -44,6 +46,13 @@ test('Review and Claude Development permissions survive an owner restart', async
   await assert.rejects(resumed.select('development',{runtime:'codex'},1),/permissions_changed/);
   await resumed.submit('development','dev-turn','Develop in the owned checkout',1);
   assert.equal(calls[2].options.permissionMode,'auto');
+  await resumed.submit('reason','reason-turn','Think',1);
+  assert.equal(calls.at(-1).turn.effort,'high');
+  calls.at(-2).emit({kind:'input',turnId:'reason-turn',nativeTurnId:'first'});
+  calls.at(-2).emit({kind:'settled',turnId:'reason-turn',outcome:'succeeded'});
+  await resumed.select('reason',{runtime:'codex',model:'another'},1);
+  await resumed.submit('reason','another-turn','Check',1);
+  assert.equal(calls.at(-1).turn.effort,undefined);
 });
 
 test('stable task, next-turn model, explicit runtime switch and fenced late receipts',async()=>{

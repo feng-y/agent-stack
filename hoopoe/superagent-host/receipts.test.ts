@@ -107,8 +107,11 @@ test('every turn that settled while the Host was away is delivered, and none aga
   const second = host(t, 'away');
   native.ops.length = 0;
   second.follow(laneOf(native.socket));
-  await until(() => native.ops.filter(op => op === 'wait').length === 2);
-  assert.deepEqual(second.submitted, []);
+  await until(() => native.ops.includes('state'));
+  native.settle('turn-4');
+  await until(() => second.submitted.includes(settledId('turn-4')));
+  await second.stop();
+  assert.deepEqual(second.submitted, [settledId('turn-4')]);
 });
 
 test('a result waits for its own dispatch to settle, then returns to the session that decided it', async t => {

@@ -144,7 +144,9 @@ class ChiefDispatchTests(unittest.TestCase):
     def test_a_task_binding_comes_before_the_core_default_and_codex_keeps_its_own_permissions(self):
         (self.root/".runtime-bindings.json").write_text(json.dumps({"development": {
             "ref": "codex@" + "b"*16, "machine": self.machine, "source": "native", "kind": "codex", "model": "model-c"}}))
+        (self.catalog/".runtimes.json").write_text(json.dumps({"codex@" + "b"*16: {"effort": "high"}}))
         got = self.decide()["input"]
+        self.assertEqual(got["effort"], "high")
         self.assertEqual((got["runtime"], got["model"], got["permissionMode"]), ("codex", "model-c", None))
 
     def test_a_todo_id_that_is_no_directory_name_gets_a_fixed_one(self):

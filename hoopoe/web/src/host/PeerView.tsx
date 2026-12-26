@@ -15,7 +15,7 @@ import { peers } from '../api/http.ts';
 import { useRead } from './useRead.ts';
 import { FoundProjects } from './Discovery.tsx';
 import { Machines } from './Machines.tsx';
-import { ExecutionSettings, RUNTIME_GROUPS } from './ExecutionSettings.tsx';
+import { choiceId, ExecutionSettings, RUNTIME_GROUPS } from './ExecutionSettings.tsx';
 import { WorkbenchPanels } from './WorkbenchPanels.tsx';
 import { WORKBENCH_DRAWER_QUERY } from './workbenchLayout.ts';
 import { versionNumber } from './bot-files.ts';
@@ -224,15 +224,30 @@ function SettingsPage({ keep, machine, route, channel, info, projects, loading, 
 
 const RUNTIME_ROLES = [['chief','主控'],['development','开发'],['review','Review'],['multica','回测']] as const;
 
-function RuntimePicker({ machine, goal, state, changed, initialRole }: {machine:string;goal:string;state:StateDto;changed:()=>void;initialRole:string}) {
-  const dialog=useRef<HTMLDialogElement>(null);
-  const [open,setOpen]=useState(false);
+function RuntimePicker({ machine, goal, state, changed, initialRole, composer, disabled }: {
+  machine:string; goal:string; state:StateDto; changed:()=>void; initialRole:string; composer?:boolean; disabled?:boolean;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [open, setOpen] = useState(false);
+  const direct = state.thread.pipeline?.directRuntime;
+  const chief = state.thread.runtimeBindings?.chief;
+  const label = direct ? '直连模型' : !chief ? '选择模型' : chief.model ||
+    (chief.source === 'native' ? agentRuntimeName(chief.kind) + ' 默认' : chief.ref.split('@')[0]);
+  const title = composer ? '任务模型' : '选择执行入口';
+  const id = useId();
   return <>
-    <button type="button" className="peer-runtime-open" onClick={()=>{setOpen(true);dialog.current?.showModal();}} aria-haspopup="dialog">选择执行入口</button>
-    <dialog ref={dialog} className="peer-progress-dialog peer-runtime-picker" aria-labelledby="runtime-picker-title" onClose={()=>setOpen(false)}>
-      <div className="peer-dialog-head"><h2 id="runtime-picker-title">选择执行入口</h2>
-      <button type="button" className="ct-icon-button" aria-label="关闭执行入口" onClick={()=>dialog.current?.close()}><X size={16}/></button></div>
-      {open && <RuntimePickerFields machine={machine} goal={goal} state={state} changed={changed} initialRole={initialRole}/>}
+    <button type="button" className={composer ? 'peer-model' : 'peer-runtime-open'} disabled={disabled}
+      onClick={() => { setOpen(true); dialog.current?.showModal(); }} aria-haspopup="dialog"
+      aria-label={composer ? title + '，' + label : title} title={composer ? title + ' · ' + label : title}>
+      {composer ? <>{label}{!direct && chief?.effort && <small> {chief.effort}</small>}</> : title}
+    </button>
+    <dialog ref={dialog} className="peer-progress-dialog peer-runtime-picker" aria-labelledby={id} onClose={() => setOpen(false)}>
+      <div className="peer-dialog-head"><h2 id={id}>{title}</h2>
+      <button type="button" className="ct-icon-button" aria-label="关闭执行入口" onClick={() => dialog.current?.close()}><X size={16}/></button></div>
+      {open && (disabled ? <p>当前无法修改任务模型。</p> : direct
+        ? <DirectRuntimeControls machine={machine} goal={goal} profile={state.served.profileId}
+            revision={direct.sequence ?? direct.epoch} onChanged={changed} expanded/>
+        : <RuntimePickerFields machine={machine} goal={goal} state={state} changed={changed} initialRole={initialRole}/>)}
     </dialog>
   </>;
 }
@@ -241,23 +256,36 @@ function RuntimePickerFields({machine,goal,state,changed,initialRole}:{machine:s
   const [load]=useState(()=>(signal:AbortSignal)=>peers.choices(machine,signal));
   const {data,down}=useRead(load);
   const [role,setRole]=useState(initialRole);
-  const [chosen,pick]=useState('');
-  const [model,setModel]=useState('');
+  const [edit,setEdit]=useState<{choice:string;model:string;effort:string;expect:string}>();
   const [feedback,report]=useState('');
   const [saving,setSaving]=useState(false);
   const locked=useRef(false);
+  const bound = state.thread.runtimeBindings?.[role];
+  const saved = bound ?? (role === 'chief' || role === 'development' ? data?.defaults?.[role] : undefined);
+  const chosen = edit?.choice ?? choiceId(saved);
+  const model = edit?.model ?? saved?.model ?? '';
+  const effort = edit?.effort ?? saved?.effort ?? '';
+  const change = (choice:string, model:string, effort:string) => {
+    setEdit({choice, model, effort, expect:edit?.expect ?? bound?.ref ?? ''});
+    report('');
+  };
   const c=data?.choices.find(c=>c.id===chosen);
+  const selected = c?.models.find(item => item.id === model);
+  const frozen = role === 'chief' && state.profile.bindingPresent;
+  const off = Boolean(down || saving || frozen || state.profile.frozen);
+  const modified = edit && (chosen !== choiceId(bound) || model !== (bound?.model ?? '') || effort !== (bound?.effort ?? ''));
   const valid=Boolean(c?.ready && (c.modelPolicy!=='required' || model) &&
-    (!model || c.models.some(item=>item.id===model)));
+    (!model || selected) && (!effort || selected?.efforts?.includes(effort)));
   return <form onSubmit={async e=>{
     e.preventDefault();
-    if (!c || !valid || down || state.profile.frozen || locked.current) return;
+    if (!c || !valid || !edit || !modified || off || locked.current) return;
     locked.current=true;setSaving(true);
     try {
       const result=await peers.selectRuntime(machine,goal,{profile:state.served.profileId,role,choice:c.id,
-        model:c.modelPolicy==='hidden'?'':model,expect:state.thread.runtimeBindings?.[role]?.ref||''});
-      if (!result?.ref) throw Error('missing Runtime receipt');
-      report(`已绑定 ${c.name}${result.model ? ' · '+result.model : ''}。不会改正在运行的会话。`);
+        model, ...(effort ? {effort} : {}), expect:edit.expect});
+      if (!result?.ref || (result.model ?? '') !== model || (result.effort ?? '') !== effort) throw Error('未确认模型设置，请刷新任务核对。');
+      setEdit({choice:c.id, model, effort, expect:result.ref});
+      report('已保存。新建会话时生效，现有会话保持原模型。');
       changed();
     } catch (e) {
       report(e instanceof Error ? e.message : '未确认绑定，请刷新任务后核对。');
@@ -265,26 +293,34 @@ function RuntimePickerFields({machine,goal,state,changed,initialRole}:{machine:s
     } finally { locked.current=false;setSaving(false); }
   }}>
     <p className="peer-muted">执行机器：{machine==='local'?'本机':machine}</p>
-    {down && <p role="status">执行 Core 暂不可用，不沿用旧列表派发。</p>}
-    <label>任务角色<select value={role} onChange={e=>{setRole(e.target.value);report('');}}>
+    {down && <p role="status">执行 Core 暂不可用，请稍后重试。</p>}
+    <label>任务角色<select disabled={saving} value={role} onChange={e=>{setRole(e.target.value);setEdit(undefined);report('');}}>
       {RUNTIME_ROLES.map(([id,name])=><option key={id} value={id}>{name}</option>)}
     </select></label>
-    <label>入口<select value={chosen} onChange={e=>{pick(e.target.value);setModel('');report('');}}>
-      <option value="">选择入口…</option>
+    {frozen ? <p>主控已有会话，不能直接换模型。你可以选择开发等其他角色。</p>
+      : <p>设置只用于这个任务新建的会话。已有 Worker 继续使用原模型。</p>}
+    <label>入口<select disabled={off} value={chosen} onChange={e=>change(e.target.value,'','')}>
+      <option value="" disabled>选择入口…</option>
+      {chosen && !c && <option value={chosen} disabled>{chosen.split('@')[0]}</option>}
       {RUNTIME_GROUPS.map(([group,label])=><optgroup key={group} label={label}>
         {data?.choices.filter(c=>c.source===group).map(c=><option key={c.id} value={c.id} disabled={!c.ready}>
           {c.name}{c.ready?'':' · '+c.reason}
         </option>)}
       </optgroup>)}
     </select></label>
-    {c && c.modelPolicy!=='hidden' && <label>模型<select value={model} onChange={e=>setModel(e.target.value)}>
+    {c && c.modelPolicy!=='hidden' && <label>模型<select disabled={off} value={model} onChange={e=>change(chosen,e.target.value,'')}>
       <option value="">{c.modelPolicy==='optional'?'沿用原生默认':'选择 Magpie 模型…'}</option>
+      {model && !selected && <option value={model} disabled>{model}（不可用）</option>}
       {c.models.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}
     </select></label>}
+    {selected?.efforts?.length ? <label>推理强度<select disabled={off} value={effort} onChange={e=>change(chosen,model,e.target.value)}>
+      <option value="">模型默认</option>
+      {selected.efforts.map(level=><option key={level} value={level}>{level}</option>)}
+    </select></label> : null}
     {c?.modelPolicy==='hidden' && <p className="peer-muted">模型由此入口自己管理。</p>}
     {c?.source==='native' && !c.models.length && <p className="peer-muted">没有本机模型列表，仍可沿用原生默认。</p>}
     {feedback && <p role="status">{feedback}</p>}
-    <button type="submit" className="ct-button" disabled={!valid || down || saving || state.profile.frozen}>绑定到任务</button>
+    {!frozen && <button type="submit" className="ct-button" disabled={!modified || !valid || off}>绑定到任务</button>}
   </form>;
 }
 
@@ -436,8 +472,8 @@ function WorkspaceTaskCreator({machine,projects,disabled,store,created,request}:
   </>;
 }
 
-function DirectRuntimeControls({machine,goal,profile,revision,onChanged}:{
-  machine:string; goal:string; profile:string; revision:number; onChanged:()=>void
+function DirectRuntimeControls({machine,goal,profile,revision,onChanged,expanded}:{
+  machine:string; goal:string; profile:string; revision:number; onChanged:()=>void; expanded?:boolean
 }) {
   const [current,setCurrent]=useState<DirectRuntimeState|null>(null);
   const [runtime,setRuntime]=useState<'claude'|'codex'>('claude');
@@ -470,7 +506,7 @@ function DirectRuntimeControls({machine,goal,profile,revision,onChanged}:{
     } catch(e){setError(String(e instanceof Error?e.message:e));}
     finally{setBusy(false);}
   };
-  return <details className="peer-task-id">
+  return <details className="peer-task-id" open={expanded}>
     <summary>直连 Runtime 与模型</summary>
     {current?.pipelineStage && <p>当前由 Pipeline 按阶段配置 Runtime。可直接处理原生请求。</p>}
     {current && !current.pipelineStage && <div>
@@ -1296,7 +1332,7 @@ function PeerThread({ pendingSlot, machine, goal, focus, channel, onChannel, tit
             </section>
           </div>
           <MessageMap log={log} count={items.length + events.length}/>
-          <PeerComposer key={state.served.profileId} state={state} machine={machine} goal={goal} store={draftStore} down={down}
+          <PeerComposer key={state.served.profileId} state={state} machine={machine} goal={goal} store={draftStore} down={down} changed={reloadState}
             onSent={id => { rememberSent(previous => new Set([...previous, `input:${id}`])); atBottom.current = true; follow.current = true; reload(x => x + 1); }} />
         </div>
       </> : <div className="peer-empty"><h2>{title || goal}</h2><p>{down ? '目前无法读取该任务。' : '正在读取任务…'}</p></div>}
@@ -1502,7 +1538,8 @@ function DirectRuntimeChat({machine,goal,profile,changed}:{
   </section>;
 }
 
-function PeerComposer({ state, machine, goal, store, down, onSent }: {
+function PeerComposer({ state, machine, goal, store, down, onSent, changed }: {
+  changed: () => void;
   state: StateDto; machine: string; goal: string; store: DraftStore; down: boolean; onSent: (id: string) => void;
 }) {
   const scope = JSON.stringify([machine, goal, state.served.profileId]);
@@ -1557,7 +1594,7 @@ function PeerComposer({ state, machine, goal, store, down, onSent }: {
       onSent(input.messageId);
     } finally { busy.current = false; setSending(false); }
   }
-  return <form className="peer-compose" onSubmit={e => { e.preventDefault(); void send(); }}>
+  return <div className="peer-compose">
     {feedback && <p role="status">{feedback}</p>}
     {!feedback && pending && <p role="status">有一条消息的送达尚未确认。</p>}
     {link !== null && <div className="ct-row peer-link">
@@ -1584,6 +1621,8 @@ function PeerComposer({ state, machine, goal, store, down, onSent }: {
         onClick={() => setRepair(repair ? null : candidate)}>
         {repair || pending?.candidate ? '返修 ' + (repair?.candidate ?? pending?.candidate)?.slice(0, 12) : '请求返修'}
       </button>}
-      <button type="submit" className="ct-send" aria-label={pending ? '用原消息 ID 重试' : '发送到远端'} disabled={sending || down || !draft.trim() || state.profile.frozen}><ArrowUp size={16} aria-hidden="true"/></button></div>
-  </form>;
+      <RuntimePicker machine={machine} goal={goal} state={state} initialRole="chief" changed={changed} composer
+        disabled={down || state.profile.frozen || sending || !!pending}/>
+      <button type="button" onClick={() => void send()} className="ct-send" aria-label={pending ? '用原消息 ID 重试' : '发送到远端'} disabled={sending || down || !draft.trim() || state.profile.frozen}><ArrowUp size={16} aria-hidden="true"/></button></div>
+  </div>;
 }

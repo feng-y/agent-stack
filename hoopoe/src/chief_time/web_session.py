@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 import secrets
 import stat
+import subprocess
+import sys
 import tempfile
 import time
 
@@ -64,3 +66,24 @@ def valid(key, audience, value):
 def due(value):
     """Whether a valid session is more than a day old, so using it should extend it."""
     return int(TOKEN.fullmatch(value)[1]) < time.time() + TTL - DAY
+
+
+def desktop_code():
+    """Only the desktop user sees this prompt. Never pass browser input to a command."""
+    message = "仅当你刚在本机请求登录 Hoopoe 时，输入网页上的六位确认码。确认后，该浏览器可以操作任务和工作区。"
+    if sys.platform == "darwin":
+        command = ["/usr/bin/osascript", "-e",
+                   f'set loginResult to display dialog "{message}" with title "Hoopoe" default answer "" buttons {{"取消", "允许登录"}} '
+                   'default button "允许登录" cancel button "取消" giving up after 60',
+                   "-e", 'if (gave up of loginResult) is false then return (text returned of loginResult)']
+    elif os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+        command = ["/usr/bin/zenity", "--entry", "--title=Hoopoe", "--text="+message, "--timeout=60"]
+    else:
+        return None
+    try:
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=65)
+    except OSError:
+        return None
+    except subprocess.TimeoutExpired:
+        return ""
+    return result.stdout.decode(errors="replace").strip() if result.returncode == 0 else ""

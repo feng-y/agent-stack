@@ -155,7 +155,7 @@ export function StandaloneHost() {
 
   let content: ReactNode;
   if (error === 'unauthenticated' && !threads) {
-    content = <Notice onRail={() => setRailOpen(true)}>浏览器会话已失效。在运行 Hoopoe Core 的本机执行 <code>hoopoe-core open</code>，然后重新打开这个任务。</Notice>;
+    content = <Notice onRail={() => setRailOpen(true)}>正在核对登录状态…</Notice>;
   } else if (page.view === 'peer') {
     const shown = () => pageRef.current.view === 'peer' ? pageRef.current.machine : null;
     const peer = page;

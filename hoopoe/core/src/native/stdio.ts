@@ -33,7 +33,8 @@ async function call(host:NativeRuntimeHost,m:Record<string,unknown>) {
     case 'register': {
       if ((m.readOnly !== undefined && typeof m.readOnly !== 'boolean') ||
           (m.permissionMode !== undefined && m.permissionMode !== 'auto')) throw new Error('native_invalid_permissions');
-      return host.register(task,str(m,'worktree'),pick(m),m.readOnly === true,m.permissionMode);
+      return host.register(task,str(m,'worktree'),pick(m),m.readOnly === true,m.permissionMode,
+        m.effort === undefined ? undefined : str(m,'effort'));
     }
     case 'select': {
       const model=m.expectedModel;

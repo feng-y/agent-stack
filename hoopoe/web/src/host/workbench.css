@@ -389,3 +389,11 @@ td > .ct-mark { margin-inline-end: 6px; }
 [data-chief-time] .peer-task-acts .ct-button { min-height: 28px; padding: 0 12px; border: 1px solid var(--peer-line-2); border-radius: 8px; background: var(--peer-bg); color: var(--peer-text); font: inherit; }
 [data-chief-time] .peer-task-acts .ct-button[data-main] { border-color: var(--peer-accent); background: var(--peer-accent); color: #fff; }
 .peer-task-acts > p { flex-basis: 100%; margin: 0; color: var(--stop); }
+
+.peer-compose-row .peer-model {
+  max-width: min(36%, 220px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--peer-text); border: 0; border-radius: 12px; padding: 5px 8px; font: inherit; background: transparent; cursor: pointer;
+}
+.peer-model small { font: inherit; color: var(--peer-muted); }
+.peer-model:enabled:hover { background: var(--peer-soft); }
+.peer-model:disabled { opacity: .6; cursor: default; }

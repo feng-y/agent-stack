@@ -76,6 +76,15 @@ class WorkbenchTest(unittest.TestCase):
                    "HOOPOE_NATIVE_RUNTIME_SOCKET":str(path/"runtime.sock"), "CHIEF_HC":"/usr/bin/false",
                    "CODEX_HOME":str(path/"codex"), "CLAUDE_CONFIG_DIR":str(path/"claude")}
             env.pop("HC_TERMINAL_ID", None)
+            tools = path/"tools"
+            tools.mkdir()
+            (tools/"codex").write_text("#!/bin/sh\nexit 90\n")
+            (tools/"codex").chmod(0o700)
+            env["PATH"] = str(tools) + os.pathsep + env["PATH"]
+            Path(env["CODEX_HOME"]).mkdir()
+            (path/"codex/models_cache.json").write_text(json.dumps({"models":[
+                {"slug":"sample-model","supported_reasoning_levels":[{"effort":"high"}]},
+                {"slug":"simple-model"}]}))
             peer_id = invoke("core-peer-id", env=env, check=True).stdout.strip()
 
             def core(op, args):

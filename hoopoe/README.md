@@ -15,6 +15,14 @@ curl -fsSL https://github.com/feng-y/agent-stack/releases/latest/download/instal
 安装脚本核对校验值，把 Hoopoe 装到 `~/.local/share/hoopoe-workbench`，在 `~/.local/bin` 建立命令链接，
 再通过 launchd 或 systemd 用户服务开机自启。只安装、不自启：在 `sh` 前加 `HOOPOE_NO_SERVICE=1`。
 
+在本机网页点「请求登录」。Hoopoe 会显示六位确认码。你在本机系统弹窗里输入确认码后，当前页面会自动恢复。
+macOS 使用系统弹窗。Linux 图形桌面需要 Zenity。没有桌面时可以使用下方的 `hoopoe-core open`。
+浏览器会保留登录状态。升级或重启服务时请保留服务目录和访问地址。
+
+在 Task 输入框右侧点模型名或「选择模型」。你可以分别为主控、开发和其他角色设置入口与模型。
+新建会话使用新设置。已有主控和 Worker 保持原模型。自定义入口自己管理模型。
+原生 Codex 报告模型支持的推理强度后，页面才显示相应选项。
+
 直接运行 `hoopoe-core` 会显示当前状态和常用命令。`hoopoe-core help --full` 和 `hoopoe-cli help --full` 列出全部命令。
 
 | 命令 | 作用 |

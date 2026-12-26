@@ -74,6 +74,20 @@ class ExecutionChoiceTests(unittest.TestCase):
         self.env=patch.dict(os.environ,{"PATH":str(self.base),"CODEX_HOME":str(self.home)})
         self.env.start();self.addCleanup(self.env.stop)
 
+    def test_effort_is_bound_only_when_the_selected_model_offers_it(self):
+        (self.home/"models_cache.json").write_text(json.dumps({"models":[
+            {"slug":"sample","supported_reasoning_levels":[{"effort":"high"},{"effort":"bad flag"}]}]}))
+        self.assertEqual(ec.native_models("codex")[0]["efforts"], ["high"])
+        for choice, effort in [("native:codex","low"), ("native:claude-code","high")]:
+            with self.assertRaises(Conflict):
+                ec.ensure_choice(self.catalog,choice,"sample",effort)
+        ref = ec.ensure_choice(self.catalog,"native:codex","sample","high")
+        rt.pin(self.task,"development",ref)
+        self.assertNotIn("effort", rt._load(self.task/rt.TASK_FILE)["development"])
+        saved = rt.select(self.task,"development")
+        self.assertEqual(saved["effort"], "high")
+        self.assertIn('model_reasoning_effort="high"', saved["argv"])
+
     def test_three_groups_and_model_boundaries(self):
         custom=rt.register(self.catalog,"mscc","claude-code",str(self.claude),["--different"])
         with fake_gateway() as port:

@@ -354,7 +354,7 @@ export interface ManagementActionDto {
 
 export type ExecutionSource = 'native' | 'magpie' | 'custom';
 export interface RuntimeBindingDto {
-  ref: string; kind: RuntimeDto['kind']; source?: ExecutionSource; model?: string | null;
+  ref: string; kind: RuntimeDto['kind']; effort?: string; source?: ExecutionSource; model?: string | null;
 }
 export interface RuntimeChoicesDto {
   defaults?: Partial<Record<"chief" | "development", RuntimeBindingDto>>;
@@ -363,7 +363,7 @@ export interface RuntimeChoicesDto {
 
   choices: {
     id: string; name: string; kind: RuntimeDto['kind']; source: ExecutionSource; ready: boolean;
-    models: {id: string; label: string}[];
+    models: {id: string; label: string; efforts?: string[]}[];
     modelPolicy: 'optional' | 'required' | 'hidden';
     reason: string | null;
   }[];

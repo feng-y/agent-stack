@@ -92,6 +92,8 @@ def basis(s, todo, operation, goal_revision):
         if snap and _occupied(snap):
             raise Conflict(_occupied(snap))
         lane = {k: snap["task"][k] for k in ("epoch", "runtime", "model", "permissionMode")} if snap else _new_lane(s)
+        if snap and snap["task"].get("effort"):
+            lane["effort"] = snap["task"]["effort"]
         worktree = _worktree(s, todo)
     except (Conflict, OSError, ValueError, subprocess.TimeoutExpired) as exc:
         return {"refused": str(exc), "facts": facts}
@@ -110,7 +112,8 @@ def _new_lane(s):
     if pick["machine"] != core_peer.identity(s.root.parent):
         raise Conflict("选中的开发 Runtime 在别的机器上: " + pick["ref"])
     # Nobody attends the first turn. Codex takes its own configuration instead, and its approvals reach the user.
-    return {"epoch": 1, "runtime": runtime, "model": pick.get("model"), "permissionMode": "auto" if runtime == "claude" else None}
+    return {"epoch": 1, "runtime": runtime, "model": pick.get("model"),
+            **({"effort": pick["effort"]} if pick.get("effort") else {}), "permissionMode": "auto" if runtime == "claude" else None}
 
 
 def _worktree(s, todo):
@@ -208,9 +211,10 @@ def dispatch(s, effect):
             held.enter_context(lifecycle.worktree_lock(s, path))
             native_execution.reserve_lane(s, todo, path)
             request({"op": "register", "task": task, "worktree": path,
-                     **{k: pinned[k] for k in ("runtime", "model", "permissionMode") if pinned[k]}})
+                     **{k: pinned[k] for k in ("runtime", "model", "permissionMode", "effort") if pinned.get(k)}})
             snap = request({"op": "state", "task": task})
-            if ({"instance": snap["instance"], "cwd": snap["task"]["cwd"], **{k: snap["task"][k] for k in ("epoch", "runtime", "model", "permissionMode")}}
+            if (snap["task"].get("effort") != pinned.get("effort") or
+                    {"instance": snap["instance"], "cwd": snap["task"]["cwd"], **{k: snap["task"][k] for k in ("epoch", "runtime", "model", "permissionMode")}}
                     != {"cwd": path, **{k: pinned[k] for k in ("instance", "epoch", "runtime", "model", "permissionMode")}}):
                 raise Conflict("native host、目录、Runtime 或模型在决定派发之后变了")
             if _occupied(snap):
