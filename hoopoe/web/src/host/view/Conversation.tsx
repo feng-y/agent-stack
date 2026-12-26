@@ -5,19 +5,12 @@ import { date, dayTime } from '../model/time.ts';
 import { agentRuntimeName, REPORT_LABEL, tidy, type ChatEvent, type threadReport } from '../workbench.ts';
 
 const EVENT_LABEL: Record<ChatEvent['kind'], string> = { supervision: '监督', worker: 'Worker', pipeline: 'Pipeline' };
-const LONG = 700;
 const iso = (at: number) => new Date(at * 1000).toISOString();
 
 /** A Worker's report is a turn of the conversation; a change of state is one quiet line. */
 export function EventLine({ event }: { event: ChatEvent }) {
-  const [open, setOpen] = useState(false);
   if (event.body) {
-    // Cut only between blocks, never inside a table or code.
-    const blocks = event.body.split(/\n{2,}(?![^`]*```(?:[^`]|$))/);
-    let size = 0;
-    const kept = open || event.body.length <= LONG ? blocks : blocks.filter((b, n) => (size += b.length) <= LONG || n === 0);
-    return <ChatMessage name={agentRuntimeName(event.who)} role="Worker" body={kept.join('\n\n')} timestamp={iso(event.at)} clock={dayTime(event.at)}>
-      {kept.length < blocks.length && <button type="button" className="ct-link" onClick={() => setOpen(true)}>展开全文</button>}</ChatMessage>;
+    return <ChatMessage name={agentRuntimeName(event.who)} role="Worker" body={event.body} timestamp={iso(event.at)} clock={dayTime(event.at)}/>;
   }
   const body = <><span className="peer-event-kind">{EVENT_LABEL[event.kind]}</span><span className="peer-event-text">{event.text}</span>
     <time dateTime={iso(event.at)} title={date(event.at)}>{dayTime(event.at)}</time></>;

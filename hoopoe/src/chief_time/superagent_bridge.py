@@ -482,7 +482,11 @@ def send(req):
         if "ciFeedback" in req:
             # CI observations advance the Todo revision. begin_action checks the original Goal and exact failed jobs.
             revision = store.todo(req["todo"])["revision"]
-            intent = {"message": req["text"], "ciFeedback": req["ciFeedback"]}
+            if "repair_of" in req:
+                intent = {"message": instruction(store, req["todo"], w["worker_id"], req["text"]),
+                          "repair_of": req["repair_of"], "ciRepair": req["ciFeedback"]}
+            else:
+                intent = {"message": req["text"], "ciFeedback": req["ciFeedback"]}
         else:
             revision = req["revision"]
             intent = {"message": instruction(store, req["todo"], w["worker_id"], req["text"])}

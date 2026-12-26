@@ -2040,9 +2040,11 @@ class Store:
                 if not bound or decode(bound["binding"])!=target:
                     raise Conflict("worker identity no longer bound")
                 pending = decode(a["intent"])
-                if "ciFeedback" in pending:
+                if "ciFeedback" in pending or "ciRepair" in pending:
                     from .dispatch_receipts import guard_ci_feedback
-                    guard_ci_feedback(self, a["todo_id"], a["worker_id"], pending["ciFeedback"])
+                    checks = pending["ciRepair"] if "ciRepair" in pending else pending["ciFeedback"]
+                    guard_ci_feedback(self, a["todo_id"], a["worker_id"], checks,
+                                      repair_of=pending.get("repair_of"), prepared_action_id=action_id)
                 if "repair_of" in pending:
                     from .dispatch_receipts import guard_repair
                     guard_repair(self,a["todo_id"],a["worker_id"],pending["repair_of"],ignore=action_id)

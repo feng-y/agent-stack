@@ -29,7 +29,7 @@ export function ChatMessage({ body, own, name, role, timestamp, clock, receipt, 
           {tags}
         </header>
         {context}
-        <div className={own ? 'ct-user-bubble' : 'ct-chief-text'}><Markdown text={body} /></div>
+        <div className={own ? 'ct-user-bubble' : 'ct-chief-text'}><Markdown text={body} report={role === 'Worker'} /></div>
         {children}
       </div>
     </article>

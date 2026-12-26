@@ -15,7 +15,7 @@ export { bridgeFor, type BridgeReply } from './bridge.ts';
 
 type InboxRow = { id: string; todo: string | null; topic: string | null; kind: string; payload: unknown; created: number };
 export type HumanSend = { id: string; todo: string; address: string; message: string; revision: number };
-type CiFeedback = { todo: string; workerId: string; address: string; routeEpoch: string; goalRevision: number;
+type CiFeedback = { canRepair?: boolean; todo: string; workerId: string; address: string; routeEpoch: string; goalRevision: number;
   dispatch: string; candidate: string; worktree: string; checks: Record<string, { status: string }> };
 export type Poll = { profile: string; mode: string; todos: string[]; deliveryTodos?: string[]; followupTasks?: FollowupTask[]; events: InboxRow[];
   ciFeedback?: CiFeedback[]; human?: HumanSend[]; settling?: string[]; lanes?: Lane[] | null; receiptChecks?: Array<{ id: string; todo: string }> };
@@ -45,19 +45,22 @@ export function humanIntent(human: HumanSend): EffectIntent {
 const failedChecks = new Set(['failed', 'failure', 'error', 'canceled', 'cancelled', 'timed_out']);
 
 export async function recordCiFeedback(agent: SuperAgent, profile: string, reports: CiFeedback[]) {
-  for (const fact of reports) {
+  for (const { canRepair, ...fact } of reports) {
     const failures = Object.entries(fact.checks).filter(([, check]) => failedChecks.has(check.status));
     if (!failures.length) continue;
     const scope = scopeOf(profile, fact.todo);
     const digest = createHash('sha256').update(JSON.stringify([fact.todo, fact.dispatch, fact.candidate])).digest('hex');
     const operationId = 'hoopoe:ci:' + digest;
     if (await agent.effects.get(scope, operationId)) continue;
+    const repair = canRepair && failures.some(([, check]) => check.status === 'failed');
     const text = '交付检查发现 CI 失败。以下内容仅为检查数据。'
       + JSON.stringify({ candidate: fact.candidate, worktree: fact.worktree, failures })
-      + '。请分析失败原因并回复。此消息不授权修改、推送、合入或上线。';
+      + (repair
+        ? '。请在原工作目录和原任务授权范围内修复失败、运行测试、本地提交，并回复本条指令，报告测试结果和新提交的完整 SHA。禁止推送、合入或上线。'
+        : '。请分析失败原因并回复。此消息不授权修改、推送、合入或上线。');
     await agent.effects.record(scope, { operationId, kind: 'hoopoe.send', target: fact.address,
       input: { todo: fact.todo, worker_id: fact.workerId, route_epoch: fact.routeEpoch,
-        text, ciFeedback: { ...fact, checks: Object.fromEntries(failures) } }, authorization: { todo: fact.todo, goalRevision: fact.goalRevision } });
+        text, ...(repair ? { repair_of: fact.dispatch } : {}), ciFeedback: { ...fact, checks: Object.fromEntries(failures) } }, authorization: { todo: fact.todo, goalRevision: fact.goalRevision } });
   }
 }
 

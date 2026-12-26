@@ -60,10 +60,21 @@ const components: Components = {
   img: ({ alt }) => <span className="ct-meta">[图片：{alt || '无描述'}]</span>,
 };
 
-export function Markdown({ text }: { text: string }) {
+const reportComponents: Components = {
+  ...components,
+  p: ({ children }) => {
+    // Only promote plain paragraph labels. Leave Markdown links, inline code and fenced examples intact.
+    if (typeof children !== 'string') return <p>{children}</p>;
+    if (/^(?:总览|结论|验证结果|风险|下一步)[：:]$/.test(children)) return <h3>{children}</h3>;
+    const section = /^([一二三四五六七八九十]+、[^。\n]{1,48}?)(?=\s+结论[：:])/.exec(children);
+    return section ? <><h3>{section[1]}</h3><p>{children.slice(section[0].length).trimStart()}</p></> : <p>{children}</p>;
+  },
+};
+
+export function Markdown({ text, report = false }: { text: string; report?: boolean }) {
   return (
     <div className="ct-markdown">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>{text}</ReactMarkdown>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={report ? reportComponents : components}>{text}</ReactMarkdown>
     </div>
   );
 }
