@@ -166,6 +166,56 @@ class CriterionEvidenceTests(Case):
         self.assertRegex(self.failure(), "未通过 .*工作区有未提交的改动")
         self.assertEqual("asked", self.complete()["receipt"]["acceptance"], "the user can still judge it")
 
+    def test_unittest_count_survives_skips_and_buffered_output(self):
+        argv = ["python3", "-m", "unittest", "discover"]
+        tail = "-" * 70 + "\nRan 0 tests in 0.000s\n\nOK (skipped=1)\nbuffered output\n"
+        self.assertTrue(acceptance.empty_unittest(argv, tail))
+        self.assertFalse(acceptance.empty_unittest(argv, tail + "-" * 70 + "\nRan 1 test in 0.001s\n\nOK\n"))
+        self.assertFalse(acceptance.empty_unittest(["echo", tail], tail))
+
+    def test_empty_unittest_discovery_does_not_prove_a_criterion_or_pass_a_job(self):
+        argv = ["python3", "-B", "-m", "unittest", "discover"]
+        self.s.change_todo("work", self.todo()["revision"], acceptance=[{"text": "tests pass", "check": argv}])
+        receipt = acceptance.run_check(self.s, "work", argv, str(self.repo), "empty", superagent_bridge.run)
+        job = check_jobs._run(self.base, {"cwd": self.repo, "commands": [argv]})
+        expected = subprocess.run(argv, cwd=self.repo, capture_output=True).returncode
+        self.assertEqual((expected, expected), (receipt["exit"], job["results"][0]["exit"]))
+        self.assertEqual(("failed", False), (self.results()["c1"], job["passed"]))
+        if expected == 0:  # Newer unittest versions already exit with a failure for empty discovery.
+            self.assertEqual(receipt["why"], job["results"][0]["why"])
+        (self.repo / "test_one.py").write_text("import unittest\nclass One(unittest.TestCase):\n    def test_one(self): pass\n")
+        self.git("add", "test_one.py")
+        self.commit("one test")
+        self.assertTrue(check_jobs._run(self.base, {"cwd": self.repo, "commands": [argv]})["passed"])
+
+    def test_hidden_untracked_files_do_not_prove_the_commit(self):
+        self.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", str(self.repo), "sub")
+        self.commit("add submodule")
+        self.git("config", "status.showUntrackedFiles", "no")
+        self.git("config", "submodule.sub.ignore", "all")
+        self.git("-C", "sub", "config", "status.showUntrackedFiles", "no")
+        for name in ("new_file", "sub/new_file"):
+            with self.subTest(name=name):
+                argv = ["test", "-f", name]
+                self.s.change_todo("work", self.todo()["revision"], acceptance=[{"text": "file exists", "check": argv}])
+                (self.repo / name).write_text("not committed")
+                self.assertEqual("", self.git("status", "--porcelain"))
+                receipt = acceptance.run_check(self.s, "work", argv, str(self.repo), name, superagent_bridge.run)
+                (self.repo / name).unlink()
+                self.assertEqual((0, "recorded"), (receipt["exit"], receipt["evidence"]))
+                self.assertEqual(["failed"], list(self.results().values()))
+
+    def test_a_clean_or_ignored_only_worktree_still_proves_the_commit(self):
+        self.git("config", "status.showUntrackedFiles", "no")
+        self.check(op="clean")
+        self.assertEqual("passed", self.results()["c1"])
+        (self.repo / ".git" / "info" / "exclude").write_text("ignored\n")
+        (self.repo / "ignored").write_text("x")
+        self.check(exit=1, op="failed")
+        self.check(op="ignored-only")
+        self.assertEqual("passed", self.results()["c1"])
+        self.assertEqual("no", self.git("config", "status.showUntrackedFiles"))
+
     def test_a_commit_made_during_the_check_leaves_both_commits_without_a_result(self):
         def runner(argv, cwd):
             self.commit("made during " + argv[0])

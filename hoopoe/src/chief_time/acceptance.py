@@ -5,6 +5,7 @@ that owns it and is only read. Every reader goes through `read`, which never ret
 earlier Goal or of a candidate that has been replaced.
 """
 import hashlib
+import re
 import subprocess
 from pathlib import Path
 
@@ -236,10 +237,22 @@ def record_checks(s, t, results, candidate, workspace, source):
                               candidate, str(workspace), _common(workspace), encode({"source": source, **r}), now()))
 
 
+NO_TESTS = "unittest 没有运行任何测试"
+
+
+def empty_unittest(argv, tail):
+    if tuple(argv[:3]) != ("python3", "-m", "unittest") and tuple(argv[:4]) != ("python3", "-B", "-m", "unittest"):
+        return False
+    counts = re.findall(r"(?m)^-{70}\r?\nRan (\d+) tests? in [0-9.]+s\r?$", tail)
+    return bool(counts) and counts[-1] == "0"
+
+
 def run_check(s, todo_id, argv, workspace, source, runner):
     """Run one command and keep it as evidence when it is a criterion's check. The receipt says why it is not."""
     before, t = _state(workspace), s.todo(todo_id)
     result = runner(argv, workspace)
+    if result["exit"] == 0 and empty_unittest(argv, result.get("tail", "")):
+        result = {**result, "why": NO_TESTS}
     after = _state(workspace)
     if before[0] and after[0] != before[0]:
         return {**result, "evidence": "not recorded: the commit changed during the check, from %s to %s" % (before[0][:12], (after[0] or "none")[:12])}

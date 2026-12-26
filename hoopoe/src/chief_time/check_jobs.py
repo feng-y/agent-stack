@@ -162,6 +162,7 @@ def _command(argv, cwd, log, spec):
 
 
 def _run(job, spec):
+    from . import acceptance
     from .handoff import atomic_json
     results = []
     for index, argv in enumerate(spec["commands"], 1):
@@ -176,6 +177,9 @@ def _run(job, spec):
             return {"error": why, "command": argv, "output": tail, "results": results}
         results.append({"argv": argv, "exit": code, "output": tail})
         if code:
+            return {"passed": False, "results": results}
+        if acceptance.empty_unittest(argv, tail):
+            results[-1]["why"] = acceptance.NO_TESTS
             return {"passed": False, "results": results}
     return {"passed": True, "results": results}
 
