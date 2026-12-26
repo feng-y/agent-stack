@@ -8,7 +8,22 @@ test('keep every sentence of a conclusion and the original order of warnings', (
   const result = acceptanceText('请验收目标（有 1 条未通过）：' + goal, 'Chief 说明：\n' + evidence)!;
   assert.equal(result.goal, goal);
   assert.match(result.title, /1 条未通过/);
-  assert.deepEqual(result.items, [{title:'', text:'风险：需要人工检查'}, {title:'发布', text:'构建通过。生产部署失败，禁止上线。'}]);
+  assert.deepEqual(result.items, [{title:'风险', text:'需要人工检查'}, {title:'发布', text:'构建通过。生产部署失败，禁止上线。'}]);
+});
+
+test('numbered conclusions and other labeled evidence keep their order and full text', () => {
+  const evidence = [
+    '- 结论 1（队列（终端））：部分有。超限丢弃。',
+    '- 旧提交处置：仍有用。',
+    '- Web 复核（实际运行）：通过 3 项，失败 1 项。',
+    '- 未测到：真实浏览器。',
+    '- 交付物：报告：https://example.org/',
+  ].join('\n');
+  const result = acceptanceText('请验收目标：任务', 'Chief 说明：\n' + evidence)!;
+  assert.deepEqual(result.items.map(item => item.title), ['队列（终端）', '旧提交处置', 'Web 复核（实际运行）', '未测到', '交付物']);
+  assert.equal(result.items[0]!.text, '部分有。超限丢弃。');
+  assert.equal(result.items[4]!.text, '报告：https://example.org/');
+  assert.equal(result.evidence, evidence);
 });
 
 test('show the complete assessment for mixed lists and code examples', () => {

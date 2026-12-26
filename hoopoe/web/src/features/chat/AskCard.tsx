@@ -84,9 +84,11 @@ export function DecisionCard({ decisionId, state, created, fallback, disabled, f
       </div>
       <h3>{question}</h3>
       {acceptance ? <div className="peer-acceptance">
-        {acceptance.items.length ? <div className="peer-findings">{acceptance.items.map(({ title, text }, i) => <div key={i}>
-          {title && <strong>{title}</strong>}<Markdown text={text}/>
-        </div>)}</div> : <Markdown text={acceptance.evidence}/>}
+        {acceptance.items.length ? <div className="peer-findings">
+          {acceptance.items.map(({ title, text }, i) => text.length > 100
+            ? <details key={i} open><summary>{title}</summary><Markdown text={text}/></details>
+            : <div key={i}><strong>{title}</strong><Markdown text={text}/></div>)}
+        </div> : <Markdown text={acceptance.evidence}/>}
         <details><summary>原始任务要求</summary><Markdown text={acceptance.goal}/></details>
       </div> : <div className="ct-ask-basis"><span>Chief 说明</span>{basis.trim() ? <Markdown text={basis} /> : '未记录建议'}</div>}
       {ask?.candidate ? <p className="ct-meta">候选：<b title={ask.candidate}>{compact ? ask.candidate.replace(/\b([0-9a-f]{8})[0-9a-f]{12,}\b/g, '$1') : ask.candidate}</b></p> : null}

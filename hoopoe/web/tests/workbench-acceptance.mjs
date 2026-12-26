@@ -240,9 +240,10 @@ try {
     id: 'long-report', speaker: 'worker', kind: 'worker_post', created: ready.served.servedAt - 1,
     body: '总览：\n\n' + '已核对测试环境和副本状态。'.repeat(60) + '\n\n报告末尾仍有失败项。',
   });
+  const review = '核对实例数和副本数。'.repeat(12) + '真实部署未通过。';
   ready.thread.asks = [{
     id: 'sample-accept', kind: 'accept', state: 'open', todoId: 'work', created: ready.served.servedAt,
-    question: '请验收目标（有 1 条未通过）：核对实例数。\n现状：已区分两种数据。', basis: 'Chief 说明：\n- 结论 1（实例数）：部分符合。生产部署失败，禁止上线。\n- 结论 2（副本数）：已验证。测试通过。\n- 风险：仍需复查。', checklist: [
+    question: '请验收目标（有 1 条未通过）：核对实例数。\n现状：已区分两种数据。', basis: 'Chief 说明：\n- 结论 1（实例数）：部分符合。生产部署失败，禁止上线。\n- 结论 2（副本数）：已验证。测试通过。\n- 风险：仍需复查。\n- Web 复核（实际运行）：' + review + '\n- 未测到：生产流量。', checklist: [
       'c1「构建」：命令 npm run build 通过 @0123456789ab 于 /work/fixture',
       'c2「部署」：命令 npm run verify -- --target staging --check-replicas 未通过 @0123456789ab 于 /work/fixture，副本不足',
       '注意：当前提交没有通过独立 Review',
@@ -259,6 +260,13 @@ try {
   const card = page.locator('#ask-sample-accept');
   await card.getByText('部分符合。生产部署失败，禁止上线。', {exact:true}).waitFor();
   await card.getByText(/仍需复查/).first().waitFor();
+  const reviewToggle = card.getByText('Web 复核（实际运行）', {exact:true});
+  assert.ok((await card.innerText()).includes(review));
+  await reviewToggle.click();
+  assert.ok(!(await card.innerText()).includes(review));
+  assert.match(await card.innerText(), /生产流量。/);
+  await reviewToggle.click();
+  assert.ok((await card.innerText()).includes(review));
   assert.match(await card.innerText(), /部署」：未通过，副本不足/);
   assert.match(await card.innerText(), /当前提交没有通过独立 Review/);
   assert.doesNotMatch(await card.innerText(), /npm run|work\/fixture|现状：/);
