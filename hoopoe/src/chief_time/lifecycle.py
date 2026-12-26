@@ -145,7 +145,8 @@ def adopt_batch(s,h,plan):
 
 def git(cwd,*args,lock=None):
     env={k:v for k,v in os.environ.items() if k not in ("GIT_DIR","GIT_WORK_TREE","GIT_INDEX_FILE")}
-    env={**env,"GIT_TERMINAL_PROMPT":"0","GIT_OPTIONAL_LOCKS":"0"}
+    # LANGUAGE: `_finished` reads a word that Git translates.
+    env={**env,"GIT_TERMINAL_PROMPT":"0","GIT_OPTIONAL_LOCKS":"0","LANGUAGE":"en"}
     if lock is None:
         return subprocess.run(["git","-C",str(cwd),*args],capture_output=True,text=True,timeout=60,env=env)
     # Git inherits the worktree lock, so it outlives a killed caller exactly as long as Git still writes. Git's own daemons must not.
@@ -247,9 +248,14 @@ def _settle(s,key,state,receipt,path,worktree_state):
 
 
 def _finished(top,path,branch):
-    """Facts of a checkout Git finished, or None. Git holds `locked` until the last file is written; what changed since is somebody's work."""
+    """Facts of a checkout Git finished, or None. What changed since is somebody's work.
+
+    Git holds `locked` with the reason `initializing` until the last file is written. Nobody can lock the worktree before that,
+    so any other reason is a person's."""
     facts=checkout_facts(top,path)
-    if not facts or (Path(_read(path,"rev-parse","--path-format=absolute","--git-dir") or "")/"locked").exists():return None
+    if not facts:return None
+    locked=Path(_read(path,"rev-parse","--path-format=absolute","--git-dir") or "")/"locked"
+    if locked.exists() and locked.read_text().strip()=="initializing":return None
     if facts["branch"]!=branch:
         raise Conflict("worktree "+str(path)+" is on "+(facts["branch"] or "a detached HEAD")+" instead of "+branch+
                        "; switch it back to "+branch+", or remove it with git worktree remove, then try again")

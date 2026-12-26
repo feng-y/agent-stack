@@ -361,6 +361,15 @@ class InterruptedCreationTests(unittest.TestCase):
                 self.assertEqual((head,"draft"),(run(self.path,"rev-parse","HEAD"),(self.path/"draft.txt").read_text()))
                 self.assertEqual(["confirmed"],[a["state"] for a in self.s.rows("SELECT state FROM actions")])
 
+    def test_a_finished_checkout_that_a_person_locked_is_kept_with_its_files(self):
+        for reason in ((),("--reason","my draft")):
+            with self.subTest(reason):
+                self.doCleanups();self.setUp();self.unsettled()
+                (self.path/"draft.txt").write_text("draft")
+                run(self.repo,"worktree","lock",*reason,str(self.path))
+                self.assertEqual("owned",self.ensure()["state"])
+                self.assertEqual("draft",(self.path/"draft.txt").read_text())
+
     def test_a_finished_checkout_on_another_branch_is_left_to_the_person(self):
         self.unsettled()
         run(self.path,"switch","-qc","mine")

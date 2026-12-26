@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import sys
 from tempfile import TemporaryDirectory
 import time
 import unittest
@@ -237,6 +238,38 @@ class CheckJobs(unittest.TestCase):
         self.until(lambda: not check_jobs.alive(self.job()))
         check_jobs._settle(self.s, self.job())  # as a poll does that saw the job before it was asked for again
         self.assertIsNone(self.s.row("SELECT 1 FROM inbox WHERE kind='criterion.check_finished'"), "its asker already has the result")
+
+    def test_another_request_after_a_failure_that_was_only_told_by_the_event_runs_the_command_anew(self):
+        flag = self.d / "flag"
+        argv = ["sh", "-c", 'echo x >> "$1"; until [ -e "$2" ] || [ ! -e "$1" ]; do sleep 0.05; done; test -e "$3"', "sh", str(self.ran), str(self.go), str(flag)]
+        self.long_check("op-1", argv)
+        self.until(self.ran.exists)
+        self.go.touch()
+        self.until(lambda: not check_jobs.alive(self.job()))
+        self.assertEqual([("op-1", 1)], [(source, receipt["exit"]) for source, receipt in self.told()])
+        flag.touch()
+        self.assertEqual(0, check_jobs.criterion(self.s, "work", argv, self.plan["worktree"], source="op-2")["exit"])
+        self.assertEqual("x\nx\n", self.ran.read_text())
+
+    def test_a_check_starts_although_somebody_looks_at_its_job_at_that_moment(self):
+        real, looks = check_jobs.fcntl.flock, []
+
+        def busy(file, how):
+            if not looks and sys._getframe(1).f_code is check_jobs._start.__code__:
+                looks.append(file)
+                raise BlockingIOError
+            return real(file, how)
+        with patch.object(check_jobs.fcntl, "flock", busy):
+            self.long_check("op-1")
+        self.assertEqual(1, len(looks))
+        self.until(self.ran.exists)
+
+    def test_a_job_nobody_can_look_at_is_not_called_dead(self):
+        self.long_check("op-1")
+        self.until(self.ran.exists)
+        with patch.object(check_jobs.fcntl, "flock", side_effect=OSError(24, "Too many open files")):
+            check_jobs.reconcile(self.s)
+        self.assertEqual([], self.told())
 
     def test_a_waiting_core_turns_the_end_of_a_check_into_one_receipt(self):
         self.assertIn("running", check_jobs.follow(self.s.root, "work", 1, "k", [self.slow], self.plan["worktree"], wait=0))

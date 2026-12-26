@@ -526,7 +526,7 @@ def start_driver(s,h):
     if driver_locked(s):return {"state":"already_running"}
     p=s.profile()
     if engine(s.root)=="superagent":
-        if p["mode"]=="stopped":raise Conflict("start the SuperAgent engine before starting its driver")
+        if p["mode"]=="stopped" or p["health"]!="superagent":raise Conflict("start the SuperAgent engine before starting its driver")
         return core_driver(s.root)
     elif (p["mode"]=="stopped" or not p["binding"]) and not start_intent(s.root):
         raise Conflict("activate a Chief before starting driver")

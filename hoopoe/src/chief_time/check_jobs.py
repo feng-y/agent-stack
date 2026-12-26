@@ -44,10 +44,10 @@ def alive(job):
         with (job / LOCK).open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return False
-    except BlockingIOError:
-        return True
-    except OSError:
+    except FileNotFoundError:
         return False
+    except OSError:  # held, or nobody can tell
+        return True
 
 
 def _start(job, spec):
@@ -55,9 +55,13 @@ def _start(job, spec):
     job.mkdir(mode=0o700, parents=True, exist_ok=True)
     # The lock is taken here and handed over, so there is no moment in which a started job looks dead.
     with (job / LOCK).open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+        for _ in range(20):  # `alive` holds it for a moment to look
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                time.sleep(0.01)
+        else:
             return
         (job / RESULT).unlink(missing_ok=True)
         (job / DETACHED).unlink(missing_ok=True)
@@ -234,7 +238,7 @@ def criterion(s, todo, argv, cwd, *, wait=45, source=None):
         _settle(s, job)  # its asker is told before the directory is used again
         if (_json(job / SPEC) or {}).get("record") == source:
             return RUNNING
-    if (_json(job / RESULT) or {}).get("passed") and (_json(job / SPEC) or {}).get("record") != source:
+    if (job / RESULT).exists() and (_json(job / SPEC) or {}).get("record") != source:
         os.replace(job / RESULT, job / "last-result.json")  # asked for by name, it is run anew
         (job / SPEC).unlink(missing_ok=True)
     got = follow(s.root, todo, t["work_revision"], ["criterion", todo, head], [argv], cwd, record=source, wait=wait)

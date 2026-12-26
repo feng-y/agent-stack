@@ -1,3 +1,5 @@
+from contextlib import closing
+import sqlite3
 import json
 import os
 from pathlib import Path
@@ -123,6 +125,13 @@ class SuperAgentStartTests(unittest.TestCase):
         self.assertEqual((0,{"state":"waiting_for_core"}),(done.returncode,json.loads(done.stdout)["driver"]))
         self.assertIn("hoopoe-core start",done.stderr)
         self.assertFalse((self.base/"hc.log").exists())
+    def test_a_switch_that_was_not_accepted_is_not_reported_as_running(self):
+        self.assertEqual(0,self.run_cli("status").returncode)
+        (self.base/"default"/"engine.json").write_text('{"engine":"superagent"}')
+        with closing(sqlite3.connect(self.base/"default"/"chief.db")) as db,db:db.execute("UPDATE chief SET mode='auto'")
+        done=self.run_cli("start-driver")
+        self.assertEqual(2,done.returncode)
+        self.assertIn("start the SuperAgent engine before starting its driver",json.loads(done.stderr)["error"])
     def test_a_profile_that_no_core_manages_is_not_reported_as_running(self):
         root=self.base/"else where"
         for command in (("start","--engine","superagent"),("start-driver",)):
