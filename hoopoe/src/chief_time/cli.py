@@ -159,11 +159,12 @@ def observe_workers(s,h,stall_seconds=900):
 
 
 def tick(s,h):
-    from . import native_execution
+    from . import check_jobs, native_execution
     native_execution.refresh_configured(s)
     from .retirement import advance
     advance(s,h)
     observe_workers(s,h)
+    check_jobs.reconcile(s)
     p=s.profile()
     if p["mode"]!="auto" or not p["binding"]:
         s.set_health("automatic management "+p["mode"])
