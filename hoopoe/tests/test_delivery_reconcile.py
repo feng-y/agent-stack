@@ -50,6 +50,7 @@ class DeliveryReconcileTests(unittest.TestCase):
         s.begin_action(aid,gen)
         s.action_result(aid,"confirmed",{"started":True})
         s.post_worker(member,"report","Candidate ready","complete",aid,A)
+        self.member = member
         self.forge.set(A,status="failed")
         self.reconcile()
 
@@ -63,6 +64,7 @@ class DeliveryReconcileTests(unittest.TestCase):
         self.assertIsNone(self.feedback())
         self.reported_worker()
         fact = self.feedback()
+        self.assertNotIn("canRepair", fact)
         self.assertEqual((fact["dispatch"],fact["candidate"],fact["address"]),("dispatch",A,"t-dev"))
         self.forge.jobs = Mock(side_effect=delivery.TransportError("HTTP 502"))
         self.reconcile()
@@ -128,6 +130,66 @@ class DeliveryReconcileTests(unittest.TestCase):
                 ciFeedback=fact,text="CI failure",operationId="queued-ci"))
             self.assertEqual(result["status"],"confirmed")
             hc.return_value.send.assert_called_once()
+
+    def repair_request(self):
+        self.store.change_todo("work", self.revision(), authority=["launch","send","worktree"])
+        self.reported_worker()
+        fact = self.feedback()
+        self.assertTrue(fact.pop("canRepair"))
+        return dict(root=str(self.root),todo="work",target=fact["address"],worker_id=fact["workerId"],
+                    route_epoch=fact["routeEpoch"],ciFeedback=fact,repair_of=fact["dispatch"],
+                    text="CI repair",operationId="ci-repair")
+
+    def test_ci_repair_preserves_the_original_report_and_requires_a_new_commit(self):
+        from chief_time import dispatch_receipts
+        req = self.repair_request()
+        with patch.object(superagent_bridge,"HC") as hc:
+            hc.return_value.send.side_effect = [superagent_bridge.HCError("busy","not_ready_before_call"), {"started":True}]
+            self.assertEqual(superagent_bridge.send(req),superagent_bridge.DEFERRED)
+            with patch.object(self.forge,"jobs",side_effect=delivery.TransportError("HTTP 502")):
+                self.reconcile()
+                self.assertEqual(superagent_bridge.send(req),superagent_bridge.DEFERRED)
+            self.reconcile()
+            sent = superagent_bridge.send(req)
+            self.assertEqual(sent["status"],"confirmed",sent)
+            self.assertEqual(hc.return_value.send.call_count,2)
+        aid = sent["receipt"]["action"]
+        self.assertIsNone(self.feedback())
+        with self.assertRaisesRegex(Conflict,"new candidate"):
+            self.store.post_worker(self.member,"same","tests","complete",aid,A)
+        self.store.post_worker(self.member,"fixed","tests","complete",aid,B)
+        with closing(Store(self.root)) as reopened:
+            repair, original = dispatch_receipts.project(reopened,"work")
+            self.assertEqual((repair["retryOf"],repair["report"]["candidate"],original["report"]["candidate"]),
+                             (original["id"],B,A))
+            self.assertEqual(dispatch_receipts.development_observation(reopened,"work")["dispatch"],aid)
+        self.forge.set(B,status="failed")
+        self.reconcile()
+        self.assertEqual(self.feedback()["dispatch"],aid)
+
+    def test_queued_ci_repair_loses_development_authority(self):
+        req = self.repair_request()
+        self.store.change_todo("work", self.revision(), authority=["launch","send"])
+        with patch.object(superagent_bridge,"HC") as hc:
+            self.assertEqual(superagent_bridge.send(req)["status"],"failed")
+            hc.return_value.send.assert_not_called()
+
+    def test_native_pipeline_owns_repairs_even_if_a_terminal_worker_previously_reported(self):
+        req = self.repair_request()
+        self.store.event("native-pipeline:work", "work", "pipeline.native_plan", {})
+        self.assertNotIn("canRepair", self.feedback())
+        with patch.object(superagent_bridge,"HC") as hc:
+            self.assertEqual(superagent_bridge.send(req)["status"],"failed")
+            hc.return_value.send.assert_not_called()
+
+    def test_pre_upgrade_ci_feedback_remains_analysis_with_development_authority(self):
+        from chief_time import dispatch_receipts
+        req = self.repair_request()
+        del req["repair_of"]
+        with patch.object(superagent_bridge,"HC") as hc:
+            hc.return_value.send.return_value = {"started":True}
+            self.assertEqual(superagent_bridge.send(req)["status"],"confirmed")
+        self.assertEqual(len(dispatch_receipts.project(self.store,"work")),1)
 
     def test_feedback_rechecks_before_send_and_preserves_dispatch(self):
         from chief_time import dispatch_receipts

@@ -308,9 +308,24 @@ test('only confirmed failures reach the reporting Worker once, including after a
     assert.equal(sends.length, 1);
     const sent = sends[0] as { text: string; ciFeedback: { checks: object } };
     assert.match(sent.text, /test.*failed/);
+    assert.match(sent.text, /只分析|不授权修改/);
+    assert.ok(!('repair_of' in sent));
     assert.doesNotMatch(sent.text, /lint/);
     assert.deepEqual(Object.keys(sent.ciFeedback.checks).sort(), ['build', 'test']);
     assert.equal((await agent.effects.list(todoA))[0]?.state, 'unknown');
+    const authorized = { ...red, canRepair: true, candidate: 'b'.repeat(40), dispatch: 'revision' };
+    await recordCiFeedback(agent, profile, [authorized, authorized]);
+    await agent.dispatchEffects();
+    assert.equal(sends.length, 2);
+    const repair = sends[1] as { text: string; repair_of: string };
+    assert.equal(repair.repair_of, 'revision');
+    assert.match(repair.text, /修复.*测试.*SHA/);
+    assert.match(repair.text, /禁止推送/);
+    await recordCiFeedback(agent, profile, [{ ...authorized, dispatch: 'cancelled', candidate: 'c'.repeat(40),
+      checks: { test: { status: 'canceled' }, build: { status: 'timed_out' } } }]);
+    await agent.dispatchEffects();
+    assert.equal(sends.length, 3);
+    assert.ok(!('repair_of' in (sends[2] as object)));
   } finally { store.close(); }
 });
 

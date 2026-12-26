@@ -157,7 +157,7 @@ def project(s, todo):
     return list(reversed(views.values()))
 
 
-def development_observation(s, todo):
+def development_observation(s, todo, *, ignore=None):
     """Observe the current managed HC development input; not a stage verdict."""
     if not todo or not s.row("SELECT 1 FROM todos WHERE id=?",(todo,)) or s.transferred_out(todo):
         return None
@@ -180,9 +180,9 @@ def development_observation(s, todo):
     send=s.row("""
         SELECT id,state,updated,target,native_session,intent FROM actions
          WHERE todo_id=? AND worker_id=? AND kind='send' AND created>=?
-           AND state IN ('prepared','unknown','confirmed') AND json_extract(intent,'$.ciFeedback') IS NULL
+           AND state IN ('prepared','unknown','confirmed') AND json_extract(intent,'$.ciFeedback') IS NULL AND id IS NOT ?
          ORDER BY (json_extract(intent,'$.repair_of') IS NOT NULL) DESC,created DESC,rowid DESC LIMIT 1
-    """,(todo,launch["worker_id"],launch["created"]))
+    """,(todo,launch["worker_id"],launch["created"],ignore))
     if not send or send["state"]=="prepared":
         return None
     session=launch["native_session"]
@@ -216,7 +216,7 @@ class CiReadbackPending(Conflict):
     """The original candidate is still current, but the forge has not confirmed its checks."""
 
 
-def ci_feedback(s, todo, *, queued=None):
+def ci_feedback(s, todo, *, queued=None, ignore=None):
     """Pin the current CI readback to the reported input, never a replacement route."""
     from . import pipeline_observed
     from .store import route_epoch
@@ -230,13 +230,13 @@ def ci_feedback(s, todo, *, queued=None):
     t = s.todo(todo)
     if not s.ready(t) or "send" not in t["authority"]:
         return None
-    dispatch = next(iter(project(s, todo)), None)
+    dispatch = next((d for d in project(s, todo) if d["id"] != ignore), None)
     if not dispatch or dispatch["state"] != "candidate_reported" or not dispatch["worktree"]:
         return None
     report = dispatch["report"]
     if report["candidate"] != merge["candidate"] or report["worker"] != dispatch["workerId"]:
         return None
-    observed = development_observation(s, todo)
+    observed = development_observation(s, todo, ignore=ignore)
     if not observed or observed["state"] != "candidate_reported" or observed["dispatch"] != report["action"]:
         return None
     owner = s.row("""
@@ -255,14 +255,30 @@ def ci_feedback(s, todo, *, queued=None):
         if all(queued.get(key) == value for key, value in pin.items()):
             raise CiReadbackPending("CI readback is unconfirmed")
         return None
+    if queued is None and _can_repair_ci(s, t):
+        try:
+            guard_repair(s, todo, report["worker"], dispatch["id"])
+        except Conflict:
+            pin["canRepair"] = False
+        else:
+            pin["canRepair"] = True
     return {**pin, "checks": ci["checks"]}
 
 
-def guard_ci_feedback(s, todo, worker, expected):
-    current = ci_feedback(s, todo, queued=expected)
+def _can_repair_ci(s, t):
+    from .native_pipeline import DEVELOPMENT
+    return DEVELOPMENT.issubset(t["authority"]) and not s.row(
+        "SELECT 1 FROM inbox WHERE id=?", ("native-pipeline:"+t["id"],))
+
+
+def guard_ci_feedback(s, todo, worker, expected, *, repair_of=None, prepared_action_id=None):
+    current = ci_feedback(s, todo, queued=expected, ignore=prepared_action_id)
     if not current or worker != current["workerId"] or not expected.get("checks"):
         raise Conflict("CI feedback no longer matches the reported candidate and Worker")
     # Only the checks named in the message are pinned. Other jobs may finish while the Worker is busy.
     current["checks"] = {name: current["checks"].get(name) for name in expected["checks"]}
     if current != expected:
         raise Conflict("CI feedback no longer matches the reported candidate and Worker")
+    if repair_of is not None and (not _can_repair_ci(s, s.todo(todo)) or repair_of != current["dispatch"]
+                                  or not any(job and job["status"] == "failed" for job in current["checks"].values())):
+        raise Conflict("CI repair requires Development authority and a failed job on the original Dispatch")
