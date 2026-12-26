@@ -51,7 +51,7 @@ function Machine({ machine: m, current, preferred, ours, newest, onPrefer, onCon
         <button type="submit" className="ct-button" disabled={busy || !name.trim()}>保存</button><button type="button" className="ct-button" onClick={() => setMode('')}>取消</button></form>
       : <div className="machine-name"><b>{m.label}</b><small>{[m.ssh, down ? '连接不上' : data ? '已连接' : '正在连接…', data && 'Hoopoe ' + data.version.replace(/^v/, ''), current && '正在使用', preferred && '默认打开'].filter(Boolean).join(' · ')}</small>
         {!m.local && data && ours && older(data.version, ours) && <small className="machine-old">版本比本机旧，新功能在那边用不了。</small>}
-        {data && newest && (!m.local || PUBLISHED.test(data.version)) && before(data.version, newest) && <Update machine={m} version={data.version} to={newest}/>}</div>}
+        {data && newest && (!m.local || PUBLISHED.test(data.version)) && before(data.version, newest) && <Update machine={m} version={data.version} to={newest} onSwitched={() => { onOpen(); location.reload(); }}/>}</div>}
     {mode === '' && <div className="machine-actions">
       {!current && <button type="button" className="ct-button" aria-label={'打开 ' + m.label} onClick={onOpen}>打开</button>}
       <button type="button" className="ct-button" aria-label={'设置 ' + m.label} onClick={onConfigure}>设置</button>
@@ -65,14 +65,17 @@ function Machine({ machine: m, current, preferred, ours, newest, onPrefer, onCon
 }
 
 /** Update one machine from here. Tasks an update cannot read stop it on that machine, and a release that does not serve is taken back there. */
-function Update({ machine: m, version, to }: { machine: MachineDto; version: string; to: string }) {
-  const [step, setStep] = useState<'' | 'ask' | 'busy' | 'done'>(''), [error, setError] = useState('');
-  if (before(version, 'v0.2.0')) return <small>这个版本还不能从网页更新。在那台机器上运行：<code>{INSTALL}</code></small>;
+function Update({ machine: m, version, to, onSwitched }: { machine: MachineDto; version: string; to: string; onSwitched: () => void }) {
+  const [step, setStep] = useState<'' | 'ask' | 'busy' | 'done' | 'other' | 'switching'>(''), [error, setError] = useState('');
   const go = async () => {
     setStep('busy'); setError('');
     try {
       const reply = await peers.updateMachine(m.key, to);
-      if ('ok' in reply) { if (!reply.ok) throw Error(reply.text); setStep('done'); return; }
+      if ('ok' in reply) {
+        if (reply.other) { setStep('other'); return; }
+        if (!reply.ok) throw Error(reply.text);
+        setStep('done'); return;
+      }
       for (const end = Date.now() + 360_000; Date.now() < end;) {
         await new Promise(next => setTimeout(next, 2000));
         const now = await peers.updates().catch(() => null); // it does not answer while it restarts
@@ -83,11 +86,23 @@ function Update({ machine: m, version, to }: { machine: MachineDto; version: str
       throw Error('等了 6 分钟还没有结果。刷新后看版本');
     } catch (e) { setError(why(e)); setStep(''); }
   };
+  const change = async () => {
+    setStep('switching'); setError('');
+    try {
+      const reply = await peers.switchMachine(m.key);
+      if (!reply.ok) throw Error(reply.text);
+      onSwitched();
+    } catch (e) { setError(why(e)); setStep('other'); }
+  };
+  const cancel = <button type="button" className="ct-button" onClick={() => { setStep(''); setError(''); }}>取消</button>;
   return <div className="machine-update">
     {step === 'busy' ? <span role="status">正在更新到 {to}，要一两分钟。{m.local && '完成后这一页会自己刷新。'}</span>
+      : step === 'switching' ? <span role="status">正在连接…</span>
       : step === 'done' ? <span role="status">已更新到 {to}</span>
+      : step === 'other' ? <><span>这里连的是那台机器上的旧 Hoopoe，它还装着另一个，任务是分开的。改用后，这里显示那一个的任务；旧的任务留在那台机器上，不会删除。</span>
+          <button type="button" className="ct-button" onClick={() => void change()}>改用那一个</button>{cancel}</>
       : step === 'ask' ? <><span>从 {version} 更新到 {to}，会重启{m.local ? '本机' : '那台机器'}的 Hoopoe。</span>
-          <button type="button" className="ct-button" onClick={() => void go()}>确认更新</button><button type="button" className="ct-button" onClick={() => setStep('')}>取消</button></>
+          <button type="button" className="ct-button" onClick={() => void go()}>确认更新</button>{cancel}</>
       : <button type="button" className="ct-button" aria-label={`更新 ${m.label} 到 ${to}`} onClick={() => setStep('ask')}>更新到 {to}</button>}
     {error && <p role="alert">{error}</p>}</div>;
 }

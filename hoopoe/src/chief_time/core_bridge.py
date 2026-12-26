@@ -109,6 +109,15 @@ def route(handler, method, parts, query):
         if not isinstance(done, dict):
             raise ApiError(502, "unknown", "没有收到结果。稍后看这里显示的版本")
         return handler.reply(200, done)
+    if parts == ["machines", "switch"] and method == "POST":
+        local_only(handler)
+        key = handler.body({"key": str})["key"]
+        if not re.fullmatch(ALIAS, key) or key == "local":
+            raise ApiError(400, "invalid", "没有这个工作区")
+        done = run("switch-peer", key, timeout=45)
+        if not isinstance(done, dict):
+            raise ApiError(502, "unknown", "没有收到结果。刷新后再看")
+        return handler.reply(200, done)
     if parts in (["machines", "rename"], ["machines", "remove"]) and method == "POST":
         local_only(handler)
         body = handler.body({"key": str, "label": str} if parts[1] == "rename" else {"key": str})

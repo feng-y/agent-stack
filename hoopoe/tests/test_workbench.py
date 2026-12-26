@@ -152,6 +152,58 @@ if sys.argv[-3] == "fresh-ssh":
 
     @unittest.skipUnless(os.environ.get("HOOPOE_TEST_BROWSER") and os.environ.get("HOOPOE_TEST_CORE"),
                          "opt-in installed Web acceptance")
+    def test_an_old_workspace_becomes_the_newer_hoopoe_of_its_machine_from_the_page(self):
+        core = os.environ["HOOPOE_TEST_CORE"]
+        with TemporaryDirectory() as directory:
+            p = Path(directory)
+            local, old, new, helpers, repo = [p/n for n in ("local","old","new","bin","repo")]
+            for folder in (local, old, new, helpers, repo):
+                folder.mkdir(mode=0o700)
+            subprocess.run(["git","init","-q",str(repo)],check=True)
+            (p/"release.json").write_text(json.dumps({"version":"v9.0.0","commit":"a"*40,"files":dict.fromkeys(("hoopoe-workbench.tar.gz","install-hoopoe-workbench.py"),"a"*64)}))
+            env = {**os.environ, "CHIEF_TIME_CATALOG":str(local), "HOOPOE_PEERS":str(p/"peers.json"), "HOME":str(p),
+                   "HOOPOE_RELEASE_URL":"file://"+str(p), "PATH":str(helpers)+os.pathsep+os.environ["PATH"]}
+            nodes = {}
+            for folder, title in ((old,"Task of the old one"), (new,"Task of the new one")):
+                own = {**env, "CHIEF_TIME_CATALOG":str(folder)}
+                (folder/"trees").mkdir(mode=0o700)
+                node = nodes[folder] = invoke("core-peer-id", env=own, check=True).stdout.strip()
+                for op, args in (("channel-link", {"name":"repo","repo":str(repo),"worktreeRoot":str(folder/"trees")}),
+                                 ("task-create", {"requestId":"a"*32,"project":"repo","channel":"repo","scope":"observe","title":title,
+                                                  "goal":"Look","acceptance":"Seen","pipeline":"rook-delivery@1"})):
+                    reply = json.loads(invoke("core-peer", env=own, check=True, input=json.dumps(
+                        {"v":"hoopoe-core.v1","id":"f"*32,"node":node,"op":op,"args":args})).stdout)
+                    self.assertEqual(reply["status"], 200, reply)
+            # One machine: the saved path answers as 0.1.0rc8, its `hoopoe-core` command is another installation. Anything else, such as an installer, fails.
+            ssh = helpers/"ssh"
+            ssh.write_text(f"""#!/usr/bin/python3
+import json, os, subprocess, sys
+if sys.argv[1] == "-G": sys.exit(1)
+if sys.argv[-2:] == ["/old/bin/hoopoe-core", "peer"]:
+    os.environ["CHIEF_TIME_CATALOG"] = {str(old)!r}
+    reply = json.loads(subprocess.run([{core!r}, "peer"], stdin=sys.stdin, stdout=subprocess.PIPE).stdout)
+    if "version" in (reply.get("data") or {{}}): reply["data"]["version"] = "0.1.0rc8"
+    print(json.dumps(reply))
+elif sys.argv[-2:] == [{core!r}, "peer"] or sys.argv[-1].startswith("sh -c "):
+    os.environ.update(CHIEF_TIME_CATALOG={str(new)!r}, PATH={str(Path(core).parent)!r} + ":" + os.environ["PATH"])
+    os.execv("/bin/sh", ["sh", "-c", " ".join(sys.argv[-2:]) if sys.argv[-1] == "peer" else sys.argv[-1]])
+else:
+    open({str(p/"unexpected")!r}, "a").write(repr(sys.argv))
+    sys.exit(9)
+""")
+            ssh.chmod(0o700)
+            saved = {"key":"dev","label":"Dev","ssh":"dev","node":nodes[old],"cli":"/old/bin/hoopoe-core"}
+            (p/"peers.json").write_text(json.dumps([saved]))
+            script = Path(__file__).resolve().parents[1]/"web/tests/workspace-update-acceptance.mjs"
+            with installed_core(env) as (launch, _):
+                run = subprocess.run(["node",str(script)],input=launch,text=True,timeout=55,capture_output=True)
+            self.assertEqual(run.returncode,0,run.stderr)
+            self.assertFalse((p/"unexpected").exists())
+            self.assertEqual(json.loads((p/"peers.json").read_text()), [{**saved,"node":nodes[new],"cli":core}])
+            self.assertEqual([len(list(folder.glob("task-*"))) for folder in (old,new)], [1,1])
+
+    @unittest.skipUnless(os.environ.get("HOOPOE_TEST_BROWSER") and os.environ.get("HOOPOE_TEST_CORE"),
+                         "opt-in installed Web acceptance")
     def test_settings_persist_and_snapshot_on_the_owning_core(self):
         core = os.environ["HOOPOE_TEST_CORE"]
         with TemporaryDirectory() as directory, fake_gateway(False) as port:

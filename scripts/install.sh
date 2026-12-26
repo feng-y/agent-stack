@@ -79,6 +79,7 @@ for c in hoopoe-core hoopoe-cli; do
   ln -s "$root/current/bin/$c" "$bin/$c"
 done
 core="$root/current/bin/hoopoe-core"
+unset HOOPOE_RELEASE_URL  # the service would look for its next versions there
 if [ -z "${HOOPOE_NO_SERVICE:-}" ]; then "$core" enable || "$core" start; fi
 echo "已安装 Hoopoe $version"
 found="$(command -v hoopoe-core || true)"
