@@ -82,3 +82,8 @@ test('a long project shows five Threads and the open one until it is unfolded', 
   assert.deepEqual([rook('t7').threads.at(-1)!.name, rook('t7').hidden], ['任务7', 2]);
   assert.deepEqual([rook(null, true).threads.length, rook(null, true).hidden], [8, 0]);
 });
+
+test('the Worker shows the launch model alongside the bound Runtime', () => {
+  const s = state({ agents: [agent('1', { launch: { entryPoint: 'codex', model: 'applied' } })] });
+  assert.equal(rail(s).agents[0]!.name, 'Codex · applied');
+});

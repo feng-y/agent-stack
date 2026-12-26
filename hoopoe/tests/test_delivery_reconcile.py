@@ -32,6 +32,125 @@ class DeliveryReconcileTests(unittest.TestCase):
     def revision(self):
         return self.store.todo("work")["revision"]
 
+    def reported_worker(self):
+        from chief_time import group
+        from test_delivery import binding
+        handoff.atomic_json(self.root/"engine.json", {"engine":"superagent"})
+        s = self.store
+        gen = s.profile()["generation"]
+        s.prepare_action(gen,"work",self.revision(),"dispatch","launch",{"cwd":"/work","machine":None},
+                         {"argv":["claude"],"dispatch_receipts":1,"intent_ref":"dispatch"})
+        s.begin_action("dispatch",gen)
+        s.action_result("dispatch","confirmed",{"address":"t-dev"})
+        worker = binding("t-dev",3,"claude:id:11111111-1111-4111-8111-111111111111")
+        s.associate_launch("dispatch",worker,"/work",native_status="idle")
+        member = next(m for m in group.members(s) if m["address"]=="t-dev")
+        aid = "2"*40
+        s.prepare_action(gen,"work",self.revision(),aid,"send",member["binding"],{"message":"work"})
+        s.begin_action(aid,gen)
+        s.action_result(aid,"confirmed",{"started":True})
+        s.post_worker(member,"report","Candidate ready","complete",aid,A)
+        self.forge.set(A,status="failed")
+        self.reconcile()
+
+    def feedback(self):
+        from chief_time.dispatch_receipts import ci_feedback
+        return ci_feedback(self.store,"work")
+
+    def test_feedback_requires_current_report_and_confirmed_ci(self):
+        self.forge.set(A,status="failed")
+        self.reconcile()
+        self.assertIsNone(self.feedback())
+        self.reported_worker()
+        fact = self.feedback()
+        self.assertEqual((fact["dispatch"],fact["candidate"],fact["address"]),("dispatch",A,"t-dev"))
+        self.forge.jobs = Mock(side_effect=delivery.TransportError("HTTP 502"))
+        self.reconcile()
+        self.assertIsNone(self.feedback())
+        self.forge = FakeGitLab()
+        self.forge.set(B,status="failed")
+        self.reconcile()
+        self.assertIsNone(self.feedback())
+
+    def test_poll_drops_feedback_on_rebound_route(self):
+        self.reported_worker()
+        with patch("chief_time.identity.reconcile"), patch("chief_time.group.sync"), \
+                patch("chief_time.cli.observe_workers"), patch("chief_time.retirement.advance"), \
+                patch("chief_time.worker_inbox.collect_waits"):
+            req = {"root": str(self.root)}
+            self.assertEqual(superagent_bridge.poll(req)["ciFeedback"], [self.feedback()])
+            self.store.db.execute("UPDATE workers SET binding=json_set(binding,'$.route_epoch','replacement')")
+            self.assertEqual(superagent_bridge.poll(req)["ciFeedback"], [])
+
+    def test_queued_feedback_waits_for_readback_and_recovers_after_502(self):
+        self.reported_worker()
+        fact = self.feedback()
+        req = dict(root=str(self.root),todo="work",target=fact["address"],worker_id=fact["workerId"],
+                   route_epoch=fact["routeEpoch"],ciFeedback=fact,text="CI failure",operationId="deferred-ci")
+        with patch.object(superagent_bridge,"HC") as hc:
+            send = hc.return_value.send
+            send.side_effect = [superagent_bridge.HCError("busy","not_ready_before_call"), {"started":True}]
+            self.assertEqual(superagent_bridge.send(req),superagent_bridge.DEFERRED)
+            for method in ("jobs","mr"):
+                with patch.object(self.forge,method,side_effect=delivery.TransportError("HTTP 502")):
+                    self.reconcile()
+                    self.assertEqual(superagent_bridge.send(req),superagent_bridge.DEFERRED)
+                    self.assertEqual(send.call_count,1)
+            self.reconcile()
+            self.assertEqual(superagent_bridge.send(req)["status"],"confirmed")
+            self.assertEqual(send.call_count,2)
+
+    def test_changed_candidate_invalidates_feedback_even_if_checks_unavailable(self):
+        self.reported_worker()
+        fact = self.feedback()
+        self.forge.set(B)
+        with patch.object(self.forge,"jobs",side_effect=delivery.TransportError("HTTP 502")):
+            self.reconcile()
+        with patch.object(superagent_bridge,"HC") as hc:
+            result = superagent_bridge.send(dict(root=str(self.root),todo="work",target=fact["address"],
+                worker_id=fact["workerId"],route_epoch=fact["routeEpoch"],
+                ciFeedback=fact,text="CI failure",operationId="old-ci"))
+            self.assertEqual(result["status"],"failed")
+            hc.return_value.send.assert_not_called()
+
+    def test_other_check_finishing_does_not_cancel_queued_failure(self):
+        self.reported_worker()
+        self.forge.job_list[1]["status"] = "running"
+        self.reconcile()
+        fact = self.feedback()
+        fact["checks"].pop("lint")
+        self.forge.job_list[1]["status"] = "success"
+        self.reconcile()
+        with patch.object(superagent_bridge,"HC") as hc:
+            hc.return_value.send.return_value = {"started":True}
+            result = superagent_bridge.send(dict(root=str(self.root),todo="work",target=fact["address"],
+                worker_id=fact["workerId"],route_epoch=fact["routeEpoch"],
+                ciFeedback=fact,text="CI failure",operationId="queued-ci"))
+            self.assertEqual(result["status"],"confirmed")
+            hc.return_value.send.assert_called_once()
+
+    def test_feedback_rechecks_before_send_and_preserves_dispatch(self):
+        from chief_time import dispatch_receipts
+        self.reported_worker()
+        fact = self.feedback()
+        req = dict(root=str(self.root),todo="work",target=fact["address"],worker_id=fact["workerId"],
+                   route_epoch=fact["routeEpoch"],ciFeedback=fact,
+                   text="CI failure",operationId="ci-feedback")
+        with patch.object(superagent_bridge,"HC") as hc:
+            before = self.store.rows("SELECT id FROM dispatches ORDER BY id")
+            visible = web_api.dispatch_list(self.store)
+            hc.return_value.send.return_value={"started":True}
+            self.assertEqual(superagent_bridge.send(req)["status"],"confirmed")
+            self.assertEqual(dispatch_receipts.development_observation(self.store,"work")["state"],"candidate_reported")
+            self.assertEqual(len(dispatch_receipts.project(self.store,"work")),1)
+            self.assertEqual(self.store.rows("SELECT id FROM dispatches ORDER BY id"),before)
+            self.assertEqual(web_api.dispatch_list(self.store), visible)
+            self.assertEqual(web_api.management(self.store)[0]["kind"], "ci_feedback")
+            self.forge.set(A)
+            self.reconcile()
+            self.assertEqual(superagent_bridge.send(dict(req,operationId="stale"))["status"],"failed")
+            hc.return_value.send.assert_called_once()
+
     def test_same_head_and_ci_advance_once(self):
         self.forge.set(A,status="running")
         started = self.reconcile()

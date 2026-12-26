@@ -7,7 +7,7 @@ import { SuperAgent, type AgentDefinition } from '@superagent/core';
 import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
 import { hoopoeExecutors, type Bridge } from './chief.ts';
 import {
-  effectScopesFor, humanIntent, recordHumanSends, resolveFromInbox, scopeOf, scopesFor, settleFromInbox, type HumanSend, type Poll,
+  effectScopesFor, humanIntent, recordCiFeedback, recordHumanSends, resolveFromInbox, scopeOf, scopesFor, settleFromInbox, type HumanSend, type Poll,
 } from './host.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'hoopoe-human-'));
@@ -259,4 +259,106 @@ test("a decision's later write waits for its earlier write's unknown outcome ins
     assert.deepEqual(updates, [['first', 5], ['first', 5], ['second', 6]]);
     assert.equal((await agent.effects.get(todoA, 'second'))?.state, 'confirmed');
   } finally { store.close(); }
+});
+
+test('only confirmed failures reach the reporting Worker once, including after an unknown result', async () => {
+  const sends: unknown[] = [];
+  const bridge: Bridge = async request => {
+    if (request.op === 'authorize') return { code: 0, reply: { decision: 'allow' } };
+    if (request.op === 'status') return { code: 0, reply: { status: 'unknown' } };
+    assert.equal(request.op, 'send');
+    sends.push(request);
+    return { code: 3, reply: { message: 'receipt lost' } };
+  };
+  const store = new SqliteDocumentStore(join(dir, 'ci.db'));
+  const agent: SuperAgent = new SuperAgent({ store, instanceId: 'ci', scopes: [todoA], definition,
+    effects: hoopoeExecutors(bridge, () => agent) });
+  const fact = { todo: 'todo-a', workerId: 'dev', address: 'w1', routeEpoch: 'epoch', goalRevision: 3,
+    dispatch: 'launch', candidate: 'a'.repeat(40), worktree: '/work', checks: { test: { status: 'running' } } };
+  try {
+    await recordCiFeedback(agent, profile, [fact]);
+    assert.equal((await agent.effects.list(todoA)).length, 0);
+    const red = { ...fact, checks: { test: { status: 'failed' }, build: { status: 'timed_out' }, lint: { status: 'running' } } };
+    await recordCiFeedback(agent, profile, [red, red]);
+    await agent.dispatchEffects();
+    await recordCiFeedback(agent, profile, [{ ...red, checks: { ...red.checks, lint: { status: 'failed' } } }]);
+    await agent.dispatchEffects();
+    assert.equal(sends.length, 1);
+    const sent = sends[0] as { text: string; ciFeedback: { checks: object } };
+    assert.match(sent.text, /test.*failed/);
+    assert.doesNotMatch(sent.text, /lint/);
+    assert.deepEqual(Object.keys(sent.ciFeedback.checks).sort(), ['build', 'test']);
+    assert.equal((await agent.effects.list(todoA))[0]?.state, 'unknown');
+  } finally { store.close(); }
+});
+
+test('busy Workers preserve both sends beyond the retry limit and across a host restart', async () => {
+  let now = 1000;
+  let busy = true;
+  const sent: string[] = [];
+  const bridge: Bridge = async request => {
+    if (request.op === 'authorize') return { code: 0, reply: { decision: 'allow' } };
+    if (busy) return { code: 0, reply: { status: 'deferred' } };
+    sent.push(String(request.op));
+    return { code: 0, reply: { status: 'confirmed' } };
+  };
+  for (const instanceId of ['before', 'after']) {
+    const store = new SqliteDocumentStore(join(dir, 'busy.db'));
+    const agent: SuperAgent = new SuperAgent({ store, instanceId, definition, clock: () => now,
+      scopes: [todoA], effectRetryDelayMs: 10, effects: hoopoeExecutors(bridge, () => agent) });
+    try {
+      if (busy) {
+        await recordHumanSends(agent, profile, [human]);
+        await agent.effects.record(todoA, { operationId: 'chief', kind: 'hoopoe.send', target: 'w2',
+          input: { todo: 'todo-a', text: 'go' }, authorization: {} });
+        for (let i = 0; i < 11; i++) {
+          await agent.dispatchEffects();
+          now += 10;
+          assert.deepEqual((await agent.effects.list(todoA)).map(e => [e.state, e.attempts, e.dueAt]),
+            [['pending', 0, now], ['pending', 0, now]]);
+        }
+        busy = false;
+      } else {
+        await agent.dispatchEffects();
+        await agent.dispatchEffects();
+        assert.deepEqual(sent.sort(), ['human_send', 'send']);
+        assert.deepEqual((await agent.effects.list(todoA)).map(e => e.state), ['confirmed', 'confirmed']);
+      }
+    } finally { store.close(); }
+  }
+});
+
+test('an active update waits for its own deferred send without adopting external revisions', async () => {
+  for (const external of [false, true]) {
+    let now = 1000;
+    let revision = 1;
+    const calls: string[] = [];
+    const bridge: Bridge = async request => {
+      if (request.op === 'authorize') return { code: 0, reply: { decision: 'allow' } };
+      if (request.revision !== revision) return { code: 0, reply: { status: 'failed', retryable: false, error: 'stale' } };
+      if (request.op === 'send' && now === 1000) return { code: 0, reply: { status: 'deferred' } };
+      calls.push(String(request.op));
+      if (request.op === 'update') revision++;
+      return { code: 0, reply: { status: 'confirmed' } };
+    };
+    const store = new SqliteDocumentStore(join(dir, `send-before-update-${external}.db`));
+    const agent: SuperAgent = new SuperAgent({ store, instanceId: 'send-before-update', scopes: [todoA], definition,
+      clock: () => now, effectRetryDelayMs: 10, effects: hoopoeExecutors(bridge, () => agent) });
+    const basis = { todo: 'todo-a', revision: 1, run: 'r1' };
+    try {
+      await agent.effects.record(todoA, { operationId: 'send', kind: 'hoopoe.send', target: 'w1',
+        input: { revision: 1, text: 'go' }, authorization: { ...basis, seq: 0 } });
+      await agent.effects.record(todoA, { operationId: 'update', kind: 'hoopoe.update', target: 'todo-a',
+        input: { revision: 1, status: 'active' }, authorization: { ...basis, seq: 1 } });
+      await agent.dispatchEffects();
+      assert.deepEqual(calls, []);
+      assert.equal((await agent.effects.get(todoA, 'update'))?.attempts, 0);
+      if (external) revision++;
+      now += 10;
+      await agent.dispatchEffects();
+      assert.deepEqual(calls, external ? [] : ['send', 'update']);
+      const state = external ? 'failed' : 'confirmed';
+      assert.deepEqual((await agent.effects.list(todoA)).map(e => e.state), [state, state]);
+    } finally { store.close(); }
+  }
 });
