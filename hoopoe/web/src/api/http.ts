@@ -162,6 +162,7 @@ export const peers = {
   sshProbe: (ssh: string) => machineCall<SshProbeDto>('machines/ssh-probe', { ssh }),
   renameMachine: (key: string, label: string) => machineCall<{ key: string }>('machines/rename', { key, label }),
   removeMachine: (key: string) => machineCall<{ key: string }>('machines/remove', { key }),
+  checkUpdates: () => machineCall<UpdatesDto>('machines/check-update', {}),
   updates: (signal?: AbortSignal) => machineCall<UpdatesDto>('machines/update', undefined, signal),
   /** Another machine answers when it is done; this one only says that it started. */
   updateMachine: (key: string, version: string) => machineCall<{ started: true } | { ok: boolean; text: string; moved?: true }>('machines/update', { key, version }),

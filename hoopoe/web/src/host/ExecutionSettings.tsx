@@ -33,7 +33,7 @@ export function ModelFields({ choices, choice, model, provider, disabled, prefix
   const viaGateway = entry?.source === 'magpie' || Boolean(configured);
   const current = configured ? entry?.configuredModel ?? '' : model;
   const selected = provider ?? (configured || (viaGateway ? providerOf(model)
-    : entry?.source === 'direct' ? ':' + entry.id : entry?.source === 'custom' ? ':custom' : ':native'));
+    : entry?.source === 'direct' ? ':' + entry.id : entry?.source === 'custom' ? '' : ':native'));
   const providers = new Set(gateway?.models.map(m => providerOf(m.id)));
   const models = viaGateway ? gateway?.models.filter(m => providerOf(m.id) === selected) ?? [] : entry?.models ?? [];
   const unavailable = current && !models.some(m => m.id === current);
@@ -45,9 +45,13 @@ export function ModelFields({ choices, choice, model, provider, disabled, prefix
         ?? choices.find(c => c.kind === next && c.source !== 'custom' && c.ready);
       change(target?.id ?? '', '');
     }}>
-      <option value="" disabled={!prefix}>{choice && !entry ? '入口已失效' : '选择 Runtime'}</option>
+      <option value="" disabled={!prefix}>{choice && !entry ? '请重新选择 Runtime' : '选择 Runtime'}</option>
       {[...runtimes].map(k => <option key={k} value={k} disabled={!choices.some(c => c.kind === k && c.source !== 'custom' && c.ready)}>{KIND[k] ?? k}</option>)}
     </select></label>
+    {!entry && <>
+      <label>Provider<select aria-label={prefix + 'Provider'} disabled><option>选择 Provider</option></select></label>
+      <label>模型<select aria-label={prefix + '模型'} disabled><option>选择模型…</option></select></label>
+    </>}
     {entry && <>
       <label>Provider<select aria-label={prefix + 'Provider'} disabled={disabled} value={selected} onChange={e => {
         const value = e.target.value;
@@ -57,18 +61,18 @@ export function ModelFields({ choices, choice, model, provider, disabled, prefix
       }}>
         {native && <option value=":native" disabled={!native.ready}>原生配置</option>}
         {direct.map(c => <option key={c.id} disabled={!c.ready} value={':' + c.id}>{c.name} · 直连</option>)}
-        {selected === ':custom' && <option disabled value=":custom">沿用旧配置</option>}
+        {custom && <option disabled value="">选择 Provider</option>}
         {viaGateway && !providers.has(selected) && <option disabled value={selected}>{selected || '选择 Provider'}（不可用）</option>}
         {gateway && <optgroup label="Magpie">{[...providers].map(key =>
           <option key={key} value={key} disabled={!gateway.ready}>{key || '未分组'}</option>)}</optgroup>}
       </select></label>
       <label>模型<select aria-label={prefix + '模型'} disabled={disabled || (viaGateway ? !gateway?.ready : custom)}
         value={unavailable ? '' : current} onChange={e => change(viaGateway ? gateway!.id : entry.id, e.target.value, selected)}>
-        <option value="">{viaGateway || entry.source === 'direct' ? '选择模型…' : custom ? '沿用旧配置' : '程序自己的默认模型'}</option>
+        <option value="">{!viaGateway && entry.source === 'native' ? '程序自己的默认模型' : '选择模型…'}</option>
         {models.map(m => <option key={m.id} value={m.id}>{viaGateway && selected ? m.id.slice(selected.length + 1) : m.label}</option>)}
       </select></label>
       {unavailable && <p role="status">原模型 {current} 已不在列表中，请重新选择。</p>}
-      {custom && <p role="status">当前沿用旧配置。请选择 Provider 并保存。</p>}
+      {custom && <p role="status">请选择 Provider 和模型。</p>}
       {!current && (viaGateway || entry.modelPolicy === 'required') && <p role="status">请选择模型后再保存。</p>}
     </>}
   </>;
@@ -94,7 +98,7 @@ export function ExecutionSettings({ machine, label }: { machine: string; label: 
   const row = (c: Choice) => <EntryRow key={c.id} choice={c} defaults={data?.defaults} off={using || down}
     onUse={(role, model) => void use([role], c.id, model)}/>;
   return <>
-    <p className="peer-settings-sub">一个任务由两个角色完成：主控安排，开发动手。在这里选它们各用什么程序和模型。正在运行的任务不受影响。</p>
+    <p className="peer-settings-sub">一个任务由两个角色完成：主控安排，开发动手。在这里选择各自的 Runtime、Provider 和模型。正在运行的任务不受影响。</p>
     {down && <p role="status">{label} 暂时连不上{data ? '，下面是上次读到的内容，暂不能修改。' : '。'} <button type="button" className="ct-button" onClick={reload}>重试</button></p>}
     {!data ? !down && <p role="status">正在读取…</p> : <>
       <section className="peer-settings-card" aria-label="新任务默认执行">

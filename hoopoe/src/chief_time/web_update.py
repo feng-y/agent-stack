@@ -11,14 +11,17 @@ LOG = release_update.LOG
 _latest = {"at": 0.0, "version": None}
 
 
-def latest():
+def latest(*, refresh=False):
     """The newest published version, asked at most every ten minutes; None when it cannot be read."""
-    if time.monotonic() - _latest["at"] > 600 or not _latest["at"]:
+    started = time.monotonic()
+    if refresh or started - _latest["at"] > 600 or not _latest["at"]:
         try:
-            found = release_update.published()["version"]
+            release = release_update.published(refresh=refresh)
+            found = release["version"]
         except release_update.UpdateError:
             found = None
-        _latest.update(at=time.monotonic(), version=found)
+        if started >= _latest["at"]:
+            _latest.update(at=started, version=found)
     return _latest["version"]
 
 
@@ -30,9 +33,10 @@ def _log(catalog):
     return release_update.log_status(catalog, owner)
 
 
-def state(catalog):
+def state(catalog, *, refresh=False):
+    version = latest(refresh=refresh)
     running, text, failed = _log(catalog)
-    return {"latest": latest(), "running": running, "text": text, "failed": failed}
+    return {"latest": version, "running": running, "text": text, "failed": failed}
 
 
 def start(catalog, version):

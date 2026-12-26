@@ -64,13 +64,16 @@ def _fetch(url, limit):
     return data
 
 
-def published(version=None):
+def published(version=None, *, refresh=False):
     """What a release offers. Its files are only used when they match the digests listed here."""
     if version and not VERSION.fullmatch(version):
         raise UpdateError("版本号格式是 v0.2.0")
     base = os.environ.get("HOOPOE_RELEASE_URL") or RELEASES + (f"/download/{version}" if version else "/latest/download")
+    manifest = base + "/release.json"
+    if refresh and not version and not os.environ.get("HOOPOE_RELEASE_URL"):
+        manifest += f"?check={time.time_ns()}"
     try:
-        found = json.loads(_fetch(base + "/release.json", 65536))
+        found = json.loads(_fetch(manifest, 65536))
         ok = (VERSION.fullmatch(found["version"]) and COMMIT.fullmatch(found["commit"])
               and all(DIGEST.fullmatch(found["files"][name]) for name in (ARCHIVE, INSTALLER)))
     except (ValueError, KeyError, TypeError) as exc:

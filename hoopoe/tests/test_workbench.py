@@ -223,7 +223,7 @@ else:
                 if gone:
                     (p/"gone").touch()  # the old one was removed: there is nothing to update, only to reconnect
                 with installed_core(env) as (launch, _):
-                    run = subprocess.run(["node",str(script),"gone" if gone else "old"],input=launch,text=True,timeout=55,capture_output=True)
+                    run = subprocess.run(["node",str(script),"gone" if gone else "old",str(p/"release.json")],input=launch,text=True,timeout=55,capture_output=True)
                 self.assertEqual(run.returncode,0,run.stderr)
                 self.assertFalse((p/"unexpected").exists())
                 self.assertEqual(json.loads((p/"peers.json").read_text()), [{**saved,"node":nodes[new],"cli":core}])

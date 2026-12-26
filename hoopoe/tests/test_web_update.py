@@ -1,5 +1,6 @@
 """Updating from the page: it only asks for what `hoopoe-core update` does, apart from the service, and reads back what came of it."""
 import fcntl
+import json
 import os
 from pathlib import Path
 import time
@@ -16,7 +17,8 @@ class WebUpdateTest(test_web_api.WebApiTest):
         self.core = self.root / "current/bin/hoopoe-core"
         self.core.parent.mkdir(parents=True)
         self.catalog.mkdir(parents=True, exist_ok=True)  # a running Core made it
-        for mock in (patch.object(release_update, "home", lambda: self.root), patch.object(release_update, "published", lambda: {"version": "v9.0.0"}),
+        self.published = release_update.published
+        for mock in (patch.object(release_update, "home", lambda: self.root), patch.object(release_update, "published", lambda **_: {"version": "v9.0.0"}),
                      patch.dict(web_update._latest, {"at": 0.0, "version": None})):
             mock.start()
             self.addCleanup(mock.stop)
@@ -33,6 +35,23 @@ class WebUpdateTest(test_web_api.WebApiTest):
                 return state
             time.sleep(0.05)
         self.fail("still running")
+
+    def test_check_bypasses_cached_release_without_starting_an_update(self):
+        self.assertEqual(self.request("machines/update")[1]["latest"], "v9.0.0")
+        release = json.dumps({"version": "v9.0.1", "commit": "a"*40,
+                              "files": dict.fromkeys((release_update.ARCHIVE, release_update.INSTALLER), "b"*64)})
+        with (patch.dict(os.environ, {"HOOPOE_RELEASE_URL": ""}),
+              patch.object(release_update, "published", self.published),
+              patch.object(release_update, "_fetch", return_value=release) as fetch):
+            self.assertEqual(self.request("machines/check-update", {}, origin="https://example.invalid")[0], 403)
+            self.assertEqual(self.request("machines/check-update", {})[:2], (200, {"latest":"v9.0.1","running":False,"failed":False,"text":""}))
+            self.assertIn("release.json?", fetch.call_args.args[0])
+            self.assertEqual(self.request("machines/update")[1]["latest"], "v9.0.1")
+            fetch.side_effect = release_update.UpdateError("offline")
+            self.assertIsNone(self.request("machines/check-update", {})[1]["latest"])
+            fetch.side_effect = None
+            self.assertEqual(self.request("machines/check-update", {})[1]["latest"], "v9.0.1")
+        self.assertFalse((self.catalog / web_update.LOG).exists())
 
     def test_this_machine_is_updated_apart_from_the_service_and_the_page_reads_the_outcome(self):
         self.assertEqual(self.request("machines/update")[1], {"latest": "v9.0.0", "running": False, "text": "", "failed": False})
@@ -90,7 +109,7 @@ class WebUpdateTest(test_web_api.WebApiTest):
             self.assertEqual(run.call_count, 1)
 
     def test_an_unreadable_release_page_is_no_error(self):
-        def fail():
+        def fail(**_):
             raise release_update.UpdateError("下载失败")
         with patch.object(release_update, "published", fail):
             self.assertIsNone(self.request("machines/update")[1]["latest"])

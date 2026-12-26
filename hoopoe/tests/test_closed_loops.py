@@ -85,14 +85,12 @@ class ClosedLoops(unittest.TestCase):
         self.assertEqual([add(name="Mine")["status"], add(executable="my-claude")["status"], add(executable="/bin/sh")["status"], add(args="--api-key x")["status"]], [400, 400, 409, 409])
         ref = add()["data"]["ref"]
         offered = lambda: [c["id"] for c in self.ok("runtime-choices")["choices"] if c["source"] == "custom"]
-        self.assertEqual(offered(), [ref])
-        self.ok("runtime-default", role="chief", choice=ref, model="", expect="")
-        self.assertEqual(self.call("runtime-remove", ref=ref)["status"], 409)
-        self.ok("runtime-default", role="chief", choice="", model="", expect=ref)
+        self.assertEqual(offered(), [])
+        self.assertEqual(self.call("runtime-default", role="chief", choice=ref, model="", expect="")["status"], 409)
         self.ok("runtime-remove", ref=ref)
         self.assertEqual((offered(), self.call("runtime-remove", ref=ref)["status"], self.call("runtime-default", role="chief", choice=ref, model="", expect="")["status"]), ([], 409, 409))
         self.assertIn(ref, json.loads((self.catalog / ".runtimes.json").read_text()), "a Task that uses this version still finds it")
-        self.assertEqual((add()["data"]["ref"], offered()), (ref, [ref]))
+        self.assertEqual((add()["data"]["ref"], offered()), (ref, []))
         codex = add(name="cx", kind="codex")["data"]["ref"]
         self.assertIn("--no-daemon", json.loads((self.catalog / ".runtimes.json").read_text())[codex]["argv"])
 

@@ -25,7 +25,19 @@ export function Machines({ machines, current, preferred, manual, onPrefer, onCha
   const dialog = useRef<HTMLDialogElement>(null), [adding, setAdding] = useState(false);
   const [local] = useState(() => (signal: AbortSignal) => peers.status('local', signal)), { data: here } = useRead(local, 0, 600_000);
   const [following, follow] = useState(false);
-  const { data: updates, setData, down } = useRead(peers.updates, 0, following ? 2000 : 600_000);
+  const [checkState, setCheckState] = useState<'idle' | 'checking' | 'done' | 'failed'>('idle');
+  const checking = checkState === 'checking';
+  const { data: updates, setData, down } = useRead(peers.updates, 0, following ? 2000 : 600_000, !checking);
+  const check = async () => {
+    setCheckState('checking');
+    try {
+      const result = await peers.checkUpdates();
+      setData(result);
+      setCheckState(result.latest && PUBLISHED.test(result.latest) ? 'done' : 'failed');
+    } catch {
+      setCheckState('failed');
+    }
+  };
   useEffect(() => {
     if (!updates) return;
     if (following && !updates.running && !updates.failed) location.reload();
@@ -38,7 +50,14 @@ export function Machines({ machines, current, preferred, manual, onPrefer, onCha
   return <>
     <ul className="machine-list" aria-label="工作区">
       {machines.map(m => <Machine key={m.key} machine={m} progress={m.local && progress} updateError={m.local && updates?.failed ? updates.text : null} onStarted={started} current={m.key === current} preferred={m.key === preferred} ours={here?.version} newest={newest} onPrefer={() => onPrefer(m.key)} onConfigure={() => onConfigure(m.key)} onChanged={onChanged} onOpen={() => onOpen(m.key)} onRemoved={() => onRemoved(m.key)}/>)}
-      <li><button type="button" className="ct-button" aria-haspopup="dialog" onClick={() => { setAdding(true); dialog.current?.showModal(); }}>添加工作区</button></li>
+      <li><button type="button" className="ct-button" aria-haspopup="dialog" onClick={() => { setAdding(true); dialog.current?.showModal(); }}>添加工作区</button>
+        <button type="button" className="ct-button" disabled={checking || following || updates?.running} onClick={() => void check()}>{checking ? '正在检查…' : '检查更新'}</button>
+        {(checkState === 'done' || checkState === 'failed') && !updates?.running && <span role="status">
+          {checkState === 'failed' || !updates?.latest ? '检查更新失败，请稍后重试。'
+            : updates.latest === here?.version ? '本机已是最新版本 ' + updates.latest
+            : '最新正式版 ' + updates.latest}
+        </span>}
+      </li>
     </ul>
     <dialog ref={dialog} className="peer-progress-dialog peer-runtime-picker machine-dialog" aria-labelledby="add-machine" onClose={() => setAdding(false)}>
       <div className="peer-dialog-head"><h2 id="add-machine">添加工作区</h2>
@@ -60,7 +79,7 @@ function Machine({ machine: m, progress, updateError, onStarted, current, prefer
         <button type="submit" className="ct-button" disabled={busy || !name.trim()}>保存</button><button type="button" className="ct-button" onClick={() => setMode('')}>取消</button></form>
       : <div className="machine-name"><b>{m.label}</b><small>{[m.ssh, down ? '连接不上' : data ? '已连接' : '正在连接…', data && 'Hoopoe ' + data.version.replace(/^v/, ''), current && '正在使用', preferred && '默认打开'].filter(Boolean).join(' · ')}</small>
         {!m.local && data && ours && older(data.version, ours) && <small className="machine-old">版本比本机旧，新功能在那边用不了。</small>}
-        {progress || data && newest && (!m.local || PUBLISHED.test(data.version)) && before(data.version, newest) && <Update machine={m} version={data.version} to={newest} onStarted={onStarted} onMoved={moved}/>}
+        {progress || data && newest && (!m.local || PUBLISHED.test(data.version)) && before(data.version, newest) && <Update key={newest} machine={m} version={data.version} to={newest} onStarted={onStarted} onMoved={moved}/>}
         {updateError && <p role="alert">{updateError}</p>}
         {down && !m.local && <Reconnect machine={m} onMoved={moved}/>}</div>}
     {mode === '' && <div className="machine-actions">

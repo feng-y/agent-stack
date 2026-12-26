@@ -108,9 +108,9 @@ try {
   await page.route('**/runtime-choices', route => route.fulfill({json:{...choices, choices:[...choices.choices, entry],
     defaults:{chief:{ref:entry.id, kind:entry.kind, source:entry.source}}}}));
   await page.reload();
-  await chief.getByText(/当前沿用旧配置/).waitFor();
-  assert.equal(await page.getByText(/legacy|已配置的入口|添加程序/).count(), 0);
-  assert.equal(await chief.getByLabel('主控的Provider').inputValue(), ':custom');
+  await chief.getByText(/请选择 Provider 和模型/).waitFor();
+  assert.equal(await page.getByText(/legacy|已配置的入口|添加程序|沿用旧配置|由入口管理/).count(), 0);
+  assert.equal(await chief.getByLabel('主控的Provider').inputValue(), '');
   await chief.getByLabel('主控的Provider').selectOption('dummy');
   const listed = async () => chief.getByLabel('主控的模型').locator('option').evaluateAll(rows => rows.map(o => o.value).filter(Boolean));
   const modelsFor = id => choices.magpieProvider.models.map(m => m.id).filter(model => model.startsWith(id + '/'));
@@ -121,7 +121,7 @@ try {
   await chief.getByLabel('主控的模型').selectOption('auto/group');
   assert.ok(await chief.getByRole('button', {name:'保存'}).isEnabled());
   await chief.getByRole('button', {name:'取消'}).click();
-  await chief.getByText(/当前沿用旧配置/).waitFor();
+  await chief.getByText(/请选择 Provider 和模型/).waitFor();
   await page.unroute('**/runtime-choices');
   await page.getByRole('button', { name: '返回工作台', exact: true }).click();
 

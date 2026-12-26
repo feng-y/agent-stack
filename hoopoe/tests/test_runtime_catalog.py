@@ -49,16 +49,18 @@ class RuntimeCatalogTests(unittest.TestCase):
         with self.assertRaisesRegex(Conflict,"verified executable"):
             rt.pin(self.task,"review",first["ref"])
 
-    def test_workspace_custom_default_preserves_registered_entry_for_both_roles(self):
-        from chief_time.development_bot import bootstrap
-        entry = self.register("iscc")
+    def test_old_defaults_do_not_leak_into_new_tasks_or_replace_existing_bindings(self):
+        entry = self.register("legacy")
         for role in rt.DEFAULT_ROLES:
-            rt.set_default(self.catalog, role, entry["ref"], None)
-        task = handoff.create(self.catalog, "next", "test", "Next")
-        self.assertEqual(rt.bindings(self.task), {})
-        self.assertEqual(rt.select(task, "chief")["argv"], [str(self.wrapper)])
-        self.assertEqual(bootstrap(rt.select(task, "development")), [str(self.wrapper)])
-        self.assertEqual(set(rt.bindings(task)), {"chief", "development"})
+            rt.pin(self.task, role, entry["ref"])
+        old = rt.bindings(self.task)
+        (self.catalog/rt.DEFAULTS_FILE).write_text(json.dumps(old))
+        self.assertEqual(rt.defaults(self.catalog), {})
+        self.assertEqual(rt.bindings(handoff.create(self.catalog, "next", "test", "Next")), {})
+        self.assertEqual(rt.select(self.task, "chief")["argv"], [str(self.wrapper)])
+        self.assertEqual(rt.bindings(self.task), old)
+        with self.assertRaises(Conflict):
+            rt.set_default(self.catalog, "chief", entry["ref"], "")
 
     def test_never_translate_shell_alias_or_store_tokens(self):
         with patch("chief_time.runtime_catalog.shutil.which",return_value=None):

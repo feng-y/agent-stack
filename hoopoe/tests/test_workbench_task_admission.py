@@ -5,7 +5,7 @@ from unittest.mock import patch
 import unittest
 
 import goal_fixture
-from chief_time import core_peer, runtime_catalog, web_api
+from chief_time import core_peer, execution_choices, runtime_catalog, web_api
 from chief_time.store import Store
 
 
@@ -37,14 +37,15 @@ class WorkbenchTaskAdmissionTests(unittest.TestCase):
                 start.assert_not_called()
                 exe=Path(d)/"wrapper"
                 exe.write_text("#!/bin/sh\nexit 0\n");exe.chmod(0o700)
-                selected=runtime_catalog.register(catalog,"fake","claude-code",str(exe),[])
-                runtime_catalog.set_default(catalog,"chief",selected["ref"],"")
+                with patch.object(execution_choices, "executable", return_value=str(exe)):
+                    ref = execution_choices.ensure_choice(catalog, "native:claude-code", "")
+                runtime_catalog.set_default(catalog,"chief",ref,"")
                 self.assertNotIn("chief", runtime_catalog.bindings(root))
                 self.assertEqual(core_peer.local_call(catalog,"state",{"goal":task})["data"]["thread"]["workbenchStart"], "start")
                 ok=core_peer.local_call(catalog,"task-start",{"goal":task,"profile":p})
                 self.assertEqual(ok["data"]["state"],"waiting_for_native_readiness")
                 start.assert_called_once()
-                self.assertEqual(runtime_catalog.bindings(root)["chief"]["ref"], selected["ref"])
+                self.assertEqual(runtime_catalog.bindings(root)["chief"]["ref"], ref)
 
     def test_observation_task_no_implicit_launch_permissions(self):
         with TemporaryDirectory() as d:
@@ -56,15 +57,16 @@ class WorkbenchTaskAdmissionTests(unittest.TestCase):
             exe = cat/"wrapper"
             exe.write_text("#!/bin/sh\nexit 0\n")
             exe.chmod(0o700)
-            selected = runtime_catalog.register(cat,"fake","claude-code",str(exe),[])
-            runtime_catalog.set_default(cat,"chief",selected["ref"],"")
+            with patch.object(execution_choices, "executable", return_value=str(exe)):
+                ref = execution_choices.ensure_choice(cat, "native:claude-code", "")
+            runtime_catalog.set_default(cat,"chief",ref,"")
             result=core_peer.local_call(cat,"task-create",r)
             task = result["data"]["thread"]
             with closing(Store(cat/task)) as s:
                 self.assertEqual(s.todo("work")["authority"],[])
                 self.assertEqual(s.profile()["mode"],"stopped")
                 state = web_api.get_state(s,"")
-                self.assertEqual(state["thread"]["runtimeBindings"]["chief"]["ref"], selected["ref"])
+                self.assertEqual(state["thread"]["runtimeBindings"]["chief"]["ref"], ref)
                 self.assertEqual(state["thread"]["workbenchStart"], "observe")
             with patch("chief_time.handoff.ensure_chief") as start:
                 args = {"goal":task,"profile":state["served"]["profileId"]}
