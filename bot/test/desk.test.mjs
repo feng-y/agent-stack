@@ -227,6 +227,19 @@ test('bad input is refused, a missing Runtime is not replaced, and old history g
   assert.throws(() => fitInput({ a: 'y'.repeat(33000) }, []), /太长/); assert.equal(readAnswer('```json\n{"message":"a"}\n```').message, 'a');
 });
 
+test('a Bot never substitutes another Provider on the same agent', async t => {
+  const w = await desk(t), d = w.desk;
+  const direct = {id:'direct-demo', agent:'codex', program:'/example', models:['org/test'], requiresModel:true};
+  await d.seen([...runtimes, direct]);
+  await assert.rejects(d.make({...mine,choice:direct.id}), {status:503});
+  const {id} = await d.make({...mine,choice:direct.id,model:'org/test'});
+  await w.tell(id,'你好');
+  assert.equal(w.seen[0].program, direct.program);
+  await d.seen(runtimes);
+  assert.match((await w.tell(id,'再问')).text,/重新选择/);
+  assert.equal(w.seen.length,1);
+});
+
 test('a deleted Bot leaves nothing that wakes, a template can be made again, and what everyone knows stays', async t => {
   const w = await desk(t), { desk: d } = w, { id } = await d.make({ ...mine, routines: [daily] });
   await d.remember(id, 'request-a1', '只有它知道'); await d.remember(id, 'request-a2', '大家都知道', true);

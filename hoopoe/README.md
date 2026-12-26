@@ -19,11 +19,22 @@ curl -fsSL https://github.com/feng-y/agent-stack/releases/latest/download/instal
 如果要使用其他浏览器，展开「使用其他浏览器或无法打开工作台」，在本机确认当前浏览器。Linux 图形桌面需要 Zenity 才能显示确认窗口。
 浏览器会保留登录状态。升级或重启服务时请保留服务目录和访问地址。
 
-在 Task 输入框右侧点模型名或「选择模型」。你可以分别为主控、开发和其他角色设置入口与模型。
-Runtime 选择 Codex 或 Claude Code。已经配置好的命令显示在「入口」里。
-Hoopoe Core 在本机用 URL 和 Token 匹配 Magpie Provider。页面只显示匹配结果，模型列表来自 Magpie 查询。
-选择其他 Provider 或模型并保存后，新会话使用对应的 Magpie 入口。输入框优先显示主控会话最近使用的模型。
-新建会话使用新设置。已有主控和 Worker 保持原模型。自定义入口自己管理模型。
+在「设置」中选择执行机器，打开「模型与默认执行」，点「添加 Provider」。
+填写名称、协议、Base URL 和 Token。点「获取模型」后勾选模型，也可以手填模型 ID。多个 ID 用逗号分隔。
+「测试连接」用首个模型发一次请求。「检测协议」用该模型分别试调四种协议。服务商可能计费。
+
+- 直连时，Codex 使用 OpenAI Responses，Claude Code 使用 Anthropic Messages。执行机器单独保存 Token。
+- 如果两个 Runtime 要共用同一服务，先在下方连接 Magpie，再勾选「通过 Magpie 使用两个 Runtime」。
+  Chat Completions 和 Gemini 需要 Magpie 转换协议。保存时填写有管理权限的 Magpie 网关密钥。
+  Hoopoe 只在这次保存时使用管理密钥。Magpie 保存上游 Token。请在 Magpie 中编辑或删除这些 Provider。
+
+主控和开发可以分别选择 Runtime、Provider 和模型。保存后，新 Task 使用这些默认设置。
+你也可以在 Task 输入框右侧单独选择模型。新会话使用新设置，已有会话保持原模型。
+Bot 和 Workflow 的「执行入口」会列出可用的 Runtime 和 Provider 组合。
+
+编辑或删除直连 Provider 前，请先切换或清除使用它的默认模型。
+删除会从列表移除该名称。执行机器保留旧配置和凭据，供已绑定的 Task 继续使用。
+要撤销凭据，请在服务商处停用 Token。
 原生 Codex 报告模型支持的推理强度后，页面才显示相应选项。
 
 直接运行 `hoopoe-core` 会显示当前状态和常用命令。`hoopoe-core help --full` 和 `hoopoe-cli help --full` 列出全部命令。

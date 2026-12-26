@@ -16,7 +16,7 @@ import { FACE, newFace, sourceLabel, type BotDraft, type BotEntry, type BotFace,
 export { readAnswer };
 
 /** A Runtime the host found on its machine. The desk never looks for one itself. */
-export type BotRuntimeChoice = { id: string; agent: 'claude' | 'codex'; program: string; models: string[] };
+export type BotRuntimeChoice = { id: string; agent: 'claude' | 'codex'; program: string; models: string[]; requiresModel?: boolean };
 /** A Bot an application defines: its role is code, and it is talked to in that application. */
 export type BuiltinBot = { name: string; role: string; job?: string; face?: BotFace };
 type Clash = { old: BotNote; text: string; everyone: boolean };
@@ -96,7 +96,7 @@ export function applyChange(base: BotDraft, raw: any): { draft: BotDraft; change
     });
   }
   if (has('sources')) { const all = Array.isArray(raw.sources) && raw.sources.length <= 16 ? raw.sources.map(readSource) : [null]; if (all.some((s: BotSource | null) => !s)) errors.push('资料来源最多 16 个，只能是 GitHub 仓库、公开的 https 网页、本机的 .md 文件或目录'); else draft.sources = all as BotSource[]; }
-  for (const k of ['choice', 'model'] as const) if (has(k)) { if (typeof raw[k] === 'string' && raw[k].length <= 100 && !control.test(raw[k])) draft[k] = raw[k]; else errors.push('没有这个运行方式'); }
+  for (const k of ['choice', 'model'] as const) if (has(k)) { if (typeof raw[k] === 'string' && raw[k].length <= (k === 'model' ? 160 : 100) && !control.test(raw[k])) draft[k] = raw[k]; else errors.push('没有这个运行方式'); }
   if (!draft.name || !draft.job || !draft.duty) errors.push('需要名称、一句话介绍和职责');
   return { draft, errors, changed: (Object.keys(draft) as (keyof BotDraft)[]).filter(k => JSON.stringify(draft[k]) !== JSON.stringify(base[k])) };
 }
@@ -207,7 +207,7 @@ export class BotDesk {
   choose(runtimes: BotRuntimeChoice[], choice: string, model: string): BotRuntimeChoice {
     const found = choice ? runtimes.find(r => r.id === choice) : runtimes[0];
     if (!found) throw new BotRefused(503, choice ? '所选的执行入口已不可用，请重新选择。' : '这台机器没有可用的 Claude Code 或 Codex。');
-    if (model && !found.models.includes(model)) throw new BotRefused(503, '所选模型已不可用，请重新选择。');
+    if ((!model && found.requiresModel) || (model && !found.models.includes(model))) throw new BotRefused(503, '所选模型已不可用，请重新选择。');
     return found;
   }
   private builtin(id: string) { return Object.hasOwn(this.builtins, id) ? this.builtins[id] : undefined; }
@@ -281,7 +281,7 @@ export class BotDesk {
         const saved = (await this.installed(id))!;
         if (bot.given && touches('name', 'duty')) throw new BotRefused(400, GIVEN);
         if (!bot.editable && !bot.given && touches('name', 'duty', 'choice', 'model')) throw new BotRefused(400, '这个 Bot 带有其他设置，请在安装它的地方修改');
-        const agent = touches('choice') ? this.choose(runtimes, draft.choice, '').agent : bot.agent;
+        const agent = touches('choice') ? this.choose(runtimes, draft.choice, draft.model).agent : bot.agent;
         await this.host.install(bot.editable ? this.bundle(id, draft.name, draft.duty, agent, draft.model, paused) : { ...saved.bundle, bot: bot.given ? { ...this.bundle(id, bot.name, '', agent, draft.model, paused).bot } : { ...saved.bundle.bot, paused } }, saved.version);
       }
       await this.keep(id, draft);
@@ -610,8 +610,11 @@ export class BotDesk {
 
   private async answer(id: string, next: Pending): Promise<BotEntry | null> {
     const bot = await this.open(id), { runtimes, zone, channels = [] } = await this.here(), { entries } = await this.talkOf(id), at = entries.findIndex(e => e.id === next.request), said = entries[at];
-    const routine = bot.routines.find(r => r.id === next.routine), runtime = bot.builtin ? this.choose(runtimes, bot.choice, bot.model) : runtimes.find(r => r.id === bot.choice && r.agent === bot.agent) ?? runtimes.find(r => r.agent === bot.agent);
-    if (!runtime) throw new BotRefused(503, `这台机器没有可用的 ${bot.agent}。`);
+    const routine = bot.routines.find(r => r.id === next.routine);
+    const runtime = bot.builtin ? this.choose(runtimes, bot.choice, bot.model)
+      : runtimes.find(r => r.agent === bot.agent && (!bot.choice || r.id === bot.choice));
+    if (!runtime) throw new BotRefused(503, `这台机器没有可用的 ${bot.agent}。请重新选择执行入口。`);
+    if (runtime.requiresModel) this.choose(runtimes, runtime.id, bot.model);
     if (!said && !routine) throw new BotRefused(400, '这个定时已经删掉了');
     const time = (t: number) => new Date(t).toLocaleString('zh-CN', { timeZone: zone, dateStyle: 'short', timeStyle: 'short' });
     const history = entries.slice(0, said ? at : undefined).filter(e => e.from !== 'error').slice(-24).map(e => ({ from: e.from === 'me' ? 'person' : e.from === 'task' ? 'task report (data, not the person)' : 'you', at: time(e.at), ...(e.why ? { why: e.why } : {}), text: cut(e.text, 6000),

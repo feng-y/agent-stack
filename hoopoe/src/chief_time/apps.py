@@ -37,18 +37,21 @@ class _Connection(http.client.HTTPConnection):
         self.sock.connect(self.path)
 
 
-def runtimes():
+def runtimes(catalog=None):
     from . import execution_choices as ec
     inventory = ec._host_inventory()
     found = [(kind, agent, ec.executable(kind, inventory=inventory)) for kind, agent in (("claude-code", "claude"), ("codex", "codex"))]
-    return [{"id": "native:" + kind, "agent": agent, "program": program, "models": [m["id"] for m in ec.native_models(kind)]}
+    result = [{"id": "native:" + kind, "agent": agent, "program": program, "models": [m["id"] for m in ec.native_models(kind)]}
             for kind, agent, program in found if program]
+    if catalog:
+        result.extend(ec.app_providers(Path(catalog), result))
+    return result
 
 
 def _request(sock, method, path, body, catalog=None):
     talks = path.endswith("/chat")
     if method == "POST":
-        body = {**body, "by": PERSON, **({"runtimes": runtimes()} if talks or path.startswith("bots") else {}),
+        body = {**body, "by": PERSON, **({"runtimes": runtimes(catalog)} if talks or path.startswith("bots") else {}),
                 **({"channels": _channels(catalog)} if catalog is not None and path.startswith("bots") else {})}
     connection = _Connection(sock, TURN if talks else 30)
     try:
@@ -121,11 +124,14 @@ class Apps:
                     shutil.rmtree(self.short, ignore_errors=True)
                 self.short = tempfile.mkdtemp(prefix="hoopoe-", dir="/tmp")  # only this user can enter it
                 self.socket = self.short + "/api.sock"
-            with (self.workflow / "service.log").open("ab") as log:
+            # A gateway's model list can exceed the OS limit on a single environment variable.
+            with (self.workflow / "service.log").open("ab") as log, tempfile.TemporaryFile(dir=self.workflow) as inventory:
+                inventory.write(json.dumps(runtimes(self.catalog)).encode())
+                inventory.seek(0)
                 self.child = subprocess.Popen([os.environ.get("CHIEF_SUPERAGENT_NODE", "node"), "--disable-warning=ExperimentalWarning", str(entry),
                                                str(self.workflow), str(self.bots), self.socket],
                                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
-                                              env={**os.environ, "HOOPOE_APPS_RUNTIMES": json.dumps(runtimes())})
+                                              pass_fds=(inventory.fileno(),), env={**os.environ, "HOOPOE_APPS_RUNTIME_FD": str(inventory.fileno())})
             ready = threading.Timer(15, self.child.kill)
             ready.start()
             try:

@@ -67,7 +67,6 @@
 .peer-settings-v4 .peer-exec-row > label :is(input, select) { width: 100%; min-width: 0; color: var(--peer-text); }
 .peer-settings-v4 .peer-exec-row b { font-size: 14px; font-weight: 500; }
 .peer-settings-v4 .peer-exec-row > div > small { display: block; color: var(--peer-muted); font-size: 12px; }
-.peer-entry { grid-column: 2 / -1; color: var(--peer-muted); font-size: 12px; }
 .peer-settings-v4 .peer-exec-row > p { grid-column: 2 / -1; margin: 0; }
 .peer-settings-v4 .peer-exec-row > .peer-provider-actions { grid-column: 2 / -1; padding-block-start: 4px; }
 .peer-settings-v4 .peer-exec-row[data-off] { color: var(--peer-muted); }
@@ -95,7 +94,7 @@
   .peer-settings-nav > :is(button, span) { flex: none; }
   .peer-settings-v4 { padding: 20px 16px; scrollbar-gutter: auto; }
   .peer-settings-v4 form.peer-exec-row, .peer-settings-v4 :is(.peer-settings-grid, .peer-settings-template-layout, .peer-exec-row) { grid-template-columns: minmax(0, 1fr); }
-  .peer-settings-v4 .peer-exec-row > :is(p, .peer-provider-actions, .peer-entry) { grid-column: 1; }
+  .peer-settings-v4 .peer-exec-row > :is(p, .peer-provider-actions) { grid-column: 1; }
 }
 
 /* Hoopoe's settings inside another application's page. */
@@ -148,8 +147,6 @@
 [data-chief-time] .peer-settings-v4 .peer-quiet { border-color: transparent; background: none; color: var(--peer-muted); }
 .peer-confirm { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
 .peer-confirm > [role=alert] { flex-basis: 100%; color: var(--stop); }
-.peer-exec-own { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-[data-chief-time] .peer-settings-v4 .peer-exec-own .ct-button[aria-pressed=true] { border-color: #e8eefb; background: #e8eefb; color: var(--peer-accent); opacity: 1; }
 
 /* The Bots that do the work of a Task: the files of one, its versions, and its files being written. */
 .devbots { display: grid; gap: 12px; }
@@ -215,3 +212,7 @@ button.devbot-row { cursor: pointer; }
 [data-chief-time] .peer-settings-v4 .devbot-row:has(.devbot-pick) small { margin-inline-start: 4px; }
 .peer-settings-v4 > section.devbots { margin-block-start: 16px; }
 .peer-settings-v4 .devbot-edit > footer p:empty { flex-basis: 0; }
+
+.peer-provider-fields { min-width: 0; border: 0; padding: 0; margin: 0; display: grid; gap: 12px; }
+.peer-provider-list { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,220px),1fr)); max-height: 200px; overflow: auto; gap: 6px; overflow-wrap: anywhere; }
+.peer-settings-v4 .peer-provider-fields input[type=checkbox] { width: auto; height: auto; margin-right: 6px; }

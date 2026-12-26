@@ -18,7 +18,7 @@ export function Dormant({ bot, runtimes, configure, activate }: { bot: BotView; 
     <fieldset className="bot-start" disabled={busy}>
       {needsRepo && <label>GitHub 仓库<input required value={repo} onChange={e => setRepo(e.target.value)} placeholder="owner/name" autoComplete="off" spellCheck={false}/></label>}
       <label>执行入口<select required value={choice} onChange={e => { setChoice(e.target.value); setModel(''); }}>{!usable.length && <option value="">正在读取…</option>}{usable.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
-      <label>模型<select value={model} disabled={!picked} onChange={e => setModel(e.target.value)}><option value="">默认模型</option>{picked?.models.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</select></label>
+      <label>模型<select required={picked?.requiresModel} value={model} disabled={!picked} onChange={e => setModel(e.target.value)}><option value="">{picked?.requiresModel ? '请选择模型' : '默认模型'}</option>{picked?.models.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</select></label>
       <button className="bot-btn bot-main" disabled={busy || !choice || needsRepo && !repo.trim()}>{busy ? `正在${verb}…` : verb}</button></fieldset>}
     {error && <p role="alert">{error}</p>}
     <section><h3>它会做什么</h3>{bot.routines.length ? <ul className="bot-does">{bot.routines.map(r => <li key={r.id}><b>{r.title}</b><small>{sayWhen(r.when)}</small><p>{r.prompt}</p></li>)}</ul> : <p>你找它的时候才做，不会自己醒来。</p>}</section>

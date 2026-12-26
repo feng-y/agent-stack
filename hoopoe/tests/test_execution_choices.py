@@ -16,6 +16,13 @@ from chief_time.store import Conflict, Store
 class FakeGateway(http.server.BaseHTTPRequestHandler):
     require_key=True
     def log_message(self,*args): pass
+    def do_POST(self):
+        if self.path != "/v1/messages" or self.headers.get("x-api-key") != "fixture-token":
+            self.send_error(400)
+            return
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b'{"type":"message","content":[{"type":"text","text":"OK"}]}')
     def do_GET(self):
         if self.path=="/api/hello":
             payload={"name":"magpie","version":"fixture"}
@@ -74,6 +81,41 @@ class ExecutionChoiceTests(unittest.TestCase):
         self.env=patch.dict(os.environ,{"PATH":str(self.base),"CODEX_HOME":str(self.home)})
         self.env.start();self.addCleanup(self.env.stop)
 
+    def test_direct_provider_launch_is_pinned_without_copying_credentials(self):
+        for kind in ("codex", "claude-code"):
+            directory = self.catalog/".providers"/kind
+            directory.mkdir(parents=True)
+            url = "https://example.invalid" + ("/v1" if kind == "codex" else "")
+            (directory/"config.json").write_text(json.dumps({"kind":kind,"url":url,"models":["org/example"]}))
+            key = directory/"token"
+            key.write_text("private-fixture")
+            key.chmod(0o600)
+            choice = "direct-"+kind
+            with self.assertRaises(Conflict):
+                ec.ensure_choice(self.catalog, choice, "other")
+            ref = ec.ensure_choice(self.catalog, choice, "org/example")
+            rt.set_default(self.catalog,"chief",ref,rt.defaults(self.catalog).get("chief",{}).get("ref",""))
+            root = handoff.create(self.catalog,kind,"test",kind)
+            binding = rt.bindings(root)["chief"]
+            self.assertEqual(binding["source"],"direct")
+            record = rt.bound_record(root,binding)
+            self.assertIn("chief_time.magpie_exec",ec.argv_for(self.catalog,record))
+            argv, env = ec.isolated_launch(self.catalog,ref,"session123")
+            self.assertIn("org/example",argv)
+            self.assertEqual(argv[-1],"session123")
+            if kind=="codex":
+                self.assertIn('base_url="'+url+'"'," ".join(argv))
+                self.assertEqual(env["HOOPOE_MAGPIE_TOKEN"],"private-fixture")
+            else:
+                self.assertEqual(env["ANTHROPIC_BASE_URL"],url)
+                self.assertEqual(env["ANTHROPIC_API_KEY"],"private-fixture")
+            self.assertNotIn("private-fixture",json.dumps([argv,record,binding,ec.discover(self.catalog)]))
+            (directory/"config.json").write_text(json.dumps({"retired":True, "kind":kind,"url":"https://changed.invalid","models":["new"]}))
+            self.assertEqual(ec.isolated_launch(self.catalog,ref,"session123"), (argv,env))
+            key.chmod(0o644)
+            with self.assertRaises(Conflict):
+                ec.isolated_launch(self.catalog,ref)
+
     def test_gateway_catalog_does_not_depend_on_runtime_installation(self):
         with fake_gateway(False) as port, patch.object(ec, "executable", return_value=None):
             ec.configure_gateway(self.catalog, port)
@@ -97,12 +139,12 @@ class ExecutionChoiceTests(unittest.TestCase):
         (self.home/"settings.json").write_text(json.dumps({"model":"sonnet", "env":{
             "ANTHROPIC_DEFAULT_SONNET_MODEL":"model[1m]", "ANTHROPIC_BASE_URL":url,
             "ANTHROPIC_AUTH_TOKEN":"fixture-secret"}}))
-        wrapper = self.base / "iscc"
+        wrapper = self.base / "legacy"
         wrapper.write_text(f'#!/bin/sh\nexport ANTHROPIC_BASE_URL="{url}"\n'
                            'export ANTHROPIC_AUTH_TOKEN="fixture-secret"\nexport ANTHROPIC_MODEL="model"\n'
                            f'touch "{self.base}/executed"\n')
         wrapper.chmod(0o700)
-        custom = rt.register(self.catalog,"iscc","claude-code",str(wrapper),[])
+        custom = rt.register(self.catalog,"legacy","claude-code",str(wrapper),[])
         with patch.dict(os.environ, {"CLAUDE_CONFIG_DIR":str(self.home),"XDG_CONFIG_HOME":str(self.base),
                                     "FIXTURE_TOKEN":"fixture-secret"}), fake_gateway(False) as port:
             ec.configure_gateway(self.catalog,port)
@@ -112,11 +154,11 @@ class ExecutionChoiceTests(unittest.TestCase):
                 self.assertNotIn(url, json.dumps(snapshot))
                 return {c["id"]:c["configuredModel"] for c in snapshot["choices"] if "configuredModel" in c}
             self.assertEqual(configured(), {name:"dummy/model" for name in
-                                             ("native:claude-code","native:codex",custom["ref"])})
+                                             ("native:claude-code","native:codex")})
             with patch.object(ec, "magpie_models", return_value=[{"id":"dummy/fresh","label":"dummy/fresh"}]):
                 snapshot = ec.discover(self.catalog)
                 command = next(c for c in snapshot["choices"] if c["id"] == custom["ref"])
-                self.assertEqual(command["configuredProvider"], "dummy")
+                self.assertNotIn("configuredProvider", command)
                 self.assertNotIn("configuredModel", command)
                 self.assertEqual(command["models"], [])
                 with self.assertRaises(Conflict):
@@ -216,7 +258,7 @@ class ExecutionChoiceTests(unittest.TestCase):
             self.assertTrue(ec.discover(self.catalog)["magpieProvider"]["credentialed"])
 
     def test_new_tasks_snapshot_core_defaults_atomically_without_starting(self):
-        custom=rt.register(self.catalog,"iscc","claude-code",str(self.claude),["--no-default-change"])
+        custom=rt.register(self.catalog,"legacy","claude-code",str(self.claude),["--no-default-change"])
         request=lambda role,choice,model="",expect="": core_peer.local_call(self.catalog,"runtime-default",
             {"role":role,"choice":choice,"model":model,"expect":expect})
         self.assertEqual(request("chief","native:codex","native-cached")["status"],200)

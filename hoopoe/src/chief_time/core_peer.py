@@ -182,6 +182,26 @@ def local_call(catalog, op, args):
             if set(args) != {"name","repo"} or not all(isinstance(v,str) for v in args.values()):
                 return fail(400,"invalid Channel request")
             data = unlink(catalog,args["name"],args["repo"])
+        elif op == "provider-add":
+            from .core_bridge import run
+            from .handoff import catalog_lock
+            from .runtime_catalog import defaults
+            fields = {"name","url","protocol","token","models"}
+            if not fields <= set(args) <= fields | {"action","expect","admin"} or not all(isinstance(v,str) for v in args.values()):
+                return fail(400,"invalid Provider request")
+            if args.get("admin") and (args.get("action")!="save" or args.get("expect")):
+                return fail(400,"invalid Magpie request")
+            if args.get("action","save") in ("save","delete") and not args.get("admin"):
+                with catalog_lock(Path(catalog)):
+                    if args.get("expect") and any(b.get("source")=="direct" and b["ref"].split("@")[0]=="direct-"+args["name"] for b in defaults(catalog).values()):
+                        return fail(409,"请先切换或清除使用这个 Provider 的默认模型。")
+                    data = run("save-provider", str(catalog), body=args)
+            else:
+                data = run("save-provider", str(catalog), body=args)
+            if not isinstance(data, dict):
+                return fail(503,"无法确认 Provider 是否已保存，请刷新后核对。")
+            if "error" in data:
+                return fail(400,data["error"])
         elif op == "runtime-add":
             from .runtime_catalog import register
             if set(args) != {"name","kind","executable","args"} or not all(isinstance(v,str) for v in args.values()):
@@ -401,9 +421,9 @@ def goal_skills(store):
     home = ""
     if binding:
         record = runtime_catalog.bound_record(store.root, binding)
-        if record.get("source") == "magpie":
+        if record.get("source") in ("magpie", "direct"):
             if record["kind"] != kind:
-                raise Conflict("pinned Magpie Runtime differs from the active Chief")
+                raise Conflict("pinned Runtime differs from the active Chief")
             home = str(execution_choices.magpie_home(store.root.parent, record))
     result = core_bridge.run("skill-catalog", kind, body={
         "cwd": profile["worktree"] or str(store.root / "workspace"),

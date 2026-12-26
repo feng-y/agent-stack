@@ -352,7 +352,7 @@ export interface ManagementActionDto {
   created: Epoch;
 }
 
-export type ExecutionSource = 'native' | 'magpie' | 'custom';
+export type ExecutionSource = 'native' | 'magpie' | 'direct' | 'custom';
 export interface RuntimeBindingDto {
   ref: string; kind: RuntimeDto['kind']; effort?: string; source?: ExecutionSource; model?: string | null;
 }
@@ -365,6 +365,7 @@ export interface RuntimeChoicesDto {
     id: string; name: string; kind: RuntimeDto['kind']; source: ExecutionSource; ready: boolean;
     models: {id: string; label: string; efforts?: string[]}[];
     modelPolicy: 'optional' | 'required' | 'hidden';
+    url?: string; revision?: string;
     configuredProvider?: string;
     configuredModel?: string;
     reason: string | null;

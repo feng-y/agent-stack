@@ -3,6 +3,7 @@
  * puts them together behind one private Unix socket. The Core authenticates the person and says who acts (`by`) and
  * which Runtimes this machine has (`runtimes`).
  */
+import { closeSync, readFileSync } from 'node:fs';
 import { mkdir, rm } from 'node:fs/promises';
 import { createServer, type IncomingMessage } from 'node:http';
 import { join, resolve } from 'node:path';
@@ -21,7 +22,7 @@ class NotFound extends Error { readonly status = 404; }
 class Invalid extends Error { readonly status = 400; }
 async function body(request: IncomingMessage): Promise<any> {
   const chunks: Buffer[] = []; let size = 0;
-  for await (const chunk of request) { size += chunk.length; if (size > 1024 * 1024) throw new Invalid('请求太大'); chunks.push(chunk); }
+  for await (const chunk of request) { size += chunk.length; if (size > 4 * 1024 * 1024) throw new Invalid('请求太大'); chunks.push(chunk); }
   try { const v = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); if (v && typeof v === 'object' && !Array.isArray(v)) return v; } catch { /* below */ }
   throw new Invalid('请求不是 JSON 对象');
 }
@@ -102,7 +103,12 @@ let ending = false;
 async function end() { if (ending) return; ending = true; server.close(); await bots.stop(); await workflow.stop(); workflowStore.close(); botStore.close(); await rm(socket!, { force: true }); process.exit(0); }
 await rm(socket, { force: true });
 // Schedules may be due before anyone opens the page.
-if (process.env.HOOPOE_APPS_RUNTIMES) await bots.seen(JSON.parse(process.env.HOOPOE_APPS_RUNTIMES));
+if (process.env.HOOPOE_APPS_RUNTIME_FD) {
+  const fd = Number(process.env.HOOPOE_APPS_RUNTIME_FD);
+  delete process.env.HOOPOE_APPS_RUNTIME_FD;
+  try { await bots.seen(JSON.parse(readFileSync(fd, 'utf8'))); }
+  finally { closeSync(fd); }
+}
 server.listen(socket, () => { workflow.start(); void bots.start().catch(error => console.error('bots_start_failed', error)); console.log('ready'); });
 // Lives exactly as long as the Core. Runs are on disk and go on with the next start.
 process.stdin.resume().on('end', () => void end()).on('error', () => void end());
