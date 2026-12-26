@@ -496,10 +496,10 @@ def open_chief_mr(s, todo, pinned, permit, admit, transport=None):
     host, project, root, branch = pinned["grant"]["host"], pinned["grant"]["project"], pinned["worktree"], pinned["branch"]
     ident, ref, intent = _chief_push(todo, pinned)
 
-    def note(facts, state="unknown"):
+    def note(facts):
         with s.tx():
-            s.db.execute("UPDATE actions SET state=?,receipt=json_patch(receipt,?) WHERE id=? AND state='unknown'",
-                         (state, encode(facts), ident))
+            s.db.execute("UPDATE actions SET receipt=json_patch(receipt,?) WHERE id=? AND state='unknown'",
+                         (encode(facts), ident))
 
     if not s.row("SELECT 1 FROM actions WHERE id=?", (ident,)):
         permit()
@@ -524,6 +524,9 @@ def open_chief_mr(s, todo, pinned, permit, admit, transport=None):
             return None
         if row["state"] != "unknown":
             raise Conflict(receipt.get("reason") or "this MR request is already settled")
+        # Another bridge may start a retry or find the MR during this readback.
+        unchanged = " WHERE id=? AND state='unknown' AND updated=? AND receipt=?"
+        snapshot = (ident, row["updated"], row["receipt"])
         try:
             iid = receipt["mr"] or _open_mr(transport, host, project, receipt["project_id"], branch)
             if not iid and receipt.get("refused"):
@@ -532,8 +535,11 @@ def open_chief_mr(s, todo, pinned, permit, admit, transport=None):
             # A push that may still run can open its MR: a closed one says nothing about it yet.
             if not iid and (expired or receipt.get("unclear")):
                 iid = _closed_mr(s, todo, transport, pinned, receipt["project_id"])
+            if iid and not receipt["mr"]:
+                with s.tx():
+                    s.db.execute("UPDATE actions SET receipt=json_patch(receipt,?)" + unchanged, (encode({"mr": iid}), *snapshot))
+                continue
             if iid:
-                note({"mr": iid})
                 waiting = _register_chief_mr(s, todo, ident, pinned, receipt["project_id"], transport.mr(host, project, iid))
                 if waiting:
                     return waiting
@@ -546,14 +552,16 @@ def open_chief_mr(s, todo, pinned, permit, admit, transport=None):
             permit()
             url = _push_url(root, host, project)
             with s.tx():
-                retrying = s.db.execute("UPDATE actions SET receipt=json_patch(receipt,?),updated=? WHERE id=? AND state='unknown' AND updated=?",
-                                        (encode({"retried": receipt.get("unclear", "none"), "unclear": None}), now(), ident, row["updated"])).rowcount
+                retrying = s.db.execute("UPDATE actions SET receipt=json_patch(receipt,?),updated=?" + unchanged,
+                                        (encode({"retried": receipt.get("unclear", "none"), "unclear": None}), now(), *snapshot)).rowcount
                 if retrying:
                     admit()
         except TransportError as exc:
             return "cannot read the GitLab MR: " + _said(str(exc))
         except Conflict as exc:
-            note({"reason": str(exc)}, "absent")
+            with s.tx():
+                s.db.execute("UPDATE actions SET state='absent',receipt=json_patch(receipt,?)" + unchanged,
+                             (encode({"reason": str(exc)}), *snapshot))
             continue
         if retrying:
             note(_push_and_create(root, url, pinned, _title(s.todo(todo)), transport))

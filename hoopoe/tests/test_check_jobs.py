@@ -239,6 +239,14 @@ class CheckJobs(unittest.TestCase):
         check_jobs._settle(self.s, self.job())  # as a poll does that saw the job before it was asked for again
         self.assertIsNone(self.s.row("SELECT 1 FROM inbox WHERE kind='criterion.check_finished'"), "its asker already has the result")
 
+    def test_a_failed_criterion_replays_its_receipt_until_a_new_request(self):
+        argv = ["sh", "-c", 'echo x >> "$1"; test -e "$2"', "sh", str(self.ran), str(self.go)]
+        ask = lambda source: check_jobs.criterion(self.s, "work", argv, self.plan["worktree"], source=source)["exit"]
+        self.assertEqual(1, ask("op-1"))
+        self.go.touch()
+        self.assertEqual((1, "x\n"), (ask("op-1"), self.ran.read_text()))
+        self.assertEqual((0, "x\nx\n"), (ask("op-2"), self.ran.read_text()))
+
     def test_another_request_after_a_failure_that_was_only_told_by_the_event_runs_the_command_anew(self):
         flag = self.d / "flag"
         argv = ["sh", "-c", 'echo x >> "$1"; until [ -e "$2" ] || [ ! -e "$1" ]; do sleep 0.05; done; test -e "$3"', "sh", str(self.ran), str(self.go), str(flag)]

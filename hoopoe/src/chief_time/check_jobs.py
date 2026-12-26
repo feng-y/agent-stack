@@ -75,7 +75,7 @@ def _start(job, spec):
 def follow(root, todo, revision, key, commands, cwd, *, record=None, wait=AT_ONCE):
     """The results of these commands in this place, or {"running": job} while they are not there yet.
 
-    A failed result is given once; asking again runs the commands again. A passed one stays."""
+    A criterion keeps its result for replay. The native Pipeline consumes a failure once."""
     job = directory(root, key, commands, str(cwd), revision)
     for _ in range(40):  # one whose result was already taken is about to leave
         if (job / SPEC).exists() or not alive(job):
@@ -96,7 +96,7 @@ def follow(root, todo, revision, key, commands, cwd, *, record=None, wait=AT_ONC
         if time.monotonic() >= deadline:
             return {"running": job.name}
         time.sleep(0.05)
-    if not result.get("passed"):
+    if not record and not result.get("passed"):
         os.replace(job / RESULT, job / "last-result.json")
         (job / SPEC).unlink(missing_ok=True)
     return result

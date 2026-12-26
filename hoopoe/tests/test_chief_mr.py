@@ -582,6 +582,31 @@ class ChiefMrTests(unittest.TestCase):
             self.assertEqual(self.status(effect), {"status": "unknown"})
         self.assertEqual((self.log("push"), self.log("create")), (2, 1), "one of them by the bridge that was killed")
 
+    def test_a_stale_readback_cannot_end_a_retry_that_has_started(self):
+        effect = self.lost("silent")
+        self.later()
+        self.mode("create")
+        self.mode("hold-push")
+        read = delivery._closed_mr
+
+        def race(*args):
+            nonlocal child
+            result = read(*args)
+            child = self.process("open_mr_status", effect)
+            until(lambda: (self.forge/"holding").exists())
+            self.assertIn("notice", chief_mr.revoke(self.s, TODO))
+            return result
+
+        child = None
+        try:
+            with patch.object(delivery, "_closed_mr", race):
+                self.assertEqual(self.status(effect), {"status": "unknown"})
+        finally:
+            (self.forge/"hold-push").unlink()
+        self.assertEqual(child.wait(timeout=60), 0)
+        self.assertEqual(self.status(effect)["status"], "confirmed")
+        self.assertRegistered()
+
     def test_what_a_person_changes_after_the_last_check_also_stops_the_second_push(self):
         for reason, change in (("撤回了授权", lambda: chief_mr.revoke(self.s, TODO)), ("Profile 已暂停", lambda: self.s.set_mode("manual"))):
             with self.subTest(reason):
