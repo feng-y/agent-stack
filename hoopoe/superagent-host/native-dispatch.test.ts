@@ -1,6 +1,6 @@
 /**
  * The Chief's dispatch with real processes: this Host, the Core bridge, the native host and Git are the installed programs.
- * Only the Chief's model and the two Workers are scripts. A proxy in front of the native host's socket stops a process at an exact request.
+ * Only the Chief's model, the two Workers and GitLab are scripts. A proxy in front of the native host's socket stops a process at an exact request.
  */
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
@@ -68,7 +68,9 @@ const work = async (text, session) => {
   const [verb, ...rest] = text.split('\\n\\n').at(-1).split(' ');
   note('turns', { text, session, cwd: process.cwd(), files: readdirSync('.') });
   if (verb === 'write') writeFileSync(rest[0], 'mine');
-  if (verb === 'cli') note('cli', spawnSync('python3', ['-m', 'chief_time.cli', '--root', process.env.TEST_ROOT, ...rest], { encoding: 'utf8' }));
+  if (verb === 'commit') { writeFileSync(rest[0], 'mine'); spawnSync('git', ['add', '.']); spawnSync('git', ['commit', '-qm', 'work']); }
+  if (verb === 'cli') for (const command of rest.join(' ').split(' ; '))
+    note('cli', spawnSync('python3', ['-m', 'chief_time.cli', '--root', process.env.TEST_ROOT, ...command.split(' ')], { encoding: 'utf8' }));
   if (verb === 'hold') while (!existsSync(dir + '/release')) await new Promise(done => setTimeout(done, 20));
 };
 `;
@@ -227,11 +229,11 @@ async function world(t: TestContext, { kind = 'claude-code', channel = true } = 
     turns: () => lines<{ text: string; session: string; cwd: string; files: string[] }>('turns'),
     chief: (event: string) => lines<{ kind: string; eventId: string; payload: any; session: string; native: any; dispatches: string[] }>('chief').filter(call => call.kind === event),
     store: (code: string) => python('import sys; from chief_time.store import Store; s = Store(sys.argv[1]); t = s.todo("work")\n' + code, root),
-    /** The Chief's dispatches in the order it recorded them. */
-    dispatches: (): EffectRecord[] => {
+    /** The Chief's dispatches, or its MR requests, in the order it recorded them. */
+    dispatches: (kind = 'hoopoe.dispatch'): EffectRecord[] => {
       try {
         return documents(db => db.prepare("SELECT content FROM superagent_document_v1 WHERE document_scope='superagent-effect'").all()
-          .map(row => JSON.parse(String(row.content)) as EffectRecord)).filter(effect => effect.kind === 'hoopoe.dispatch' && effect.scope.module === 'hoopoe')
+          .map(row => JSON.parse(String(row.content)) as EffectRecord)).filter(effect => effect.kind === kind && effect.scope.module === 'hoopoe')
           .sort((a, b) => a.createdAt - b.createdAt);
       } catch { return []; }
     },
@@ -248,6 +250,22 @@ async function world(t: TestContext, { kind = 'claude-code', channel = true } = 
     }).map(Number),
     say: (id: string) => w.store(`with s.tx(): s._event("${id}", "work", "human.message", {"body": "go"})`),
     release: () => writeFileSync(join(dir, 'release'), ''),
+    cli: (...args: string[]) => execFileSync('python3', ['-m', 'chief_time.cli', '--root', root, ...args], { env, encoding: 'utf8' }),
+    /** GitLab as tests/fixtures/gitlab_forge.py plays it, a commit by the Worker and the person's grant. Returns GitLab's directory. */
+    async forge() {
+      const bare = join(dir, 'bare.git'), url = 'https://gitlab.example.test/team/repo.git';
+      git(dir, 'clone', '-q', '--bare', origin, bare);
+      git(clone, 'remote', 'set-url', '--push', 'origin', url);
+      writeFileSync(join(bin, 'forge.json'), JSON.stringify({ real_git: realGit, bare, url }));
+      for (const name of ['glab', 'git']) script(name, '#!/usr/bin/env python3\n' + readFileSync(at('../tests/fixtures/gitlab_forge.py'), 'utf8'));
+      w.rules({ on: 'human.message', actions: [{ kind: 'dispatch', text: 'commit hello.txt' }] });
+      w.say('m1');
+      await until(() => w.chief('native.settled').length === 1, 'the commit');
+      w.cli('grant-mr', 'work', 'gitlab.example.test', 'team/repo', '--check', 'build');
+      return { bin, bare, calls: (what: string) => readFileSync(join(bin, 'forge.log'), 'utf8').split('\n').filter(line => line === what).length };
+    },
+    requests: () => w.dispatches('hoopoe.open_mr'),
+    ledger: () => JSON.parse(w.store(`import json; print(json.dumps([r["state"] for r in s.rows("SELECT state FROM actions WHERE kind='push'")]))`)) as string[],
   };
   w.rules({ on: 'human.message', actions: [{ kind: 'dispatch', text: 'first' }] });
   t.after(async () => {
@@ -266,7 +284,8 @@ const linux = { skip: process.platform !== 'linux' && 'finds a bridge in /proc' 
 describe('native dispatch', { concurrency: 4, ...linux }, () => {
   test('the Chief dispatches, continues the session, follows a model the user chose and survives a cleanup, without hc', async t => {
     const w = await world(t);
-    w.rules({ on: 'human.message', actions: [{ kind: 'dispatch', text: 'cli resolve-effect --todo work --operation x --outcome absent --evidence y' }] },
+    w.rules({ on: 'human.message', actions: [{ kind: 'dispatch', text: 'cli resolve-effect --todo work --operation x --outcome absent --evidence y ; '
+      + 'grant-mr work gitlab.example.test team/repo --check build ; answer work question yes --revision 1' }] },
       { on: 'human.message', actions: [{ kind: 'dispatch', text: 'second' }] },
       { on: 'human.message', actions: [{ kind: 'dispatch', text: 'third' }] });
     w.host();
@@ -275,9 +294,11 @@ describe('native dispatch', { concurrency: 4, ...linux }, () => {
     const [first] = w.turns();
     assert.equal(first!.cwd, w.path);
     assert.match(first!.text, /Say hello[\s\S]*Commit to the current branch\. Do not push\.[\s\S]*cli resolve-effect/);
-    const [cli] = w.lines('cli');
-    assert.notEqual(cli.status, 0);
-    assert.match(cli.stdout + cli.stderr, /this command belongs to a person, not a native Worker/);
+    assert.equal(w.lines('cli').length, 3);
+    for (const cli of w.lines('cli')) {
+      assert.notEqual(cli.status, 0);
+      assert.match(cli.stdout + cli.stderr, /this command belongs to a person, not a native Worker/);
+    }
     const [settled] = w.chief('native.settled');
     assert.deepEqual([settled!.payload.outcome, settled!.payload.response, settled!.dispatches], ['succeeded', 'done', ['confirmed']]);
     assert.equal(settled!.session, w.chief('human.message')[0]!.session, 'the result returns to the conversation that asked for it');
@@ -479,5 +500,54 @@ describe('native dispatch', { concurrency: 4, ...linux }, () => {
     await until(() => w.lines('chief').length >= 7, 'the Chief is woken again and again');
     assert.deepEqual(w.dispatches().map(effect => [effect.state, effect.error]), Array(2).fill(['failed', '这个 Task 没有 worktree，也没有 Channel']));
     assert.equal(existsSync(join(w.root, 'worktrees')), false);
+  });
+
+  test('the bridge is killed before the push: the Host makes up for it, and one MR is opened and registered', async t => {
+    const w = await world(t);
+    w.host();
+    const gitlab = await w.forge();
+    writeFileSync(join(gitlab.bin, 'hold-push'), '');
+    w.rules({ on: 'human.message', actions: [] }, { on: 'human.message', actions: [{ kind: 'open_mr' }] });
+    w.say('m2');
+    const git = await until(() => existsSync(join(gitlab.bin, 'holding')) && readFileSync(join(gitlab.bin, 'holding'), 'utf8'), 'the push');
+    process.kill(Number(readFileSync(`/proc/${git}/stat`, 'utf8').split(') ')[1]!.split(' ')[1]), 'SIGKILL');
+    process.kill(Number(git), 'SIGKILL');
+    rmSync(join(gitlab.bin, 'hold-push'));
+    await until(() => w.requests()[0]?.state === 'unknown', 'the request is unknown');
+    await sleep(1_000);
+    assert.deepEqual([w.ledger(), gitlab.calls('push')], [['unknown'], 1], 'an earlier bridge may still run');
+    w.store('s.db.execute("UPDATE actions SET updated=updated-151")');
+    await until(() => w.chief('effect.confirmed').length === 2, 'the Chief is told');
+    assert.deepEqual(w.requests().map(effect => [effect.state, (effect.receipt as any).mr]), [['confirmed', 7]]);
+    assert.deepEqual([w.ledger(), gitlab.calls('push'), gitlab.calls('create')], [['confirmed'], 2, 1]);
+    assert.equal(w.store('print(s.rows("SELECT mr FROM delivery_targets")[0]["mr"])'), '7');
+  });
+
+  test('a remote that always refuses and a Chief that always asks: two pushes', async t => {
+    const w = await world(t);
+    w.host();
+    const gitlab = await w.forge();
+    writeFileSync(join(gitlab.bare, 'hooks', 'pre-receive'), '#!/bin/sh\necho "you may not push" >&2\nexit 1\n', { mode: 0o755 });
+    w.rules({ on: '*', always: true, actions: [{ kind: 'open_mr' }, { kind: 'update', nextAction: 'waiting' }] });
+    const before = w.lines('chief').length;
+    w.say('m2');
+    await until(() => w.lines('chief').length >= before + 7, 'the Chief is woken again and again');
+    assert.deepEqual([w.requests().map(effect => effect.state), gitlab.calls('push')], [['failed', 'failed'], 2]);
+    for (const effect of w.requests()) assert.match(effect.error!, /you may not push/);
+  });
+
+  test('a person settles an unknown request: its ledger row closes with it and the MR can be registered by hand', async t => {
+    const w = await world(t);
+    w.host();
+    const gitlab = await w.forge();
+    writeFileSync(join(gitlab.bin, 'create'), 'lost');
+    w.rules({ on: 'human.message', actions: [] }, { on: 'human.message', actions: [{ kind: 'open_mr' }] });
+    w.say('m2');
+    await until(() => w.requests()[0]?.state === 'unknown', 'the request is unknown');
+    assert.deepEqual(w.ledger(), ['unknown']);
+    w.cli('resolve-effect', '--todo', 'work', '--operation', w.requests()[0]!.operationId, '--outcome', 'absent', '--evidence', 'I looked');
+    await until(() => w.ledger()[0] === 'absent', 'the row is settled');
+    assert.deepEqual(w.requests().map(effect => [effect.state, effect.settledBy]), [['failed', 'person']]);
+    w.cli('delivery-target', 'work', 'gitlab.example.test', 'team/repo', '9', '--check', 'build');
   });
 });

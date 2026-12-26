@@ -25,20 +25,20 @@ export async function readFollowupTimer(root: string, profile: string, todo: str
   }
 }
 
-/** One turn for a native Worker. It has one attempt: for an unknown outcome the host shows the turn or withdraws it. */
-export function dispatchExecutor(bridge: Bridge): EffectExecutor {
+/** One turn for a native Worker, or one MR. It has one attempt: for an unknown outcome Core reads the native host or GitLab back. */
+export function dispatchExecutor(bridge: Bridge, op: 'dispatch' | 'open_mr' = 'dispatch'): EffectExecutor {
   const input: Input = async effect => ({ todo: effect.scope.workRef, input: effect.input, authorization: effect.authorization });
   return {
     idempotent: false,
     async authorize(effect): Promise<EffectAuthorization> {
-      // With one attempt, a check that could not answer defers; failing here would end the dispatch unsent.
+      // With one attempt, a check that could not answer defers; failing here would end the request unsent.
       const { code, reply } = await bridge({ op: 'authorize', kind: effect.kind, ...(await input(effect)) })
         .catch(() => ({ code: 3, reply: {} as Record<string, unknown> }));
       if (code === 0) return reply.decision === 'allow' ? 'allow' : reply.decision === 'defer' ? 'defer' : 'deny';
       return code === 2 ? 'deny' : 'defer';
     },
-    execute: viaBridge(bridge, 'dispatch', input),
-    status: probe(bridge, 'dispatch_status', input),
+    execute: viaBridge(bridge, op, input),
+    status: probe(bridge, op + '_status', input),
   };
 }
 

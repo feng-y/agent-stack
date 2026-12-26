@@ -416,7 +416,7 @@ Worker，即使旧 Driver 看起来仍然健康。
 
 开发阶段交付什么，由 Agent 留下的结果决定，任务不需要选类型：
 
-- 有提交：Core 运行验证命令，Review 审这个提交。提交至少需要一条验证命令。每条命令最多跑 2 小时，在后台运行，不挡别的任务；重启 Core 不影响它。页面会显示正在跑第几条、跑了多久，跑完立即进入下一步。
+- 有提交：Core 运行验证命令，Review 审这个提交。提交至少需要一条验证命令。每条命令最多跑 2 小时，在后台运行，不挡别的任务；重启 Core 不影响它。页面会显示正在跑第几条、跑了多久，跑完立即进入下一步。验证命令以 Worker 的身份运行，不能运行只接受人执行的命令，例如 `hoopoe-cli grant-mr`。
 - 没有提交，工作区也没有改动：Agent 的回答就是交付。Core 把它存成“交付的回答”，Review 先判断目标是否真的不需要改文件，再核对回答。
 - 有改动但没有提交，或者既没有提交也没有回答：阶段停住。
 - “Rook 研发交付”以合入结束，仍然必须有提交。
@@ -434,6 +434,7 @@ Worker，即使旧 Driver 看起来仍然健康。
 - `survey-watch`、`adopt`：持续观察目录变化，按明确授权的 survey_id 批量接管；观察本身不授予控制权。
 - `worktree-create`、`worktree-cleanup`、`recover-plan`、`recover-worker`：归属明确的 Git 工作区与逻辑 Worker 恢复。已知限制：仓库的 `post-checkout` hook 如果留下常驻进程，这个工作区的锁会一直被它占着，建立、清理和主控派活都会等它退出。
 - `coordinate`：将实际 Worker 消息关联至另一已授权目标。
+- `grant-mr`、`revoke-mr`：用户允许或撤回主控为一个 Task 推送受管 worktree 的提交并开 GitLab MR；检查名由用户给出，用于之后的合入。只有用户能运行，不包含合入授权。
 - `delivery-target`、`review-open`、`review-status --refresh`、`delivery-merge`、`delivery-reconcile`：GitLab MR 或 GitHub PR（host 为 `github.com`）的独立评审、版本校验与授权合入。需要已有 glab 或 gh 认证、明确 MR/PR 与必要 CI 检查（GitHub 为 check run 名或 status context，且 PR 非 draft、mergeable_state 为 clean/has_hooks/unstable）；不自动推断合入授权。
 
 详细命令、权限与恢复边界见 [操作契约](references/operations.md)。

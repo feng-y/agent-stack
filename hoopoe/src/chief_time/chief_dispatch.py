@@ -39,6 +39,12 @@ def _answered(s, todo):
     return row["id"] if row else ""
 
 
+def _message(s, todo):
+    row = s.row("SELECT id FROM inbox WHERE todo_id=? AND kind IN ('task.feedback','human.message','human.takeover')"
+                " ORDER BY created DESC,id DESC LIMIT 1", (todo,))
+    return row["id"] if row else ""
+
+
 def run_by(s, todo):
     """Who dispatches native Workers for this Todo: `core` for a native or Rook Pipeline, otherwise `chief`."""
     bound = handoff.meta(s.root).get("pipeline") or {}
@@ -59,10 +65,8 @@ def _occupied(snap):
 def basis(s, todo, operation):
     """What the Chief's dispatch pins when it is decided, or why it cannot be dispatched. Creates nothing."""
     task, answered = _task(s, todo), _answered(s, todo)
-    message = s.row("SELECT id FROM inbox WHERE todo_id=? AND kind IN ('task.feedback','human.message','human.takeover')"
-                    " ORDER BY created DESC,id DESC LIMIT 1", (todo,))
     revision = s.todo(todo)["work_revision"]
-    facts = {"work_revision": revision, "answered": answered, "message": message["id"] if message else "", "turn": None}
+    facts = {"work_revision": revision, "answered": answered, "message": _message(s, todo), "turn": None}
     try:
         socket = native_execution.configured_socket()
         if not socket:
@@ -128,29 +132,39 @@ def _worktree(s, todo):
     return {"repo": repo, "name": name}
 
 
+def gone(s, t):
+    if s.profile()["transfer_id"] or s.transferred_out(t["id"]):
+        return "这个 Task 已经转移"
+    return "这个 Task 已经结束" if t["status"] in lifecycle.TERMINAL else None
+
+
+def unready(s, t, needed):
+    """Why the Chief may do nothing for this Todo that needs these authorities, or None."""
+    if not s.ready(t):
+        return "这个 Task 现在不能自动执行: 有没回答的问题、没完成的依赖，或者被暂停"
+    missing = needed - set(t["authority"])
+    if missing:
+        return "这个 Task 没有授权: " + ", ".join(sorted(missing))
+    if run_by(s, t["id"]) == "core":
+        return "这个 Task 的 Worker 由 Core 的 Pipeline 派发"
+    if s.row("SELECT 1 FROM rook_tasks WHERE todo_id=? AND status='done'", (t["id"],)):
+        return "关联的 Rook Task 已经完成"
+    return None
+
+
 def blocked(s, todo, pinned):
     """Why this dispatch must fail now, or None. A paused Profile is no such reason: the dispatch waits for it."""
     if pinned.get("refused"):
         return pinned["refused"]
     t = s.todo(todo)
-    if s.profile()["transfer_id"] or s.transferred_out(todo):
-        return "这个 Task 已经转移"
-    if t["status"] in lifecycle.TERMINAL:
-        return "这个 Task 已经结束"
+    over = gone(s, t)
+    if over:
+        return over
     if t["work_revision"] != pinned["work_revision"]:
         return "Goal 在决定派发之后改了"
     if _answered(s, todo) != pinned["answered"]:
         return "用户在决定派发之后回答了问题"
-    if not s.ready(t):
-        return "这个 Task 现在不能自动执行: 有没回答的问题、没完成的依赖，或者被暂停"
-    missing = {"launch", "send", *(["worktree"] if isinstance(pinned["worktree"], dict) else [])} - set(t["authority"])
-    if missing:
-        return "这个 Task 没有授权: " + ", ".join(sorted(missing))
-    if run_by(s, todo) == "core":
-        return "这个 Task 的 Worker 由 Core 的 Pipeline 派发"
-    if s.row("SELECT 1 FROM rook_tasks WHERE todo_id=? AND status='done'", (todo,)):
-        return "关联的 Rook Task 已经完成"
-    return None
+    return unready(s, t, {"launch", "send", *(["worktree"] if isinstance(pinned["worktree"], dict) else [])})
 
 
 def authorize(s, effect):

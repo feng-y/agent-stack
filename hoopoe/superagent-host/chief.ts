@@ -16,7 +16,7 @@ import type { BridgeReply } from './host.ts';
 
 export type Bridge = (request: Record<string, unknown>) => Promise<BridgeReply>;
 
-type ActionKind = 'send' | 'dispatch' | 'check' | 'update' | 'ask' | 'followup' | 'repair' | 'permission' | 'pipeline';
+type ActionKind = 'send' | 'dispatch' | 'open_mr' | 'check' | 'update' | 'ask' | 'followup' | 'repair' | 'permission' | 'pipeline';
 const PIPELINE_OPERATIONS = ['phase', 'review', 'merge', 'reconcile', 'spec'] as const;
 export type Action = {
   kind: ActionKind; target: string | null; text: string | null; argv: string[] | null; status: string | null;
@@ -35,7 +35,7 @@ export const DECISION_SCHEMA = {
       type: 'object', additionalProperties: false,
       required: ['kind', 'target', 'text', 'argv', 'status', 'nextAction', 'evidence', 'delivery', 'question', 'basis', 'options', 'seconds', 'operation', 'phaseKey'],
       properties: {
-        kind: { type: 'string', enum: ['send', 'dispatch', 'check', 'update', 'ask', 'followup', 'repair', 'permission', 'pipeline'] },
+        kind: { type: 'string', enum: ['send', 'dispatch', 'open_mr', 'check', 'update', 'ask', 'followup', 'repair', 'permission', 'pipeline'] },
         target: nullable({ type: 'string' }), text: nullable({ type: 'string' }), argv: nullable(strings),
         status: nullable({ type: 'string', enum: ['active', 'reviewing', 'blocked', 'completed'] }),
         nextAction: nullable({ type: 'string' }), evidence: nullable(strings), delivery: nullable({ type: 'string' }), question: nullable({ type: 'string' }),
@@ -129,10 +129,13 @@ export function claudeChief(dir: string, bin = process.env.CHIEF_CLAUDE_BIN ?? '
 
 const OPEN = new Set(['pending', 'claimed', 'unknown']);
 export const DISPATCH = 'hoopoe.dispatch';
-type DispatchInput = { refused?: string; facts?: unknown };
+export const OPEN_MR = 'hoopoe.open_mr';
+type PinnedInput = { refused?: string; facts?: unknown };
 /** What `brief.native` says about the lane; `error` when its host did not answer. */
 type NativeBrief = { error?: string; pending?: Array<{ id: string }>; requests?: Array<{ id: string; state: string }> };
-/** One timer per Todo that only wakes the Chief to check a turn that never reported back. */
+/** The actions that report back by themselves, so the Chief adds no followup for them. */
+const REPORTS_BACK = new Set([DISPATCH, OPEN_MR]);
+/** One timer per Todo that only wakes the Chief to check an action that never reported back. */
 const FALLBACK = 'chief:fallback';
 const FALLBACK_MS = 60 * 60_000;
 // Effects whose receipt may move the Todo revision; a later effect of the same run chains on their fences.
@@ -185,24 +188,25 @@ export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () =
         intents.push({ operationId, kind: 'hoopoe.send', target: action.target,
           input: { todo, revision, text: action.text, worker_id: worker.reply.workerId, route_epoch: worker.reply.routeEpoch },
           authorization });
-      } else if (action.kind === 'dispatch' && action.text) {
-        const dispatches = effects.filter(effect => effect.kind === DISPATCH);
-        if (dispatches.some(effect => OPEN.has(effect.state)) || intents.some(intent => intent.kind === DISPATCH)) {
-          dropped.push('dispatch dropped: an earlier dispatch is unresolved');
+      } else if (action.kind === 'open_mr' || action.kind === 'dispatch' && action.text) {
+        const kind = action.kind === 'open_mr' ? OPEN_MR : DISPATCH;
+        const earlier = effects.filter(effect => effect.kind === kind);
+        if (earlier.some(effect => OPEN.has(effect.state)) || intents.some(intent => intent.kind === kind)) {
+          dropped.push(`${action.kind} dropped: an earlier ${action.kind} is unresolved`);
           continue;
         }
-        const basis = await bridge({ op: 'dispatch_basis', todo, operationId });
-        if (basis.code !== 0) return { state: 'failed', retryable: true, error: 'dispatch_basis: ' + basis.reply.message };
-        const { refused, facts } = basis.reply as DispatchInput;
-        const last = dispatches.slice(-2);
+        const basis = await bridge({ op: action.kind + '_basis', todo, operationId });
+        if (basis.code !== 0) return { state: 'failed', retryable: true, error: `${action.kind}_basis: ` + basis.reply.message };
+        const { refused, facts } = basis.reply as PinnedInput;
+        const last = earlier.slice(-2);
         if (last.length === 2 && last.every(effect => effect.state === 'failed' && effect.error === last[0].error
-          && isDeepStrictEqual((effect.input as DispatchInput).facts, facts) && (effect.input as DispatchInput).refused === refused)) {
-          dropped.push(`dispatch dropped: it failed twice for the same reason and nothing changed since: ${last[0].error}`);
+          && isDeepStrictEqual((effect.input as PinnedInput).facts, facts) && (effect.input as PinnedInput).refused === refused)) {
+          dropped.push(`${action.kind} dropped: it failed twice for the same reason and nothing changed since: ${last[0].error}`);
           continue;
         }
         // A refusal is recorded too: its failure wakes this session with the reason.
-        intents.push({ operationId, kind: DISPATCH, target: todo, authorization, maxAttempts: 1,
-          input: refused === undefined ? { ...basis.reply, text: action.text } : { refused, facts } });
+        intents.push({ operationId, kind, target: todo, authorization, maxAttempts: 1,
+          input: refused !== undefined ? { refused, facts } : kind === DISPATCH ? { ...basis.reply, text: action.text } : basis.reply });
       } else if (action.kind === 'check' && action.target && action.argv?.length) {
         intents.push({ operationId, kind: 'hoopoe.check', target: action.target, input: { todo, argv: action.argv }, authorization });
       } else if (action.kind === 'repair' && action.target) {
@@ -245,11 +249,11 @@ export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () =
       }
     }
     // A lane whose host does not answer may have a turn in flight.
-    const waiting = !!native?.pending?.length || !!native?.error || intents.some(intent => intent.kind === DISPATCH)
-      || effects.some(effect => effect.kind === DISPATCH && OPEN.has(effect.state));
+    const waiting = !!native?.pending?.length || !!native?.error || intents.some(intent => REPORTS_BACK.has(intent.kind))
+      || effects.some(effect => REPORTS_BACK.has(effect.kind) && OPEN.has(effect.state));
     if (waiting && !decision.actions.some(action => action.kind === 'followup' && action.seconds)) {
       await input.followUp({ scheduleId: FALLBACK, workRef: todo, dueAt: Date.now() + FALLBACK_MS,
-        payload: { reason: 'The native Worker has not reported back for an hour. Only check it: do not dispatch the work again.' } });
+        payload: { reason: 'An action has not reported back for an hour. Only check it: do not dispatch the work or open the MR again.' } });
     } else await agent().cancelTimer(input.scope, FALLBACK);
     const ordered = [...intents.filter(intent => intent.kind !== 'hoopoe.update'), ...intents.filter(intent => intent.kind === 'hoopoe.update')]
       .map((intent, seq) => ({ ...intent, authorization: { ...(intent.authorization as Basis), seq } }));

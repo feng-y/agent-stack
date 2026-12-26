@@ -60,8 +60,8 @@ export type EffectResult =
   | { status: 'confirmed'; receipt?: unknown }
   | { status: 'failed'; retryable: boolean; error?: string }
   | { status: 'deferred' };
-/** `absent` is allowed only when no earlier attempt can still reach the receiver. */
-export type EffectProbe = { status: 'confirmed'; receipt?: unknown } | { status: 'absent' } | { status: 'unknown' };
+/** `absent` is allowed only when no earlier attempt can still reach the receiver. Its `error` says why, when the receiver knows. */
+export type EffectProbe = { status: 'confirmed'; receipt?: unknown } | { status: 'absent'; error?: string } | { status: 'unknown' };
 
 export interface EffectExecutor {
   /** Two executions with the same operationId have one external effect. */
@@ -240,7 +240,7 @@ export class EffectStore {
    * executors and keeps the record uncertain. Returns undefined when nothing changed.
    */
   async resolve(scope: Scope, operationId: string,
-    answer: { status: 'confirmed'; receipt?: unknown; evidence?: string } | { status: 'absent'; evidence?: string } | { status: 'requeue' },
+    answer: { status: 'confirmed'; receipt?: unknown; evidence?: string } | { status: 'absent'; error?: string; evidence?: string } | { status: 'requeue' },
     by: 'status' | 'person', connection?: TransactionContext): Promise<EffectRecord | undefined> {
     checkedScope(scope);
     let changed = true;
@@ -258,7 +258,8 @@ export class EffectStore {
       }
       const statusRetries = by === 'status' && canRetry;
       return { ...value, state: statusRetries ? 'pending' : 'failed', uncertain: false,
-        dueAt: now, settledBy: by, ...(answer.evidence ? { personEvidence: answer.evidence } : {}), updatedAt: now };
+        dueAt: now, settledBy: by, ...(answer.error ? { error: answer.error } : {}),
+        ...(answer.evidence ? { personEvidence: answer.evidence } : {}), updatedAt: now };
     });
     return changed ? record : undefined;
   }

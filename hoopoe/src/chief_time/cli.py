@@ -563,7 +563,7 @@ GROUPS = {
     "派活给 Agent": "launch send bind unbind adopt recover-plan recover-worker worker-inbox reconcile-action resolve-effect",
     "对话": "chat group group-sync group-members group-message say post mail respond coordinate mention ack",
     "执行入口": "runtimes runtime-choices runtime-select runtime-register runtime-pin runtime-bindings magpie-connect profiles profile-add native-execution",
-    "授权": "grant-environment revoke-environment permission-show grant-permission revoke-permission dispatch-permission-show",
+    "授权": "grant-environment revoke-environment grant-mr revoke-mr permission-show grant-permission revoke-permission dispatch-permission-show",
     "代码和合入": "worktrees worktree-create worktree-cleanup delivery-target review-open review-status delivery-merge delivery-reconcile",
     "流程": "pipeline-bind pipeline-set pipeline-receipt pipeline-enter-review pipeline-return-development pipeline-observe-release pipeline-caster-preflight pipeline-caster-readback native-pipeline",
     "产物和记忆": "artifact-pin artifacts artifact-show artifact-rebuild note notes note-show forget-note",
@@ -746,6 +746,8 @@ def parser():
     p.add_argument("--outcome",choices=["confirmed","absent"],required=True);p.add_argument("--evidence",required=True)
     p=cmd("grant-environment");p.add_argument("--todo",required=True);p.add_argument("--runtime",choices=["claude-code"],required=True);p.add_argument("--home",required=True);p.add_argument("--claude-dir",required=True);p.add_argument("--operation",choices=["install"],required=True)
     cmd("revoke-environment","grant")
+    p=cmd("grant-mr","id","host","project");p.add_argument("--check",action="append",required=True)
+    cmd("revoke-mr","id")
     p=cmd("dispatch-permission-show");p.add_argument("--dispatch",required=True)
     p.add_argument("--generation",type=int,required=True);p.add_argument("--wake",required=True)
     p=cmd("permission-show");p.add_argument("--todo",required=True);p.add_argument("--worker",required=True)
@@ -1509,6 +1511,10 @@ def main():
             out({**s.grant_environment(a.todo,platform.node(),a.runtime,home,claude_dir,a.operation,health["version"],fingerprint),"doctor":health})
         elif c=="revoke-environment":
             group_chat.human_only(s);s.revoke_environment(a.grant);out({"revoked":a.grant})
+        elif c in ("grant-mr","revoke-mr"):
+            from . import chief_mr
+            group_chat.human_only(s)
+            out(chief_mr.grant(s,a.id,a.host,a.project,a.check) if c=="grant-mr" else chief_mr.revoke(s,a.id))
         elif c=="dispatch-permission-show":
             from .native_approval import dispatch_approval
             actor(s,h,a.generation)
@@ -1538,7 +1544,7 @@ def main():
             if s.row("SELECT id FROM actions WHERE id=? AND kind='merge'",(a.action,)):
                 raise Conflict("use delivery-reconcile for actual remote merge evidence")
             if s.row("SELECT id FROM actions WHERE id=? AND kind='push'",(a.action,)):
-                raise Conflict("the native Pipeline reconciles the original GitLab MR action by readback")
+                raise Conflict("Core reconciles the original GitLab MR action by readback; a person settles an unknown hoopoe.open_mr with resolve-effect")
             if s.row("SELECT id FROM actions WHERE id=? AND kind='retire'",(a.action,)):
                 raise Conflict("retirement is verified by hc terminal readback, never by a manual success claim")
             if a.state=="confirmed" and s.row("SELECT id FROM actions WHERE id=? AND kind='rook'",(a.action,)):
@@ -1548,7 +1554,8 @@ def main():
             s.action_result(a.action,a.state,{"evidence":a.evidence});out({"action":a.action,"state":a.state})
         elif c=="resolve-effect":
             group_chat.human_only(s)
-            out(s.queue_effect_resolution(a.todo,a.operation,a.outcome,a.evidence))
+            queued=s.queue_effect_resolution(a.todo,a.operation,a.outcome,a.evidence)
+            out({**queued,"next":"MR 还没有登记。结算之后运行 delivery-target 登记它"} if a.outcome=="confirmed" and a.operation.endswith(":open_mr") else queued)
         elif c=="note":
             if a.generation is not None:actor(s,h,a.generation)
             s.note(a.id,a.kind,a.scope,a.body,a.source);out({"note":a.id})

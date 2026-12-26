@@ -3,6 +3,7 @@ import tempfile
 from pathlib import Path
 from unittest import TestCase
 
+import goal_fixture
 from chief_time import core_peer, development_bot, handoff, pipeline, runtime_catalog
 from chief_time.store import Store
 from contextlib import closing

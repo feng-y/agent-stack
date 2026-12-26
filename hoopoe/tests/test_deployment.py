@@ -9,6 +9,7 @@ import tempfile
 import unittest
 import zipfile
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"))
+import goal_fixture
 from chief_time.store import Store,Conflict,decode
 from chief_time.deployment import export_profile,import_profile
 from chief_time import identity
