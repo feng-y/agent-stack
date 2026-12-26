@@ -43,7 +43,7 @@ class CheckJobs(unittest.TestCase):
                 words = entry.read_bytes().split(b"\0")
             except OSError:
                 continue
-            if b"chief_time.check_jobs" in words and str(self.job()).encode() in words:
+            if check_jobs.RUNNER.encode() in words and str(self.job()).encode() in words:
                 return int(entry.parent.name)
 
     def test_a_long_check_blocks_nobody_is_started_once_and_its_end_is_a_receipt(self):

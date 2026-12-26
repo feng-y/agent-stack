@@ -21,6 +21,8 @@ HOURS = 2  # of one command: only a guard against one that hangs
 TRIES = 3
 ASK = 10  # seconds between looks at whether the Goal still wants it
 AT_ONCE = 5  # seconds a caller stays for a job that is quickly done
+# It is told where this code is, not through PYTHONPATH: the checks would inherit that.
+RUNNER = "import sys; sys.path.insert(0, sys.argv[1]); from chief_time.check_jobs import main; main(*sys.argv[2:])"
 DETACHED, RESULT, SPEC, STATUS, LOCK = "detached", "result.json", "job.json", "status.json", "lock"
 
 
@@ -60,7 +62,7 @@ def _start(job, spec):
         (job / DETACHED).unlink(missing_ok=True)
         atomic_json(job / STATUS, {"index": 1, "since": now()})
         with (job / "runner.log").open("ab") as log:
-            subprocess.Popen([sys.executable, *(["-I"] if sys.flags.isolated else []), "-m", "chief_time.check_jobs", str(job), str(lock.fileno())],
+            subprocess.Popen([sys.executable, *(["-I"] if sys.flags.isolated else []), "-c", RUNNER, str(Path(__file__).resolve().parents[1]), str(job), str(lock.fileno())],
                              stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, pass_fds=(lock.fileno(),))
 
 
@@ -213,7 +215,3 @@ def criterion(s, todo, argv, cwd, *, wait=45):
                                                  "criterion.check_finished; settle this wake instead of waiting or asking again"}
         got = _json(job / RESULT)
     return got.get("receipt") or {"exit": None, "tail": got["error"], "evidence": "not recorded: " + got["error"]}
-
-
-if __name__ == "__main__":
-    main(*sys.argv[1:])
