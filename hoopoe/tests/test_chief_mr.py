@@ -99,7 +99,7 @@ class ChiefMrTests(unittest.TestCase):
     def decide(self):
         self.count += 1
         operation = "hoopoe:work:%d:0:open_mr" % self.count
-        code, pinned = self.bridge("open_mr_basis", todo=TODO, operationId=operation)
+        code, pinned = self.bridge("open_mr_basis", todo=TODO, revision=self.todo()["revision"], operationId=operation)
         self.assertEqual(code, 0, pinned)
         return {"kind": "hoopoe.open_mr", "todo": TODO, "target": TODO, "operationId": operation,
                 "authorization": {"todo": TODO, "revision": 1, "run": "run-1"}, "input": pinned}

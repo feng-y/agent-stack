@@ -99,7 +99,7 @@ class ChiefDispatchTests(unittest.TestCase):
         """What chief.ts records for one `dispatch` action."""
         self.count += 1
         operation = "hoopoe:work:%d:0:dispatch" % self.count
-        code, basis = self.bridge("dispatch_basis", todo=TODO, operationId=operation)
+        code, basis = self.bridge("dispatch_basis", todo=TODO, revision=self.todo()["revision"], operationId=operation)
         self.assertEqual(code, 0)
         return {"kind": "hoopoe.dispatch", "todo": TODO, "target": TODO, "operationId": operation,
                 "authorization": {"todo": TODO, "revision": 1, "run": "run-1"}, "input": {**basis, "text": text}}
@@ -148,7 +148,7 @@ class ChiefDispatchTests(unittest.TestCase):
 
     def test_a_todo_id_that_is_no_directory_name_gets_a_fixed_one(self):
         self.s.create_todo("目标 1", "goal", "acceptance", ["launch", "send", "worktree"], auto=True)
-        name = self.bridge("dispatch_basis", todo="目标 1", operationId="x")[1]["worktree"]["name"]
+        name = self.bridge("dispatch_basis", todo="目标 1", revision=self.s.todo("目标 1")["revision"], operationId="x")[1]["worktree"]["name"]
         self.assertRegex(name, "^[0-9a-f]{16}-" + self.s.profile()["id"][:8] + "$")
 
     def test_every_missing_prerequisite_is_a_refusal_with_its_reason(self):
@@ -256,6 +256,14 @@ class ChiefDispatchTests(unittest.TestCase):
         self.assertEqual(self.send(late)[0], 3)
         self.assertEqual(self.bridge("dispatch_status", **late)[1]["status"], "absent")
         self.assertEqual(len(self.host.sends), 1)
+
+    def test_a_changed_todo_invalidates_the_chiefs_brief(self):
+        revision = self.todo()["revision"]
+        self.s.change_todo(TODO, revision, goal="Different work")
+        for op in ("dispatch_basis", "open_mr_basis"):
+            code, reply = self.bridge(op, todo=TODO, revision=revision, operationId="old")
+            self.assertEqual(code, 0)
+            self.assertIn("Todo 已变更", reply.get("refused", ""))
 
     def test_the_goal_changing_after_the_decision_fails_it_before_anything_is_created(self):
         effect = self.decide()

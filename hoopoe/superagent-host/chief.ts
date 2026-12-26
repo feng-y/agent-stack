@@ -195,7 +195,7 @@ export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () =
           dropped.push(`${action.kind} dropped: an earlier ${action.kind} is unresolved`);
           continue;
         }
-        const basis = await bridge({ op: action.kind + '_basis', todo, operationId });
+        const basis = await bridge({ op: action.kind + '_basis', todo, revision, operationId });
         if (basis.code !== 0) return { state: 'failed', retryable: true, error: `${action.kind}_basis: ` + basis.reply.message };
         const { refused, facts } = basis.reply as PinnedInput;
         const last = earlier.slice(-2);

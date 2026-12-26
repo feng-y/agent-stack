@@ -193,6 +193,14 @@ class WorktreeTests(unittest.TestCase):
         self.assertEqual("owned",row["state"])
         self.assertEqual("chief",self.s.row("SELECT sender FROM actions WHERE kind='worktree'")["sender"])
 
+    def test_recovery_does_not_take_another_todos_checkout(self):
+        with patch.object(lifecycle,"_creating",side_effect=KeyboardInterrupt),self.assertRaises(KeyboardInterrupt):
+            self.create()
+        self.s.create_todo("other","ship","proof",["launch"])
+        other=lifecycle.create_worktree(self.s,"other",str(self.repo),self.base,"w1",authorization="ok")
+        with self.assertRaises(Conflict):self.create()
+        self.assertEqual([other],lifecycle.worktrees(self.s))
+
     def test_interrupted_creation_settles_from_git_facts(self):
         real=lifecycle.git
         def crash(cwd,*args,**kw):

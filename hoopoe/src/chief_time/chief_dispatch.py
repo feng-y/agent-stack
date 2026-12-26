@@ -62,11 +62,14 @@ def _occupied(snap):
     return None
 
 
-def basis(s, todo, operation):
+def basis(s, todo, operation, expected):
     """What the Chief's dispatch pins when it is decided, or why it cannot be dispatched. Creates nothing."""
     task, answered = _task(s, todo), _answered(s, todo)
-    revision = s.todo(todo)["work_revision"]
+    t = s.todo(todo)
+    revision = t["work_revision"]
     facts = {"work_revision": revision, "answered": answered, "message": _message(s, todo), "turn": None}
+    if t["revision"] != expected:
+        return {"refused": "Chief 读取任务后 Todo 已变更", "facts": facts}
     try:
         socket = native_execution.configured_socket()
         if not socket:

@@ -40,7 +40,7 @@ def granted(s, todo):
     return {**r, "required_checks": decode(r["required_checks"])} if r else None
 
 
-def basis(s, todo, operation):
+def basis(s, todo, operation, expected):
     """What opening the MR pins when it is decided, or why it cannot be opened. Only fetches origin/main."""
     allowed = s.row("SELECT created FROM mr_grants WHERE todo_id=? AND revoked IS NULL", (todo,))
     owned = s.rows("SELECT path,repo,branch FROM worktrees WHERE todo_id=? AND state='owned'", (todo,))
@@ -48,6 +48,8 @@ def basis(s, todo, operation):
     t = s.todo(todo)
     facts = {"candidate": None, "base": None, "granted": allowed and allowed["created"], "answered": chief_dispatch._answered(s, todo),
              "message": chief_dispatch._message(s, todo)}
+    if t["revision"] != expected:
+        return {"refused": "Chief 读取任务后 Todo 已变更", "facts": facts}
     try:
         facts["candidate"] = candidate = root and lifecycle._read(root, "rev-parse", "HEAD")
         if candidate and allowed:

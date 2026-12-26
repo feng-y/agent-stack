@@ -290,10 +290,13 @@ def _settle_interrupted(s,todo_id,held,lock):
             a=s.row(unfinished+" AND id=?",(todo_id,found["id"]))
             if not a:continue
             key,top,intent=a["id"],decode(a["target"])["repo"],decode(a["intent"])
+            # Git starts only after this action has reserved the path. Someone else may own it by now.
+            if not s.row("SELECT 1 FROM worktrees WHERE path=? AND action_id=? AND state='creating'",(str(path),key)):
+                _settle(s,key,"cancelled" if a["state"]=="prepared" else "absent",{"evidence":"checkout never started"},path,None)
+                continue
             if path.exists() and not _common(top):raise Conflict("cannot read repository "+top+"; worktree "+str(path)+" is kept")
             facts=_finished(top,path,intent["branch"])
             if facts:
-                with s.tx(allow_frozen=True):_creating(s,path,todo_id,top,intent["branch"],intent["commit"],key)
                 _settle(s,key,"confirmed",{**facts,"recovered":True},path,"owned")
             else:
                 _discard(s,top,path,own)
