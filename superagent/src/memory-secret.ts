@@ -6,7 +6,7 @@ const HTTP_CREDENTIAL = /\b(?:bearer|authorization["']?[ \t]*:[ \t]*["']?basic)[
 const URL_TEXT = /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/[^\s<>"'`]+/gi;
 const REFERENCE = /^(?:\$(?:\{[^}]+\}|[A-Za-z_]\w*$)|<|%\w+%$|\{\{|(?:process\.)?env(?:\.|\[)|os\.environ|(?:os\.)?getenv\(|secrets(?:\.|\[))/i;
 const PLACEHOLDER = /^(?:\[redacted\]|\*{3,}|…|\.{3})$/i;
-const RULE_START = /^(?:not|in|use|set|read|store|never|keep|provide|load|configure|rotate|stored|managed|required|do|must|should|no)\b|^(?:不要|请从|从环境|使用|必须|仅|用来|用于|已过期|不能|不应)/iu;
+const RULE_START = /^(?:a|an|the|not|in|use|set|read|store|never|keep|provide|load|configure|rotate|stored|managed|required|do|must|should|no)\b|^(?:不要|请从|从环境|使用|必须|仅|用来|用于|已过期|不能|不应)/iu;
 
 function secretLabel(name: string): boolean {
   return SECRET_LABEL.test(name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_\s.-]+/g, ' ')) || CHINESE_LABEL.test(name);
@@ -40,7 +40,7 @@ export function containsMemorySecret(text: string): boolean {
     const literal = value[2] ?? value[3] ?? value[4] ?? value[5] ?? '';
     if (!suppliedValue(literal)) continue;
     if (/authorization$/i.test(name) && /^(basic|bearer)$/i.test(literal)) continue;
-    if (value[5] && !delimiter && /^(?:required|optional|invalid|expired|必填项?|必填的|可选的?|无效的?)[.!?。！？]?$/i.test(literal)) continue;
+    if (value[5] && !delimiter && /^(?:required|mandatory|optional|invalid|incorrect|expired|必填项?|必填的|可选的?|无效的?)[.!?。！？]?$/i.test(literal)) continue;
     // shortcut: prose can resemble an assignment, extend these checks when real false positives appear.
     if (value[5] && delimiter !== '=' && delimiter !== '＝' && RULE_START.test(literal) &&
         (/^\p{Script=Han}/u.test(literal) || /[ \t]/.test(text[valuePattern.lastIndex] ?? ''))) continue;
