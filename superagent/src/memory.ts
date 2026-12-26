@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { SuperAgentError } from './errors.js';
-import type { Clock, DocumentStore, TransactionContext } from './ports.js';
+import { containsMemorySecret } from './memory-secret.js';
+import type { Clock, ConfigurationDocument, DocumentStore, TransactionContext } from './ports.js';
 import { checkedScope, scopeId, type Scope } from './scope.js';
 
 export type MemorySource = { sessionId: string; runId: string; messageId?: number | string };
@@ -51,12 +52,38 @@ function sourceKey(source: MemorySource) {
   return [source.sessionId, source.runId, source.messageId ?? ''].join('\0');
 }
 
-function checkedFact(fact: MemoryFact): MemoryFact {
-  if (!fact || typeof fact.text !== 'string' || !fact.text.trim() || fact.text.length > 20_000 || sensitive.test(fact.text) ||
-    fact.topic !== undefined && (typeof fact.topic !== 'string' || fact.topic.length > 200 || sensitive.test(fact.topic))) {
+function hasSecretFact(fact: MemoryFact): boolean {
+  return containsMemorySecret(fact.text) || (fact.topic !== undefined && containsMemorySecret(fact.topic));
+}
+
+function redactMemoryText(text: string): string {
+  return containsMemorySecret(text) ? '[REDACTED]' : text;
+}
+
+function cleanState(value: MemoryState): boolean {
+  const entries = value.entries.filter(entry => !hasSecretFact(entry));
+  let changed = entries.length !== value.entries.length;
+  value.entries = entries;
+  function redact(text: string) {
+    const safe = redactMemoryText(text);
+    if (text !== safe) changed = true;
+    return safe;
+  }
+  if (value.instructions) value.instructions = value.instructions.map(redact);
+  for (const progress of Object.values(value.progress)) {
+    if (progress.summary) progress.summary = redact(progress.summary);
+  }
+  for (const report of value.reported ?? []) report.body = redact(report.body);
+  return changed;
+}
+
+function checkedFact(fact: MemoryFact) {
+  if (!fact || typeof fact.text !== 'string' || !fact.text.trim() || fact.text.length > 20_000 ||
+    fact.topic !== undefined && (typeof fact.topic !== 'string' || fact.topic.length > 200)) {
     throw new SuperAgentError(400, 'invalid_memory');
   }
-  return fact;
+  if (hasSecretFact(fact)) throw new SuperAgentError(400, 'memory_contains_secret');
+  if (sensitive.test(fact.text) || sensitive.test(fact.topic ?? '')) throw new SuperAgentError(400, 'invalid_memory');
 }
 
 /**
@@ -66,15 +93,41 @@ function checkedFact(fact: MemoryFact): MemoryFact {
 export class MemoryStore {
   constructor(private readonly documents: DocumentStore, private readonly clock: Clock = () => Date.now()) {}
 
-  private read(scope: Scope, db?: Parameters<DocumentStore['read']>[4], lock = false) {
-    const initial = () => ({ entries: [], progress: {}, processed: {} }) as MemoryState;
-    return lock
-      ? this.documents.readForUpdate<MemoryState>(memoryScope, scopeId(scope), scope.owner, initial, db!)
-      : this.documents.read<MemoryState>(memoryScope, scopeId(scope), scope.owner, initial, db);
+  private async read(scope: Scope, db: TransactionContext) {
+    const id = scopeId(scope);
+    const document = await this.documents.readForUpdate<MemoryState>(memoryScope, id, scope.owner,
+      () => ({ entries: [], progress: {}, processed: {} }), db);
+    const count = document.value.entries.length;
+    if (cleanState(document.value)) {
+      if (document.value.entries.length !== count) await this.readHistory(scope, db);
+      return this.documents.write(memoryScope, id, scope.owner, document.revision, document.value, db, { clearPrevious: true });
+    }
+    return document;
   }
 
-  private async record(scope: Scope, db: TransactionContext, by: MemoryAuthor | undefined, added: MemoryRecord[], removed: MemoryRecord[]) {
-    const { revision, value } = await this.documents.readForUpdate<{ rows: MemoryHistoryRow[] }>(historyScope, scopeId(scope), scope.owner, () => ({ rows: [] }), db);
+  private async readHistory(scope: Scope, db: TransactionContext) {
+    const id = scopeId(scope);
+    const document = await this.documents.readForUpdate<{ rows: MemoryHistoryRow[] }>(historyScope, id, scope.owner, () => ({ rows: [] }), db);
+    let changed = false;
+    for (const row of document.value.rows) {
+      const added = row.added.filter(entry => !hasSecretFact(entry));
+      const removed = row.removed.filter(entry => !hasSecretFact(entry));
+      if (added.length !== row.added.length || removed.length !== row.removed.length) {
+        row.added = added;
+        row.removed = removed;
+        changed = true;
+      }
+    }
+    if (changed) {
+      document.value.rows = document.value.rows.filter(row => row.added.length || row.removed.length);
+      return this.documents.write(historyScope, id, scope.owner, document.revision, document.value, db, { clearPrevious: true });
+    }
+    return document;
+  }
+
+  private async record(scope: Scope, db: TransactionContext, by: MemoryAuthor | undefined, added: MemoryRecord[], removed: MemoryRecord[],
+    history?: ConfigurationDocument<{ rows: MemoryHistoryRow[] }>) {
+    const { revision, value } = history ?? await this.readHistory(scope, db);
     const at = this.clock(), rows = [...value.rows, { id: randomUUID(), at, ...(by ? { by } : {}), added, removed }].filter(row => row.at > at - historyMs).slice(-historyRows);
     await this.documents.write(historyScope, scopeId(scope), scope.owner, revision, { rows }, db, { clearPrevious: true });
   }
@@ -82,7 +135,7 @@ export class MemoryStore {
   /** Every change to the facts of this scope, newest first. */
   async history(scope: Scope): Promise<MemoryHistoryRow[]> {
     checkedScope(scope);
-    const { value } = await this.documents.transaction(db => this.documents.read<{ rows: MemoryHistoryRow[] }>(historyScope, scopeId(scope), scope.owner, () => ({ rows: [] }), db));
+    const { value } = await this.documents.transaction(db => this.readHistory(scope, db));
     return value.rows.toReversed();
   }
 
@@ -90,8 +143,9 @@ export class MemoryStore {
   async undo(scope: Scope, rowId: string): Promise<boolean> {
     checkedScope(scope);
     return this.documents.transaction(async db => {
-      const { revision, value } = await this.read(scope, db, true);
-      const { value: { rows } } = await this.documents.readForUpdate<{ rows: MemoryHistoryRow[] }>(historyScope, scopeId(scope), scope.owner, () => ({ rows: [] }), db);
+      const { revision, value } = await this.read(scope, db);
+      const history = await this.readHistory(scope, db);
+      const { value: { rows } } = history;
       const index = rows.findIndex(row => row.id === rowId);
       if (index < 0) return false;
       const later = new Set(rows.slice(index + 1).flatMap(row => [...row.added, ...row.removed]).map(entry => entry.id));
@@ -102,7 +156,7 @@ export class MemoryStore {
       const drop = new Set(gone.map(entry => entry.id));
       const entries = [...value.entries.filter(entry => !drop.has(entry.id)), ...back].sort((left, right) => left.createdAt - right.createdAt);
       await this.documents.write(memoryScope, scopeId(scope), scope.owner, revision, { ...value, entries }, db, { clearPrevious: true });
-      await this.record(scope, db, { undo: rowId }, back, gone);
+      await this.record(scope, db, { undo: rowId }, back, gone, history);
       return true;
     });
   }
@@ -141,8 +195,9 @@ export class MemoryStore {
       typeof text !== 'string' || !text.trim() || text.length > 2_000 || sensitive.test(text))) {
       throw new SuperAgentError(400, 'invalid_memory_instructions');
     }
+    if (instructions.some(containsMemorySecret)) throw new SuperAgentError(400, 'memory_contains_secret');
     await this.documents.transaction(async db => {
-      const { revision, value } = await this.read(scope, db, true);
+      const { revision, value } = await this.read(scope, db);
       await this.documents.write(memoryScope, scopeId(scope), scope.owner, revision,
         { ...value, instructions: instructions.map(text => text.trim()) }, db, { clearPrevious: true });
     });
@@ -151,11 +206,11 @@ export class MemoryStore {
   /** Called after the dispatcher observed a successful delivery, never at enqueue time. */
   async recordReported(scope: Scope, report: { messageId: string; body: string }, connection?: TransactionContext): Promise<void> {
     checkedScope(scope);
-    if (!report?.messageId || !report.body) return;
+    if (!report?.messageId || !report.body || containsMemorySecret(report.messageId)) return;
     await this.documents.transaction(async db => {
-      const { revision, value } = await this.read(scope, db, true);
+      const { revision, value } = await this.read(scope, db);
       const reported = (value.reported ?? []).filter(item => item.messageId !== report.messageId);
-      reported.push({ messageId: report.messageId, body: report.body, at: this.clock() });
+      reported.push({ messageId: report.messageId, body: redactMemoryText(report.body), at: this.clock() });
       await this.documents.write(memoryScope, scopeId(scope), scope.owner, revision,
         { ...value, reported: reported.slice(-20) }, db, { clearPrevious: true });
     }, connection);
@@ -166,8 +221,9 @@ export class MemoryStore {
     checkedScope(scope);
     checkedFact(fact);
     if (!source?.sessionId || !source.runId) throw new SuperAgentError(400, 'invalid_memory_source');
+    if (containsMemorySecret(sourceKey(source))) throw new SuperAgentError(400, 'memory_contains_secret');
     return this.documents.transaction(async db => {
-      const { revision, value } = await this.read(scope, db, true);
+      const { revision, value } = await this.read(scope, db);
       const key = sourceKey(source);
       const seen = value.processed[key] ?? [];
       const digest = createHash('sha256').update(fact.text).digest('hex').slice(0, 32);
@@ -188,11 +244,11 @@ export class MemoryStore {
   async forget(scope: Scope, id: string, by?: MemorySource): Promise<boolean> {
     checkedScope(scope);
     return this.documents.transaction(async db => {
-      const { revision, value } = await this.read(scope, db, true);
+      const { revision, value } = await this.read(scope, db);
       const entries = value.entries.filter(entry => entry.id !== id);
       if (entries.length === value.entries.length) return false;
       await this.documents.write(memoryScope, scopeId(scope), scope.owner, revision, { ...value, entries }, db, { clearPrevious: true });
-      await this.record(scope, db, by, [], value.entries.filter(entry => entry.id === id));
+      await this.record(scope, db, by && !containsMemorySecret(sourceKey(by)) ? by : undefined, [], value.entries.filter(entry => entry.id === id));
       return true;
     });
   }
@@ -201,9 +257,11 @@ export class MemoryStore {
     connection?: TransactionContext): Promise<void> {
     checkedScope(scope);
     if (!key || key.length > 200) throw new SuperAgentError(400, 'invalid_memory_progress');
+    if (containsMemorySecret(key) || containsMemorySecret(sourceKey(progress))) return;
     await this.documents.transaction(async db => {
-      const { revision, value } = await this.read(scope, db, true);
-      value.progress[key] = { ...progress, updatedAt: this.clock() };
+      const { revision, value } = await this.read(scope, db);
+      value.progress[key] = { sessionId: progress.sessionId, runId: progress.runId,
+        ...(progress.summary === undefined ? {} : { summary: redactMemoryText(progress.summary) }), updatedAt: this.clock() };
       await this.documents.write(memoryScope, scopeId(scope), scope.owner, revision, value, db, { clearPrevious: true });
     }, connection);
   }

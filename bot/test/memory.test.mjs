@@ -12,6 +12,11 @@ test('notes reach every later work, survive a restart and a new definition, and 
   const runtime = { check() {}, async turn(x) { seen.push(x.data.notes); return { thread: 't-' + x.key, kind: 'reply', text: 'ok' }; } };
   let store = new SqliteDocumentStore(db), host = new BotHost(store, runtime);
   t.after(() => store.close());
+  for (const file of ['MEMORY.md', 'memory/extra.md']) {
+    await assert.rejects(host.install({ ...bundle, files: { ...bundle.files, [file]: 'api_key=synthetic-value' } }),
+      { status: 400, code: 'memory_contains_secret' });
+  }
+  assert.deepEqual(await host.listInstalled(), []);
   const { version } = await host.install(bundle);
   const run = async work => { await host.submit(name, work, 'e', 'hi'); await host.drain(name, work); };
   await run('first');

@@ -9,6 +9,7 @@ export * from './timer-delivery.js';
 export * from './deferred.js';
 export * from './memory-core.js';
 export * from './memory.js';
+export * from './memory-secret.js';
 export * from './outbox.js';
 export * from './effects.js';
 export * from './run.js';

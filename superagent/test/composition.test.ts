@@ -297,3 +297,21 @@ test('X07: onOutcome gets the live Run lease, so a business write it fences stop
   await agent.drain(scope);
   assert.deepEqual(checks, [true, false]);
 });
+
+test('a secret in one learned fact does not lose the reply or the other facts', async () => {
+  const store = new MemoryDocumentStore(), transport = new RecordingTransport();
+  const agent = new SuperAgent({ store, instanceId: 'mixed-memory', scopes: [scope], outbox: transport,
+    definition: definition(async () => ({
+      state: 'completed', reply: { recipient: 'owner', body: 'done' },
+      memory: [{ text: 'password=synthetic-value' }, { text: 'canary first' }], summary: '密码：synthetic-value',
+    })) });
+  await agent.submit(scope, event('mixed'));
+  await agent.drain(scope);
+  await agent.dispatchOutbox();
+  assert.equal((await agent.events.get(scope, 'mixed'))?.state, 'done');
+  assert.deepEqual(transport.sends.map(message => message.body), ['done']);
+  assert.deepEqual((await agent.memory.context(scope)).entries.map(entry => entry.text), ['canary first']);
+  for (const name of ['superagent-memory', 'superagent-memory-history']) {
+    assert.doesNotMatch(JSON.stringify(store.snapshot(name)), /synthetic-value/);
+  }
+});
