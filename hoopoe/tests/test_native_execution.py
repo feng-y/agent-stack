@@ -11,6 +11,14 @@ import test_pipeline as fixtures
 
 
 class NativeExecutionRoutingTests(unittest.TestCase):
+    def test_matching_request_id_does_not_prove_task_identity(self):
+        from test_delivery_continuation import native_socket
+        with TemporaryDirectory() as d:
+            path = Path(d)/"host.sock"
+            with native_socket(path, lambda req: {"task": {"id": "other:work"}}):
+                with self.assertRaisesRegex(Conflict, "Task"):
+                    native_execution.local_request(path, {"op": "state", "task": "mine:work"})
+
     def test_explicit_direct_binding_fences_legacy_launch_and_keeps_task_identity(self):
         with TemporaryDirectory() as d:
             root=handoff.create(Path(d)/"goals","task","Rook","Runtime",

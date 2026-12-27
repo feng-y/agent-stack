@@ -17,8 +17,9 @@ from pathlib import Path
 from .bridge import HC, HCError
 from .store import Conflict, Store, decode, engine, environment_evidence_matches, native_prompt, route_epoch
 
-CHECKS = (("git", "diff"), ("git", "log"), ("git", "status"), ("git", "show"), ("python3", "-m", "pytest"),
-          ("python3", "-m", "unittest"), ("pytest",), ("node", "--test"), ("npm", "test"))
+from .acceptance import TEST_COMMANDS
+
+CHECKS = (("git", "diff"), ("git", "log"), ("git", "status"), ("git", "show")) + TEST_COMMANDS
 TAIL = 6000
 ENVIRONMENT_CLI, ENVIRONMENT_GUARD = "agent_environment.py", "rm-root-guard.py"
 # Each Pipeline operation and the Todo authorities that admit it.
@@ -180,7 +181,7 @@ def _plan_host(req):
 def dispatch_basis(req):
     from . import chief_dispatch
     with closing(managed_store(req["root"])) as store:
-        return chief_dispatch.basis(store, req["todo"], req["operationId"], req["goal_revision"])
+        return chief_dispatch.basis(store, req["todo"], req["operationId"], req["goal_revision"], review=req.get("review") is True)
 
 
 def dispatch(req):
@@ -343,6 +344,11 @@ def brief(req):
     # A native Worker commits, so its worktree is compared with where it started.
     workspaces += [{"path": w["path"], "base": w["base"], **git_evidence(w["path"], w["base"])}
                    for w in store.rows("SELECT path,base FROM worktrees WHERE todo_id=? AND state='owned'", (req["todo"],))]
+    from . import chief_review
+    try:
+        review = chief_review.collect(store, req["todo"])
+    except (Conflict, OSError, subprocess.TimeoutExpired) as exc:
+        review = {"error": str(exc)}
     authority = store.todo(req["todo"])["authority"]
     environment_facts = grants(store, req["todo"]) if "environment" in authority else []
     from . import rook
@@ -350,6 +356,7 @@ def brief(req):
     return {**({"rook": {k: spec[k] for k in ("task", "status", "spec_version", "spec_confirmed", "error", "spec")}} if spec else {}),
             "generation": store.profile()["generation"], "inspect": inspect_todo(store, req["todo"], include_learning=True), "environment": environment_facts,
             "replies": [{**r, "body": r["body"][-4000:]} for r in replies], "workspaces": workspaces,
+            **({"localReview": review} if review else {}),
             "native": chief_dispatch.native(store, req["todo"])}
 
 

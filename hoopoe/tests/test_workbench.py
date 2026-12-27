@@ -112,6 +112,8 @@ class WorkbenchTest(unittest.TestCase):
             inspected = invoke("--root", str(root), "inspect", "work", env=env, check=True)
             detail = json.loads(inspected.stdout)
             self.assertEqual(detail["pipeline"]["id"], browser["pipeline"])
+            self.assertEqual([c["text"] for c in detail["todo"]["criteria"]],
+                             ["Keep the acceptance record", "Show the current commit"])
             self.assertEqual(detail["todo"]["authority"], [])
             self.assertEqual(detail["worktrees"], [])
             with closing(sqlite3.connect(f"file:{root/'chief.db'}?mode=ro", uri=True)) as db:

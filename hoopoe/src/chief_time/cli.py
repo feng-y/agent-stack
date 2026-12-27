@@ -560,7 +560,7 @@ GROUPS = {
     "看状态": "goals status page brief inspect history ui-state schema-status discover survey survey-watch survey-watch-status survey-read survey-status survey-assess",
     "任务": "add update goal-propose goal-confirm goal-discard goal-accept criterion-check ask answer topic-add topic-update topic-show topics phase-set work-item-set fact-record handoff thread-status transfer-todo",
     "主控": "activate mode start stop attach takeover driver start-driver rollout-driver tick timer claim settle recover-wake reconcile-wake",
-    "派活给 Agent": "launch send bind unbind adopt recover-plan recover-worker worker-inbox reconcile-action resolve-effect",
+    "派活给 Agent": "launch send bind unbind adopt recover-plan recover-worker worker-check worker-inbox reconcile-action resolve-effect",
     "对话": "chat group group-sync group-members group-message say post mail respond coordinate mention ack",
     "执行入口": "runtimes runtime-choices runtime-select runtime-register runtime-pin runtime-bindings magpie-connect profiles profile-add native-execution",
     "授权": "grant-environment revoke-environment grant-mr revoke-mr permission-show grant-permission revoke-permission dispatch-permission-show",
@@ -594,6 +594,7 @@ def parser():
     p=cmd("activate");p.add_argument("--terminal",default=os.environ.get("HC_TERMINAL_ID"))
     p.add_argument("--auto",action="store_true");p.add_argument("--replace",action="store_true")
     p=cmd("mode","mode"); p.add_argument("--generation",type=int)
+    cmd("worker-check")
     cmd("status");cmd("page");cmd("brief");cmd("inspect","id")
     cmd("goals");cmd("pi-extension-path");cmd("core-peer");cmd("core-peer-id")
     p=cmd("open-web");p.add_argument("--start-file",type=Path)
@@ -739,6 +740,7 @@ def parser():
     p=cmd("recover-wake","wake","evidence");p.add_argument("--generation",type=int,required=True)
     p=cmd("reconcile-wake","wake","evidence");p.add_argument("--not-delivered",action="store_true",required=True)
     p=cmd("send","id","address","message");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake");p.add_argument("--intent-ref");p.add_argument("--repair-of",help="create a new same-Worker attempt from the current reported Dispatch")
+    p.add_argument("--review-json",help="one review batch for --repair-of: {sha,comments:[{path,line,body}]}")
     p=cmd("launch","id");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake");p.add_argument("--cwd",required=True);p.add_argument("--on");p.add_argument("--intent-ref");p.add_argument("--model")
     group=p.add_mutually_exclusive_group(required=False);group.add_argument("--argv-json");group.add_argument("--profile");group.add_argument("--runtime-role");group.add_argument("--development-bot",action="store_true")
     p=cmd("reconcile-action","action","state","evidence")
@@ -923,6 +925,13 @@ def main():
             group_chat.human_only(s)
         if s.profile()["transfer_id"] and c not in deployment.READONLY_AFTER_EXPORT:
             raise Conflict("profile exported; source is fenced")
+        if c=="worker-check":
+            from .launch_readiness import check_worker
+            reconcile_launches(s,h)
+            identity.reconcile(s,h)
+            result=check_worker(s,h)
+            out(result)
+            return 0 if result["ok"] else 2
         if c=="doctor":
             out(deployment.doctor(s,h,a.runtime_profile));return 0
         if c=="profile-export":
@@ -1412,13 +1421,21 @@ def main():
                     raise Conflict("Worker ownership is not verified")
                 from . import delivery
                 from .development_bot import instruction
+                if a.review_json is not None:
+                    from .dispatch_receipts import review_message
+                    if not a.repair_of:
+                        raise Conflict("--review-json requires --repair-of")
+                    batch=json.loads(a.review_json)
+                    a.message+="\n\n"+review_message(batch)
                 delivery.check_review_dispatch(s,delivery.Transport(),m["member_id"],a.message)
                 intent={"message":instruction(s,a.id,m["member_id"],a.message)}
                 if a.repair_of:
                     intent["repair_of"]=a.repair_of
+                    if a.review_json is not None:intent["review"]=batch
             else:
                 from . import launch_config
                 pinned=None
+                check=False
                 if not recovery_launch and not getattr(a,"argv_json",None) and not getattr(a,"profile",None) and not getattr(a,"runtime_role",None) and not getattr(a,"development_bot",False):
                     from . import runtime_catalog
                     if not runtime_catalog.bindings(s.root).get("development"):
@@ -1436,7 +1453,9 @@ def main():
                     argv=pinned["argv"]
                     if use_bot:
                         from .development_bot import bootstrap
-                        argv=bootstrap(pinned)
+                        check=pinned.get("source") in ("native","magpie") and bool(s.row(
+                            "SELECT 1 FROM worktrees WHERE todo_id=? AND path=? AND state='owned'",(a.id,a.cwd)))
+                        argv=bootstrap(pinned, s.root if check else None)
                 else:
                     argv=s.launch_profile(a.profile) if a.profile else json.loads(a.argv_json)
                 if not isinstance(argv,list) or not argv or any(not isinstance(v,str) for v in argv):
@@ -1454,6 +1473,7 @@ def main():
                 if a.profile:intent["profile"]=a.profile
                 if pinned:intent["runtime"]={"role":a.runtime_role,**{k:v for k,v in pinned.items() if k!="argv"}}
                 if use_bot and not recovery_launch:
+                    if check:intent["worker_check"]=True
                     intent["dispatch_receipts"]=1
                     from .development_bot import for_task
                     intent["bot"]=for_task(s.root)

@@ -48,7 +48,12 @@ def local_request(path, request):
         raise Conflict("native command response did not match its request")
     if result.get("ok") is not True:
         raise Conflict(result.get("error") or "native command refused")
-    return result.get("data")
+    data = result.get("data")
+    if request.get("op") == "state":
+        task = data.get("task") if isinstance(data, dict) else None
+        if not isinstance(task, dict) or not task.get("id") or task["id"] != request.get("task"):
+            raise Conflict("native state does not match the requested Task")
+    return data
 
 
 def owned_root(s,todo,path):

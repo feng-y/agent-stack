@@ -1307,10 +1307,15 @@ class Store:
             raise Conflict("unmet dependency")
         if status == "completed":
             from .pipeline import guard_completion
-            guard_completion(self, t, new)
+            from . import chief_review
+            asking = generation is not None and not proven.chief_may_accept(self, t)
+            local = chief_review.record_stages(self, t, asking=asking)
+            guard_completion(self, t, new, awaiting_user=local and asking)
+            if local:
+                new["revision"] = self.todo(todo_id)["revision"]
             if confirm_revision is not None or criteria!=kept or any(new[k]!=t[k] for k in ("goal","spec_ref","authority")):
                 raise Conflict("change the Goal first; its new revision needs its own evidence")
-            if generation is not None and not proven.chief_may_accept(self,t):
+            if asking:
                 self._ask_acceptance(t,generation,evidence,delivery,write_key)
                 return
             rows=proven.current(self,t)
@@ -1534,7 +1539,7 @@ class Store:
                         raise Conflict("recovery Worker did not establish a new binding")
                 else:self._bind(a["todo_id"],binding,worktree)
                 result="bound"
-                kind="worker.ready" if native_status in ("idle","done") else "worker.associated"
+                kind="worker.ready" if native_status in ("idle","done") and not intent.get("worker_check") else "worker.associated"
                 payload={"action":action_id,"address":binding["address"],"worktree":worktree,"status":native_status}
             else:
                 result="failed"
@@ -1877,9 +1882,11 @@ class Store:
                 if not bound or decode(bound["binding"])!=target:
                     raise Conflict("worker identity is not bound to this todo")
                 wid=bound["worker_id"];sid=bound["native_session"]
+                from .launch_readiness import require_check
+                require_check(self,todo_id,wid,sid)
                 if "repair_of" in intent:
                     from .dispatch_receipts import guard_repair
-                    guard_repair(self,todo_id,wid,intent["repair_of"])
+                    guard_repair(self,todo_id,wid,intent["repair_of"],review=intent.get("review"))
             association=None
             if reply_to:
                 if kind!="send" or intent.get("reply_to")!=reply_to or not wake_id:
@@ -2039,6 +2046,8 @@ class Store:
                 bound=self.row("SELECT binding FROM workers WHERE todo_id=? AND address=? AND route_state='bound'",(a["todo_id"],target["address"]))
                 if not bound or decode(bound["binding"])!=target:
                     raise Conflict("worker identity no longer bound")
+                from .launch_readiness import require_check
+                require_check(self,a["todo_id"],a["worker_id"],a["native_session"])
                 pending = decode(a["intent"])
                 if "ciFeedback" in pending or "ciRepair" in pending:
                     from .dispatch_receipts import guard_ci_feedback
@@ -2047,7 +2056,7 @@ class Store:
                                       repair_of=pending.get("repair_of"), prepared_action_id=action_id)
                 if "repair_of" in pending:
                     from .dispatch_receipts import guard_repair
-                    guard_repair(self,a["todo_id"],a["worker_id"],pending["repair_of"],ignore=action_id)
+                    guard_repair(self,a["todo_id"],a["worker_id"],pending["repair_of"],ignore=action_id,review=pending.get("review"))
             if a["kind"]=="launch":
                 intent=decode(a["intent"])
                 from .pipeline import guard_development_launch

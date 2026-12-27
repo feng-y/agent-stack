@@ -351,13 +351,14 @@ function TaskCreator({machine,channel,disabled,store,created,openImmediately,onC
   const [sending,setSending]=useState(false);
   const [feedback,setFeedback]=useState('');
   const locked=useRef(false);
-  const fields=[['title','任务名'],['goal','交付目标'],['acceptance','验收条件']] as const;
+  const fields=[['title','任务名'],['goal','交付目标']] as const;
   const pipeline = queued?.form.pipeline || data.pipeline || options?.defaultPipeline || '';
   const botVersions = options?.developmentBotVersions ?? [];
-  const supportsBot = data.scope === 'develop';
+  const launch = data.scope === 'superagent';
+  const supportsBot = data.scope === 'develop' || launch;
   const selectedBot = supportsBot ? data.bot ?? '' : '';
   const botUnavailable = Boolean(selectedBot && !botVersions.some(bot => bot.id === selectedBot));
-  const canSubmit = !disabled && !sending && (queued || (!down && !botUnavailable && options?.pipelines.some(p=>p.id===pipeline)));
+  const canSubmit = !disabled && !sending && (!launch || pipeline === 'standard-delivery@1') && (queued || (!down && !botUnavailable && options?.pipelines.some(p=>p.id===pipeline)));
   return <>
     {!openImmediately && <button type="button" className="peer-create-task" disabled={disabled} aria-haspopup="dialog"
       onClick={()=>{dialog.current?.showModal();setOpen(true);}}>交办任务</button>}
@@ -379,19 +380,23 @@ function TaskCreator({machine,channel,disabled,store,created,openImmediately,onC
           reportCreateError(e);
         } finally { locked.current=false;setSending(false); }
       }}>
-        <p className="peer-muted">所属 Core：{machine==='local'?'本机':machine} · 项目 {channel}。创建不会启动 Agent。</p>
+        <p className="peer-muted">所属 Core：{machine==='local'?'本机':machine} · 项目 {channel}。{launch ? "创建后由默认 Codex 主控自动派发，不含合入或上线。" : "创建不会启动 Agent。"}</p>
         {fields.map(([name,label])=><label key={name}>{label}
           <input required disabled={!!queued} value={data[name]} maxLength={name==='title'?200:2000}
             onChange={e=>setData({...data,[name]:e.target.value})}/></label>)}
+        <label>验收条件（每行一条）
+          <textarea required disabled={!!queued} rows={3} maxLength={2000} value={data.acceptance}
+            onChange={e=>setData({...data,acceptance:e.target.value})}/></label>
         {down ? <p role="status">当前 Core 的任务模板暂不可读。 <button type="button" className="ct-button" onClick={()=>reload(v=>v+1)}>重试</button></p>
           : !options && <p role="status">正在读取任务模板…</p>}
-        <label>交付 Pipeline<select disabled={!!queued || down || !options} value={pipeline} onChange={e=>setData({...data,pipeline:e.target.value})}>
+        <label>交付 Pipeline<select disabled={!!queued || down || !options} value={pipeline} onChange={e=>setData({...data,pipeline:e.target.value,...(launch?{scope:'develop'}:{})})}>
           {pipeline && !options?.pipelines.some(p=>p.id===pipeline) && <option value={pipeline}>{pipeline}</option>}
           {options?.pipelines.map(p=><option key={p.id} value={p.id}>{p.name} · {p.id}</option>)}
         </select></label>
         <label>范围<select disabled={!!queued} value={data.scope} onChange={e=>setData({...data,scope:e.target.value,bot:''})}>
           <option value="observe">仅登记，不授予执行权限</option>
           <option value="develop">允许独立 worktree、派发和交互，不含合入或上线</option>
+          <option value="superagent" disabled={pipeline !== 'standard-delivery@1'}>创建并启动 · Codex 主控与原生开发 Worker</option>
         </select></label>
         {supportsBot && (botVersions.length > 0 || selectedBot) ? <label>由谁来做<select
           value={selectedBot} disabled={!!queued || down || !options} onChange={e=>setData({...data,bot:e.target.value})}>
@@ -401,7 +406,7 @@ function TaskCreator({machine,channel,disabled,store,created,openImmediately,onC
         </select></label> : supportsBot && !down && options?.developmentBot && <p className="peer-muted">由开发 Bot 做。</p>}
         {supportsBot && botUnavailable && !queued && <p role="status">该版本已不可选，请重新选择或改用开发 Bot。</p>}
         {feedback && <p role="status">{feedback}</p>}
-        <button type="submit" className="ct-button" disabled={!canSubmit}>{queued?'核对或用原编号重试':'创建任务（不启动）'}</button>
+        <button type="submit" className="ct-button" disabled={!canSubmit}>{queued?'核对或用原编号重试':launch?'创建并启动':'创建任务（不启动）'}</button>
       </form>
     </dialog>
   </>;

@@ -236,6 +236,9 @@ def create(catalog, name, project, title, source=None, chief_argv=None, pipeline
             if initial_todo:
                 s.create_todo(owner_todo_id, initial_todo["goal"], initial_todo["acceptance"], initial_todo["authority"],
                               auto=bool(initial_todo["authority"]),project=project)
+                if (metadata or {}).get("superagentChief"):
+                    atomic_json(staged / "engine.json", {"engine": "superagent"})
+                    s.engage_superagent()
                 for note in initial_todo.get("notes", []):
                     s.note(*note)
         if runtime_bindings:

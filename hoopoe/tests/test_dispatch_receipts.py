@@ -2,8 +2,9 @@ from contextlib import closing, ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+import os
 import subprocess
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 
 from chief_time import deployment, dispatch_receipts, group, handoff, pipeline, pipeline_proofs, delivery
 from chief_time.store import Store, Conflict, now
@@ -38,7 +39,7 @@ class DispatchReceiptTests(unittest.TestCase):
                 self.assertIn("restore",[e["id"] for e in s.claim(wake,gen)])
                 rev=s.todo("work")["revision"]
                 target={"cwd":path,"machine":None}
-                s.prepare_action(gen,"work",rev,"launch", "launch", target,{"argv":["claude"],"dispatch_receipts":1},wake)
+                s.prepare_action(gen,"work",rev,"launch", "launch", target,{"argv":["claude"],"dispatch_receipts":1,"worker_check":True},wake)
                 s.begin_action("launch",gen)
                 status=lambda: dispatch_receipts.project(s,"work")[0]["state"]
                 self.assertEqual(status(),"start_unconfirmed")
@@ -54,7 +55,30 @@ class DispatchReceiptTests(unittest.TestCase):
                 w=m["binding"]
                 aid="a"*40
                 rev=s.todo("work")["revision"]
+                from chief_time.launch_readiness import check_worker
+                with self.assertRaisesRegex(Conflict,"Worker not ready"):
+                    s.prepare_action(gen,"work",rev,aid,"send",w,{"message":"Implement fixture"},wake)
+                h=Mock()
+                h.checked.return_value={"cwd":path,"labels":{"chief.profile":s.profile()["id"],
+                    "chief.role":"worker","chief.member":m["member_id"],"chief.todo":"work"}}
+                with patch.dict(os.environ,{"HC_TERMINAL_ID":"other"}),self.assertRaises(Conflict):
+                    check_worker(s,h)
+                with patch.dict(os.environ,{"HC_TERMINAL_ID":"t-dev"}):
+                    self.assertFalse(check_worker(s,h)["ok"])
+                    old_cwd=os.getcwd()
+                    try:
+                        os.chdir(path)
+                        with patch.dict(os.environ,{"PATH":"/nonexistent"}):
+                            self.assertFalse(check_worker(s,h)["ok"])
+                        with self.assertRaisesRegex(Conflict,"git or worktree unavailable"):
+                            s.prepare_action(gen,"work",rev,aid,"send",w,{"message":"Implement fixture"},wake)
+                        self.assertEqual(check_worker(s,h)["head"],sha)
+                    finally:
+                        os.chdir(old_cwd)
                 s.prepare_action(gen,"work",rev,aid,"send",w,{"message":"Implement fixture"},wake)
+                with patch("chief_time.lifecycle.checkout_facts",return_value=None):
+                    with self.assertRaisesRegex(Conflict,"checkout changed"):
+                        s.begin_action(aid,gen)
                 s.begin_action(aid,gen)
                 def input_(session,body):
                     records=[{"kind":"input","body":group.marked(body,"chief-msg",aid),
@@ -247,7 +271,14 @@ class DispatchReceiptTests(unittest.TestCase):
                 self.assertEqual((observed["dispatch"],observed["state"]),(repair,"candidate_reported"))
                 with self.assertRaisesRegex(Conflict,"current reported Dispatch"):
                     send("superseded",{"message":"ignore new attempt","repair_of":"launch"})
-                send(repair2,{"message":"revise again","repair_of":repair})
+                batch={"sha":second,"comments":[{"path":"a.py","line":5,"body":"handle null"},
+                                               {"path":"b.py","line":9,"body":"test null"}]}
+                with self.assertRaisesRegex(Conflict,"reported candidate"):
+                    send("stale",{"message":"stale","repair_of":repair,"review":{**batch,"sha":first}})
+                intent={"message":dispatch_receipts.review_message(batch),"repair_of":repair,"review":batch}
+                send(repair2,intent)
+                with self.assertRaises(Conflict):
+                    send("duplicate",intent)
                 subprocess.run(["git","commit","--allow-empty","-m","next revision"],cwd=p,
                                check=True,stdout=subprocess.DEVNULL)
                 third=subprocess.check_output(["git","rev-parse","HEAD"],cwd=p,text=True).strip()

@@ -36,6 +36,7 @@ cp hoopoe/superagent-host/{package.json,apps.ts,host.ts,chief.ts,chief.md,superv
 # Install only committed sources and the just-built Web bundle. Old setuptools build/
 # trees can otherwise reinsert a previous version's hashed assets into a new wheel.
 git archive "$commit" hoopoe | tar -x -C "$build/source"
+git show "$commit:superagent/environment/worker_check.py" > "$build/source/hoopoe/src/chief_time/worker_check.py"
 cp -R hoopoe/src/chief_time/web_dist "$build/source/hoopoe/src/chief_time/"
 "$python" -m pip wheel --no-index --no-build-isolation --no-deps --wheel-dir "$build/bundle/wheel" "$build/source/hoopoe"
 cp hoopoe/core/package.json "$build/bundle/core/"
@@ -53,7 +54,7 @@ with zipfile.ZipFile(wheel) as z:
     if (not wheel.name.endswith("-py3-none-any.whl") or "Requires-Dist" in metadata or
             dict(entries["console_scripts"]) != {"chief-time":"chief_time.cli:legacy_main","hoopoe-cli":"chief_time.cli:main"}):
         raise SystemExit("update the standalone installer for the new wheel contract")
-    required={"chief_time/web_dist/index.html","chief_time/web_dist/.vite/manifest.json",
+    required={"chief_time/worker_check.py","chief_time/web_dist/index.html","chief_time/web_dist/.vite/manifest.json",
               "chief_time/core_peer.py","chief_time/pipeline.py"}
     if not required.issubset(z.namelist()):
         raise SystemExit("wheel missing Web/Pipeline/Core sources")

@@ -490,6 +490,11 @@ def supervise_superagent(s,lock,with_core=False):
     host=Path(os.environ.get("CHIEF_SUPERAGENT_HOST") or skill_path()/"superagent-host"/"host.ts")
     env=dict(os.environ,CHIEF_PYTHON=sys.executable,PYTHONPATH=os.pathsep.join(filter(None,[str(Path(__file__).resolve().parents[1]),os.environ.get("PYTHONPATH")])))
     env["CHIEF_SUPERAGENT_SKILL"]=str(skill_path()/"SKILL.md")
+    from . import handoff
+    env.pop("CHIEF_CODEX_PROFILE", None)
+    if handoff.meta(s.root).get("superagentChief"):
+        env.update(CHIEF_SUPERAGENT_RUNTIME="codex", CHIEF_CODEX_BIN=sys.executable,
+                   CHIEF_CODEX_PROFILE=str(s.root))
     delay=1
     while not core_gone(0) and s.profile()["mode"]!="stopped" and engine(s.root)=="superagent":
         began=time.monotonic()
