@@ -168,7 +168,7 @@ try {
   assert.deepEqual(Object.keys(bot).sort(), ['id', 'name', 'version']);
   await dialog.getByLabel('任务名').fill('Workbench fixture task');
   await dialog.getByLabel('交付目标').fill('Document the sample behavior');
-  await dialog.getByLabel('验收条件').fill('Keep the acceptance record');
+  await dialog.getByLabel('验收条件').fill('Keep the acceptance record\nShow the current commit');
   const creating = response('tasks', 'POST');
   await dialog.getByRole('button', { name: '创建任务（不启动）' }).click();
   const created = await read(creating);
