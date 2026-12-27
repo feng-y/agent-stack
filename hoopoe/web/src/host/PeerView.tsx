@@ -1555,16 +1555,25 @@ export function PeerComposer({ state, machine, goal, store, down, onSent, change
       if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw Error();
       append(draft + (draft ? '\n\n' : '') + '证据：' + url.href);
       setLink(null);
-    } catch { setFeedback('请填写不带凭据的完整 HTTP/HTTPS 链接。'); }
+    } catch { setNotice('请填写不带凭据的完整 HTTP/HTTPS 链接。'); }
   }
-  const [feedback, setFeedback] = useState('');
+  const [notice, setNotice] = useState<string | { messageId: string; state: string }>('');
+  let feedback: string;
+  if (typeof notice === 'string') {
+    feedback = notice;
+  } else {
+    const receiptState = state.messages.find(m => m.id === `input:${notice.messageId}`)?.state ?? notice.state;
+    feedback = task && receiptState === 'received'
+      ? 'Hoopoe 已收件，尚未确认 Worker 接手。'
+      : `已收到 Core 回执 · ${label(receiptState)}`;
+  }
   const busy = useRef(false);
   const [sending, setSending] = useState(false);
   const observed = pending && state.messages.some(m => m.id === `input:${pending.messageId}`);
   useEffect(() => {
     if (!observed || busy.current) return;
     store.remove(pk); store.remove(dk); setPending(null); setDraft(''); setRepair(null);
-    setFeedback('已在远端记录中确认收到。');
+    setNotice('已在远端记录中确认收到。');
   }, [observed, store, pk, dk, sending]);
   async function send() {
     if (busy.current || !draft.trim() || down || state.profile.frozen) return;
@@ -1576,14 +1585,12 @@ export function PeerComposer({ state, machine, goal, store, down, onSent, change
       const result = await deliver({ postMessage: payload => peers.message(machine, goal, state.served.profileId, payload) }, store, pk, input);
       if (result.kind === 'sent') {
         setPending(null); setDraft(''); setRepair(null); store.remove(dk);
-        setFeedback(task && result.state === 'received'
-          ? 'Hoopoe 已收件，尚未确认 Worker 接手。'
-          : `已收到 Core 回执 · ${label(result.state)}`);
+        setNotice(result);
       } else if (result.kind === 'unknown') {
-        setFeedback('尚未确认是否收到。先查远端记录，再用原消息 ID 重试。');
+        setNotice('尚未确认是否收到。先查远端记录，再用原消息 ID 重试。');
       } else {
         setPending(null);
-        setFeedback(`发送未完成（${result.kind === 'conflict' ? '状态冲突' : '远端拒绝'}）。`);
+        setNotice(`发送未完成（${result.kind === 'conflict' ? '状态冲突' : '远端拒绝'}）。`);
       }
       onSent(input.messageId);
     } finally { busy.current = false; setSending(false); }
