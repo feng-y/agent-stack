@@ -131,6 +131,47 @@ def worker_inbox_reconcile(req):
         return reconcile(store,req["receipts"])
 
 
+def workflow_goal_check(req, *, receipt=None):
+    """Pin a confirmed criterion and record source facts in the same inbox as other Goal events."""
+    from . import goal, web_api
+    root, binding = Path(req["root"]), req["goal"]
+    if (not root.is_absolute() or root.name != binding["profile"] or root.is_symlink()
+            or (root / "chief.db").is_symlink() or not (root / "chief.db").is_file()
+            or engine(root) != "superagent"):
+        raise Rejected("找不到本机的 SuperAgent Goal Profile")
+    with closing(web_api.open_store(root, write=receipt is not None)) as store:
+        check = goal.workflow_check(req.get("workflow"), req.get("bundleDigest"), req.get("inputs", {}))
+        def match():
+            profile = store.profile()
+            todo = store.row("SELECT status,reopened FROM todos WHERE id=?", (binding["todo"],))
+            live = goal.current(store, binding["todo"]) if todo else None
+            if (profile["transfer_id"] or not live or todo["status"] in ("completed", "cancelled")
+                    or store.transferred_out(binding["todo"]) or goal.work_revision(store, live) != binding["workRevision"]
+                    or not any(c["id"] == binding["criterion"] and c.get("workflow") == check for c in live["criteria"])):
+                return None
+            return {k: binding[k] for k in ("profile", "todo", "workRevision", "criterion")} | {
+                "profileId": profile["id"], "reopened": todo["reopened"], "bundleDigest": check["bundleDigest"]}
+        if receipt is None:
+            if selected := match():
+                return selected
+            raise Rejected("Goal 或检查点已变更，请重新读取")
+        with store.tx(allow_frozen=True):
+            if match() != binding:
+                return {"status": "stale"}
+            prefix = "workflow:" + receipt["runId"] + ":"
+            last = store.row("SELECT max(json_extract(payload,'$.sequence')) AS seq FROM inbox"
+                             " WHERE todo_id=? AND kind='workflow.receipt' AND id>=? AND id<?",
+                             (binding["todo"], prefix, prefix[:-1] + ";"))
+            if (last["seq"] or 0) < receipt["sequence"]:
+                store._event("workflow:" + receipt["id"], binding["todo"], "workflow.receipt", {
+                    **receipt, **binding, "workflow": req["workflow"]})
+    return {"status": "sent"}
+
+
+def workflow_receipt(req):
+    return workflow_goal_check(req, receipt=req["receipt"])
+
+
 def delivery_reconcile(req):
     """Read back forge, CI and Review facts without a Chief turn."""
     from contextlib import closing
@@ -896,6 +937,7 @@ OPS = {"poll": poll, "ack": ack, "brief": brief, "authorize": authorize, "send":
        "native_request": native_request, "native_decide": native_decide,
        "native_receipt": native_receipt, "worker_inbox_reconcile": worker_inbox_reconcile,
        "delivery_reconcile": delivery_reconcile, "pipeline_followup": pipeline_followup,
+       "workflow_goal_check": workflow_goal_check, "workflow_receipt": workflow_receipt,
        "dispatch_basis": dispatch_basis, "dispatch": dispatch, "dispatch_status": dispatch_status,
        "open_mr_basis": open_mr_basis, "open_mr": open_mr, "open_mr_status": open_mr_status,
        "update": update, "ask": ask, "withdraw_question": withdraw_question, "pipeline": pipeline, "pipeline_status": pipeline_status, "check": check}

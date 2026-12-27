@@ -3,6 +3,9 @@
 `goal_revisions` is the one store of goal, criteria, spec_ref and authority. Nothing here is a
 second status: the Goal state is derived from these rows and the Todo.
 """
+import hashlib
+import re
+
 from .store import Conflict, decode, encode, now
 
 DDL = """
@@ -39,21 +42,32 @@ PROVES_NOTHING = (("true",), (":",), ("echo",), ("printf",), ("sleep",), ("git",
 
 
 def items(acceptance, confirmed=()):
-    """Criteria as {text, check?}. Text alone keeps the check the user confirmed for the same text."""
-    rows = [{"text": x} if isinstance(x, str) else {k: x[k] for k in ("text", "check") if x.get(k)}
+    """Text alone preserves the check the user confirmed for the same criterion."""
+    rows = [{"text": x} if isinstance(x, str) else {k: x[k] for k in ("text", "check", "workflow") if x.get(k)}
             for x in ([acceptance] if isinstance(acceptance, str) else acceptance)]
     texts([r.get("text") for r in rows])
-    known = {c["text"]: c["check"] for c in confirmed if c.get("check")}
+    known = {c["text"]: {k: c[k] for k in ("check", "workflow") if k in c} for c in confirmed}
     for given, r in zip([acceptance] if isinstance(acceptance, str) else acceptance, rows):
         if isinstance(given, str) and r["text"] in known:
-            r["check"] = known[r["text"]]
+            r.update(known[r["text"]])
         argv = r.get("check")
+        workflow = r.get("workflow")
+        if workflow is not None and (argv or not isinstance(workflow, dict)
+                or set(workflow) != {"version", "bundleDigest", "inputsSha256"}
+                or not isinstance(workflow["version"], str) or not re.fullmatch(r"[a-z0-9][a-z0-9._-]*@v[1-9][0-9]*", workflow["version"])
+                or any(not isinstance(workflow[k], str) or not re.fullmatch(r"[0-9a-f]{64}", workflow[k])
+                       for k in ("bundleDigest", "inputsSha256"))):
+            raise Conflict("a Workflow criterion needs a published version, its content digest and an input digest")
         if argv is not None and (not isinstance(argv, list) or len(argv) > 64
                                  or any(not isinstance(a, str) or not a or "\0" in a for a in argv)):
             raise Conflict("a criterion's check is one command as a list of arguments")
         if argv and any((argv[0].rsplit("/", 1)[-1], *argv[1:len(p)]) == p for p in PROVES_NOTHING):
             raise Conflict("this check succeeds whatever the work looks like, so it proves nothing: " + " ".join(argv))
     return rows
+
+
+def workflow_check(version, bundle_digest, inputs):
+    return {"version": version, "bundleDigest": bundle_digest, "inputsSha256": hashlib.sha256(encode(inputs).encode()).hexdigest()}
 
 
 def criteria(acceptance, previous=()):

@@ -141,7 +141,7 @@ export class OutboxStore {
     return this.documents.transaction(action);
   }
 
-  async resolve(scope: Scope, messageId: string, outcome: 'sent' | 'failed', receipt?: unknown,
+  async resolve(scope: Scope, messageId: string, outcome: 'sent' | 'failed' | 'pending', receipt?: unknown,
     connection?: TransactionContext): Promise<boolean> {
     checkedScope(scope);
     return this.documents.transaction(async db => {
@@ -149,7 +149,7 @@ export class OutboxStore {
       const { revision, value } = await this.documents.readForUpdate<OutboxMessage | null>(outboxScope, indexId + ':' + messageId, scope.owner, () => null, db);
       if (!value || value.state !== 'unconfirmed') return false;
       await this.documents.write(outboxScope, indexId + ':' + messageId, scope.owner, revision, {
-        ...value, state: outcome, claim: undefined, receipt, updatedAt: this.clock(),
+        ...value, state: outcome, claim: undefined, receipt, ...(outcome === 'pending' ? { dueAt: this.clock() } : {}), updatedAt: this.clock(),
       }, db, { clearPrevious: true });
       return true;
     }, connection);
@@ -194,6 +194,8 @@ export class OutboxDispatcher {
     clock?: Clock;
     logger?: Logger;
     retryDelayMs?: number;
+    /** Keep trying. For this transport, 'failed' from status must prove the receiver did not record the message. */
+    durable?: boolean;
     /** Runs inside the same transaction as the durable sent receipt. */
     onSent?: (scope: Scope, message: OutboxMessage, db: TransactionContext) => Promise<void> | void;
   }) {}
@@ -217,8 +219,10 @@ export class OutboxDispatcher {
               await this.options.outbox.sent(scope, message.messageId, message.claim.id, result.receipt, db);
               await this.options.onSent?.(scope, message, db);
             });
+          } else if (this.options.durable && !result.retryable) {
+            await this.options.outbox.unconfirmed(scope, message.messageId, message.claim.id);
           } else await this.options.outbox.failed(scope, message.messageId, message.claim.id, result.retryable, result.error,
-            3, this.options.retryDelayMs ?? 300_000);
+            this.options.durable ? Infinity : 3, this.options.retryDelayMs ?? 300_000);
         } catch (error) {
           // The receiver may have accepted it. Mark unknown and let status() decide.
           await this.options.outbox.unconfirmed(scope, message.messageId, message.claim.id,
@@ -231,7 +235,10 @@ export class OutboxDispatcher {
   async reconcile(): Promise<void> {
     for (const scope of await this.options.scopes()) {
       for (const message of (await this.options.outbox.list(scope)).filter(item => item.state === 'unconfirmed')) {
-        const status = await this.options.transport.status(message);
+        const status = await this.options.transport.status(message).catch(error => {
+          (this.options.logger ?? console).error('superagent_outbox_status_failed', error);
+          return 'unknown' as const;
+        });
         if (status === 'sent') {
           // Resolution is a confirmed delivery, so it owes the same atomic report as a direct send.
           try {
@@ -243,7 +250,7 @@ export class OutboxDispatcher {
             // Rolled back to unconfirmed; the next reconcile pass retries both writes together.
             (this.options.logger ?? console).error('superagent_outbox_reconcile_failed', error);
           }
-        } else if (status === 'failed') await this.options.outbox.resolve(scope, message.messageId, 'failed');
+        } else if (status === 'failed') await this.options.outbox.resolve(scope, message.messageId, this.options.durable ? 'pending' : 'failed');
       }
     }
   }

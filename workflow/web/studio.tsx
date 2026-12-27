@@ -43,7 +43,7 @@ export type StudioProps = {
   api: WorkflowApi; draft: Definition; errors: string[]; known: Known; saved: Saved | undefined; template: TemplateKey | null; messages: Message[]; busy: boolean; models: ModelChoice;
   tab: Tab; onTab: (tab: Tab) => void; selected: string; onSelected: (id: string) => void; prompt: string; setPrompt: (text: string) => void; promptBox: RefObject<HTMLTextAreaElement | null>;
   simulation: Run | null; onSimulate: (scenarios: Record<string, Scenario>) => Promise<void>; onSend: () => void; onSettle: (index: number, apply: boolean) => void; onMemory: () => void;
-  onPublish: () => void; publishing: boolean; onRun: (version: number) => void; onEdit: (version: number) => void; onDefault: (version: number) => Promise<void>; toast: (text: string) => void;
+  onPublish: () => void; publishing: boolean; onRun: (version: number) => void; onExport: (version: number) => void; onEdit: (version: number) => void; onDefault: (version: number) => Promise<void>; toast: (text: string) => void;
 };
 
 export function Studio(p: StudioProps) {
@@ -90,9 +90,9 @@ function Debug({ api, draft, errors, simulation, onSimulate }: StudioProps) {
       <button type="button" className="primary" disabled={busy || errors.length > 0} onClick={() => void start()}>开始模拟</button></div></div><div className="card compact simulation">{simulation ? <RunView key={simulation.id} api={api} id={simulation.id}/> : <p className="hint">选好每个门禁的结果，然后开始。</p>}</div></div></div>;
 }
 
-function Versions({ draft, saved, valid, publishing, onPublish, onRun, onEdit, onDefault, toast }: StudioProps & { valid: boolean }) {
+function Versions({ draft, saved, valid, publishing, onPublish, onRun, onExport, onEdit, onDefault, toast }: StudioProps & { valid: boolean }) {
   return <div><div className="canvasbar"><span>版本与变更</span><span className="push"/><button type="button" className="primary" disabled={!valid || publishing} onClick={onPublish}>发布草稿</button></div><div className="sourcebody card"><h3>已发布版本</h3>
-    {saved?.versions.length ? [...saved.versions].reverse().map(v => <div key={v.n} className="wfrun"><strong>v{v.n} · {time(v.publishedAt)} {saved.default === v.n && <span className="pill green">当前默认</span>}</strong><span className="hint">{v.by} 发布 · {v.definition.nodes.length} 个节点 · 不可变</span><div className="row wrap"><button type="button" onClick={() => onRun(v.n)}>真实运行</button><button type="button" onClick={() => onEdit(v.n)}>基于版本编辑</button>
+    {saved?.versions.length ? [...saved.versions].reverse().map(v => <div key={v.n} className="wfrun"><strong>v{v.n} · {time(v.publishedAt)} {saved.default === v.n && <span className="pill green">当前默认</span>}</strong><span className="hint">{v.by} 发布 · {v.definition.nodes.length} 个节点 · 不可变</span><div className="row wrap"><button type="button" onClick={() => onRun(v.n)}>真实运行</button><button type="button" onClick={() => onEdit(v.n)}>基于版本编辑</button><button type="button" onClick={() => onExport(v.n)}>导出文件</button>
       <button type="button" onClick={() => { const list = changesOf(v.definition, draft); toast(list.length ? list.join(' · ') : `当前草稿与 v${v.n} 一致`); }}>比较草稿</button>{saved.default !== v.n && <button type="button" onClick={() => void onDefault(v.n)}>设为默认</button>}</div></div>)
       : <p className="hint">还没有发布过。发布后可以真实运行，也可以被其他 Workflow 调用。</p>}</div></div>;
 }

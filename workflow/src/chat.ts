@@ -1,3 +1,4 @@
+import { containsMemorySecret } from '@superagent/core';
 import { check, type Definition } from './definition.js';
 import { Refused, type WorkflowService } from './service.js';
 
@@ -6,15 +7,16 @@ export const WORKFLOW_BOT = 'workflow-bot';
 export type Ask = (request: string, input: Record<string, unknown>, history: unknown[]) => Promise<{ message: string; remembered: { id: string; text: string }[]; value: Record<string, unknown> }>;
 
 /** The Bot proposes and the compiler checks. A proposal that fails goes back once with its errors. Nothing is saved here. */
-export async function chat(service: WorkflowService, ask: Ask, message: { request: string; text: string; draft: Definition | null; history: unknown; runs?: string[] }) {
+export async function chat(service: WorkflowService, ask: Ask, message: { request: string; text: string; draft: Definition | null; history: unknown; threadId?: string; by?: string }) {
   const { request, text, draft, history } = message;
   if (typeof text !== 'string' || !text.trim() || !Array.isArray(history) || (draft !== null && (typeof draft !== 'object' || Array.isArray(draft)))) throw new Refused(400, '请写下要做什么');
-  if (message.runs !== undefined) {
-    if (!Array.isArray(message.runs) || !message.runs.length || message.runs.length > 32 ||
-        message.runs.some(id => typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id))) throw new Refused(400, '需要有效的运行记录');
+  if (message.threadId !== undefined) {
+    if (typeof message.threadId !== 'string' || !/^[a-f0-9]{32}$/.test(message.threadId) || !message.by)
+      throw new Refused(400, '需要有效的运行对话');
     // Only send state and numeric observations. Adapter arguments, answers and approval subjects stay on the host.
-    const progress = await Promise.all(message.runs.map(async id => {
-      const run = await service.run(id);
+    if (containsMemorySecret(text)) throw new Refused(400, '运行对话不能保存凭证');
+    const runs = await service.threadRuns(message.threadId, message.by);
+    const progress = runs.slice(-32).map(run => {
       return { workflow: run.workflow, mode: run.mode, status: run.status, at: run.at, updatedAt: run.updatedAt,
         steps: run.definition.nodes.flatMap(({ id, call }) => {
           const step = run.nodes[id]!;
@@ -23,8 +25,8 @@ export async function chat(service: WorkflowService, ask: Ask, message: { reques
           return [{ id, call, status: step.status, waits: step.waits, until: step.until,
             ...(m && { value: m.value, samples: m.samples }) }];
         }) };
-    }));
-    const answer = await ask(request, { request: text, progress }, history);
+    });
+    const answer = await ask(request, { request: text, progress }, []);
     return { message: answer.message, workflow: null, errors: [], remembered: [] };
   }
   const { ops } = await service.catalog(), older = new Set((await service.definitions()).flatMap(d => d.versions.filter(v => v.n !== d.default).map(v => `${d.id}@v${v.n}`)));

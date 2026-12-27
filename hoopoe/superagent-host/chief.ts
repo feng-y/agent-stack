@@ -154,17 +154,24 @@ export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () =
     if (todo === 'profile') return { state: 'completed', summary: 'Profile-level events have no Todo Chief' };
     const facts = await bridge({ op: 'brief', todo });
     if (facts.code !== 0) return { state: 'failed', retryable: true, error: 'brief: ' + facts.reply.message };
+    const current = facts.reply.inspect.todo;
+    const events = input.events.filter(event => {
+      if (event.kind !== 'workflow.receipt') return true;
+      const row = event.payload as { todo: string; payload: { workRevision: number; reopened: number | null } };
+      return row.todo === todo && row.payload.workRevision === current.work_revision && row.payload.reopened === current.reopened;
+    });
+    if (!events.length && input.events.length) return { state: 'completed', summary: 'Workflow receipt belongs to an earlier Goal' };
     const effects = await agent().effects.list(input.scope);
     const prompt = [soul, '# This turn', JSON.stringify({
-      todo, events: input.events.map((event: AgentEvent) => ({ eventId: event.eventId, kind: event.kind, payload: event.payload })),
+      todo, events: events.map((event: AgentEvent) => ({ eventId: event.eventId, kind: event.kind, payload: event.payload })),
       brief: facts.reply, effects: effects.map(brief),
     }, null, 1)].join('\n\n');
     let decision: Decision;
     try { decision = await chief.decide(input.sessionId, prompt, input.signal); }
     catch (error) { return { state: 'failed', retryable: true, error: 'chief: ' + (error as Error).message.slice(0, 500) }; }
 
-    const revision = facts.reply.inspect.todo.revision as number;
-    const goal_revision = facts.reply.inspect.todo.goal_revision;
+    const revision = current.revision as number;
+    const goal_revision = current.goal_revision;
     const intents: EffectIntent[] = [];
     const waits: RuntimeWait[] = [];
     const dropped: string[] = [];

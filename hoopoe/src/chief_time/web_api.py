@@ -719,14 +719,16 @@ def goal_dto(s, t):
         state = "running"  # proven, with Pipeline stages, a dependency or Rook still open
     return {"goalState": state, "evidenceSeen": acceptance.digest(rows) if acceptable else None,
             "goalDraft": goal_draft_dto(s, t["id"], t["goal_draft"]) if not gone else None,
-            "criteria": [{k: c.get(k) for k in ("id", "text", "check", "result", "method", "candidate", "why")} for c in rows]}
+            "criteria": [{**{k: c.get(k) for k in ("id", "text", "check", "result", "method", "candidate", "why")},
+                          **({"workflow": c["workflow"], "ref": c["ref"]} if c.get("workflow") else {})} for c in rows]}
 
 
 def goal_draft_dto(s, todo_id, d):
     """The whole of what the user would put in force: also the commands Core would run, the authority and who accepts."""
     return {"revision": d["revision"], "goal": d["goal"], "specRef": d["spec_ref"], "authority": d["authority"],
             "basis": d["basis"], "created": d["created"], "chiefAccepts": acceptance.grant(s, todo_id) is not None,
-            "criteria": [{"id": c["id"], "text": c["text"], "check": c.get("check")} for c in d["criteria"]]} if d else None
+            "criteria": [{**{k: c.get(k) for k in ("id", "text", "check")},
+                          **({"workflow": c["workflow"]} if c.get("workflow") else {})} for c in d["criteria"]]} if d else None
 
 
 def todo_dto(s, t, workers, rook_configured):

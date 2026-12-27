@@ -62,7 +62,8 @@ try {
   await thread.getByLabel('询问 Workflow Bot').fill('批准');
   await thread.getByRole('button',{name:'提问'}).click();
   await thread.getByText('等待人工确认').waitFor();
-  assert.deepEqual(question.runs,[root.id,root.nodes.step.childRun]);
+  assert.equal(question.threadId,root.id);
+  assert.deepEqual(question.history,[]);
   assert.equal((await api('runs/'+root.nodes.step.childRun)).nodes.step.waits,'approval');
   if (process.env.SHOTS) await thread.screenshot({path:join(process.env.SHOTS,'workflow-thread.png')});
   await click('批准',root.nodes.step.childRun);

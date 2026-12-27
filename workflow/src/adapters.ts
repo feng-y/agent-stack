@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
@@ -6,7 +8,7 @@ import { OPS, type Catalog, type Contract } from './definition.js';
 import { hash } from './engine.js';
 
 export type Call = { op: string; node: string; attempt: number; args: Record<string, unknown> };
-export type Adapters = { catalog: Catalog; commands: Record<string, string[]>; problem?: string };
+export type Adapters = { catalog: Catalog; commands: Record<string, string[]>; files?: Record<string, string[]>; protected?: string[]; problem?: string };
 const INTERNAL = /^(control\.|tool\.report@)/, NAME = /^[a-z0-9][a-z0-9.-]{0,60}@\d{1,4}$/, limit = 256 * 1024;
 export const BUILT_IN = 'git.checkout@1';
 
@@ -17,25 +19,41 @@ export const BUILT_IN = 'git.checkout@1';
 export async function readAdapters(file: string): Promise<Adapters> {
   let raw: string;
   try { raw = await readFile(file, 'utf8'); } catch { return { catalog: {}, commands: {} }; }
-  const catalog: Catalog = {}, commands: Record<string, string[]> = {};
+  const catalog: Catalog = {}, commands: Record<string, string[]> = {}, files: Record<string, string[]> = {}, protectedOps: string[] = [];
   const words = (v: unknown) => v !== null && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(x => typeof x === 'string' && x);
   try {
     for (const [key, value] of Object.entries((JSON.parse(raw) as { ops: Record<string, Record<string, unknown>> }).ops)) {
-      const { command, title, does, required = [], config = {}, in: input, out, approved } = value, fresh = !Object.hasOwn(OPS, key);
+      const { command, title, does, required = [], config = {}, in: input, out, approved, files: sources = [], protected: protectedOp = false } = value, fresh = !Object.hasOwn(OPS, key);
       if (!NAME.test(key) || INTERNAL.test(key) || !Array.isArray(command) || !command.length || command.some(c => typeof c !== 'string') || !isAbsolute(command[0])) throw Error(key + ': 需要绝对路径的 command');
       if (!fresh && (input || out || approved)) throw Error(key + ': 内置 op 的契约不能改');
       if (fresh) {
         if (typeof title !== 'string' || !words(input) || !words(out) || !Array.isArray(required) || typeof config !== 'object' || (approved && (!Array.isArray(approved) || !approved.every(k => k in (input as object)) || (input as Record<string, string>).approvalReceipt !== 'Approval'))) throw Error(key + ': 契约不完整');
         catalog[key] = { title, does: String(does ?? title), required, config, in: input, out, ...(approved ? { approved } : {}) } as Contract;
       }
+      if (!Array.isArray(sources) || !sources.every(path => typeof path === 'string' && isAbsolute(path))) throw Error(key + ': files 需要绝对路径');
+      if (typeof protectedOp !== 'boolean') throw Error(key + ': protected 需要布尔值');
+      if (protectedOp) protectedOps.push(key);
       commands[key] = command as string[];
+      files[key] = sources as string[];
     }
   } catch (error) { return { catalog: {}, commands: {}, problem: 'ops.json 不可用：' + (error as Error).message }; }
-  return { catalog, commands };
+  return { catalog, commands, files, protected: protectedOps };
 }
 
-/** Changes when the command or its contract changes, so a started run never meets another adapter. */
-export const adapterDigest = (op: string, command: string[] | undefined, contract: Contract) => op === BUILT_IN && !command ? 'built-in' : command ? hash(command, contract) : '';
+async function fileDigest(path: string) {
+  const digest = createHash('sha256');
+  for await (const chunk of createReadStream(path)) digest.update(chunk);
+  return digest.digest('hex');
+}
+
+/** An adapter revision pins the contract, arguments, executable and declared program dependencies. */
+export async function adapterDigest(op: string, command: string[] | undefined, contract: Contract, files: string[] = []) {
+  if (!command) return op === BUILT_IN ? 'built-in' : '';
+  try {
+    const programs = await Promise.all([command[0]!, ...files].map(fileDigest));
+    return hash(command.slice(1), programs, contract);
+  } catch { return ''; }
+}
 
 class NotStarted extends Error {}
 function program(argv: string[], input: string, timeout: number, env: NodeJS.ProcessEnv = process.env): Promise<{ code: number | null; out: string }> {

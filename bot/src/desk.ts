@@ -679,17 +679,28 @@ export class BotDesk {
       templates: BOT_TEMPLATES.map(({ id, name, job, sources, routines }) => ({ id, name, job, reads: sources.map(sourceLabel), wakes: routines.map(r => sayWhen(r.when)) })) };
   }
 
+  async threadMessages(id: string, threadId: string) {
+    return (await this.host.threadMessages(id, threadId)).flatMap(entry => {
+      try {
+        const { request } = JSON.parse(entry.text) as { request?: unknown };
+        return typeof request === 'string' ? [{ id: entry.id, question: request, answer: readAnswer(entry.answer).message }] : [];
+      } catch { return []; }
+    });
+  }
+
   /** One message to one Bot. Repeating a request id returns the same answer and remembers nothing twice. */
-  async turn(id: string, request: string, input: string, runtime: BotRuntimeChoice, model = '', options: { remember?: boolean; turnMs?: number } = {}): Promise<BotAnswer> {
+  async turn(id: string, request: string, input: string, runtime: BotRuntimeChoice, model = '', options: { remember?: boolean; turnMs?: number; thread?: string } = {}): Promise<BotAnswer> {
     if (!requestId.test(request)) throw new BotRefused(400, 'invalid request id');
-    const work = 'chat-' + request, own = this.builtin(id), host = this.with(runtime, options.turnMs);
-    const status = () => host.status(id, work, 'message').catch(() => null);
+    const work = options.thread ? 'thread-' + options.thread : 'chat-' + request;
+    const eventId = options.thread ? 'message:' + request : 'message';
+    const own = this.builtin(id), host = this.with(runtime, options.turnMs);
+    const status = () => host.status(id, work, eventId).catch(() => null);
     let now = await status();
     if (!now?.reply && !now?.waits.length && !now?.blocked) {
       try {
         await this.alone(async () => {
           if (own) { const next = this.bundle(id, own.name, own.role, runtime.agent, model), old = await this.installed(id); if (old?.version !== versionOf(next)) await host.install(next, old?.version); }
-          if (!now?.event) await host.submit(id, work, 'message', input);
+          if (!now?.event) await host.submit(id, work, eventId, input, { isolated: !!options.thread });
         });
       } catch (error) {
         const code = (error as Error).message;
@@ -701,12 +712,13 @@ export class BotDesk {
     if (now?.blocked) throw new BotRefused(503, now.blocked.includes('auth_unavailable') ? '执行入口还没有登录，请在这台机器上登录后重试。' : 'Bot 没有给出可用的结果。可以重新发送。');
     const said = now?.reply?.text ?? now?.waits[0]?.question;
     if (!said) throw new BotRefused(503, 'Bot 还在处理这条消息，请稍后重试。');
-    const { message, remember, value } = readAnswer(said), remembered: BotNote[] = [], clashes: Clash[] = [], known = await this.host.notes(id);
-    for (const fact of options.remember === false ? [] : remember) {
+    const { message, remember, value } = readAnswer(said), remembered: BotNote[] = [], clashes: Clash[] = [];
+    const known = options.thread || options.remember === false ? [] : await this.host.notes(id);
+    for (const fact of options.thread || options.remember === false ? [] : remember) {
       const old = fact.against && fact.against !== fact.text.trim() ? known.find(n => n.text === fact.against) : undefined;
       if (old) { const { workRef, ...note } = old; clashes.push({ old: { ...note, from: workRef === 'page' ? 'page' : 'talk' }, text: fact.text.trim(), everyone: old.everyone }); continue; }
       // A full memory or an overlong fact does not take the answer away.
-      const kept = await host.remember(id, work, 'message', fact.text, fact.everyone).catch(() => null);
+      const kept = await host.remember(id, work, eventId, fact.text, fact.everyone).catch(() => null);
       if (kept?.note && !kept.duplicate) { const { workRef: _w, ...note } = kept.note; remembered.push({ ...note, from: 'talk' }); }
     }
     return { message, remembered, clashes, value };

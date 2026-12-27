@@ -103,8 +103,10 @@ export interface CriterionDto {
   id: string;
   text: string;
   check: string[] | null; // the command Core runs for it; without one an independent Review judges it
+  workflow?: { version: string; bundleDigest: string; inputsSha256: string } | null;
   result: 'passed' | 'failed' | 'waived' | null; // null: no evidence for the current commit
-  method: 'command' | 'review' | 'person';
+  method: 'command' | 'review' | 'person' | 'workflow';
+  ref?: string | null;
   candidate: string | null;
   why: string | null;
 }
@@ -117,7 +119,7 @@ export interface GoalDraftDto {
   basis: string;
   created: Epoch;
   chiefAccepts: boolean; // confirming lets the Chief accept the result in the user's place
-  criteria: Pick<CriterionDto, 'id' | 'text' | 'check'>[];
+  criteria: Pick<CriterionDto, 'id' | 'text' | 'check' | 'workflow'>[];
 }
 
 /** What the user can do with a Task itself. Nothing is erased. */
