@@ -175,7 +175,7 @@ class TaskFeedbackTest(unittest.TestCase):
                 t=s.todo("work")
                 s.change_todo("work",t["revision"],status="active",mode="auto")
             msg={"recipient":"@task","profile":profile["id"],"messageId":"8"*32,"body":NOTE}
-            with installed_core(self.env(root,path)) as (_,read):
+            with installed_core(self.env(root,path)) as (launch,read):
                 accepted=read("messages",msg)
                 self.assertEqual(accepted["state"],"feedback_chief_queued")
                 with closing(Store(root)) as s:
@@ -193,6 +193,8 @@ class TaskFeedbackTest(unittest.TestCase):
                 self.assertEqual((done["state"],done["supervisionWake"]),("feedback_chief_settled",wake))
                 self.assertNotIn("verification",done)
                 self.assertEqual(read("messages",msg),done)
+                if os.environ.get("HOOPOE_TEST_BROWSER"):
+                    self.browser(launch,"--supervision")
 
     def test_unbound_task_intake_and_scope(self):
         with TemporaryDirectory() as d:
