@@ -17,6 +17,13 @@ test('Hoopoe bridge uses one Bot registry, exact Wait and deduped native turns',
   await writeFile(codex,'#!'+process.execPath+'\n'+
   "const fs=require('node:fs'); if(process.argv[2]==='mcp'){ console.log('[]'); process.exit(0); }\n"+
   "const input=fs.readFileSync(0,'utf8'); const resumed=process.argv.includes('resume');\n"+
+  "if(input.includes('提炼可复用的事实')) {\n"+
+  "  const quote='Always attach raw evidence.'; if(!input.includes(JSON.stringify({sources:[{commentId:1,text:quote}]}))) process.exit(1);\n"+
+  "  const note=(text,quote)=>({action:'add',text,evidence:[{commentId:1,quote}]});\n"+
+  "  const text=JSON.stringify({operations:[note('Use raw evidence.',quote),note('Use raw evidence.',quote),note('Invented','No such source.'),note('api_key=synthetic-value',quote)]});\n"+
+  "  fs.appendFileSync(process.env.BOT_TEST_CALLS,'distill\\n');\n"+
+  "  for(const row of [{type:'thread.started',thread_id:'aaaabbbb-1234-1234-1234-123456789abc'},{type:'item.completed',item:{type:'agent_message',text:JSON.stringify({kind:'reply',text})}},{type:'turn.completed'}]) console.log(JSON.stringify(row));\n"+
+  "  process.exit(0); }\n"+
   "fs.appendFileSync(process.env.BOT_TEST_CALLS,(resumed?'reply':'ask')+'\\n');\n"+
   "for(const row of [{type:'thread.started',thread_id:'aaaabbbb-1234-1234-1234-123456789abc'},{type:'item.completed',item:{type:'agent_message',text:JSON.stringify({kind:resumed?'reply':'ask',text:resumed?'done':'missing detail'})}},{type:'turn.completed'}]) console.log(JSON.stringify(row));\n"+
   "if(!input.includes('detail')) process.exitCode=1;\n",{mode:0o700});
@@ -72,5 +79,33 @@ test('Hoopoe bridge uses one Bot registry, exact Wait and deduped native turns',
   assert.equal(done.thread,first.thread);
   assert.deepEqual(await launched(replyArgs,'Here is the detail.'),done);
   assert.equal(await readFile(log,'utf8'),'ask\nreply\n');
+  const material = join(root, 'material.md');
+  await writeFile(material, 'api_key=synthetic-input');
+  await assert.rejects(launched(['distill-preview', value.id, material]), /memory_contains_secret/);
+  assert.equal(await readFile(log,'utf8'),'ask\nreply\n');
+  await writeFile(material, 'Always attach raw evidence.');
+  const distilled = await launched(['distill-preview', value.id, material]);
+  assert.deepEqual(distilled, { candidates: [{ text: 'Use raw evidence.', evidence: [
+    { commentId: 1, quote: 'Always attach raw evidence.' },
+  ] }], rejected: ['evidence_unquoted', 'memory_contains_secret'] });
+  assert.deepEqual((await launched(['memory', value.id])).notes, []);
+  assert.deepEqual((await launched(['preview-package', value.id])).memory, []);
+  const remembered = await launched(['remember', value.id, 'source', 'chosen', '-'], distilled.candidates[0].text);
+  const selection = ['--memory', remembered.note.id];
+  const preview = await launched(['preview-package', value.id, ...selection]);
+  const archive = join(root, 'bot.tar.gz');
+  await assert.rejects(launched(['export-package', value.id, archive, '0'.repeat(64), ...selection]), /review_changed/);
+  await assert.rejects(readFile(archive), { code: 'ENOENT' });
+  const exported = await launched(['export-package', value.id, archive, preview.versionId, ...selection]);
+  const inspected = await launched(['inspect-package', archive]);
+  assert.deepEqual(inspected.memory, [['memory/note-1.md', 'Use raw evidence.']]);
+  assert.equal(inspected.archiveSha256, exported.archiveSha256);
+  const accepted = await launched(['install-package', archive, inspected.archiveSha256]);
+  assert.equal((await launched(['list'])).bots.find(bot => bot.id === accepted.botId).paused, true);
+  const imported = (await launched(['memory', accepted.botId])).files[0];
+  assert.deepEqual((await launched(['preview-package', accepted.botId, '--memory', imported.id])).memory,
+    [{ ...imported, topic: 'note-1' }]);
+  const stored = await readFile(join(state, 'bot.sqlite'));
+  assert.equal(stored.includes('synthetic-input') || stored.includes('synthetic-value'), false);
   await assert.rejects(launched(['dispatch','x']),/unsupported_bot_command/);
 });
