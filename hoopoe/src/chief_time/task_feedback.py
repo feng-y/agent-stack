@@ -1,7 +1,7 @@
 """Task Inbox messages and their readback from existing native Pipeline receipts."""
 import re
 
-from . import delivery, handoff, superagent_effects
+from . import bound_chief, delivery, handoff, runtime_catalog, superagent_effects
 from .store import Conflict, decode, now
 
 KIND = "task.feedback"
@@ -63,13 +63,23 @@ def accept(s, todo, body, message_id, *, profile=None, action="", candidate="", 
                                      "contract":delivery.contract(t)})
         # The canonical note and its Chief event commit together.
         route = _chief_route(s)
-        if (kind == "note" and (route == "superagent" or route == "native" and p["binding"])
-                and not s.row("SELECT 1 FROM inbox WHERE id=?", ("native-pipeline:"+todo,))):
+        if (kind == "note" and not s.row("SELECT 1 FROM inbox WHERE id=?", ("native-pipeline:"+todo,))
+                and (route == "native" and p["binding"] or route == "superagent" and _owns_superagent_feedback(s,todo))):
             s._event(HC_PREFIX+message_id, todo, "human.message",
                      {"message_id":message_id, "body":body, "source":"Task feedback note; existing authority only",
                       "feedbackAction":action, "feedbackCandidate":candidate, "feedbackEvidence":evidence})
             s.db.execute("UPDATE inbox SET settled=1,disposition=? WHERE id=?", (CHIEF_ROUTED if route == "superagent" else HC_ROUTED,ident))
         return receipt(s, s.row("SELECT * FROM inbox WHERE id=?", (ident,)))
+
+
+def _owns_superagent_feedback(s, todo):
+    metadata = handoff.meta(s.root)
+    if not metadata.get("creationFingerprint") or (metadata.get("pipeline") or {}).get("ownerTodoId") != todo:
+        return False
+    try:
+        return bound_chief.supported(runtime_catalog.bindings(s.root).get("chief",{}))
+    except Conflict:
+        return False
 
 
 def _chief_route(s):

@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
 
-from chief_time import deployment, handoff, pipeline, runtime_catalog, task_feedback, web_api
+from chief_time import deployment, execution_choices, handoff, pipeline, runtime_catalog, task_feedback, web_api
 from chief_time.store import Store, decode
 from test_delivery_continuation import eventually, installed_core, installed_native_host, invoke
 from test_lifecycle import binding
@@ -134,6 +134,21 @@ class TaskFeedbackTest(unittest.TestCase):
                 self.assertEqual([(row["kind"],row["relation"]) for row in task_feedback.timeline(s,"work",10)],
                                  [("human_input","chief-run:run-1"),("native_reply","chief-run:run-1")])
                 self.assertFalse(s.rows("SELECT id FROM actions"))
+
+    def test_new_workbench_codex_chief_owns_its_task_feedback(self):
+        with TemporaryDirectory() as d:
+            catalog = Path(d)/"goals"
+            root = handoff.create(catalog, "task", "Fixture", "Observe", pipeline_id=pipeline.ROOK,
+                                  owner_todo_id="work", metadata={"creationFingerprint":"fixture"},
+                                  initial_todo={"goal":"Observe","acceptance":"Evidence","authority":["launch"]})
+            with patch.object(execution_choices,"executable",return_value="/bin/true"):
+                ref = execution_choices.ensure_choice(catalog,"native:codex","")
+            runtime_catalog.set_default(catalog,"chief",ref,"")
+            with closing(Store(root)) as s, patch.object(deployment,"start_driver",return_value={"state":"core"}):
+                self.assertEqual(web_api.ensure_task_chief(s)["engine"],"superagent")
+                msg = "a"*32
+                self.assertEqual(task_feedback.accept(s,"work",NOTE,msg)["state"],"feedback_chief_queued")
+                self.assertEqual([e["id"] for e in s.pending_events() if e["kind"]=="human.message"], [task_feedback.HC_PREFIX+msg])
 
     def test_direct_pipeline_claims_its_own_note_even_with_a_bound_chief(self):
         with TemporaryDirectory() as d:
