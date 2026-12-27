@@ -3,7 +3,6 @@ from contextlib import closing, contextmanager
 import json
 import os
 from pathlib import Path
-import sys
 from tempfile import TemporaryDirectory
 import threading
 import unittest
@@ -148,8 +147,8 @@ class ExecutionChoiceTests(unittest.TestCase):
                 bound_chief.main(root, ["exec"])
             launch.assert_not_called()
 
-    def test_codex_chief_launch_adds_its_task_directory_with_the_pinned_provider(self):
-        from chief_time import deployment, magpie_exec
+    def test_codex_chief_launch_uses_task_state_as_its_workspace(self):
+        from chief_time import deployment
         from test_lifecycle import FakeHC, binding
 
         with fake_gateway() as port:
@@ -158,29 +157,25 @@ class ExecutionChoiceTests(unittest.TestCase):
             rt.pin(self.task, "chief", ref)
             rt.pin(self.task, "development", ref)
             h = FakeHC()
+            original = h.call
 
             def launch(*args, **kwargs):
                 if args[0] != "run":
                     return original(*args, **kwargs)
                 cwd = args[args.index("--cwd") + 1]
-                self.assertEqual(Path(cwd), self.task / "workspace")
+                self.assertEqual(Path(cwd), self.task.resolve())
                 argv = args[args.index("--") + 1:]
+                worker = rt.select(self.task, "development")
+                self.assertEqual(argv, tuple(worker["argv"]))
                 self.assertEqual(argv[1:3], ("-m", "chief_time.magpie_exec"))
-                with patch.object(sys, "argv", list(argv[2:])), patch.object(os, "execve") as execve:
-                    magpie_exec.main()
-                executable, command, _ = execve.call_args.args
-                self.assertEqual(executable, str(self.codex))
-                self.assertEqual(command[-2:], ["--add-dir", str(self.task.resolve())])
-                self.assertEqual(command[command.index("--model") + 1], "dummy/model")
-                self.assertNotIn("--sandbox", command)
+                self.assertEqual(argv[-1], ref)
+                self.assertNotIn("--add-dir", argv)
                 h.add(binding("t1", 100, "codex"), cwd)
                 return {"address": "t1"}
 
-            original = h.call
             with closing(Store(self.task)) as s, patch.object(h, "call", side_effect=launch), \
                  patch.object(deployment, "start_driver"):
                 deployment.start(s, h, None, "runtime:chief", None, True, False)
-            self.assertNotIn("--add-dir", rt.select(self.task, "development")["argv"])
 
     def test_gateway_catalog_does_not_depend_on_runtime_installation(self):
         with fake_gateway(False) as port, patch.object(ec, "executable", return_value=None):
