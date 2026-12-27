@@ -17,9 +17,9 @@ export const workflowApi = (call: Call) => ({
   runs: () => call<RunRow[]>('workflow/runs'),
   run: (id: string) => call<Run>(run(id)),
   simulate: (draft: Definition, scenarios: Record<string, Scenario>, key: string) => call<Run>('workflow/runs', { definition: draft, mode: 'simulate', scenarios, key }),
-  start: (workflow: string, inputs: Record<string, string>, key: string) => call<Run>('workflow/runs', { workflow, mode: 'real', inputs, key }),
+  start: (workflow: string, inputs: Record<string, string>, key: string, thread?: string) => call<Run>('workflow/runs', { workflow, mode: 'real', inputs, key, ...(thread ? { correlation: { workflowRoot: thread } } : {}) }),
   act: (id: string, verb: 'decide' | 'cancel' | 'retry' | 'resolve', body: object = {}) => call<Run>(run(id) + '/' + verb, body),
-  chat: (ask: { request: string; text: string; draft: Definition | null; history: string[]; choice: string; model: string }) => call<Reply>('workflow/chat', ask),
+  chat: (ask: { runs?: string[]; request: string; text: string; draft: Definition | null; history: string[]; choice: string; model: string }) => call<Reply>('workflow/chat', ask),
   /** What the Workflow Bot keeps between Chats. */
   memory: () => call<BotView>('bots/workflow-bot').then(b => b.notes),
   forget: (note: string) => call<BotView>('bots/workflow-bot/forget', { note }).then(b => b.notes),
