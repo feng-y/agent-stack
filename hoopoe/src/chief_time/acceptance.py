@@ -67,7 +67,8 @@ def _reviews(s, t):
         p = decode(r["payload"])
         if (p.get("goal_revision"), p.get("contract")) == basis:
             out.append({"candidate": p["candidate"], "verdict": p.get("verdict"), "created": r["created"],
-                        "workspace": p["workspace"], "repository": p["repository"], "ref": r["id"], "answer": p.get("reviewed_answer")})
+                        "workspace": p["workspace"], "repository": p["repository"], "ref": r["id"], "answer": p.get("reviewed_answer"),
+                        "criterionLines": p.get("criterionLines", {})})
     return out
 
 
@@ -103,12 +104,16 @@ def read(s, t):
     reviewed = verdict["candidate"] if verdict and verdict["verdict"] == "passed" else None
     review_exists = any(r["verdict"] for r in reviews) or bool(s.row(
         "SELECT 1 FROM delivery_reviews WHERE todo_id=? AND goal_revision=?", (t["id"], t["work_revision"])))
+    # An overall PASS is unambiguous only when exactly one criterion relies on Review.
+    review = None if reviewed and sum(not c.get("check") for c in t["criteria"]) > 1 else verdict
     out = []
     for c in t["criteria"]:
         own = [r for r in reversed(rows) if r["criterion"] == c["id"]]
         person = next((r for r in own if r["method"] == "person" and r["candidate"] == basis), None)
         command = next((r for r in own if r["method"] == "command" and heads[r["repository"]] == r["candidate"]), None)
-        found = person or (command if c.get("check") else verdict)
+        line = verdict.get("criterionLines", {}).get(c["id"]) if reviewed else None
+        scoped = {**verdict, "ref": verdict["ref"] + "#L" + str(line)} if line else review
+        found = person or (command if c.get("check") else scoped)
         if found is None:
             result, method, ref = None, "command" if c.get("check") else "review", None
         elif "method" in found:
@@ -237,6 +242,15 @@ def record_checks(s, t, results, candidate, workspace, source):
                               candidate, str(workspace), _common(workspace), encode({"source": source, **r}), now()))
 
 
+UNITTEST = (("python3", "-m", "unittest"), ("python3", "-B", "-m", "unittest"))
+TEST_COMMANDS = (*UNITTEST, ("python3", "-m", "pytest"), ("pytest",), ("node", "--test"), ("npm", "test"))
+
+
+def is_test_command(argv):
+    return (any(tuple(argv[:len(prefix)]) == prefix for prefix in TEST_COMMANDS)
+            and not set(argv).intersection({"-h", "--help", "--version", "--collect-only", "--co", "--dry-run", "--listTests"}))
+
+
 NO_TESTS = "unittest 没有运行任何测试"
 
 
@@ -256,6 +270,15 @@ def run_check(s, todo_id, argv, workspace, source, runner):
     after = _state(workspace)
     if before[0] and after[0] != before[0]:
         return {**result, "evidence": "not recorded: the commit changed during the check, from %s to %s" % (before[0][:12], (after[0] or "none")[:12])}
+    if (source and is_test_command(argv)
+            and s.row("SELECT 1 FROM worktrees WHERE path=? AND todo_id=? AND state='owned'", (str(workspace), todo_id))
+            and s.row("SELECT 1 FROM inbox WHERE id=?", ("direct-runtime:" + todo_id,))):
+        with s.tx():
+            ident = "chief-test:" + source
+            s._event(ident, todo_id, "chief.test", {"workspace": str(workspace), "revision": t["work_revision"],
+                     "candidate": before[0], "argv": argv, "exit": result["exit"] if before == after and before[1] == ""
+                     and not result.get("why") else None})
+            s.db.execute("UPDATE inbox SET settled=1 WHERE id=?", (ident,))
     if not any(c.get("check") == argv for c in t["criteria"]):
         return result
     from .lifecycle import _read

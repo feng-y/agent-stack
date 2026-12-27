@@ -78,7 +78,23 @@ def report_receipt(s, member, action_id, candidate, message_id):
     s._event(ident, member["todo_id"], "worker.candidate_reported", data)
 
 
-def guard_repair(s, todo, worker, predecessor, *, ignore=None):
+def review_message(batch):
+    if (not isinstance(batch, dict) or set(batch) != {"sha", "comments"}
+            or not isinstance(batch["sha"], str) or not _SHA.fullmatch(batch["sha"])
+            or not isinstance(batch["comments"], list) or not batch["comments"]
+            or len(encode(batch).encode()) > 16000):
+        raise Conflict("review requires one full SHA and a nonempty list of comments (16 KB maximum)")
+    for item in batch["comments"]:
+        if (not isinstance(item, dict) or set(item) != {"path", "line", "body"}
+                or type(item["line"]) is not int or item["line"] < 1
+                or not all(isinstance(item[k], str) and item[k].strip() and "\x00" not in item[k]
+                           for k in ("path", "body"))
+                or any(part in ("", ".", "..") for part in item["path"].split("/"))):
+            raise Conflict("each review comment requires a relative path, positive line and body")
+    return "Review feedback for one commit. Address together and report a new tested commit.\n" + encode(batch)
+
+
+def guard_repair(s, todo, worker, predecessor, *, ignore=None, review=None):
     """Admit one explicit same-Worker revision of the current reported attempt."""
     current = next((v for v in project(s, todo) if v["id"] != ignore), None)
     # A failed or cancelled send disappears from project and may reuse its ID.
@@ -96,6 +112,15 @@ def guard_repair(s, todo, worker, predecessor, *, ignore=None):
                    "ORDER BY created DESC,rowid DESC LIMIT 1", (todo, worker))
     if not launch or (decode(launch["intent"]).get("runtime") or {}).get("role", "development") != "development":
         raise Conflict("repair requires the managed development Worker")
+    if review is not None:
+        from .lifecycle import checkout_facts
+        review_message(review)
+        tree = s.row("SELECT repo,branch FROM worktrees WHERE path=? AND todo_id=? AND state='owned'",
+                     (current["worktree"], todo))
+        facts = tree and checkout_facts(tree["repo"], current["worktree"])
+        if (not facts or facts["branch"] != tree["branch"] or facts["head"] != review["sha"]
+                or current["report"]["candidate"] != review["sha"]):
+            raise Conflict("review must match the reported candidate and owned worktree HEAD")
     from .handoff import meta
     from . import pipeline
     spec = meta(s.root).get("pipeline")

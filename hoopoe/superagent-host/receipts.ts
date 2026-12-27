@@ -8,6 +8,7 @@ import { DISPATCH, type Bridge } from './chief.ts';
 export type Lane = { todo: string; task: string; socket: string; asks: Array<{ id: string; about: string }> };
 type Turn = { id: string; state: string; outcome: string | null; response: string };
 type LaneState = {
+  task: { id: string };
   pending: Array<{ id: string }>; turns: Turn[]; writer: unknown;
   requests: Array<{ id: string; kind: string; state: string; turn: string; detail?: string; questions?: unknown }>;
   events: Array<{ event: { kind: string; turnId?: string; detail?: string } }>;
@@ -21,6 +22,7 @@ const OPEN = new Set(['pending', 'claimed', 'unknown']);
 /** One connection per request: a closing native host waits for every open one. */
 function nativeCall<T>(socket: string, request: Record<string, unknown>, signal: AbortSignal): Promise<T> {
   return new Promise((done, fail) => {
+    const id = randomUUID();
     const peer = connect({ path: socket, signal });
     let out = '';
     peer.setEncoding('utf8');
@@ -33,10 +35,11 @@ function nativeCall<T>(socket: string, request: Record<string, unknown>, signal:
       peer.destroy();
       try {
         const reply = JSON.parse(out);
+        if (reply.id !== id) throw new Error('native response did not match request');
         if (reply.ok) done(reply.data); else fail(new Error(reply.error));
       } catch (error) { fail(error); }
     });
-    peer.write(JSON.stringify({ ...request, id: randomUUID() }) + '\n');
+    peer.write(JSON.stringify({ ...request, id }) + '\n');
   });
 }
 
@@ -108,6 +111,7 @@ export function followLanes(agent: SuperAgent, bridge: Bridge, log: (entry: obje
         retry = !settled && Date.now() - started < timeoutMs;
         // The newest receipt itself is on this page: it holds why a turn failed.
         const state = await nativeCall<LaneState>(socket, { op: 'state', task, after: Math.max(0, after - 1) }, signal);
+        if (state.task?.id !== task) throw new Error('native state belongs to another Task');
         const delivered = await deliver(profile, lane, state, unknownSince);
         retry ||= !delivered;
         timeoutMs = delivered ? WAIT_MS : 0;

@@ -144,12 +144,19 @@ def for_task(root):
     return _validated(pinned) if pinned else snapshot(root.parent)
 
 
-def bootstrap(runtime):
+def check_prompt(root):
+    import shlex
+    return ("Before taking any work, run only this read-only Git check from your current directory: "
+            + shlex.join(["hoopoe-cli", "--root", str(root), "worker-check"])
+            + ". Report any failure and wait. Reply READY only on success. Wait for the development goal.")
+
+
+def bootstrap(runtime, check_root=None):
     # Never append positional arguments to an arbitrary registered command.
     if runtime.get("source") == "native":
-        return [*runtime["argv"], READY_PROMPT]
+        return [*runtime["argv"], check_prompt(check_root) if check_root else READY_PROMPT]
     if runtime.get("source") in ("magpie", "direct"):
-        return [*runtime["argv"], "--hoopoe-development-ready"]
+        return [*runtime["argv"], "--hoopoe-development-ready", *(["--check-root", str(check_root)] if check_root else [])]
     return runtime["argv"]
 
 

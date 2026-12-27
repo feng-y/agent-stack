@@ -120,6 +120,14 @@ Use `brief`, `inspect`, `history`, and `group-message` for evidence,
 `update` for progress, `ask` for decisions, and `settle` for the current wake.
 The captured Todos role is historical provenance.
 
+### Checking the development Worker
+
+A managed native or Magpie launch in an owned Worktree asks the Worker to run
+`hoopoe-cli --root ROOT worker-check` inside its own session. Wait for a successful
+`worker.checked` receipt before the first instruction. On failure, address the
+reported reason and repeat the check in that Worker. Never substitute Host doctor
+or widen the sandbox. An idle terminal alone only proves association.
+
 ### Repairing a reported HC development candidate
 
 Use `send TODO ADDRESS INSTRUCTION --repair-of PREVIOUS_DISPATCH --generation GEN --revision REV --wake WAKE`
@@ -131,3 +139,8 @@ After exact input acknowledgment the Worker reports completion with `post --kind
 `--reply-to` that action ID and the full new candidate SHA. Never reuse the predecessor's
 Review or receipt. If a fix was already committed and tested before registration was refused,
 ask the Worker to register that existing candidate and evidence; do not repeat the repair.
+
+For Review feedback, collect all comments on the same candidate into one
+`--review-json '{"sha":"FULL_SHA","comments":[{"path":"src/file.ts","line":7,"body":"Handle empty input"}]}'`
+on that repair send. The owned Worktree identifies the repository. Check the new
+commit independently before accepting it. A changed HEAD invalidates the batch.

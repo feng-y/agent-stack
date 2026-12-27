@@ -54,6 +54,19 @@ class Host(Wire):
         return self.sessions[task]
 
 
+class CriterionTests(unittest.TestCase):
+    def test_independent_lines(self):
+        from chief_time.chief_review import criterion_lines
+        criteria = [{"id": "c1"}, {"id": "c2"}, {"id": "c3", "check": CHECK}]
+        first = "CRITERION c1 PASS decoy unchanged"
+        both = first + "\nCRITERION c2 PASS target HEAD matches"
+        self.assertEqual(criterion_lines(criteria, both), {"c1": 1, "c2": 2})
+        for report in ("", first, both + "\n" + first, first + "\nCRITERION c2 FAIL wrong HEAD",
+                       both + "\nCRITERION c2 FAIL", both + "\nCRITERION c3 PASS untrusted"):
+            with self.subTest(report=report), self.assertRaises(Conflict):
+                criterion_lines(criteria, report + "\nREVIEW-PASS " + "a" * 40)
+
+
 class ChiefDispatchTests(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
@@ -239,6 +252,7 @@ class ChiefDispatchTests(unittest.TestCase):
         self.s.change_todo(TODO, t["revision"], acceptance=[{"text": "It greets", "check": CHECK}])
         self.assertEqual(self.send(self.decide("Start with the README"))[0], 0)
         text = self.host.texts[0]
+        self.assertIn("Do not delegate", text)
         for part in ("Say hello", "It greets", "Core runs these checks on your commit:\n- It greets: `python3 -c", "Commit to the current branch. Do not push."):
             self.assertIn(part, text)
         self.assertTrue(text.endswith("\n\nStart with the README"))
@@ -532,6 +546,76 @@ class ChiefDispatchTests(unittest.TestCase):
         self.assertEqual(len(brief["native"]["turns"]), 1)
         self.assertEqual([(w["path"], w["base"]) for w in brief["workspaces"]], [(self.path, base)])
         self.assertIn("+hello", json.dumps(brief["workspaces"][0]["diff"]))
+
+    def review_effect(self):
+        self.assertEqual(self.send(self.decide())[0], 0)
+        (Path(self.path)/".gitignore").write_text("__pycache__/\n")
+        (Path(self.path)/"test_greet.py").write_text("import unittest\nclass Greeting(unittest.TestCase):\n    def test_ok(self): pass\n")
+        run(self.path, "add", ".")
+        run(self.path, "commit", "-qm", "greet")
+        self.host.sha = run(self.path, "rev-parse", "HEAD")
+        effect = self.decide("Review this")
+        def prepare():
+            return self.bridge("dispatch_basis", todo=TODO, operationId=effect["operationId"],
+                               goal_revision=self.todo()["goal_revision"], review=True)[1]
+        self.assertIn("passing Core test", prepare()["refused"])
+        self.bridge("check", todo=TODO, target=self.path, operationId="help", argv=["python3", "-m", "unittest", "--help"])
+        self.assertIn("passing Core test", prepare()["refused"])
+        code, check = self.bridge("check", todo=TODO, target=self.path, operationId="test",
+                                  argv=["python3", "-B", "-m", "unittest", "discover"])
+        self.assertEqual((code, check["receipt"]["exit"]), (0, 0), check)
+        effect["input"] = prepare()
+        self.assertNotIn("refused", effect["input"])
+        return effect
+
+    def test_local_review_requires_a_fresh_read_only_session_and_user_acceptance(self):
+        from chief_time import chief_review
+        effect = self.review_effect()
+        code, receipt = self.send(effect)
+        self.assertEqual(code, 0, receipt)
+        review = effect["input"]
+        self.assertNotEqual(review["task"], self.task)
+        self.assertEqual(self.host.lane(review["task"])["task"]["readOnly"], 1)
+        latest = patch.object(chief_review, "latest", return_value=review)
+        latest.start()
+        self.addCleanup(latest.stop)
+        with self.subTest("settlement"):
+            self.assertEqual(len(chief_dispatch.lanes(self.s)), 2)
+            result = self.bridge("brief", todo=TODO)[1]["localReview"]
+            self.assertEqual(result["verdict"], "passed", result)
+            self.assertEqual(self.bridge("brief", todo=TODO)[1]["localReview"], result)
+            self.assertEqual(len(chief_dispatch.lanes(self.s)), 1)
+        code, done = self.bridge("update", todo=TODO, revision=self.todo()["revision"], status="completed",
+                                 evidence=["local candidate"], operationId="finish")
+        self.assertEqual(done.get("receipt", {}).get("acceptance"), "asked", done)
+        self.assertEqual(self.todo()["decision_kind"], "accept")
+        bound = handoff.meta(self.root)["pipeline"]
+        self.assertEqual(pipeline.project(self.s, bound)["currentId"], "delivery")
+        self.s.answer(TODO, self.todo()["revision"], self.todo()["decision_id"], "验收通过")
+        self.assertEqual(self.todo()["status"], "completed")
+
+    def test_local_review_rejects_same_session_wrong_commit_and_missing_read_only(self):
+        from chief_time import chief_review
+        effect = self.review_effect()
+        self.assertEqual(self.send(effect)[0], 0)
+        review = effect["input"]
+        lane = self.host.lane(review["task"])
+        with patch.object(chief_review, "latest", return_value=review):
+            for target, invalid in ((lane["task"], {"session": review["developmentSession"]}),
+                                    (lane["task"], {"readOnly": 0}),
+                                    (lane["turns"][0], {"response": "ok\nREVIEW-PASS " + "a" * 40})):
+                with self.subTest(invalid=invalid), patch.dict(target, invalid):
+                    self.assertIn("error", self.bridge("brief", todo=TODO)[1]["localReview"])
+                    self.assertIsNone(self.todo()["criterion_evidence"][0]["result"])
+
+    def test_local_review_rejects_replaced_head_and_never_reuses_a_pass(self):
+        from chief_time import chief_review
+        effect = self.review_effect()
+        self.assertEqual(self.send(effect)[0], 0)
+        run(self.path, "commit", "--allow-empty", "-qm", "new head")
+        with patch.object(chief_review, "latest", return_value=effect["input"]):
+            self.assertIn("error", self.bridge("brief", todo=TODO)[1]["localReview"])
+        self.assertIsNone(self.todo()["criterion_evidence"][0]["result"])
 
     def test_a_lane_of_the_chief_blocks_a_native_pipeline(self):
         self.assertEqual(self.send(self.decide())[0], 0)

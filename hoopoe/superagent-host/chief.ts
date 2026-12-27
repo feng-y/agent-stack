@@ -95,7 +95,8 @@ export function codexChief(dir: string, bin = process.env.CHIEF_CODEX_BIN ?? 'co
       const args = thread
         ? ['exec', 'resume', '--json', '--skip-git-repo-check', '--output-schema', schema, ...CODEX_ISOLATION, thread, '-']
         : ['exec', '--json', '--skip-git-repo-check', '--output-schema', schema, ...CODEX_ISOLATION, '-C', dir, '-'];
-      const out = await exec(bin, args, prompt, signal, dir);
+      const profile = process.env.CHIEF_CODEX_PROFILE;
+      const out = await exec(bin, profile ? ['-m', 'chief_time.bound_chief', profile, ...args] : args, prompt, signal, dir);
       let text = '';
       for (const line of out.split('\n')) {
         if (!line.startsWith('{')) continue;
@@ -196,7 +197,8 @@ export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () =
           dropped.push(`${action.kind} dropped: an earlier ${action.kind} is unresolved`);
           continue;
         }
-        const basis = await bridge({ op: action.kind + '_basis', todo, goal_revision, operationId });
+        const basis = await bridge({ op: action.kind + '_basis', todo, goal_revision, operationId,
+          ...(action.kind === 'dispatch' && action.target === 'review' ? { review: true } : {}) });
         if (basis.code !== 0) return { state: 'failed', retryable: true, error: `${action.kind}_basis: ` + basis.reply.message };
         const { refused, facts } = basis.reply as PinnedInput;
         const last = earlier.slice(-2);

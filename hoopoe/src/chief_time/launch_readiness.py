@@ -1,6 +1,10 @@
 """Record native startup blockers for an already-confirmed, exact Worker launch."""
+from pathlib import Path
+from runpy import run_path
+from uuid import uuid4
+
 from .bridge import HCError
-from .store import decode
+from .store import Conflict, decode
 
 BLOCKERS = ("directory_trust", "hooks_review")
 
@@ -64,3 +68,64 @@ def pending(s):
         data = decode(row["payload"])
         unique.setdefault(data["action"], {**data, "observedAt": row["created"], "todoId": row["todo_id"]})
     return list(unique.values())
+
+
+def _checked_launch(s, todo, worker):
+    row = s.row("SELECT id,intent,target FROM actions WHERE todo_id=? AND worker_id=? "
+                "AND kind='launch' AND state='confirmed' AND association='bound' "
+                "ORDER BY created DESC,rowid DESC LIMIT 1", (todo, worker))
+    if row and decode(row["intent"]).get("worker_check"):
+        return row
+
+
+def check_worker(s, h):
+    from . import group
+    member, terminal = group.current_worker(s, h)
+    todo, worker = member["todo_id"], member["member_id"]
+    launch = _checked_launch(s, todo, worker)
+    path = member["worktree"]
+    if (not launch or not member["native_session"] or terminal.get("cwd") != path
+            or decode(launch["target"])["cwd"] != path):
+        raise Conflict("Worker check requires the bound development launch and worktree")
+    script = Path(__file__).with_name("worker_check.py")
+    if not script.exists():
+        script = script.parents[3] / "superagent/environment/worker_check.py"
+    if not script.is_file():
+        raise Conflict("SuperAgent worker_check.py is missing from this installation")
+    data = run_path(str(script))["worker_check"](Path(path))
+    with s.tx():
+        bound = s._current_member(member)
+        if bound["native_session"] != member["native_session"] or bound["worktree"] != path:
+            raise Conflict("Worker changed during the check")
+        tree = s.row("SELECT branch FROM worktrees WHERE path=? AND todo_id=? AND state='owned'", (path, todo))
+        ok = bool(tree and data.get("ok") is True and data.get("branch") == tree["branch"]
+                  and data.get("head"))
+        proof = {"launch": launch["id"], "worker": worker, "session": member["native_session"],
+                 "worktree": path, "ok": ok}
+        if ok:
+            proof.update(head=data["head"], branch=data["branch"])
+        else:
+            proof["reason"] = data.get("reason") or "Worker checkout does not match owned branch"
+        s._event("worker-check:" + uuid4().hex, todo, "worker.checked", proof)
+    return proof
+
+
+def require_check(s, todo, worker, session):
+    from .lifecycle import checkout_facts
+    launch = _checked_launch(s, todo, worker)
+    if not launch or s.row("SELECT 1 FROM actions WHERE worker_id=? AND todo_id=? AND kind='send' "
+                           "AND state='confirmed' AND created >= (SELECT created FROM actions WHERE id=?)",
+                           (worker, todo, launch["id"])):
+        return
+    row = s.row("SELECT payload FROM inbox WHERE kind='worker.checked' AND todo_id=? "
+                "AND json_extract(payload,'$.launch')=? ORDER BY rowid DESC LIMIT 1", (todo, launch["id"]))
+    proof = decode(row["payload"]) if row else {}
+    if (not proof.get("ok") or proof["session"] != session or proof["worker"] != worker
+            or not s.row("SELECT 1 FROM workers WHERE worker_id=? AND native_session=? AND worktree=?",
+                         (worker, session, proof["worktree"]))):
+        raise Conflict("Worker not ready: " + proof.get("reason", "run worker-check in the bound session"))
+    path = proof["worktree"]
+    tree = s.row("SELECT repo,branch FROM worktrees WHERE path=? AND todo_id=? AND state='owned'", (path, todo))
+    if not tree or tree["branch"] != proof["branch"] or checkout_facts(tree["repo"], path) != {
+            "head": proof["head"], "branch": proof["branch"], "path": path}:
+        raise Conflict("Worker checkout changed; repeat worker-check")

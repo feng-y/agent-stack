@@ -92,6 +92,54 @@ class Case(unittest.TestCase):
         return {r["id"]: r["result"] for r in self.todo()["criterion_evidence"]}
 
 
+class IndependentEvidenceTests(Case):
+    def test_overall_pass_does_not_prove_two_text_criteria_even_with_a_grant(self):
+        granting = publish(self.base / "goals", "granting", chiefAccepts=True)
+        self.start(["file exists", "missing.txt exists"], pipeline_id=granting)
+        self.s.db.execute("UPDATE todos SET project=?", (str(self.repo),))
+        self.assertFalse((self.repo / "missing.txt").exists())
+        self.reviewed("r", self.git("rev-parse", "HEAD"))
+        self.assertEqual({"c1": None, "c2": None}, self.results())
+        self.assertFalse(acceptance.chief_may_accept(self.s, self.todo()))
+        artifact = self.s.pin_artifact("work", url="https://example.org/build", version=self.git("rev-parse", "HEAD"),
+                                       created_by="user", pinned_by="user")["versionId"]
+        with self.s.tx():
+            for stage in ("build", "review"):
+                pipeline.write_stage(self.s, handoff.meta(self.root)["pipeline"], "work", stage, "completed", ["artifact:" + artifact])
+        self.assertEqual("asked", self.complete()["receipt"]["acceptance"])
+        decision = self.s.row("SELECT checklist FROM decisions WHERE state='open'")
+        self.assertIn("missing.txt exists", decision["checklist"])
+
+    def test_green_discovery_cannot_replace_the_pinned_test(self):
+        probe = self.repo / "test_probe.py"
+        probe.write_text("import unittest\nclass Test(unittest.TestCase):\n    def test_file(self): self.assertTrue(False)\n")
+        smoke = self.repo / "test_smoke.py"
+        smoke.write_text("import unittest\nclass Smoke(unittest.TestCase):\n    def test_ok(self): pass\n")
+        self.git("add", probe.name, smoke.name)
+        baseline = self.commit("pin test")
+        check = ["git", "diff", "--exit-code", baseline, "HEAD", "--", probe.name]
+        granting = publish(self.base / "goals", "granting", chiefAccepts=True)
+        self.start([{"text": "keep the regression test intact", "check": check}], pipeline_id=granting)
+        self.s.db.execute("UPDATE todos SET project=?", (str(self.repo),))
+
+        def run(argv, cwd):
+            return {"exit": subprocess.run(argv, cwd=cwd, capture_output=True).returncode}
+
+        for change in ("weaken", "delete"):
+            with self.subTest(change=change):
+                if change == "weaken":
+                    probe.write_text(probe.read_text().replace("False", "True"))
+                else:
+                    probe.unlink()
+                self.git("add", "-u")
+                self.s.db.execute("UPDATE delivery_reviews SET state='invalidated'")
+                self.reviewed(change, self.commit(change))
+                self.assertEqual(0, run([sys.executable, "-B", "-m", "unittest", "discover"], self.repo)["exit"])
+                acceptance.run_check(self.s, "work", check, str(self.repo), change, run)
+                self.assertEqual({"c1": "failed"}, self.results())
+                self.assertFalse(acceptance.chief_may_accept(self.s, self.todo()))
+
+
 class CriterionEvidenceTests(Case):
     def setUp(self):
         super().setUp()

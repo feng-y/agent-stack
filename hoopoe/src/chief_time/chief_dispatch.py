@@ -62,7 +62,7 @@ def _occupied(snap):
     return None
 
 
-def basis(s, todo, operation, goal_revision):
+def basis(s, todo, operation, goal_revision, *, review=False):
     """What the Chief's dispatch pins when it is decided, or why it cannot be dispatched. Creates nothing."""
     task, answered = _task(s, todo), _answered(s, todo)
     t = s.todo(todo)
@@ -98,8 +98,15 @@ def basis(s, todo, operation, goal_revision):
     except (Conflict, OSError, ValueError, subprocess.TimeoutExpired) as exc:
         return {"refused": str(exc), "facts": facts}
     turn = "chief-" + hashlib.sha256((task + "\0" + operation).encode()).hexdigest()[:32]
-    return {"socket": socket, "task": task, "turn": turn, "work_revision": revision, "answered": answered,
+    pinned = {"socket": socket, "task": task, "turn": turn, "work_revision": revision, "answered": answered,
             "facts": facts, "instance": instance, **lane, "worktree": worktree}
+    if review:
+        from . import chief_review
+        try:
+            return chief_review.prepare(s, t, pinned)
+        except (Conflict, OSError, subprocess.TimeoutExpired) as exc:
+            return {"refused": str(exc), "facts": facts}
+    return pinned
 
 
 def _new_lane(s):
@@ -209,6 +216,9 @@ def dispatch(s, effect):
                                                  revision=s.todo(todo)["revision"])["path"]
             # Until the host has answered, no cleanup may take the directory this turn is about to use.
             held.enter_context(lifecycle.worktree_lock(s, path))
+            if "review" in pinned:
+                from . import chief_review
+                return {"status": "confirmed", "receipt": chief_review.dispatch(s, todo, pinned, request)}
             native_execution.reserve_lane(s, todo, path)
             request({"op": "register", "task": task, "worktree": path,
                      **{k: pinned[k] for k in ("runtime", "model", "permissionMode", "effort") if pinned.get(k)}})
@@ -249,7 +259,8 @@ def _text(s, todo, path, snap, text):
         parts += [native_pipeline._brief(s, t).strip(),
                   *(["Core runs these checks on your commit:\n" + "\n".join(checks)] if checks else []),
                   development_bot.guidance(s.root, development_bot.for_task(s.root), limit=None),
-                  "Commit to the current branch. Do not push."]
+                  "You are the Development Worker. Do the work yourself in this session. Do not delegate, start background work, or launch Review. "
+                  "Finish each requested step before reporting its result. Commit to the current branch. Do not push."]
     return "\n\n".join([*parts, text])
 
 
@@ -272,6 +283,10 @@ def lanes(s):
         if (row["status"] in lifecycle.TERMINAL and todo not in unsettled
                 or s.row("SELECT 1 FROM inbox WHERE id=?", ("native-pipeline:" + todo,))):
             continue
+        from . import chief_review
+        review = chief_review.latest(s, todo)
+        if review and not s.row("SELECT 1 FROM inbox WHERE id=?", ("chief-review:" + review["turn"],)):
+            out.append({"todo": todo, "task": review["task"], "socket": socket, "asks": []})
         asks = s.rows("SELECT id,ask_key FROM decisions WHERE todo_id=? AND state='open' AND ask_key LIKE 'native-%#%'", (todo,))
         out.append({"todo": todo, "task": _task(s, todo), "socket": socket,
                     "asks": [{"id": a["id"], "about": a["ask_key"].rsplit("#", 1)[0]} for a in asks]})

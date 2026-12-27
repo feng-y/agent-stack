@@ -116,6 +116,37 @@ class ExecutionChoiceTests(unittest.TestCase):
             with self.assertRaises(Conflict):
                 ec.isolated_launch(self.catalog,ref)
 
+    def test_web_start_requires_bound_runtimes_and_is_idempotent(self):
+        from chief_time import bound_chief, channels, pipeline
+        body = dict(requestId="a"*32, title="Fix", project="repo", goal="Fix checkout", acceptance="HEAD\nBranch",
+                    channel="repo", pipeline=pipeline.DEFAULT, scope="superagent")
+        root = self.catalog / ("task-" + body["requestId"])
+        create = web_api.register_workbench_task
+        with patch.object(channels, "find", return_value={"name": "repo"}), patch.object(ec, "_host_inventory", return_value={}) as inventory:
+            with self.assertRaises(Conflict):
+                create(self.catalog, body)
+            for role, kind in (("chief", "codex"), ("development", "claude-code")):
+                rt.set_default(self.catalog, role, ec.ensure_choice(self.catalog, "native:" + kind, ""), None)
+            with self.assertRaises(Conflict):
+                create(self.catalog, body)
+            inventory.return_value = {"claude": str(self.claude), "codex": str(self.codex)}
+            with self.assertRaises(Conflict):
+                create(self.catalog, {**body, "pipeline": "other"})
+            self.assertFalse(root.exists())
+            result = create(self.catalog, body)
+            self.assertTrue(result["started"])
+            from contextlib import closing
+            from chief_time.store import Store
+            with closing(Store(root)) as store:
+                self.assertEqual([c["text"] for c in store.todo("work")["criteria"]], ["HEAD", "Branch"])
+            self.assertEqual(create(self.catalog, body), result)
+            self.assertEqual(json.loads((root / "engine.json").read_text()), {"engine": "superagent"})
+            self.assertFalse(create(self.catalog, {**body, "requestId": "b"*32, "scope": "develop"})["started"])
+            self.codex.unlink()
+            with patch.object(os, "execve") as launch, self.assertRaises(Conflict):
+                bound_chief.main(root, ["exec"])
+            launch.assert_not_called()
+
     def test_gateway_catalog_does_not_depend_on_runtime_installation(self):
         with fake_gateway(False) as port, patch.object(ec, "executable", return_value=None):
             ec.configure_gateway(self.catalog, port)

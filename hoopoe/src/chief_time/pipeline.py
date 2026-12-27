@@ -577,7 +577,7 @@ def guard_merge(s,todo,intent):
         raise Conflict("merge requires the exact Review recorded in the Pipeline")
 
 
-def guard_completion(s, current, proposed):
+def guard_completion(s, current, proposed, *, awaiting_user=False):
     from . import delivery, handoff
     binding = handoff.meta(s.root).get("pipeline")
     if not binding or binding.get("ownerTodoId") != current["id"]:
@@ -588,6 +588,8 @@ def guard_completion(s, current, proposed):
     if projected is None:
         raise Conflict("Todo completion requires a valid pinned Pipeline")
     for stage in projected["stages"]:
+        if awaiting_user and binding["id"] == DEFAULT and stage["id"] == "delivery" and stage["status"] == "active":
+            continue
         proof = stage.get("receipt")
         if stage["status"] != "completed" or (proof and not pipeline_proofs.still_current(s, current["id"], proof)):
             raise Conflict("Todo completion requires formal Pipeline acceptance: " + stage["id"])

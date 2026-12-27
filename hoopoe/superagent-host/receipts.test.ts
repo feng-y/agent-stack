@@ -28,7 +28,7 @@ async function until<T>(found: () => T | Promise<T>): Promise<NonNullable<T>> {
 
 /** One lane of a native host: `turns` and what else its `state` shows; `settle` ends the waits like the real one. */
 function nativeHost(name: string) {
-  const lane = { turns: [] as Array<Record<string, unknown>>, requests: [] as Array<Record<string, unknown>>, writer: null as unknown, closing: false };
+  const lane = { task: { id: task }, turns: [] as Array<Record<string, unknown>>, requests: [] as Array<Record<string, unknown>>, writer: null as unknown, closing: false };
   const socket = join(dir, name + '.sock');
   const events: Array<{ sequence: number; event: Record<string, unknown> }> = [];
   const waits = new Set<() => void>();
@@ -71,17 +71,18 @@ function nativeHost(name: string) {
 /** A Host over `db`; opening it again is the restarted one. */
 function host(t: TestContext, db: string, unconfirmedMs?: number) {
   const store = new SqliteDocumentStore(join(dir, db + '.db'));
+  const retries: string[] = [];
   const withdrawn: unknown[] = [];
   const submitted: string[] = [];
   const bridge: Bridge = async request => { withdrawn.push([request.op, request.decision]); return { code: 0, reply: {} }; };
   const agent = new SuperAgent({ store, instanceId: db, scopes: [scope],
     definition: { instructions: () => '', runtime: () => ({ run: async () => ({ state: 'completed' }) }) },
     effects: { 'hoopoe.dispatch': { execute: async () => ({ status: 'confirmed', receipt: {} }), authorize: () => 'allow', idempotent: false } } });
-  const receipts = followLanes(agent, bridge, entry => { const { native } = entry as { native: string }; if (native !== 'retry') submitted.push(native); }, unconfirmedMs);
+  const receipts = followLanes(agent, bridge, entry => { const { native, error } = entry as { native: string; error: string }; if (native === 'retry') retries.push(error); else submitted.push(native); }, unconfirmedMs);
   let stopped = false;
   const stop = async () => { if (!stopped) { stopped = true; await receipts.stop(); store.close?.(); } };
   t.after(stop);
-  return { agent, submitted, withdrawn, stop, follow: (lanes: Lane[] | null) => receipts.follow('profile-1', lanes) };
+  return { agent, submitted, withdrawn, retries, stop, follow: (lanes: Lane[] | null) => receipts.follow('profile-1', lanes) };
 }
 const laneOf = (socket: string, asks: Lane['asks'] = []): Lane[] => [{ todo: 'work', task, socket, asks }];
 
@@ -215,4 +216,22 @@ test('a reader outlives an absent host, does not spin on a closing one, and ends
   native.settle('turn-2');
   await sleep(300);
   assert.deepEqual(submitted, [settledId('turn-1')]);
+});
+
+test('a state reply for another Task cannot settle this lane or withdraw its question', async t => {
+  const native = nativeHost('other-task');
+  await native.open();
+  t.after(() => native.close());
+  native.lane.task.id = 'other:work';
+  native.settle('foreign');
+  const reader = host(t, 'other-task');
+  reader.follow(laneOf(native.socket, [{ id: 'ask', about: 'native-request:open' }]));
+  await until(() => reader.retries.some(error => error.includes('another Task')));
+  assert.deepEqual(reader.submitted, []);
+  assert.deepEqual(reader.withdrawn, []);
+  native.lane.task.id = task;
+  native.lane.turns.length = 0;
+  native.settle('own');
+  await until(() => reader.submitted.length);
+  assert.deepEqual(reader.submitted, [settledId('own')]);
 });
