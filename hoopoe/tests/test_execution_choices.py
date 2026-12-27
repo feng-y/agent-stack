@@ -319,6 +319,36 @@ class ExecutionChoiceTests(unittest.TestCase):
         self.assertNotIn("chief",rt.bindings(self.catalog/second["data"]["thread"]))
         self.assertEqual(rt.bindings(self.catalog/second["data"]["thread"])["development"],old["development"])
 
+    def test_provider_launch_excludes_only_its_loopback_host_from_proxy(self):
+        proxy = {"HTTPS_PROXY": "http://proxy.invalid:8080", "NO_PROXY": "internal.invalid"}
+        with fake_gateway() as port, patch.dict(os.environ, proxy):
+            os.environ.pop("no_proxy", None)
+            ec.configure_gateway(self.catalog, port, str(self.key))
+            ref = ec.ensure_choice(self.catalog, "magpie:codex", "dummy/model")
+            _, env = ec.isolated_launch(self.catalog, ref)
+            self.assertEqual(env["NO_PROXY"], "internal.invalid,127.0.0.1")
+            self.assertEqual(env["no_proxy"], env["NO_PROXY"])
+            self.assertEqual(env["HTTPS_PROXY"], proxy["HTTPS_PROXY"])
+            self.assertEqual(os.environ["NO_PROXY"], proxy["NO_PROXY"])
+
+            provider = self.catalog / ".providers" / "fixture"
+            provider.mkdir(parents=True)
+            token = provider / "token"
+            token.write_text("fixture-token")
+            token.chmod(0o600)
+            for url, expected in [
+                ("https://example.invalid", "internal.invalid"),
+                ("http://localhost", "internal.invalid,localhost"),
+                ("http://[::1]", "internal.invalid,::1"),
+            ]:
+                with self.subTest(url=url):
+                    (provider / "config.json").write_text(json.dumps({
+                        "kind": "claude-code", "url": url, "models": ["fixture-model"],
+                    }))
+                    ref = ec.ensure_choice(self.catalog, "direct-fixture", "fixture-model")
+                    _, env = ec.isolated_launch(self.catalog, ref)
+                    self.assertEqual(env["NO_PROXY"], expected)
+
     def test_magpie_isolated_argv_resume_identity_and_failure_closed(self):
         with fake_gateway() as port:
             ec.configure_gateway(self.catalog,port,str(self.key))
