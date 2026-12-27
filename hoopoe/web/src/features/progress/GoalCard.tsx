@@ -12,7 +12,7 @@ export function Criteria({ todo }: { todo: TodoDto }) {
   return <table className="ct-criteria"><thead><tr><th>验收项</th><th>结果</th><th>依据</th></tr></thead>
     <tbody>{todo.criteria.map(c => <tr key={c.id} data-result={c.result ?? 'none'}><td>{c.text}</td>
       <td>{c.result === 'passed' ? <><Mark kind="ok"/>通过</> : c.result === 'failed' ? <><Mark kind="no"/>未通过</> : c.result === 'waived' ? <><Mark kind="check"/>已接受</> : <><Mark kind="todo"/>未验证</>}</td>
-      <td title={c.check ? commandText(c.check) : undefined}>{criterionText(c)}</td></tr>)}</tbody></table>;
+      <td title={c.check ? commandText(c.check) : c.ref ?? undefined}>{criterionText(c)}</td></tr>)}</tbody></table>;
 }
 
 /** The user's own act on a Goal: put the Chief's draft in force or drop it, or accept the proven Goal. */
@@ -46,7 +46,9 @@ export function GoalCard({ todo, disabled, act, refresh }: {
   const button = (action: GoalActionInput['action'], revision: number, text: string) =>
     <button type="button" className={action === 'discard' ? 'ct-button' : 'ct-button ct-primary'} disabled={disabled || changed || !!sending}
       onClick={() => run(action, revision)}>{sending === action ? '提交中…' : text}</button>;
-  const kept = new Set((todo.criteria ?? []).map(c => c.text + JSON.stringify(c.check ?? null)));
+  const criterionKey = (c: NonNullable<TodoDto['criteria']>[number] | (NonNullable<TodoDto['goalDraft']>['criteria'][number])) =>
+    JSON.stringify([c.text, c.check ?? null, c.workflow ?? null]);
+  const kept = new Set((todo.criteria ?? []).map(criterionKey));
   const next = new Set((draft?.criteria ?? []).map(c => c.text));
   const dropped = (todo.criteria ?? []).filter(c => !next.has(c.text));
   return <section className="ct-card ct-goal-card" id={'goal-' + todo.id} data-goal-action={kind} tabIndex={-1} aria-label={kind === 'confirm' ? '确认目标' : '验收目标'}>
@@ -58,8 +60,9 @@ export function GoalCard({ todo, disabled, act, refresh }: {
         <dt>目标</dt><dd>{draft.goal}</dd>
         <dt>验收条件</dt><dd><ul className="ct-checklist">
           {draft.criteria.map(c => <li key={c.id}><span>
-            {todo.goalState !== 'review' && !kept.has(c.text + JSON.stringify(c.check ?? null)) && <b>新 · </b>}{c.text}
-            {c.check && <small className="ct-meta"> · Core 将运行 <code>{commandText(c.check)}</code></small>}</span></li>)}
+            {todo.goalState !== 'review' && !kept.has(criterionKey(c)) && <b>新 · </b>}{c.text}
+            {c.check && <small className="ct-meta"> · Core 将运行 <code>{commandText(c.check)}</code></small>}
+            {c.workflow && <small className="ct-meta" title={c.workflow.inputsSha256}> · Workflow <code>{c.workflow.version} · {c.workflow.bundleDigest.slice(0, 12)}</code></small>}</span></li>)}
           {todo.goalState !== 'review' && dropped.map(c => <li key={'-' + c.id}><s>{c.text}</s></li>)}
         </ul></dd>
         {draft.specRef && <><dt>方案</dt><dd><code>{draft.specRef}</code></dd></>}

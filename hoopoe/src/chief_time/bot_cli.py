@@ -8,7 +8,8 @@ import sys
 
 # No native, ingress, worker-dispatch or raw export entry from this bridge.
 COMMANDS = {"guide", "doctor", "list", "inspect-share", "install-share", "readiness", "enable",
-            "pause", "ask", "reply", "status"}
+            "pause", "ask", "reply", "status", "memory", "remember", "distill-preview", "preview-package", "export-package",
+            "inspect-package", "install-package"}
 
 
 def executable():

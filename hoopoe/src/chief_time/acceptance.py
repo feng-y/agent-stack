@@ -53,7 +53,8 @@ def chief_may_accept(s, t):
     if sent_back(s, t):
         return False
     rows = current(s, t)
-    return all(map(met, rows)) and rows[0]["reviewed"] is not None and rows[0]["reviewed"] == rows[0]["basis"]
+    return (all(map(met, rows)) and not any(r.get("workflow") for r in rows)
+            and rows[0]["reviewed"] is not None and rows[0]["reviewed"] == rows[0]["basis"])
 
 
 def _reviews(s, t):
@@ -105,7 +106,17 @@ def read(s, t):
     review_exists = any(r["verdict"] for r in reviews) or bool(s.row(
         "SELECT 1 FROM delivery_reviews WHERE todo_id=? AND goal_revision=?", (t["id"], t["work_revision"])))
     # An overall PASS is unambiguous only when exactly one criterion relies on Review.
-    review = None if reviewed and sum(not c.get("check") for c in t["criteria"]) > 1 else verdict
+    review = None if reviewed and sum(not (c.get("check") or c.get("workflow")) for c in t["criteria"]) > 1 else verdict
+    workflow = {}
+    if any(c.get("workflow") for c in t["criteria"]):
+        for r in s.rows("SELECT id,payload FROM inbox WHERE todo_id=? AND kind='workflow.receipt' AND created>?"
+                        " ORDER BY created,rowid", (t["id"], since)):
+            p = decode(r["payload"])
+            if (p.get("workRevision") == t["work_revision"] and p.get("reopened") == t["reopened"]
+                    and p.get("status") in ("succeeded", "failed", "cancelled")):
+                workflow[(p["criterion"], p["workflow"])] = {
+                    "id": r["id"], "method": "workflow", "result": "passed" if p["status"] == "succeeded" else "failed",
+                    "candidate": None, "workspace": None}
     out = []
     for c in t["criteria"]:
         own = [r for r in reversed(rows) if r["criterion"] == c["id"]]
@@ -113,9 +124,15 @@ def read(s, t):
         command = next((r for r in own if r["method"] == "command" and heads[r["repository"]] == r["candidate"]), None)
         line = verdict.get("criterionLines", {}).get(c["id"]) if reviewed else None
         scoped = {**verdict, "ref": verdict["ref"] + "#L" + str(line)} if line else review
-        found = person or (command if c.get("check") else scoped)
+        if c.get("workflow"):
+            found = person or workflow.get((c["id"], c["workflow"]["version"]))
+            method = "workflow"
+        elif c.get("check"):
+            found, method = person or command, "command"
+        else:
+            found, method = person or scoped, "review"
         if found is None:
-            result, method, ref = None, "command" if c.get("check") else "review", None
+            result, ref = None, None
         elif "method" in found:
             result, method, ref = found["result"], found["method"], found["id"]
         else:
@@ -139,6 +156,11 @@ def describe(row):
         state = "用户接受未满足"
     elif row["method"] == "person":
         state = "用户已确认"
+    elif row["method"] == "workflow":
+        state = "Workflow " + row["workflow"]["version"]
+        state += {"passed": " 通过", "failed": " 未通过", None: " 没有结果"}[row["result"]]
+        if row["ref"]:
+            state += " [" + row["ref"] + "]"
     else:
         what = "命令 " + " ".join(row["check"]) if row["method"] == "command" else "独立 Review"
         state = what + {"passed": " 通过", "failed": " 未通过", None: " 没有结果"}[row["result"]]
@@ -311,4 +333,4 @@ def by_person(s, t, rows, proof, waive=False):
 
 def needs_work(rows):
     """What a request for the user's acceptance may not leave open: a check that Core has not run on this commit."""
-    return [r for r in rows if r.get("check") and r["result"] is None]
+    return [r for r in rows if (r.get("check") or r.get("workflow")) and r["result"] is None]

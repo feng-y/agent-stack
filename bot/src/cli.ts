@@ -1,34 +1,51 @@
 #!/usr/bin/env node
-import { mkdir, readFile, open } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, open, rm, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
 import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
 import { tuiGuide, tuiProtocol } from './tui-guide.js';
 import { SlackGitHubEvidence } from './triage-evidence.js';
 import { BotHost, BotRuntimeRegistry, ClaudeBotRuntime, CodexBotRuntime, PiBotRuntime, codexCallerNeedsHost, loadOrcaBundle, loadOrcaShare, versionOf } from './index.js';
+import { orcaFileMemory, prepareOrcaPackage, readOrcaPackage } from './orca-share.js';
 
 const usage = 'usage: agent-stack-bot STATE_DIR guide | doctor | list | ask BOT WORK REQUEST TEXT | reply BOT WORK WAIT TEXT | inspect RECORD HOME | inspect-share ORCA_LINK | install-share ORCA_LINK ARCHIVE_SHA256 [PREVIOUS_VERSION] | install RECORD HOME [PREVIOUS_VERSION] | send BOT WORK EVENT TEXT | answer BOT WORK WAIT TEXT | drain BOT WORK | status BOT WORK EVENT | bind-skills BOT CHECKOUT COMMIT [REFERENCE_PATH ...] | bind-toolkit BOT NAME CHECKOUT COMMIT SKILL [SKILL ...] [--references PATH ...] | bind-mcp BOT ALIAS TOOL [TOOL ...] | derive-readonly SOURCE NEW_BOT SKILL [SKILL ...] | dispatch BOT WORK EVENT WORKER TASK_KEY TASK_TEXT | worker-status BOT DISPATCH_ID | bind-route BOT SOURCE ACCOUNT CHANNEL KIND SKILL [GITHUB_OWNER/REPO] | ingest BOT EVENT_FILE|- | memory BOT | remember BOT WORK EVENT TEXT | forget BOT NOTE | readiness BOT | pause BOT | enable BOT | export BOT';
 
-async function readSourceFile(path: string) {
+const packageCommands = '\ndistill-preview BOT SOURCE_FILE… | preview-package BOT [--memory ID | --skill NAME]… | export-package BOT FILE VERSION_ID [--memory ID | --skill NAME]… | inspect-package FILE | install-package FILE ARCHIVE_SHA256 [PREVIOUS_VERSION]';
+
+async function readBotFile(path: string, limit: number, error: string) {
   const fh = await open(path === '-' ? '/dev/stdin' : path,
     path === '-' ? constants.O_RDONLY : constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    if (path !== '-' && !(await fh.stat()).isFile()) throw new Error('invalid_bot_source_event');
-    const buf = Buffer.alloc(65_537);
+    if (path !== '-' && !(await fh.stat()).isFile()) throw new Error(error);
+    const buf = Buffer.alloc(limit + 1);
     let offset = 0;
     while (offset < buf.length) {
       const r = await fh.read(buf, offset, buf.length - offset, null);
       if (!r.bytesRead) break;
       offset += r.bytesRead;
     }
-    if (offset === buf.length) throw new Error('invalid_bot_source_event');
-    return JSON.parse(new TextDecoder('utf-8', { fatal:true }).decode(buf.subarray(0,offset))) as unknown;
+    if (offset === buf.length) throw new Error(error);
+    return buf.subarray(0, offset);
   } finally { await fh.close(); }
+}
+
+const packageFile = (path: string, sha?: string) => readBotFile(path, 8 * 1024 * 1024, 'invalid_bot_package_file')
+  .then(archive => readOrcaPackage(archive, sha));
+
+function packageSelection(args: string[]) {
+  const selection = { memory: [] as string[], skills: [] as string[] };
+  for (let i = 0; i < args.length; i += 2) {
+    const option = args[i], value = args[i + 1];
+    if (!value || (option !== '--memory' && option !== '--skill')) throw new Error(packageCommands.trim());
+    selection[option === '--memory' ? 'memory' : 'skills'].push(value);
+  }
+  return selection;
 }
 
 async function main([directory, command, ...args]: string[]) {
   const [a, b, c, d] = args;
-  if (!directory || !command) throw new Error(usage);
+  if (!directory || !command) throw new Error(usage + packageCommands);
   if ((command === 'inspect-share' || command === 'install-share') && await codexCallerNeedsHost()) {
     throw new Error('bot_share_requires_host_execution:codex_home_not_writable');
   }
@@ -44,17 +61,24 @@ async function main([directory, command, ...args]: string[]) {
   }
   if (command === 'inspect-share' && args.length === 1) {
     const { bundle, archiveSha256, shareId, versionId } = await loadOrcaShare(a);
-    return { bot: bundle.bot, shareId, versionId, archiveSha256, files: Object.keys(bundle.files),
+    return { bot: bundle.bot, purpose: bundle.purpose, shareId, versionId, archiveSha256, files: Object.keys(bundle.files),
+      dependencies: bundle.dependencies, boundSkills: bundle.skillSnapshot?.names ?? [], needsReview: bundle.review };
+  }
+  if (command === 'inspect-package' && args.length === 1) {
+    const { bundle, archiveSha256, versionId } = await packageFile(a);
+    return { name: bundle.bot.name, purpose: bundle.purpose, soul: bundle.files['SOUL.md'], archiveSha256, versionId,
+      memory: Object.entries(bundle.files).filter(([file]) => file.startsWith('memory/')),
       dependencies: bundle.dependencies, boundSkills: bundle.skillSnapshot?.names ?? [], needsReview: bundle.review };
   }
   const root = resolve(directory);
   await mkdir(root, { recursive: true, mode: 0o700 });
   const store = new SqliteDocumentStore(join(root, 'bot.sqlite'));
-  const bot = new BotHost(store, new BotRuntimeRegistry({
-    codex: new CodexBotRuntime(join(root, 'work'), process.env.BOT_CODEX_BIN, process.env.BOT_MCP_CATALOG),
-    claude: new ClaudeBotRuntime(join(root, 'work'), process.env.BOT_CLAUDE_BIN),
-    pi: new PiBotRuntime(join(root, 'work'), process.env.BOT_PI_BIN),
-  }),
+  const runtimes = (work: string) => new BotRuntimeRegistry({
+    codex: new CodexBotRuntime(work, process.env.BOT_CODEX_BIN, process.env.BOT_MCP_CATALOG),
+    claude: new ClaudeBotRuntime(work, process.env.BOT_CLAUDE_BIN),
+    pi: new PiBotRuntime(work, process.env.BOT_PI_BIN),
+  });
+  const bot = new BotHost(store, runtimes(join(root, 'work')),
     new SlackGitHubEvidence(process.env.BOT_SLACK_READ_TOKEN,process.env.BOT_GITHUB_READ_TOKEN));
   let text = d;
   try {
@@ -89,6 +113,34 @@ async function main([directory, command, ...args]: string[]) {
         return { ...(await bot.install(bundle, c)), botId: bundle.bot.id, format: bundle.format, archiveSha256,
           orcaVersionId: versionId, boundSkills: bundle.skillSnapshot?.names ?? [], dependencies: bundle.dependencies, needsReview: bundle.review };
       } break;
+      case 'install-package': if (args.length === 2 || args.length === 3) {
+        const { bundle, archiveSha256, versionId } = await packageFile(a, b);
+        return { ...(await bot.install(bundle, c)), botId: bundle.bot.id, format: bundle.format, archiveSha256, orcaVersionId: versionId };
+      } break;
+      case 'distill-preview': if (args.length >= 2) {
+        const materials = [];
+        let remaining = 128 * 1024;
+        for (const file of args.slice(1)) {
+          const bytes = await readBotFile(file, remaining, 'invalid_memory_material');
+          remaining -= bytes.length;
+          materials.push(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+        }
+        const temp = await mkdtemp(join(tmpdir(), 'bot-memory-preview-'));
+        try { return await new BotHost(store, runtimes(temp)).previewMemory(a, materials); }
+        finally { await rm(temp, { recursive: true, force: true }); }
+      } break;
+      case 'preview-package':
+      case 'export-package': {
+        const exporting = command === 'export-package';
+        if (!a || (exporting && (!b || !c))) break;
+        const selection = packageSelection(args.slice(exporting ? 3 : 1));
+        const { archive, archiveSha256, preview } = prepareOrcaPackage(await bot.installed(a), await bot.notes(a), selection);
+        if (!exporting) return preview;
+        if (preview.versionId !== c) throw new Error('orca_package_review_changed');
+        await writeFile(b, archive, { flag: 'wx', mode: 0o600 });
+        return { packageId: preview.packageId, versionId: preview.versionId, packageDigest: preview.packageDigest,
+          archiveSha256 };
+      }
       case 'install': if (args.length === 2 || args.length === 3) {
         const bundle = await loadOrcaBundle(a, b);
         return { ...(await bot.install(bundle, c)), botId: bundle.bot.id, format: bundle.format, dependencies: bundle.dependencies, needsReview: bundle.review };
@@ -111,9 +163,10 @@ async function main([directory, command, ...args]: string[]) {
         return await bot.bindRoute(id, { source, account, channel, kind, skill, ...(repository ? { evidence:{repository} } : {}) });
       } break;
       case 'ingest': if (args.length === 2) {
-        return await bot.ingest(a, await readSourceFile(b));
+        const src = await readBotFile(b, 65_536, 'invalid_bot_source_event');
+        return await bot.ingest(a, JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(src)) as unknown);
       } break;
-      case 'memory': if (args.length === 1) return { notes: await bot.notes(a) }; break;
+      case 'memory': if (args.length === 1) return { notes: await bot.notes(a), files: orcaFileMemory((await bot.installed(a)).bundle) }; break;
       case 'remember': if (args.length === 4 && text !== undefined) return await bot.remember(a, b, c, text); break;
       case 'forget': if (args.length === 2) return await bot.forget(a, b); break;
       case 'readiness': if (args.length === 1) return await bot.readiness(a); break;
@@ -132,7 +185,7 @@ async function main([directory, command, ...args]: string[]) {
       } break;
       case 'export': if (args.length === 1) return await bot.installed(a); break;
     }
-    throw new Error(usage);
+    throw new Error(usage + packageCommands);
   } finally { store.close(); }
 }
 

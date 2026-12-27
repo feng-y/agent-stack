@@ -9,6 +9,11 @@ Bot's configured runtime. Keep all arguments as data, never shell syntax.
 - list: show installed Bot ids, names, runtime and pause state. Do not guess an ambiguous name.
 - inspect-share ORCA_LINK: show name, runtime, requirements and archiveSha256. Review this with the user.
 - install-share ORCA_LINK ARCHIVE_SHA256: explicitly install the reviewed package, paused.
+- distill-preview BOT_ID SOURCE_FILE…: propose Memory from only the selected UTF-8 files, with cited quotes. File numbers start at 1. Show the quotes and let the user choose what to keep.
+- remember BOT_ID WORK_REF EVENT_ID -: save one approved note from stdin. Use a distinct event id per note.
+- memory BOT_ID: list IDs of saved notes and imported Memory files.
+- preview-package BOT_ID [--memory ID | --skill NAME]…: show the selected content and versionId. Export with export-package BOT_ID FILE VERSION_ID and the same selections after approval.
+- inspect-package FILE: review the Orca package. install-package FILE ARCHIVE_SHA256 installs the reviewed package paused.
 - readiness BOT_ID: show blockers. enable BOT_ID only when the user asked to use or enable it and blockers are absent.
 - ask BOT_ID WORK_REF REQUEST_ID -: write the user's exact UTF-8 input to stdin; submit, drain, and return a structured receipt.
 - reply BOT_ID WORK_REF WAIT_ID -: write the user's exact answer to stdin and continue the existing Wait.

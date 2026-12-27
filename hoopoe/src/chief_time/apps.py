@@ -11,6 +11,7 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 
@@ -106,15 +107,18 @@ class Apps:
         with self.lock:
             if self.closed:
                 raise Unavailable("Hoopoe Core 正在停止")
-            if self.child and self.child.poll() is None:
-                if Path(self.socket).exists():
-                    return
+            if self.child:
+                if self.child.poll() is None:
+                    if Path(self.socket).exists():
+                        return
+                    self.child.stdin.close()
+                    try:
+                        self.child.wait(10)
+                    except subprocess.TimeoutExpired:
+                        self.child.kill()
+                        self.child.wait()
                 self.child.stdin.close()
-                try:
-                    self.child.wait(10)
-                except subprocess.TimeoutExpired:
-                    self.child.kill()
-                    self.child.wait()
+                self.child.stdout.close()
             entry = Path(os.environ.get("HOOPOE_APPS_HOST") or skill_path() / "superagent-host/apps.ts")
             if not (entry.parent / "node_modules/@feng-y/workflow").is_dir():
                 raise Unavailable("这台 Core 没有安装 Bot 和 Workflow 组件")
@@ -131,7 +135,8 @@ class Apps:
                 self.child = subprocess.Popen([os.environ.get("CHIEF_SUPERAGENT_NODE", "node"), "--disable-warning=ExperimentalWarning", str(entry),
                                                str(self.workflow), str(self.bots), self.socket],
                                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
-                                              pass_fds=(inventory.fileno(),), env={**os.environ, "HOOPOE_APPS_RUNTIME_FD": str(inventory.fileno())})
+                                              pass_fds=(inventory.fileno(),), env={**os.environ, "HOOPOE_APPS_RUNTIME_FD": str(inventory.fileno()),
+                                                                                  "CHIEF_PYTHON": sys.executable})
             ready = threading.Timer(15, self.child.kill)
             ready.start()
             try:

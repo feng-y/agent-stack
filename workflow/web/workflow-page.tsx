@@ -4,6 +4,7 @@ import { History, Library, MessageSquare, Plug, Plus, type LucideIcon } from 'lu
 import { SideHandle } from '../../ui/side-handle.tsx';
 import { newKey, reason, type Keep, type RuntimeOption } from '../../ui/host.ts';
 import { check, contractOf, OPS, type Definition } from '../src/definition.ts';
+import type { WorkflowBundle } from '../src/bundle.ts';
 import type { Run, Saved } from '../src/types.ts';
 import type { Known, WorkflowApi } from './api.ts';
 import { changesOf } from './changes.ts';
@@ -36,6 +37,8 @@ export function WorkflowPage({ host, page: asked, run, onOpen }: { host: Workflo
   const [work, setWork] = useState(() => restore(keep)), { draft, messages } = work;
   const [tab, setTab] = useState<Tab>('graph'), [selected, select] = useState(draft?.entry ?? ''), [prompt, setPrompt] = useState(''), [home, setHome] = useState(''), [homeNote, setHomeNote] = useState('');
   const [simulation, setSimulation] = useState<Run | null>(null), [starting, setStarting] = useState<{ version: string; definition: Definition; thread?: string } | null>(null), [memory, showMemory] = useState(false), [writing, setWriting] = useState(false);
+  const [installed, setInstalled] = useState<Definition[]>([]);
+  const [importing, setImporting] = useState(false);
   const [busy, setBusy] = useState(false), asking = useRef<object | null>(null), promptBox = useRef<HTMLTextAreaElement>(null);
   const [notice, setNotice] = useState({ text: '', n: 0 }), toast = useCallback((text: string) => setNotice(old => ({ text, n: old.n + 1 })), []);
   useEffect(() => { if (!notice.text) return; const timer = setTimeout(() => setNotice(old => ({ ...old, text: '' })), 3000); return () => clearTimeout(timer); }, [notice]);
@@ -46,6 +49,12 @@ export function WorkflowPage({ host, page: asked, run, onOpen }: { host: Workflo
     try { const [k, d] = await Promise.all([api.catalog(), api.definitions()]); setKnown(k); setSaved(d); setService(''); return d; } catch (e) { setService(reason(e)); throw e; }
   }, [api]);
   useEffect(() => { void load().catch(e => toast(reason(e))); }, [load, page, toast]);
+  useEffect(() => {
+    if (page !== 'library') return;
+    let active = true;
+    api.templates().then(value => { if (active) setInstalled(value); }, () => { if (active) setInstalled([]); });
+    return () => { active = false; };
+  }, [api, page]);
 
   const [runtimes, setRuntimes] = useState<RuntimeOption[] | null>(null), [failed, setFailed] = useState(false), [model, setModel] = useState(() => keep.get(MODEL) ?? '');
   useEffect(() => { const abort = new AbortController(); host.runtimes(abort.signal).then(setRuntimes, () => { if (!abort.signal.aborted) setFailed(true); }); return () => abort.abort(); }, [host]);
@@ -113,23 +122,41 @@ export function WorkflowPage({ host, page: asked, run, onOpen }: { host: Workflo
   const mine = draft ? saved.find(s => s.id === draft.id) : undefined, versionOf = (s: Saved, n: number) => s.versions.find(v => v.n === n)!.definition;
   const runReal = (s: Saved, n: number, thread?: string) => setStarting({ thread, version: `${s.id}@v${n}`, definition: versionOf(s, n) });
 
+  const exportVersion = (n: number) => write(async () => {
+    const bundle = await api.exportVersion(mine!.id, n);
+    const url = URL.createObjectURL(new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${bundle.root}.workflow.json`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+
   const [title, sub] = PAGES[page], working = page === 'studio' && draft, valid = !errors.length;
   const entry = (id: Page, Icon: LucideIcon, label: string) => <button type="button" aria-current={page === id ? 'page' : undefined} onClick={() => onOpen(id === 'studio' ? null : id)}><Icon size={16} aria-hidden="true"/>{label}</button>;
   return <div className="workflow-app"><div className="app"><nav className="nav" aria-label="Workflow"><SideHandle keep={keep}/>{host.top}<header><h2>Workflow</h2><button type="button" className="iconbtn" aria-label="新建流程" title="新建流程" onClick={newChat}><Plus size={18} aria-hidden="true"/></button></header>
       {entry('studio', MessageSquare, draft ? draft.title : '新建流程')}{entry('library', Library, '流程库')}{entry('runs', History, '运行记录')}{entry('integration', Plug, '集成与 API')}{service && <p className="nav-bottom" role="status">{service}</p>}</nav>
     <main><header className="header"><div><h1>{working ? draft.title : title}</h1><div className="subhead">{working ? draft.description : sub}</div></div>
-      {page === 'library' && <div className="header-actions"><button type="button" className="primary" onClick={newChat}>新建流程</button></div>}
+      {page === 'library' && <div className="header-actions"><button type="button" onClick={() => { if (leave()) setImporting(true); }}>导入文件</button><button type="button" className="primary" onClick={newChat}>新建流程</button></div>}
       {working && <div className="header-actions"><span className={'pill ' + (valid ? 'green' : 'red')}>{valid ? '检查通过' : '有错误'}</span><button type="button" className="btn" disabled={writing} onClick={() => void write(async () => { await saveDraft(); toast('已保存草稿'); })}>保存</button><button type="button" className="btn" onClick={() => void load().then(() => toast(valid ? '检查通过' : '有错误，见下方'), e => toast(reason(e)))}>检查</button>
         <button type="button" className="btn" disabled={!valid} onClick={() => setTab('debug')}>模拟</button><button type="button" className="btn primary" disabled={!valid || writing} onClick={() => void publish()}>发布版本</button></div>}</header>
       {page === 'studio' && (draft ? <Studio api={api} draft={draft} errors={errors} known={known} saved={mine} template={work.template} messages={messages} busy={busy} models={models} tab={tab} onTab={setTab} selected={selected} onSelected={select} prompt={prompt} setPrompt={setPrompt} promptBox={promptBox}
           simulation={simulation} onSimulate={scenarios => write(async () => setSimulation(await api.simulate(draft, scenarios, newKey())))} onSend={() => void send()} onSettle={settle} onMemory={() => showMemory(true)} onPublish={() => void publish()} publishing={writing} toast={toast}
-          onRun={n => runReal(mine!, n)} onEdit={n => { setWork(old => ({ ...old, draft: versionOf(mine!, n), revision: mine!.revision })); select(versionOf(mine!, n).entry); setTab('graph'); toast(`已把 v${n} 放进草稿，保存后生效`); }} onDefault={n => write(async () => { await api.setDefault(mine!.id, n); await load(); })}/>
+          onRun={n => runReal(mine!, n)} onExport={n => void exportVersion(n)} onEdit={n => { setWork(old => ({ ...old, draft: versionOf(mine!, n), revision: mine!.revision })); select(versionOf(mine!, n).entry); setTab('graph'); toast(`已把 v${n} 放进草稿，保存后生效`); }} onDefault={n => write(async () => { await api.setDefault(mine!.id, n); await load(); })}/>
         : <Welcome text={home} setText={setHome} note={homeNote} busy={busy} models={models} onSend={() => void send()} onMemory={() => showMemory(true)} onStarter={key => useTemplate(key, STARTER[key], d => `已打开示例「${d.title}」，共 ${d.nodes.length} 个节点。右侧为执行图，点击节点查看关键输入输出；继续在这里发消息修改。`)}/>)}
-      {page === 'library' && <LibraryPage saved={saved} onRemove={s => void remove(s)} onOpen={openSaved} onRun={runReal} onTemplate={key => useTemplate(key, '打开工作流：' + templates[key].title, () => '已加载该 Workflow 草稿。可以通过当前 Chat 修改参数、调用关系或执行路径。')}/>}
+      {page === 'library' && <LibraryPage saved={saved} installed={installed} onInstalled={definition => {
+        if (!leave()) return;
+        stopAsking();
+        begin({ draft: ownId(definition), revision: 0, template: null, messages: [] });
+      }} onRemove={s => void remove(s)} onOpen={openSaved} onRun={runReal} onTemplate={key => useTemplate(key, '打开工作流：' + templates[key].title, () => '已加载该 Workflow 草稿。可以通过当前 Chat 修改参数、调用关系或执行路径。')}/>}
       {page === 'runs' && <RunsPage api={api} picker={<ModelPicker {...models}/>} model={chosen} saved={saved} start={runReal} shown={run} onShow={id => onOpen('runs', id)}/>}
       {page === 'integration' && <IntegrationPage known={known} apiPrefix={host.apiPrefix}/>}
       {page === 'design' && <DesignPage/>}</main></div>
     {starting && <StartRun api={api} known={known} {...starting} onClose={() => setStarting(null)} onStarted={r => { setStarting(null); onOpen('runs', r.id); }}/>}
+    {importing && <ImportWorkflow api={api} onClose={() => setImporting(false)} onImported={s => {
+      setImporting(false); stopAsking(); void load().catch(e => toast(reason(e)));
+      begin({ draft: s.draft, revision: s.revision, template: null, messages: [] });
+    }}/>}
     {memory && <Memory api={api} onClose={() => showMemory(false)}/>}
     {notice.text && <div className="toast" role="status">{notice.text}</div>}</div>;
 }
@@ -138,6 +165,42 @@ function Memory({ api, onClose }: { api: WorkflowApi; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null), [notes, setNotes] = useState<BotNote[] | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false);
   useEffect(() => { dialog.current?.showModal(); api.memory().then(setNotes, e => setError(reason(e))); }, [api]);
   const forget = async (id: string) => { setBusy(true); try { setNotes(await api.forget(id)); setError(''); } catch (e) { setError(reason(e)); } finally { setBusy(false); } };
-  return <dialog ref={dialog} aria-label="Workflow Bot 的长期记忆" onClose={onClose}><div className="row"><h2>Workflow Bot 的长期记忆</h2><span className="push"/><button type="button" aria-label="关闭记忆" onClick={() => dialog.current?.close()}>×</button></div><p className="hint">以后的每个 Chat 都会带上这些内容。</p>
+  return <dialog ref={dialog} aria-label="Workflow Bot 的长期记忆" onClose={onClose}><div className="row"><h2>Workflow Bot 的长期记忆</h2><span className="push"/><button type="button" aria-label="关闭记忆" onClick={() => dialog.current?.close()}>×</button></div><p className="hint">创建和编排 Workflow 时，Bot 会读取这些内容。</p>
     {error && <p role="status">{error}</p>}{!notes ? !error && '正在读取…' : notes.length ? notes.map(n => <div key={n.id} className="memory-row"><span>{n.text}</span><button type="button" disabled={busy} aria-label={'删除记忆：' + n.text} onClick={() => void forget(n.id)}>删除</button></div>) : '还没有记住任何内容。在 Chat 里说「记住……」即可。'}</dialog>;
+}
+
+function ImportWorkflow({ api, onClose, onImported }: { api: WorkflowApi; onClose: () => void; onImported: (saved: Saved) => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [preview, setPreview] = useState<{ bundle: WorkflowBundle; result: Awaited<ReturnType<WorkflowApi['previewImport']>> } | null>(null);
+  const [busy, setBusy] = useState(false), [error, setError] = useState('');
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  const inspect = async () => {
+    if (!file) return;
+    setBusy(true); setError(''); setPreview(null);
+    try {
+      const bundle = JSON.parse(await file.text()) as WorkflowBundle;
+      setPreview({ bundle, result: await api.previewImport(bundle) });
+    } catch (e) { setError(reason(e)); }
+    finally { setBusy(false); }
+  };
+  const apply = async () => {
+    if (!preview) return;
+    setBusy(true); setError('');
+    try { onImported(await api.importBundle(preview.bundle, preview.result.digest)); }
+    catch (e) { setError(reason(e)); }
+    finally { setBusy(false); }
+  };
+  return <dialog ref={dialog} aria-label="导入 Workflow" onClose={onClose}>
+    <div className="row"><h2>导入 Workflow</h2><span className="push"/><button type="button" onClick={() => dialog.current?.close()}>关闭</button></div>
+    <label className="label">Workflow 文件<input type="file" accept=".json" disabled={busy} onChange={e => { setFile(e.target.files?.[0] ?? null); setPreview(null); setError(''); }}/></label>
+    {preview && <div>
+      <p>{preview.result.root}</p>
+      <ul>{preview.result.versions.map(v => <li key={v.ref}>{v.ref} {v.match ? `复用 v${v.match}` : v.builtin ? '使用本机内置版本' : v.ref === preview.result.root ? '保存草稿' : '发布依赖版本'}</li>)}</ul>
+      {preview.result.blockers.map(blocker => <p key={blocker} role="alert">{blocker}</p>)}
+    </div>}
+    {error && <p role="alert">{error}</p>}
+    <div className="row"><button type="button" disabled={!file || busy} onClick={() => void inspect()}>预览</button>
+      {preview && <button type="button" className="primary" disabled={busy || preview.result.blockers.length > 0} onClick={() => void apply()}>确认导入</button>}</div>
+  </dialog>;
 }

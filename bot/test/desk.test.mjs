@@ -16,7 +16,7 @@ async function desk(t) {
   const store = w.store = new SqliteDocumentStore(join(root, 'bot.sqlite'));
   w.open = async () => { w.desk = new BotDesk(store, root, { 'workflow-bot': { name: 'Workflow Bot', role: 'plan' } }, { clock: () => w.now, pollMs: 3_600_000, read: async s => { if (s.url?.includes('bad')) throw Error('网页没有读到'); return { note: '2 条', text: `text of ${s.url ?? s.repo}` }; },
     runtimeOf: r => ({ check() {}, async turn(x) {
-      const input = JSON.parse(x.data.work.text), seen = { program: r.program, model: x.bot.launch?.model, role: x.instructions, notes: x.data.notes, input }; w.seen.push(seen);
+      const input = JSON.parse(x.data.work.text), seen = { program: r.program, model: x.bot.launch?.model, role: x.instructions, notes: x.data.notes, thread: x.thread, key: x.key, input }; w.seen.push(seen);
       const say = typeof w.say === 'function' ? await w.say(input, seen) : w.say;
       if (say === null) throw Error('lost'); return { thread: 't-' + x.key, kind: 'reply', text: typeof say === 'string' ? say : JSON.stringify(say) }; } }) }); await w.desk.seen(runtimes, 'Asia/Shanghai'); return w.desk; };
   await w.open();
@@ -310,4 +310,21 @@ test('the chief hands over only selected messages from this conversation, with t
   assert.equal(request.scope, 'observe');
   await assert.rejects(d.task('chief', card.id, 'send'), { status: 409 });
   assert.equal((await d.taskRequests()).length, 1);
+});
+
+test('Workflow Bot preserves the native Session per Thread and excludes the shared notebook', async t => {
+  const w = await desk(t), bot = 'workflow-bot', runtime = runtimes[1];
+  const a = 'a'.repeat(32), b = 'b'.repeat(32);
+  await w.desk.remember(bot, 'request-memory', 'Draft-only note');
+  const talk = (thread, request, text) => w.desk.turn(bot, request, fitInput({ request: text }, []), runtime, '', { thread });
+  await talk(a, 'request-one', 'A first');
+  await talk(b, 'request-one', 'B first');
+  await w.desk.stop();
+  await w.open();
+  await talk(a, 'request-two', 'A more');
+  await talk(a, 'request-two', 'A more');
+  assert.deepEqual(w.seen.map(turn => [turn.thread, turn.notes]), [[undefined, undefined], [undefined, undefined], ['t-' + w.seen[0].key, undefined]]);
+  assert.notEqual(w.seen[0].key, w.seen[1].key);
+  assert.deepEqual((await w.desk.threadMessages(bot, a)).map(m => m.question), ['A first', 'A more']);
+  assert.deepEqual((await w.desk.threadMessages(bot, b)).map(m => m.question), ['B first']);
 });

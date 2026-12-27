@@ -21,6 +21,8 @@ test('what must never be published is refused with the place and the reason', ()
     [(n, d) => { d.edges = d.edges.filter(e => e.when !== 'unknown'); }, 'gate: 需要一条 unknown 分支'],
     [n => { n.gate.config.threshold = 'low'; }, 'gate.threshold: 写成「指标 ≤ 数值」，例如 error_rate ≤ 0.1%'],
     [n => { n.gate.config.threshold = 'latency ≤ 5'; }, 'gate.threshold: 指标 latency 和「observe」读取的 error_rate 不同'],
+    [n => { n.gate.config.minSamples = 'missing'; }, 'gate.minSamples: 需要正整数'],
+    [n => { n.gate.config.minSamples = 0; }, 'gate.minSamples: 需要正整数'],
     [n => { n.build.call = 'workflow.build@9'; }, 'build: 没有 workflow.build@9'],
     [n => { n.build.call = 'constructor'; }, 'build: 没有 constructor'],
     [(n, d) => { d.edges.find(e => e.from === 'all').to = 'order'; }, '存在循环'],

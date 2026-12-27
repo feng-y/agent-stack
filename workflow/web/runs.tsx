@@ -1,5 +1,5 @@
 import { readThread, threadEvents, type ThreadEntry } from './thread.ts';
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { copyText, newKey, reason } from '../../ui/host.ts';
 import type { Definition } from '../src/definition.ts';
 import type { NodeStatus, Run, RunRow, Saved } from '../src/types.ts';
@@ -48,7 +48,9 @@ export function RunView({ api, id, changed }: { api: Pick<WorkflowApi, 'run' | '
     {run.outputs && Object.keys(run.outputs).length > 0 && <Values title="结果" values={run.outputs} copy/>}
     {Object.keys(run.inputs).length > 0 && <Values title="输入" values={run.inputs}/>}
     {waiting === 'approval' && <Approval run={run} disabled={busy} decide={decision => void act('decide', { node: run.at, attempt: at.attempt, decision })}/>}
-    {waiting === 'unknown' && <Resolve title={here.title} outputs={run.catalog[here.call]!.out} busy={busy} say={say} send={body => void act('resolve', { node: run.at, ...body })}/>}
+    {waiting === 'unknown' && (here.call === 'release.deploy@1' || run.protectedOps?.includes(here.call)
+      ? <p className="note">正在等平台核实这次操作。</p>
+      : <Resolve title={here.title} outputs={run.catalog[here.call]!.out} busy={busy} say={say} send={body => void act('resolve', { node: run.at, ...body })}/>)}
     <p role="status" className="hint">{note}</p>
     <div>{run.definition.nodes.filter(n => run.nodes[n.id]!.status !== 'pending').map(n => { const s = run.nodes[n.id]!; return <div key={n.id} className="runnode" data-state={s.status}><b>{n.title}</b><span>{NODE[s.status]}{s.waits === 'time' && s.until ? '到 ' + time(s.until) : ''}{s.note ? ' · ' + s.note : ''}</span>
       {s.rounds?.map((r, i) => <button type="button" key={r} onClick={() => setPath(p => [...p, r])}>第 {i + 1} 轮</button>)}{s.childRun && <button type="button" onClick={() => setPath(p => [...p, s.childRun!])}>{s.rounds ? `第 ${s.rounds.length + 1} 轮` : '查看子运行'}</button>}{s.outputs && Object.keys(s.outputs).length > 0 && <details><summary>结果</summary><pre>{JSON.stringify(s.outputs, null, 2)}</pre></details>}</div>; })}</div>
@@ -90,11 +92,15 @@ export function RunsPage({ api, picker, model, saved, start, shown, onShow }: { 
   useEffect(() => { if (shown) detail.current?.scrollIntoView({ block: 'nearest' }); }, [shown]);
   const thread = rows?.find(r => r.id === shown)?.thread ?? shown;
   const members = (rows ?? []).filter(r => r.thread === thread).map(r => r.id).reverse();
+  const threadApi = useMemo<Pick<WorkflowApi, 'run' | 'act'>>(() => ({
+    run: id => api.run(id, thread ?? undefined),
+    act: (id, verb, body) => api.act(id, verb, body, thread ?? undefined),
+  }), [api, thread]);
   return <div className="pad"><details key={shown ?? 'list'} open={!shown} className="card tablewrap"><summary>全部运行{rows && `（${rows.length}）`}</summary>{error && <p role="status">{error}</p>}{rows && <table className="table"><thead><tr><th>流程</th><th>方式</th><th>状态</th><th>开始</th><th/></tr></thead><tbody>
       {rows.length ? rows.map(r => <tr key={r.id}><td>{r.title}<br/><small className="mono">{r.workflow}</small></td><td><ModePill mode={r.mode}/></td><td><StatePill status={r.status} waiting={r.waiting}/>{r.note && <><br/><small>{r.note}</small></>}</td><td>{time(r.createdAt)}</td><td><button type="button" onClick={() => onShow(r.id)}>查看</button></td></tr>)
         : <tr><td colSpan={5} className="hint">还没有运行。</td></tr>}</tbody></table>}</details>
     {shown && <div ref={detail} className="card rundetail">{thread && <>
-      <WorkflowThread key={thread} api={api} chat={{ ask: api.chat, picker, model }} ids={[...new Set([thread, ...members, shown])]} changed={() => again(n => n + 1)}/>
+      <WorkflowThread key={thread} api={threadApi} chat={{ ask: api.chat, messages: api.threadMessages, picker, model, threadId: thread }} ids={[...new Set([thread, ...members, shown])]} changed={() => again(n => n + 1)}/>
       {rows?.find(r => r.id === shown)?.mode === 'real' && <label className="label">在这条对话中继续
         <select value="" onChange={e => {
           const s = saved.find(item => item.id === e.target.value);
@@ -196,26 +202,33 @@ export function WorkflowThread({ api, ids, changed, chat }: { chat?: ThreadChat;
   </section>;
 }
 
-type ThreadChat = { ask: WorkflowApi['chat']; model: string; picker: ReactNode };
+type ThreadChat = { ask: WorkflowApi['chat']; messages: WorkflowApi['threadMessages']; model: string; picker: ReactNode; threadId: string };
 
 function Questions({ chat, entries }: { chat: ThreadChat; entries: ThreadEntry[] }) {
   const [text, write] = useState(''), [busy, wait] = useState(false), [error, say] = useState('');
-  const [messages, setMessages] = useState<{ question: string; answer: string }[]>([]);
+  const [messages, setMessages] = useState<{ id: string; question: string; answer: string }[]>([]);
+  const history = chat.messages, threadId = chat.threadId;
+  useEffect(() => {
+    let live = true;
+    void history(threadId).then(saved => {
+      if (live) setMessages(local => [...saved, ...local.filter(m => !saved.some(s => s.id === m.id))]);
+    }, e => { if (live) say(reason(e)); });
+    return () => { live = false; };
+  }, [history, threadId]);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const question = text.trim();
     if (!question || busy) return;
     const [choice = '', model = ''] = JSON.parse(chat.model || '[]') as string[];
-    const runs = entries.map(e => e.run.id);
     wait(true); say('');
     try {
-      const reply = await chat.ask({ request: newKey(), text: question, choice, model, draft: null, runs: runs.slice(-32),
-        history: messages.slice(-5).flatMap(m => ['用户：' + m.question, 'Bot：' + m.answer]) });
-      setMessages(old => [...old, { question, answer: reply.message }]); write('');
+      const request = newKey();
+      const reply = await chat.ask({ request, text: question, choice, model, draft: null, threadId: chat.threadId, history: [] });
+      setMessages(old => [...old, { id: 'message:' + request, question, answer: reply.message }]); write('');
     } catch (e) { say(reason(e)); } finally { wait(false); }
   };
   return <form className="wf-questions" onSubmit={submit}>
-    {messages.map((m, i) => <div key={i}><p className="wf-question">{m.question}</p><p>{m.answer}</p></div>)}
+    {messages.map(m => <div key={m.id}><p className="wf-question">{m.question}</p><p>{m.answer}</p></div>)}
     <label className="label">询问 Workflow Bot<input value={text} disabled={busy} onChange={e => write(e.target.value)} placeholder="当前停在哪一步？观察结果怎么样？"/></label>
     <div className="row wrap">{chat.picker}<span className="push"/><button type="submit" disabled={busy || !text.trim() || !entries.length}>{busy ? '正在读取进展…' : '提问'}</button></div>
     <p className="hint">回答基于{entries.length > 32 ? '最近 32 条' : ''}运行状态和观察指标。提问不会批准或执行操作。</p>

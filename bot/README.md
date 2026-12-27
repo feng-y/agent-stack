@@ -335,6 +335,28 @@ five and zero Skills respectively. Engineering Lead also included one memory not
 The public Benny share declared no tools or automation; this does not validate the
 separate pstack deployment or live triage workflow.
 
+### Distill Memory and move a Bot as an Orca v1 archive
+
+Use the installed Bot's Runtime to preview candidate Memory from selected UTF-8 files.
+Each candidate cites a file by its argument position (starting at 1) and a quote. The
+preview checks those quotes. Review the text against the quotes before saving. Only
+the explicitly approved text is stored as a note. Preview quotes stay in the preview.
+
+    hoopoe-cli bot distill-preview BOT_ID selected-material.md
+    printf '%s' 'Approved text' | hoopoe-cli bot remember BOT_ID WORK_REF EVENT_ID -
+    hoopoe-cli bot memory BOT_ID
+    hoopoe-cli bot preview-package BOT_ID --memory NOTE_ID --skill SKILL_NAME
+    hoopoe-cli bot export-package BOT_ID bot.tar.gz VERSION_ID --memory NOTE_ID --skill SKILL_NAME
+    hoopoe-cli bot inspect-package bot.tar.gz
+    hoopoe-cli bot install-package bot.tar.gz ARCHIVE_SHA256
+
+Use the reviewed `versionId` and identical selections at export. `memory` lists IDs
+for both saved notes and imported Memory files. With no selections the archive
+carries `SOUL.md` and supported connector declarations. The preview lists omitted
+dependencies and inactive automations. The export command creates a private local
+file. Orca Cloud links still use Orca's authenticated publishing path. Installation
+on Hoopoe requires the inspected archive SHA-256 and leaves the Bot paused.
+
 Implementation reference: Orca
 [public package client](https://github.com/stablyai/orca/blob/a0c84769445ea94dba25ab6df93c8810029fc131/src/main/bots/sharing/bot-share-client.ts)
 and

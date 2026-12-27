@@ -27,7 +27,7 @@ test('questions read persisted progress without disclosing adapter values or acc
     assert.ok(!JSON.stringify(input).includes('private-input'));
     return { message: '等待审批', remembered: [{ text: 'ignored' }], value: { workflow: release() } };
   };
-  const reply = await chat(w.service, ask, { runs: [run.id], text: '批准', draft: null, history: [], request: 'check-progress' });
+  const reply = await chat(w.service, ask, { threadId: run.threadId, by: 'test', text: '批准', draft: null, history: [], request: 'check-progress' });
   assert.deepEqual(reply, { message: '等待审批', workflow: null, remembered: [], errors: [] });
   assert.equal((await w.service.run(run.id)).nodes.approve.waits, 'approval');
 });

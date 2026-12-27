@@ -1,8 +1,11 @@
 import { roleToolkitReferences } from './toolkit.js';
 import { createHash } from 'node:crypto';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
+import { containsMemorySecret } from '@superagent/core';
 import { parseOrcaRecord, type BotBundle } from './orca.js';
 import { selectBoundSkills, type SkillSnapshot } from './skills.js';
+
+export { containsMemorySecret } from '@superagent/core';
 
 const api = 'https://share.onorca.dev';
 const manifestPath = 'dev.orca.bot-sharing/manifest.json';
@@ -137,8 +140,7 @@ function keyNames(input: unknown, max: number, key: string, parse: (v: unknown) 
   if (new Set(names).size !== names.length) return invalid('duplicate_part');
   return names;
 }
-function readShare(payload: Buffer, upstream: ReturnType<typeof version>) {
-  const tar = untar(payload);
+function readShare(tar: ReturnType<typeof untar>, upstream: ReturnType<typeof version>) {
   const first = tar.get(manifestPath);
   if (!first || first.executable || first.payload.length > 512 * 1024) return invalid('invalid_manifest');
   tar.delete(manifestPath);
@@ -169,7 +171,10 @@ function readShare(payload: Buffer, upstream: ReturnType<typeof version>) {
         ((!String(role).startsWith('skill:')) && (executable || binary !== (role === 'avatar'))) ||
         (binary || executable ? expected : sha256(body.replace(/\r\n?/g, '\n'))) !== identitySha256)
       return invalid('file_identity_mismatch');
-    if (body !== undefined && !executable) contents.set(path, body);
+    if (body !== undefined) {
+      if (containsMemorySecret(body)) return invalid('contains_secret');
+      if (!executable) contents.set(path, body);
+    }
     identities.push({ path, role, executable, classification, identitySha256 });
   }
   for (const path of paths) {
@@ -201,7 +206,11 @@ export async function loadOrcaShare(link: string, expectedSha256?: string, fetch
   const archive = await bytes(fetcher, grantUrl(grant.grant), resolved.compressedBytes);
   if (archive.length !== resolved.compressedBytes || sha256(archive) !== resolved.archiveSha256)
     return invalid('archive_digest_mismatch');
-  const { m, soul, contents, paths } = readShare(archive, resolved);
+  return unpackBot(untar(archive), resolved, shareId);
+}
+
+function unpackBot(tar: ReturnType<typeof untar>, resolved: ReturnType<typeof version>, shareId?: string) {
+  const { m, soul, contents, paths } = readShare(tar, resolved);
   const names = keyNames(m.skills, 64, 'name', v => matches(v, slug));
   const topics = keyNames(m.memory, 64, 'topic', v => matches(v, slug));
   const avatar = m.avatar === undefined ? undefined : obj(m.avatar);
@@ -213,12 +222,16 @@ export async function loadOrcaShare(link: string, expectedSha256?: string, fetch
   const tools = keyNames(m.tools, 32, 'name', display);
   const connectors = keyNames(m.connectors, 8, 'kind', display);
   const routines = [...list(m.schedules, 32), ...list(m.eventSuggestions, 32)].map(value => display(obj(value).name));
-  const { bot } = parseOrcaRecord({ id: 'orca-share-' + sha256(shareId).slice(0, 32), name: m.name,
-    folder: 'orca-share-' + sha256(shareId).slice(0, 32), agent: display(m.agentHint),
+  const purpose = m.purpose === undefined ? '' : matches(m.purpose, /^[^\p{Cc}\p{Cf}]{0,200}$/u).trim();
+  if ([purpose, m.name, m.agentHint, ...tools, ...connectors, ...routines].some(value =>
+      typeof value === 'string' && containsMemorySecret(value))) return invalid('contains_secret');
+  const botId = (shareId ? 'orca-share-' : 'orca-package-') + sha256(shareId ?? resolved.packageId).slice(0, 32);
+  const { bot } = parseOrcaRecord({ id: botId, name: m.name,
+    folder: botId, agent: display(m.agentHint),
     avatar: null, paused: true });
   const files: Record<string, string> = { 'SOUL.md': soul };
-  const review = ['orca-share:' + shareId, 'orca-share-version:' + resolved.versionId,
-    'orca-share-digest:' + resolved.archiveSha256];
+  const review = shareId ? ['orca-share:' + shareId, 'orca-share-version:' + resolved.versionId,
+    'orca-share-digest:' + resolved.archiveSha256] : [];
   if (m.setupNote !== undefined) review.push('setup_note:not_imported');
   if (avatar) review.push('avatar:not_imported');
   for (const topic of topics) files['memory/' + topic + '.md'] = contents.get('memory/' + topic + '.md')!;
@@ -251,11 +264,97 @@ export async function loadOrcaShare(link: string, expectedSha256?: string, fetch
       Object.assign(bound.files, selected.files);
     } catch { review.push('skill:references_not_bound:' + name); }
   }
-  const bundle: BotBundle = { bot, files, review, format: 'orca-share',
-    share: { shareId, versionId: resolved.versionId, archiveSha256: resolved.archiveSha256 },
+  const { packageId, versionId, archiveSha256 } = resolved;
+  const bundle: BotBundle = { bot, files, review, format: shareId ? 'orca-share' : 'orca-package', ...(purpose ? { purpose } : {}),
+    ...(shareId ? { share: { shareId, versionId, archiveSha256 } } : { orcaPackage: { packageId, versionId, archiveSha256 } }),
     dependencies: { required: [...names.map(name => 'skill:' + name), ...tools.map(name => 'tool:' + name),
       ...connectors.map(name => 'connector:' + name),
       ...new Set(roleToolkitReferences(soul).map(ref => 'toolkit:' + ref.name))].sort(), inactiveAutomations: routines },
     ...(bound.names.length ? { skillSnapshot: bound } : {}) };
   return { bundle, shareId, ...resolved };
+}
+
+/** Read an Orca archive locally with the same checks as an Orca share download. */
+export function readOrcaPackage(archive: Buffer, expectedSha256?: string) {
+  if (archive.length > maxCompressed) return invalid('size_limit');
+  const archiveSha256 = sha256(archive);
+  if (expectedSha256 !== undefined && matches(expectedSha256, hex) !== archiveSha256) return invalid('review_digest_changed');
+  const tar = untar(archive), entry = tar.get(manifestPath);
+  if (!entry) return invalid('invalid_manifest');
+  const manifest = json(entry.payload);
+  return unpackBot(tar, version({ ...manifest, packageDigest: manifest.botDigest, archiveSha256,
+    compressedBytes: archive.length, manifest }));
+}
+
+function tarEntry(path: string, payload: Buffer): Buffer {
+  const slash = path.length <= 100 ? -1 : path.lastIndexOf('/');
+  const name = path.slice(slash + 1), prefix = slash < 0 ? '' : path.slice(0, slash);
+  if (!pathOK(path) || name.length > 100 || prefix.length > 155) return invalid('archive_path');
+  const header = Buffer.alloc(512);
+  header.write(name, 0, 100);
+  header.write('0000644\0' + '0000000\0'.repeat(2), 100);
+  header.write(payload.length.toString(8).padStart(11, '0') + '\0' + '00000000000\0', 124);
+  header.fill(32, 148, 156);
+  header.write('0', 156);
+  header.write('ustar\0' + '00', 257);
+  header.write(prefix, 345, 155);
+  header.write(header.reduce((sum, byte) => sum + byte, 0).toString(8).padStart(6, '0') + '\0 ', 148);
+  return Buffer.concat([header, payload, Buffer.alloc((512 - payload.length % 512) % 512)]);
+}
+
+export function orcaFileMemory(bundle: BotBundle) {
+  return Object.entries(bundle.files).filter(([path]) => path === 'MEMORY.md' || path.startsWith('memory/'))
+    .map(([path, text]) => ({ id: 'file-' + sha256(path), path, text }));
+}
+
+/** Only the selected notes and Skills cross the archive boundary. The digest binds the reviewed content and Bot version. */
+export function prepareOrcaPackage({ bundle, version: sourceVersion }: { bundle: BotBundle; version: string },
+  notes: readonly { id: string; text: string }[], selection: { memory: string[]; skills: string[] }) {
+  const { bot } = bundle, soul = bundle.files['SOUL.md'];
+  const displayName = matches(bot.name, /^[^\p{Cc}\p{Cf}]{1,64}$/u);
+  if (displayName.trim() !== displayName || !soul?.trim()) return invalid('missing_required_part');
+  const skills = selection.skills.length && bundle.skillSnapshot ? selectBoundSkills(bundle.skillSnapshot, selection.skills) : undefined;
+  if (selection.skills.length > 64 || selection.skills.some(name => name.length > 64) || (selection.skills.length && !skills))
+    return invalid('invalid_skill_selection');
+  if (selection.memory.length > 64 || new Set(selection.memory).size !== selection.memory.length) return invalid('invalid_memory_selection');
+  const availableMemory = [...notes, ...orcaFileMemory(bundle)];
+  const memory = selection.memory.map((id, index) => {
+    const note = availableMemory.find(item => item.id === id);
+    if (!note) return invalid('invalid_memory_selection');
+    return { ...note, topic: 'note-' + (index + 1) };
+  });
+  const connectors = [...new Set(bundle.dependencies?.required ?? [])].sort().flatMap(dependency => {
+    const match = /^connector:(github|slack|linear|google|composio)$/.exec(dependency);
+    return match ? [{ kind: match[1] }] : [];
+  });
+  const metadata = { schemaVersion: 1, name: displayName, purpose: bundle.purpose ?? '', agentHint: bot.agent,
+    skills: (skills?.names ?? []).map(name => ({ name })), tools: [], connectors, schedules: [], eventSuggestions: [],
+    memory: memory.map(({ topic }) => ({ topic })) };
+  const parts: Record<string, string> = { 'SOUL.md': soul, [metadataPath]: JSON.stringify(metadata) };
+  for (const { topic, text } of memory) parts[`memory/${topic}.md`] = text;
+  for (const [path, text] of Object.entries(skills?.files ?? {})) {
+    if (path.startsWith('skills/')) parts[path] = text;
+  }
+  if (Object.values(parts).some(containsMemorySecret)) return invalid('contains_secret');
+  if (Object.values(parts).some(text => text.includes('\0'))) return invalid('invalid_text');
+  const paths = Object.keys(parts).sort();
+  if (paths.length > 512 || Object.values(parts).reduce((size, text) => size + Buffer.byteLength(text), 0) > 32 * 1024 * 1024)
+    return invalid('size_limit');
+  const identities = paths.map(path => ({ path, role: part(path), executable: false, classification: 'text',
+    identitySha256: sha256(parts[path]!.replace(/\r\n?/g, '\n')) }));
+  const packageDigest = sha256(JSON.stringify(identities));
+  const packageId = 'bot-' + sha256(bot.id).slice(0, 32);
+  const files = identities.map(file => ({ ...file, size: Buffer.byteLength(parts[file.path]!), sha256: sha256(parts[file.path]!) }));
+  const versionId = sha256(JSON.stringify([sourceVersion, packageId, files]));
+  const transport = { schemaVersion: 1, kind: 'bot', packageId, versionId, name: packageId, displayName,
+    description: metadata.purpose, createdAt: new Date().toISOString(), files, botDigest: packageDigest };
+  const archive = gzipSync(Buffer.concat([tarEntry(manifestPath, Buffer.from(JSON.stringify(transport))),
+    ...paths.map(path => tarEntry(path, Buffer.from(parts[path]!))), Buffer.alloc(1024)]));
+  const roundTrip = readOrcaPackage(archive);
+  if (skills && skills.names.some(name => !roundTrip.bundle.skillSnapshot?.names.includes(name)))
+    return invalid('skill_not_portable');
+  return { archive, archiveSha256: roundTrip.archiveSha256, preview: { sourceVersion, versionId, packageId, packageDigest, metadata, files: paths,
+    soul, memory, excludedDependencies: (bundle.dependencies?.required ?? []).filter(dep =>
+      !connectors.some(({ kind }) => dep === 'connector:' + kind) && !skills?.names.some(name => dep === 'skill:' + name)),
+    inactiveAutomations: bundle.dependencies?.inactiveAutomations ?? [] } };
 }

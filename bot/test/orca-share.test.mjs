@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import { loadOrcaShare, versionOf } from '../dist/index.js';
+import { loadOrcaShare, prepareOrcaPackage, readOrcaPackage, versionOf } from '../dist/index.js';
 
 const shareId = 'share-fixture';
 const link = 'https://share.orca.dev/bots/share/' + shareId;
@@ -24,13 +24,13 @@ function entry(path, payload, type = '0') {
 }
 
 function fixture(opts = {}) {
-  const meta = { schemaVersion: 1, name: 'Example', agentHint: 'codex', avatar: { mascot: 'cat' },
+  const meta = { schemaVersion: 1, name: 'Example', purpose: 'Check release notes.', agentHint: 'codex', avatar: { mascot: 'cat' },
     skills: [{ name: 'demo-skill' }], memory: [{ topic: 'project' }], tools: [{ name: 'lookup' }],
     connectors: [{ kind: 'github' }], schedules: [{ name: 'Daily' }], eventSuggestions: [{ name: 'Issue opened' }] };
   const rows = [
     ['SOUL.md', 'I am a test bot.\r\n', 'soul'],
     [metaPath, JSON.stringify(meta), 'manifest'],
-    ['memory/project.md', 'A note', 'memory'],
+    ['memory/project.md', opts.secret ?? 'A note', 'memory'],
     ['skills/demo-skill/SKILL.md', '---\nname: demo-skill\n---\nInstructions' +
       (opts.missingRef ? ' [missing](../missing.md)' : ''), 'skill:demo-skill']
   ];
@@ -127,4 +127,30 @@ test('Orca import does not bind a Skill with missing relative Markdown or a non-
     assert.ok(bundle.dependencies.required.includes('skill:demo-skill'));
     assert.ok(bundle.review.some(entry => /skill:(references_not_bound|not_bound):demo-skill/.test(entry)));
   }
+});
+
+test('Orca archive exports only reviewed Memory and Skills, with dependencies inert', async () => {
+  const f = fixture(), { bundle } = await loadOrcaShare(link, f.version.archiveSha256, f.fetcher);
+  const installed = { bundle, version: versionOf(bundle) };
+  const kept = { id: 'kept', text: 'Keep long-running tasks visible.' };
+  const omitted = { id: 'omitted', text: 'Never include this note.' };
+  const selected = { memory: [kept.id], skills: ['demo-skill'] };
+  const { archive, preview } = prepareOrcaPackage(installed, [omitted, kept], selected);
+  const result = readOrcaPackage(archive, sha(archive));
+  assert.equal(result.bundle.bot.paused, true);
+  assert.equal(result.bundle.purpose, 'Check release notes.');
+  assert.equal(result.bundle.files['SOUL.md'], bundle.files['SOUL.md']);
+  assert.deepEqual(result.bundle.files, { 'SOUL.md': bundle.files['SOUL.md'], 'memory/note-1.md': kept.text });
+  assert.deepEqual(result.bundle.skillSnapshot.names, ['demo-skill']);
+  assert.deepEqual(result.bundle.dependencies, { required: ['connector:github', 'skill:demo-skill'], inactiveAutomations: [] });
+  assert.deepEqual(preview.excludedDependencies, ['tool:lookup']);
+  assert.deepEqual(preview.inactiveAutomations, ['Daily', 'Issue opened']);
+  assert.deepEqual(preview.memory.map(note => note.text), [kept.text]);
+  assert.deepEqual(prepareOrcaPackage(installed, [kept], { memory: [], skills: [] }).preview.memory, []);
+  assert.notEqual(prepareOrcaPackage(installed, [{ ...kept, text: 'Edited after preview.' }], selected).preview.versionId, preview.versionId);
+  assert.throws(() => prepareOrcaPackage(installed, [{ ...kept, text: 'api_key=synthetic-value' }], selected), /contains_secret/);
+  assert.throws(() => prepareOrcaPackage(installed, [omitted], selected), /invalid_memory_selection/);
+  assert.throws(() => readOrcaPackage(archive, '0'.repeat(64)), /review_digest_changed/);
+  const refused = fixture({ secret: 'api_key=synthetic-value' });
+  await assert.rejects(loadOrcaShare(link, refused.version.archiveSha256, refused.fetcher), /contains_secret/);
 });

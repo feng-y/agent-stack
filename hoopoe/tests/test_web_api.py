@@ -16,7 +16,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from chief_time import delivery, handoff, web_api
+from chief_time import delivery, goal as goal_contract, handoff, web_api
 from chief_time.store import Conflict, Store, encode
 from goal_fixture import accept
 
@@ -74,6 +74,86 @@ class WebApiTest(unittest.TestCase):
         with closing(Store(root)) as s:
             s.create_todo("work", text, "test output", [], auto=True)
         return root
+
+    def test_workflow_receipt_binds_a_confirmed_goal_and_survives_apps_restart(self):
+        entry = Path(__file__).resolve().parents[1] / "superagent-host" / "apps.ts"
+        if not (entry.parent / "node_modules/@feng-y/workflow/dist/index.js").exists():
+            self.skipTest("build the Workflow host dependencies for the real apps test")
+        os.environ.update(HOOPOE_APPS_HOST=str(entry), PYTHONPATH=str(entry.parents[1] / "src"))
+        self.login()
+        root = self.create()
+        other = self.create("other")
+        for profile in (root, other):
+            (profile / "engine.json").write_text('{"engine":"superagent"}')
+            with closing(Store(profile)) as s:
+                s.engage_superagent()
+
+        def call(path, body=None, expected=200):
+            code, response, _ = self.request("apps/workflow/" + path, body)
+            self.assertEqual(expected, code, response)
+            return response
+
+        def wait_for(read):
+            until = time.monotonic() + 12
+            while time.monotonic() < until:
+                if value := read():
+                    return value
+                time.sleep(0.05)
+            self.fail("Workflow receipt was not delivered")
+
+        definition = {"id": "check", "title": "Check", "description": "Check", "entry": "confirm",
+                      "inputs": {}, "outputs": {}, "nodes": [{"id": "confirm", "title": "Confirm", "call": "control.confirm@1"},
+                                                               {"id": "done", "title": "Done", "call": "tool.report@1"}],
+                      "edges": [{"from": "confirm", "to": "done", "when": "next"}]}
+        saved = call("definitions", {"definition": definition, "expect": 0})
+        published = call("definitions/check/publish", {"expect": saved["revision"]})
+        digest = published["versions"][0]["bundleDigest"]
+        with closing(Store(root)) as s:
+            s.change_todo("work", s.todo("work")["revision"], acceptance=[
+                {"text": "Build produced", "workflow": goal_contract.workflow_check("check@v1", digest, {})},
+                "Independent check passed",
+            ])
+            t = s.todo("work")
+            goal = {"profile": "first", "todo": "work", "workRevision": t["work_revision"], "criterion": t["criteria"][0]["id"]}
+        start = {"workflow": "check@v1", "bundleDigest": digest, "mode": "real", "key": "goal-receipt", "goalCheck": goal}
+        call("runs", {**start, "correlation": {"hoopoeGoal": goal}}, expected=400)
+        call("runs", {**start, "goalCheck": {**goal, "criterion": "missing"}}, expected=409)
+        call("runs", {**start, "goalCheck": {**goal, "profile": "other"}}, expected=409)
+        call("runs", {**start, "workflow": "other@v1"}, expected=409)
+        call("runs", {**start, "bundleDigest": "0" * 64}, expected=409)
+        call("runs", {**start, "inputs": {"unconfirmed": "input"}}, expected=409)
+        run = call("runs", start)
+        with closing(Store(root)) as s:
+            self.assertEqual([None, None], [r["result"] for r in s.todo("work")["criterion_evidence"]])
+        self.server.apps.child.stdin.close()
+        self.server.apps.child.wait(8)
+        self.assertEqual(run["id"], call("runs", start)["id"])
+        call("runs/" + run["id"] + "/decide", {"node": "confirm", "attempt": 1, "decision": "approve"})
+
+        def succeeded_receipts():
+            with closing(Store(root)) as s:
+                return s.rows("SELECT id FROM inbox WHERE todo_id='work' AND kind='workflow.receipt'"
+                              " AND json_extract(payload,'$.status')='succeeded'")
+
+        received = wait_for(succeeded_receipts)
+        self.assertEqual(1, len(received))
+        stale = call("runs", {**start, "key": "goal-stale-receipt"})
+        self.assertEqual(run["id"], call("runs", start)["id"])
+        self.assertEqual(received, succeeded_receipts())
+        with closing(Store(root)) as s, closing(Store(other)) as unrelated:
+            t = s.todo("work")
+            self.assertEqual(["passed", None], [r["result"] for r in t["criterion_evidence"]])
+            self.assertEqual(received[0]["id"], t["criterion_evidence"][0]["ref"])
+            self.assertEqual("running", t["goal_state"])
+            self.assertTrue(any(r["id"] == received[0]["id"] for r in s.pending_events()))
+            self.assertFalse(unrelated.row("SELECT 1 FROM inbox WHERE kind='workflow.receipt'"))
+            s.change_todo("work", s.todo("work")["revision"], acceptance=["New check"])
+        call("runs", {**start, "key": "stale-revision"}, expected=409)
+        call("runs/" + stale["id"] + "/decide", {"node": "confirm", "attempt": 1, "decision": "approve"})
+        wait_for(lambda: call("runs/" + stale["id"])["status"] == "succeeded")
+        with closing(Store(root)) as s:
+            self.assertEqual([None], [r["result"] for r in s.todo("work")["criterion_evidence"]])
+            self.assertEqual(received, succeeded_receipts())
 
     def test_task_decision_memory_matches_brief_without_leaking_bodies(self):
         root = self.create("main")

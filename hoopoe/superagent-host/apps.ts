@@ -4,22 +4,77 @@
  * which Runtimes this machine has (`runtimes`).
  */
 import { closeSync, readFileSync } from 'node:fs';
-import { mkdir, rm } from 'node:fs/promises';
+import { access, mkdir, rm } from 'node:fs/promises';
 import { createServer, type IncomingMessage } from 'node:http';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
 import { BotDesk, fitInput, readPlan } from '@feng-y/bot';
-import { chat, WORKFLOW_BOT, WORKFLOW_ROLE, WorkflowService } from '@feng-y/workflow';
+import { chat, WORKFLOW_BOT, WORKFLOW_ROLE, WorkflowReceiptStore, WorkflowService, type WorkflowProtection, type WorkflowReceipt } from '@feng-y/workflow';
+import { bridgeFor } from './bridge.ts';
 
 const [workflowDir, botDir, socket] = process.argv.slice(2);
 if (!workflowDir || !botDir || !socket) { console.error('usage: apps.ts WORKFLOW_DIR BOT_DIR SOCKET'); process.exit(2); }
 process.umask(0o077);
 const open = async (directory: string, file: string) => { await mkdir(resolve(directory), { recursive: true, mode: 0o700 }); return new SqliteDocumentStore(join(resolve(directory), file)); };
 const workflowStore = await open(workflowDir, 'workflow.db'), botStore = await open(botDir, 'bot.sqlite');
-const workflow = new WorkflowService(workflowStore, resolve(workflowDir)), bots = new BotDesk(botStore, resolve(botDir), { [WORKFLOW_BOT]: { name: 'Workflow Bot', role: WORKFLOW_ROLE, job: '把你的做法变成可以运行的流程', face: { c: 3, s: 2, e: 1, w: 4, r: 0 } } });
-
+const protectionFile = join(resolve(workflowDir), 'protection.mjs');
+const hasProtection = await access(protectionFile).then(() => true, error => {
+  if (error.code === 'ENOENT') return false;
+  throw error;
+});
+const protection: WorkflowProtection | undefined = hasProtection ? (await import(pathToFileURL(protectionFile).href)).default : undefined;
+if (hasProtection && (typeof protection?.protected !== 'function' || typeof protection.authorize !== 'function' || typeof protection.publish !== 'function'))
+  throw new Error('workflow_protection_invalid');
 class NotFound extends Error { readonly status = 404; }
 class Invalid extends Error { readonly status = 400; }
+class Conflict extends Error { readonly status = 409; }
+type GoalCheck = { profile: string; todo: string; workRevision: number; criterion: string; profileId: string; reopened: number | null; bundleDigest: string };
+const goalBridge = (profile: string) => bridgeFor(resolve(workflowDir, '..', profile));
+const receipts = new WorkflowReceiptStore(workflowStore);
+const workflow: WorkflowService = new WorkflowService(workflowStore, resolve(workflowDir), { protection, receipts: {
+  status: id => receipts.status(id),
+  async record(receipt: WorkflowReceipt) {
+    if (receipt.runId === receipt.threadId) {
+      const run = await workflow.run(receipt.runId);
+      const goal = (run.correlation as { hoopoeGoal?: GoalCheck } | undefined)?.hoopoeGoal;
+      if (goal) {
+        const { code } = await goalBridge(goal.profile)({
+          op: 'workflow_receipt', goal, receipt, workflow: run.workflow, inputs: run.inputs, bundleDigest: run.bundleDigest,
+        });
+        if (code !== 0) throw new Error('workflow_goal_receipt_pending');
+      }
+    }
+    await receipts.record(receipt);
+  },
+} });
+const bots = new BotDesk(botStore, resolve(botDir), { [WORKFLOW_BOT]: { name: 'Workflow Bot', role: WORKFLOW_ROLE, job: '把你的做法变成可以运行的流程', face: { c: 3, s: 2, e: 1, w: 4, r: 0 } } });
+
+async function startWorkflow(b: Parameters<WorkflowService['startRun']>[0] & { goalCheck?: unknown }, by: string) {
+  const correlation = b.correlation as { hoopoeGoal?: GoalCheck; workflowRoot?: string } | undefined;
+  if (correlation && Object.hasOwn(correlation, 'hoopoeGoal')) throw new Invalid('请使用已确认的 Goal 检查点');
+  if (b.goalCheck !== undefined) {
+    const g = b.goalCheck as Partial<GoalCheck> | null;
+    if (!g || typeof g.profile !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(g.profile) || typeof g.todo !== 'string' ||
+        !Number.isSafeInteger(g.workRevision) || typeof g.criterion !== 'string' || b.mode !== 'real' || correlation !== undefined)
+      throw new Invalid('需要指定 Goal、修订和检查点，并启动真实运行');
+    const { profile, todo, workRevision, criterion } = g;
+    const { code, reply } = await goalBridge(profile)({
+      op: 'workflow_goal_check', goal: { profile, todo, workRevision, criterion }, workflow: b.workflow,
+      inputs: b.inputs ?? {}, bundleDigest: b.bundleDigest,
+    });
+    if (code === 2) throw new Conflict(String(reply.message));
+    if (code !== 0) throw new Error('workflow_goal_check_failed');
+    return workflow.startRun({ ...b, correlation: { hoopoeGoal: reply } }, by);
+  }
+  if (correlation?.workflowRoot) {
+    const root = await workflow.threadRun(correlation.workflowRoot, correlation.workflowRoot);
+    const goal = (root.correlation as { hoopoeGoal?: GoalCheck } | undefined)?.hoopoeGoal;
+    if (goal) return workflow.startRun({ ...b, correlation: { ...correlation, hoopoeGoal: goal } }, by);
+  }
+  return workflow.startRun(b, by);
+}
+
 async function body(request: IncomingMessage): Promise<any> {
   const chunks: Buffer[] = []; let size = 0;
   for await (const chunk of request) { size += chunk.length; if (size > 4 * 1024 * 1024) throw new Invalid('请求太大'); chunks.push(chunk); }
@@ -65,24 +120,37 @@ async function route(method: string, [app, ...path]: string[], b: any): Promise<
   }
   if (app === 'workflow') {
     const [area = '', id = '', verb] = path;
+    if (area === 'threads' && method === 'GET' && verb === 'chat' && path.length === 3) {
+      await workflow.threadRun(id, id);
+      return bots.threadMessages(WORKFLOW_BOT, id);
+    }
+    if (area === 'threads' && verb === 'runs' && path[3]) {
+      const run = await workflow.threadRun(id, path[3]);
+      return route(method, [app, 'runs', run.id, ...path.slice(4)], b);
+    }
     switch (`${method} ${area}${id && '/:id'}${verb ? '/' + verb : ''}`) {
+      case 'GET templates': return workflow.templates();
       case 'GET catalog': return workflow.catalog();
       case 'GET definitions': return workflow.definitions();
       case 'GET definitions/:id': return workflow.definition(id);
       case 'POST definitions': return workflow.save(b.definition, b.expect);
+      case 'POST bundles/:id': return workflow.exportVersion(id, b.version);
+      case 'POST import/:id': { if (id !== 'preview') throw new NotFound('没有这个接口'); return workflow.previewImport(b.bundle); }
+      case 'POST import': return workflow.importBundle(b.bundle, b.digest, by);
       case 'POST definitions/:id/publish': return workflow.publish(id, b.expect, by);
       case 'POST definitions/:id/default': return workflow.setDefault(id, b.version);
       case 'POST definitions/:id/remove': return workflow.remove(id, b.expect);
       case 'GET runs': return workflow.runs();
-      case 'POST runs': return workflow.startRun(b, by);
+      case 'POST runs': return startWorkflow(b, by);
       case 'GET runs/:id': return workflow.run(id);
       case 'POST runs/:id/decide': return workflow.decide(id, b.node, b.attempt, b.decision, by);
       case 'POST runs/:id/cancel': return workflow.cancel(id, by);
       case 'POST runs/:id/retry': return workflow.retry(id, by);
       case 'POST runs/:id/resolve': return workflow.resolve(id, b.node, b.took === true, b.evidence, b.outputs, by);
       case 'POST chat': {
+        if (Object.hasOwn(b, 'runs')) throw new Invalid('请使用运行对话标识');
         const runtime = bots.choose(runtimes, String(b.choice ?? ''), String(b.model ?? ''));
-        return chat(workflow, (request, input, history) => bots.turn(WORKFLOW_BOT, request, fitInput(input, history), runtime, String(b.model ?? ''), { remember: b.runs === undefined }), b);
+        return chat(workflow, (request, input, history) => bots.turn(WORKFLOW_BOT, request, fitInput(input, history), runtime, String(b.model ?? ''), { thread: b.threadId }), { ...b, by });
       }
     }
   }

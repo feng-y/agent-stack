@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { mayExecute } from '../dist/engine.js';
 import { D1, D2, publish, release, start, world } from './fixture.mjs';
 
 const at = run => [run.status, run.at, run.nodes[run.at].status];
@@ -24,6 +25,32 @@ test('a release runs from build to all, and what was approved is what is deploye
   assert.deepEqual([run.status, run.outputs], ['succeeded', { imageDigest: D1 }]);
   assert.deepEqual((await w.done('release.deploy@1')).map(d => [d.args.batch, d.args.imageDigest, d.args.approvalReceipt.by]), [['1', D1, 'yan'], ['100%', D1, 'yan']]);
   assert.deepEqual((await w.service.runs()).map(r => r.id), [id], 'a child run is not listed on its own');
+});
+
+test('dispatch requires the exact approved attempt and target of the current step', async t => {
+  const w = await world(t); await publish(w.service, release());
+  const { id } = await start(w.service);
+  await w.go(id);
+  w.service.stopped = true;
+  const run = await w.service.decide(id, 'approve', 1, 'approve', 'yan');
+  const [effect] = (await w.service.agent.effects.list({ module: 'workflow', owner: 'workspace', workRef: id }))
+    .filter(item => item.target === 'release.deploy@1');
+  const call = effect.input, { args } = call;
+  assert.equal(mayExecute(run, call), true);
+  assert.equal(mayExecute(run, { ...call, op: 'release.order@1' }), false);
+  assert.equal(mayExecute(run, { ...call, args: { ...args, batch: '100%' } }), false);
+  assert.equal(mayExecute(run, { ...call, args: { ...args, approvalReceipt: { ...args.approvalReceipt, attempt: 0 } } }), false);
+  const effects = w.service.agent.effects, claim = effects.claim.bind(effects);
+  let injected = false;
+  effects.claim = async (...parameters) => (await claim(...parameters)).map(record => {
+    if (record.operationId !== effect.operationId) return record;
+    injected = true;
+    return { ...record, input: { ...call, args: { ...args, batch: '100%' } } };
+  });
+  const rejected = await w.go(id);
+  assert.equal(injected, true);
+  assert.equal(rejected.nodes.single.note, '执行前复核没有通过，没有执行');
+  assert.equal((await w.done('release.deploy@1')).length, 0);
 });
 
 test('R1: new versions and a moved build reach only the next run', async t => {
@@ -81,6 +108,23 @@ test('a refused or expired approval deploys nothing and cannot be retried', asyn
   assert.equal((await w.done('release.deploy@1')).length, 0);
 });
 
+test('the approval deadline holds even when the timer has not been delivered', async t => {
+  const w = await world(t); await publish(w.service, release());
+  const id = (await start(w.service)).id, waiting = (await w.go(id)).nodes.approve;
+  assert.equal(waiting.waits, 'approval');
+  w.now = waiting.until;
+  assert.equal((await w.service.run(id)).nodes.approve.waits, 'approval');
+  await assert.rejects(w.service.decide(id, 'approve', waiting.attempt, 'approve', 'yan'), { status: 409 });
+  const scope = { module: 'workflow', owner: 'workspace', workRef: id };
+  await w.store.transaction(db => w.service.agent.events.submitControlWithin(db, scope, {
+    eventId: 'legacy-late-approval', kind: 'workflow.input', source: 'workflow', occurredAt: w.now,
+    payload: { type: 'decision', node: 'approve', attempt: waiting.attempt, decision: 'approve', by: 'yan' },
+  }, 'workflow'));
+  await w.service.agent.drain();
+  assert.equal((await w.service.run(id)).nodes.approve.status, 'failed');
+  assert.equal((await w.done('release.deploy@1')).length, 0);
+});
+
 test('over the limit stops at one instance; too few samples is not a pass and can be read again', async t => {
   const w = await world(t); await publish(w.service, release());
   await w.platform(db => { db.measurements = { value: 0.004, samples: 5000 }; });
@@ -94,6 +138,23 @@ test('over the limit stops at one instance; too few samples is not a pass and ca
   await w.service.retry(id, 'yan'); await w.go(id); w.now += 5 * 60_000;
   assert.equal((await w.go(id)).status, 'succeeded');
   assert.deepEqual((await w.done('release.deploy@1')).map(d => d.args.batch), ['1', '100%']);
+});
+
+test('a persisted Run with an invalid observation minimum cannot advance to the next batch', async t => {
+  const w = await world(t); await publish(w.service, release());
+  const { id } = await start(w.service);
+  await w.go(id);
+  await w.service.decide(id, 'approve', 1, 'approve', 'yan');
+  assert.equal((await w.go(id)).nodes.observe.waits, 'time');
+  const saved = await w.store.read('workflow-run', id, 'workspace', () => null);
+  saved.value.definition.nodes.find(node => node.id === 'gate').config.minSamples = 'missing';
+  await w.store.write('workflow-run', id, 'workspace', saved.revision, saved.value);
+  await w.platform(db => { db.measurements = { value: 0, samples: 0 }; });
+  await w.crash();
+  w.now += 5 * 60_000;
+  const run = await w.go(id);
+  assert.equal(run.nodes.gate.outputs.decision, 'unknown');
+  assert.deepEqual((await w.done('release.deploy@1')).map(effect => effect.args.batch), ['1']);
 });
 
 test('killed at every step, the same run goes on and nothing happens twice', async t => {
