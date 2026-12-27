@@ -62,6 +62,11 @@ The command gets `execute` or `status` as its last argument and `{"operationId",
 `{"status":"absent"}`. It has 100 s to answer `execute`; a longer job answers `running`. One `operationId` takes effect once.
 `git.checkout@1` works without an adapter.
 
+A host can supply `hostedAdapter` for entries with `"hosted": true`. These entries can name a module relative to their `ops.json`.
+The run pins the execution mode, command arguments, adapter bytes and declared dependencies. The host receives the same request
+for execution and status, plus the original Run and adapter revision. It owns current user authorization and durable platform
+associations. Keep the original adapter and revision descriptor in `revisions/<revision>.json` while a Run can still need status.
+
 ## Not here yet
 
 Loops (Rook's review and repair rounds), parallel branches, automatic compensation, retention of old runs, and several people

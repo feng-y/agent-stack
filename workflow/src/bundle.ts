@@ -42,6 +42,11 @@ export function makeBundle(root: string, definition: Definition, children: Recor
   return bundle;
 }
 
+/** A host policy can review a draft or a Run using the same digest as a published bundle. */
+export function workflowDigest(definition: Definition, workflows: Record<string, Definition>, catalog: Catalog): string {
+  return makeBundle('draft', definition, workflows, catalog, { by: 'policy', publishedAt: 0 }).workflows.draft!.digest;
+}
+
 export function verifyBundle(raw: WorkflowBundle): WorkflowBundle {
   const text = JSON.stringify(raw);
   if (!text || text.length > 600_000 || containsMemorySecret(text) || raw?.format !== 'workflow/v1' ||

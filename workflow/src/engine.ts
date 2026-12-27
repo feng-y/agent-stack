@@ -197,7 +197,8 @@ export function mayExecute(run: Run | null, { op, node: nodeId, attempt, args }:
   if (!node || node.call !== op || !isDeepStrictEqual(args, argumentsOf(run, node))) return false;
   const approved = run.catalog[op]!.approved;
   if (!approved) return true;
-  const receipt = args.approvalReceipt as { run?: string; node?: string; subject?: Record<string, unknown> } | undefined;
+  const receipt = args.approvalReceipt as { run?: string; node?: string; attempt?: number } | undefined;
   const recorded = receipt?.node ? run.nodes[receipt.node] : undefined;
-  return receipt?.run === run.id && recorded?.status === 'succeeded' && approved.every(k => args[k] !== undefined && isDeepStrictEqual(recorded.subject?.[k], args[k]));
+  return receipt?.run === run.id && recorded?.status === 'succeeded' && recorded.attempt === receipt.attempt && isDeepStrictEqual(recorded.outputs?.approvalReceipt, receipt)
+    && approved.every(k => args[k] !== undefined && isDeepStrictEqual(recorded.subject?.[k], args[k]));
 }

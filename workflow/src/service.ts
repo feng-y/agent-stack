@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { OutboxDispatcher, SuperAgent, checkedScope, containsMemorySecret, type DocumentStore, type EffectRecord, type Scope, type TransactionContext } from '@superagent/core';
-import { adapterDigest, execute, readAdapters, simulated, status, type Adapters, type Call } from './adapters.js';
+import { adapterDigest, execute, readAdapters, simulated, status, type AdapterAnswer, type AdapterRequest, type Adapters, type Call } from './adapters.js';
 import { check, contractOf, fits, OPS, type Catalog, type Definition } from './definition.js';
 import { advance, childId, hash, mayExecute, unsettled, valueOf, type Input } from './engine.js';
 import type { ImportOrigin, Mode, Run, RunRow, Saved, Scenario, Version } from './types.js';
@@ -32,6 +32,9 @@ export type WorkflowProtection = {
   publish(snapshot: Snapshot, by: string): Promise<void>;
   authorize(run: Run, call: Call): Promise<boolean>;
 };
+export type WorkflowHostedAdapter = (call: {
+  command: readonly string[]; revision: string; run: Run; verb: 'execute' | 'status'; request: AdapterRequest;
+}) => Promise<AdapterAnswer>;
 
 export class WorkflowService {
   private readonly agent: SuperAgent;
@@ -40,6 +43,7 @@ export class WorkflowService {
   private readonly outbox?: OutboxDispatcher;
   private readonly receiptScope: Scope;
   private readonly protection?: WorkflowProtection;
+  private readonly hostedAdapter?: WorkflowHostedAdapter;
   private readonly every: number;
   private receiptTimer?: ReturnType<typeof setInterval>;
   private sending?: Promise<void>;
@@ -47,10 +51,11 @@ export class WorkflowService {
   private wanted = false;
   private working: Promise<void> | undefined;
 
-  constructor(private readonly store: DocumentStore, private readonly directory: string, options: { clock?: () => number; pollMs?: number; leaseMs?: number; owner?: string; receipts?: WorkflowReceiptSink; protection?: WorkflowProtection } = {}) {
+  constructor(private readonly store: DocumentStore, private readonly directory: string, options: { clock?: () => number; pollMs?: number; leaseMs?: number; owner?: string; receipts?: WorkflowReceiptSink; protection?: WorkflowProtection; hostedAdapter?: WorkflowHostedAdapter } = {}) {
     this.owner = checkedScope({ module: 'workflow', owner: options.owner ?? 'workspace' }).owner;
     this.receiptScope = { module: 'workflow', owner: this.owner };
     this.protection = options.protection;
+    this.hostedAdapter = options.hostedAdapter;
     this.now = options.clock ?? (() => Date.now());
     const every = this.every = options.pollMs ?? 3000;
     const authorize = async (effect: EffectRecord) => {
@@ -84,9 +89,9 @@ export class WorkflowService {
           const current = await this.run(run.id);
           if (!mayExecute(current, call) || !await this.platformAllowed(current, call))
             return { status: 'failed', retryable: false, error: '当前授权或运行状态不允许执行' };
-          return execute(e, adapter.command);
+          return execute(e, adapter.command, adapter.invoke);
         },
-          status: async e => { const a = await this.adapterOf(await this.run(e.scope.workRef!), (e.input as Call).op); return a.same ? status(e, a.command) : { status: 'unknown' }; } },
+          status: async e => { const a = await this.adapterOf(await this.run(e.scope.workRef!), (e.input as Call).op); return a.same ? status(e, a.command, a.invoke) : { status: 'unknown' }; } },
         simulate: { idempotent: true, authorize, execute: async e => simulated(e, (await this.run(e.scope.workRef!)).catalog[(e.input as Call).op]!) },
       },
     });
@@ -145,21 +150,30 @@ export class WorkflowService {
     return !run.protectedOps?.includes(call.op) && !(await this.adapters()).protected?.includes(call.op);
   }
 
-  private async adapterOf(run: Run, op: string) {
+  private async adapterOf(run: Run, op: string): Promise<{ same: boolean; command?: string[] | undefined;
+    invoke?: ((verb: 'execute' | 'status', request: AdapterRequest) => Promise<AdapterAnswer>) | undefined }> {
     const revision = run.adapters[op], contract = run.catalog[op]!;
     if (!revision) return { same: false };
     const active = await this.adapters(), command = active.commands[op];
-    const matches = async (adapters: Adapters) => {
+    const match = async (adapters: Adapters) => {
       const configured = adapters.catalog[op] ?? OPS[op];
-      return !!configured && isDeepStrictEqual(configured, contract) &&
-        revision === await adapterDigest(op, adapters.commands[op], configured, adapters.files?.[op]);
+      const path = adapters.commands[op], hosted = adapters.hosted?.includes(op) ?? false;
+      if (!configured || !isDeepStrictEqual(configured, contract) ||
+          revision !== await adapterDigest(op, path, configured, adapters.files?.[op], hosted) ||
+          hosted && (!path || !this.hostedAdapter)) return;
+      const invoke = hosted && path && this.hostedAdapter
+        ? (verb: 'execute' | 'status', request: AdapterRequest) => this.hostedAdapter!({ command: path, revision, run, verb, request })
+        : undefined;
+      return { same: true, command: path, invoke };
     };
-    if (await matches(active)) return { same: true, command };
+    const current = await match(active);
+    if (current) return current;
     // Old runs did not record program bytes. Keep the original command rule for those runs.
-    if (!run.threadId && command && revision === hash(command, contract)) return { same: true, command };
+    if (!run.threadId && command && !active.hosted?.includes(op) && revision === hash(command, contract)) return { same: true, command };
     if (/^[a-f0-9]{64}$/.test(revision)) {
       const archived = await readAdapters(join(this.directory, 'revisions', revision + '.json'));
-      if (await matches(archived)) return { same: true, command: archived.commands[op] };
+      const pinned = await match(archived);
+      if (pinned) return pinned;
     }
     return { same: false };
   }
@@ -188,17 +202,18 @@ export class WorkflowService {
 
   /** Every op and published version, and which ops this machine can really execute. */
   async catalog() {
-    const { catalog, commands, files, problem } = await this.adapters(), workflows = await this.published();
+    const { catalog, commands, files, hosted, problem } = await this.adapters(), workflows = await this.published();
     const ops: Catalog = { ...OPS, ...catalog, ...Object.fromEntries(Object.entries(workflows).map(([k, d]) => [k, contractOf(d)])) };
     const ready = (await Promise.all(Object.entries(ops).map(async ([key, contract]) =>
-      !contract.workflow && (/^(control\.|tool\.report@)/.test(key) || await adapterDigest(key, commands[key], contract, files?.[key])) ? key : null)))
+      !contract.workflow && (/^(control\.|tool\.report@)/.test(key) || (!hosted?.includes(key) || this.hostedAdapter) &&
+        await adapterDigest(key, commands[key], contract, files?.[key], hosted?.includes(key))) ? key : null)))
       .flatMap(key => key ? [key] : []);
     return { ops, ready, ...(problem ? { problem } : {}) };
   }
 
   /** The definition with everything it reaches. Published versions only name published versions, so this ends. */
   private async lock(definition: Definition) {
-    const { catalog: configured, commands, files, problem, protected: guarded } = await this.adapters(), workflows = await this.published();
+    const { catalog: configured, commands, files, hosted, problem, protected: guarded } = await this.adapters(), workflows = await this.published();
     const ops: Catalog = { ...OPS, ...configured, ...Object.fromEntries(Object.entries(workflows).map(([k, d]) => [k, contractOf(d)])) };
     const errors = check(definition, ops);
     if (errors.length) throw new Refused(400, '没有通过编译：' + errors.join('；'));
@@ -208,12 +223,13 @@ export class WorkflowService {
       catalog[n.call] = ops[n.call]!;
       if (workflows[n.call]) await visit(reached[n.call] = workflows[n.call]!);
       else if (!/^(control\.|tool\.report@)/.test(n.call)) {
-        adapters[n.call] = await adapterDigest(n.call, commands[n.call], ops[n.call]!, files?.[n.call]);
+        const hostedOp = hosted?.includes(n.call);
+        adapters[n.call] = hostedOp && !this.hostedAdapter ? '' : await adapterDigest(n.call, commands[n.call], ops[n.call]!, files?.[n.call], hostedOp);
         if (!adapters[n.call]) missing.add(n.call);
       }
     } };
     await visit(definition);
-    const protectedOps = Object.keys(catalog).filter(op => guarded?.includes(op) || this.protection?.protected(op));
+    const protectedOps = Object.keys(catalog).filter(op => !catalog[op]!.workflow && (guarded?.includes(op) || this.protection?.protected(op)));
     return { catalog, workflows: reached, adapters, protectedOps, missing: [...missing], problem };
   }
 
