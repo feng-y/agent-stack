@@ -15,6 +15,7 @@ export type BotImportFormat = 'record' | 'orca-home' | 'pstack-template' | 'orca
 export type BotDependencies = { required: string[]; inactiveAutomations: string[] };
 export type BotBundle = { bot: OrcaBot; files: Record<string, string>; review: string[];
   format?: BotImportFormat; share?: { shareId: string; versionId: string; archiveSha256: string }; dependencies?: BotDependencies; skillSnapshot?: SkillSnapshot; mcpBindings?: McpBinding[];
+  purpose?: string;
   orcaPackage?: { packageId: string; versionId: string; archiveSha256: string };
   toolkits?: ToolkitBinding[]; routes?: BotRoute[]; profile?: { kind: 'read-only'; sourceBotId: string; sourceVersion: string } };
 export const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');

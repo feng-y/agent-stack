@@ -24,7 +24,7 @@ function entry(path, payload, type = '0') {
 }
 
 function fixture(opts = {}) {
-  const meta = { schemaVersion: 1, name: 'Example', agentHint: 'codex', avatar: { mascot: 'cat' },
+  const meta = { schemaVersion: 1, name: 'Example', purpose: 'Check release notes.', agentHint: 'codex', avatar: { mascot: 'cat' },
     skills: [{ name: 'demo-skill' }], memory: [{ topic: 'project' }], tools: [{ name: 'lookup' }],
     connectors: [{ kind: 'github' }], schedules: [{ name: 'Daily' }], eventSuggestions: [{ name: 'Issue opened' }] };
   const rows = [
@@ -138,6 +138,7 @@ test('Orca archive exports only reviewed Memory and Skills, with dependencies in
   const { archive, preview } = prepareOrcaPackage(installed, [omitted, kept], selected);
   const result = readOrcaPackage(archive, sha(archive));
   assert.equal(result.bundle.bot.paused, true);
+  assert.equal(result.bundle.purpose, 'Check release notes.');
   assert.equal(result.bundle.files['SOUL.md'], bundle.files['SOUL.md']);
   assert.deepEqual(result.bundle.files, { 'SOUL.md': bundle.files['SOUL.md'], 'memory/note-1.md': kept.text });
   assert.deepEqual(result.bundle.skillSnapshot.names, ['demo-skill']);

@@ -61,12 +61,12 @@ async function main([directory, command, ...args]: string[]) {
   }
   if (command === 'inspect-share' && args.length === 1) {
     const { bundle, archiveSha256, shareId, versionId } = await loadOrcaShare(a);
-    return { bot: bundle.bot, shareId, versionId, archiveSha256, files: Object.keys(bundle.files),
+    return { bot: bundle.bot, purpose: bundle.purpose, shareId, versionId, archiveSha256, files: Object.keys(bundle.files),
       dependencies: bundle.dependencies, boundSkills: bundle.skillSnapshot?.names ?? [], needsReview: bundle.review };
   }
   if (command === 'inspect-package' && args.length === 1) {
     const { bundle, archiveSha256, versionId } = await packageFile(a);
-    return { name: bundle.bot.name, soul: bundle.files['SOUL.md'], archiveSha256, versionId,
+    return { name: bundle.bot.name, purpose: bundle.purpose, soul: bundle.files['SOUL.md'], archiveSha256, versionId,
       memory: Object.entries(bundle.files).filter(([file]) => file.startsWith('memory/')),
       dependencies: bundle.dependencies, boundSkills: bundle.skillSnapshot?.names ?? [], needsReview: bundle.review };
   }

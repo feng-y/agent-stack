@@ -5,6 +5,8 @@ import { containsMemorySecret } from '@superagent/core';
 import { parseOrcaRecord, type BotBundle } from './orca.js';
 import { selectBoundSkills, type SkillSnapshot } from './skills.js';
 
+export { containsMemorySecret } from '@superagent/core';
+
 const api = 'https://share.onorca.dev';
 const manifestPath = 'dev.orca.bot-sharing/manifest.json';
 const metadataPath = 'dev.orca.bot-sharing/bot.json';
@@ -220,6 +222,9 @@ function unpackBot(tar: ReturnType<typeof untar>, resolved: ReturnType<typeof ve
   const tools = keyNames(m.tools, 32, 'name', display);
   const connectors = keyNames(m.connectors, 8, 'kind', display);
   const routines = [...list(m.schedules, 32), ...list(m.eventSuggestions, 32)].map(value => display(obj(value).name));
+  const purpose = m.purpose === undefined ? '' : matches(m.purpose, /^[^\p{Cc}\p{Cf}]{0,200}$/u).trim();
+  if ([purpose, m.name, m.agentHint, ...tools, ...connectors, ...routines].some(value =>
+      typeof value === 'string' && containsMemorySecret(value))) return invalid('contains_secret');
   const botId = (shareId ? 'orca-share-' : 'orca-package-') + sha256(shareId ?? resolved.packageId).slice(0, 32);
   const { bot } = parseOrcaRecord({ id: botId, name: m.name,
     folder: botId, agent: display(m.agentHint),
@@ -260,7 +265,7 @@ function unpackBot(tar: ReturnType<typeof untar>, resolved: ReturnType<typeof ve
     } catch { review.push('skill:references_not_bound:' + name); }
   }
   const { packageId, versionId, archiveSha256 } = resolved;
-  const bundle: BotBundle = { bot, files, review, format: shareId ? 'orca-share' : 'orca-package',
+  const bundle: BotBundle = { bot, files, review, format: shareId ? 'orca-share' : 'orca-package', ...(purpose ? { purpose } : {}),
     ...(shareId ? { share: { shareId, versionId, archiveSha256 } } : { orcaPackage: { packageId, versionId, archiveSha256 } }),
     dependencies: { required: [...names.map(name => 'skill:' + name), ...tools.map(name => 'tool:' + name),
       ...connectors.map(name => 'connector:' + name),
@@ -322,7 +327,7 @@ export function prepareOrcaPackage({ bundle, version: sourceVersion }: { bundle:
     const match = /^connector:(github|slack|linear|google|composio)$/.exec(dependency);
     return match ? [{ kind: match[1] }] : [];
   });
-  const metadata = { schemaVersion: 1, name: displayName, purpose: '', agentHint: bot.agent,
+  const metadata = { schemaVersion: 1, name: displayName, purpose: bundle.purpose ?? '', agentHint: bot.agent,
     skills: (skills?.names ?? []).map(name => ({ name })), tools: [], connectors, schedules: [], eventSuggestions: [],
     memory: memory.map(({ topic }) => ({ topic })) };
   const parts: Record<string, string> = { 'SOUL.md': soul, [metadataPath]: JSON.stringify(metadata) };
