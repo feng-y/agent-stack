@@ -21,7 +21,7 @@ introducing a second semantic owner.
 | ChiefEnvironment | Environment repair executor: two Todos with one grant each, two concurrent executors, target lock, crash, revoke, version change, generation and revision change, lock-free status | 17,004,208 distinct states, depth 25; 5 invariants and 1 action property hold; 6 negative controls violate their rule |
 | ChiefRecovery | Repair flow per Todo: drift, grant match, repair, Worker resume by send, receipt, completion or person decision | 20,088,324 distinct states, depth 35; 7 invariants hold; 5 negative controls violate their rule |
 | ChiefArtifact | Repair bytes and writers: two Profiles on one target, PATH artifact replaced at any step, parent crash with a live installer child, timeout, lock-guarded status | 26,470 distinct states, depth 39; 5 invariants and 1 action property hold; 6 negative controls violate their rule |
-| ChiefNotification | One feedback message, at most one replacement wake, late claim, durable settlement, visible block after two missed claims | 14 reachable states; the silent-exhaustion control violates `NoSilentExhaustion` |
+| ChiefNotification | One feedback message, at most one replacement wake, late claim, durable settlement, visible block after two missed claims | 16 reachable states including the fenced switch to SuperAgent; the silent-exhaustion control violates `NoSilentExhaustion` |
 
 `model/verify-environment.sh <logdir>` reproduces the ChiefEnvironment, ChiefRecovery, ChiefArtifact and ChiefNotification checks. It checks the TLC exit code and the named outcome, and `MODELS=<names>` selects models.
 

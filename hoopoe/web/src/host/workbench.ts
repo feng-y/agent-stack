@@ -56,6 +56,7 @@ export function pipelineFocus(pipeline?: PipelineDto | null) {
 }
 
 function wakeKey(m: { relation: string | null; id: string }) {
+  if (m.relation?.startsWith('chief-run:')) return m.relation;
   return m.relation?.startsWith('chief-wake:') ? m.relation.slice(11)
     : m.id.startsWith('outbox:wake:') ? m.id.slice(12) : null;
 }

@@ -5,7 +5,7 @@ import sqlite3
 from urllib.parse import quote
 
 
-def _records(s, where):
+def _records(s, where, args=(), *, document_scope="superagent-effect"):
     path = s.root/"superagent"/"superagent.db"
     if not path.is_file():
         return []
@@ -14,8 +14,25 @@ def _records(s, where):
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'superagent_document_v1'").fetchone():
             return []
         rows = db.execute("SELECT content FROM superagent_document_v1 "
-                          "WHERE document_scope = 'superagent-effect' AND owner_id = ? AND " + where, (s.profile()["id"],)).fetchall()
+                          "WHERE document_scope = ? AND owner_id = ? AND " + where, (document_scope, s.profile()["id"], *args)).fetchall()
     return [json.loads(content) for content, in rows]
+
+
+def feedback_event(s, todo, event_id):
+    scope = "json_extract(content,'$.scope.module')='hoopoe' AND json_extract(content,'$.scope.workRef')=?"
+    events = _records(s, scope + " AND json_extract(content,'$.eventId')=?", (todo, event_id),
+                      document_scope="superagent-event")
+    if not events:
+        return None
+    event = events[0]
+    run_id = (event.get("ack") or {}).get("runId")
+    if event["state"] == "done" and run_id:
+        runs = _records(s, scope + " AND json_extract(content,'$.runId')=? "
+                        "AND json_extract(content,'$.state')='completed'", (todo, run_id),
+                        document_scope="superagent-run")
+        if runs:
+            event["summary"] = runs[0].get("outcome")
+    return event
 
 
 def dispatches(s, todo):

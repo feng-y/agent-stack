@@ -14,6 +14,8 @@ stateDiagram-v2
   s9: Waiting for claim / wake 2
   s10: Needs attention, feedback retained / wake 2
   s11: Chief claimed feedback / wake 2
+  s12: SuperAgent waits for the same feedback / wake 2
+  s13: SuperAgent Run claimed feedback / wake 2
   [*] --> s0
   s0 --> s1: attach feedback to wake
   s1 --> s2: transport confirms delivery
@@ -32,5 +34,9 @@ stateDiagram-v2
   s9 --> s10: no durable claim observed
   s9 --> s11: current Chief claims the wake
   s10 --> s11: current Chief claims the wake
+  s10 --> s12: fence old wake and move the same feedback
   s11 --> s6: persist the disposition
   s11 --> s7: persist the disposition
+  s12 --> s13: SuperAgent admits a Run
+  s13 --> s6: persist the disposition
+  s13 --> s7: persist the disposition

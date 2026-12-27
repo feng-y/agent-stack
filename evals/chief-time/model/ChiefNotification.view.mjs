@@ -5,6 +5,8 @@ const labels = {
   awaiting: "Waiting for claim",
   uncertain: "No durable claim",
   blocked: "Needs attention, feedback retained",
+  superagentQueued: "SuperAgent waits for the same feedback",
+  superagentRunning: "SuperAgent Run claimed feedback",
   running: "Chief claimed feedback",
 };
 
@@ -17,6 +19,8 @@ const steps = {
   Lost: "no durable claim observed",
   Supersede: "fence the wake and keep the feedback",
   Claim: "current Chief claims the wake",
+  SwitchChief: "fence old wake and move the same feedback",
+  AdmitRun: "SuperAgent admits a Run",
   Settle: "persist the disposition",
 };
 export const step = (action) => steps[action] ?? action;

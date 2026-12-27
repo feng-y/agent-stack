@@ -6,9 +6,10 @@ import sqlite3
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 
-from chief_time import handoff, pipeline, task_feedback
+from chief_time import deployment, handoff, pipeline, runtime_catalog, task_feedback, web_api
 from chief_time.store import Store, decode
 from test_delivery_continuation import eventually, installed_core, installed_native_host, invoke
 from test_lifecycle import binding
@@ -84,6 +85,54 @@ class TaskFeedbackTest(unittest.TestCase):
                 self.assertEqual(note["state"],"feedback_chief_queued")
                 self.assertIsNone(s.prepare_wake(profile["generation"]))
                 self.assertEqual(s.row("SELECT count(*) AS count FROM inbox WHERE id=?",(event_id,))["count"],1)
+                self.assertFalse(s.rows("SELECT id FROM actions"))
+
+    def test_superagent_feedback_readback_survives_handoff_and_restart(self):
+        with TemporaryDirectory() as d:
+            root = handoff.create(Path(d)/"goals", "task", "Fixture", "Observe", pipeline_id=pipeline.ROOK,
+                                  owner_todo_id="work", metadata={"creationFingerprint":"fixture"},
+                                  initial_todo={"goal":"Observe","acceptance":"Evidence","authority":["launch"]})
+            message = "1"*32
+            event = task_feedback.HC_PREFIX+message
+            with closing(Store(root)) as s:
+                generation=s.activate(binding("fixture-chief",1),auto=True)["generation"]
+                s.change_todo("work",s.todo("work")["revision"],mode="auto")
+                self.assertEqual(task_feedback.accept(s,"work",NOTE,message)["state"],"feedback_chief_queued")
+                first=s.prepare_wake(generation)
+                s.delivery(first,"uncertain",{"reason":"no durable claim observed"})
+                self.assertTrue(s.supersede_unclaimed(first,generation,minimum_age=0))
+                wake=s.prepare_wake(generation)
+                s.delivery(wake,"uncertain",{"reason":"no durable claim observed"})
+                self.assertEqual(task_feedback.accept(s,"work",NOTE,message)["state"],"feedback_chief_blocked")
+                pick={"source":"magpie","kind":"codex"}
+                with patch.object(runtime_catalog,"bindings",return_value={"chief":pick}), \
+                     patch.object(runtime_catalog,"select",return_value=pick), \
+                     patch.object(deployment,"start_driver",return_value={"state":"core"}):
+                    start=web_api.ensure_task_chief(s)
+                self.assertEqual((start["state"],start["engine"]),("started","superagent"))
+                self.assertIsNone(s.profile()["binding"])
+                profile=s.profile()["id"]
+                self.assertEqual(s.row("SELECT state FROM wakes WHERE id=?",(wake,))["state"],"abandoned")
+                self.assertIn(event,[r["id"] for r in s.pending_events()])
+                s.hand_to_superagent([event])
+                self.assertEqual(task_feedback.accept(s,"work",NOTE,message)["state"],"feedback_chief_queued")
+            path=root/"superagent"/"superagent.db"
+            path.parent.mkdir()
+            scope={"module":"hoopoe","owner":profile,"workRef":"work"}
+            record={"scope":scope,"eventId":"hoopoe:inbox:"+event,"state":"done",
+                    "ack":{"outcome":"done","at":1000,"runId":"run-1"}}
+            run={"scope":scope,"runId":"run-1","state":"completed","outcome":"The check stays in acceptance."}
+            with closing(sqlite3.connect(path)) as db:
+                db.execute("CREATE TABLE superagent_document_v1 (document_scope, owner_id, content)")
+                db.executemany("INSERT INTO superagent_document_v1 VALUES (?,?,?)",
+                               [("superagent-event",profile,json.dumps(record)),("superagent-run",profile,json.dumps(run))])
+                db.commit()
+            with closing(Store(root)) as s:
+                got=task_feedback.accept(s,"work",NOTE,message)
+                self.assertEqual((got["state"],got["supervisionRun"]),("feedback_chief_settled","run-1"))
+                self.assertEqual(got["supervisionReply"],run["outcome"])
+                self.assertEqual([(row["kind"],row["relation"]) for row in task_feedback.timeline(s,"work",10)],
+                                 [("human_input","chief-run:run-1"),("native_reply","chief-run:run-1")])
                 self.assertFalse(s.rows("SELECT id FROM actions"))
 
     def test_direct_pipeline_claims_its_own_note_even_with_a_bound_chief(self):
