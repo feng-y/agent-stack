@@ -585,6 +585,9 @@ def start(s,h,terminal,profile,cwd,automatic,replace,pi_ref=None):
                 from .runtime_catalog import select
                 plan=select(s.root,profile.split(":",1)[1])
                 argv=plan["argv"]
+                if profile=="runtime:chief" and plan["kind"]=="codex" and plan["source"] in ("native","magpie","direct"):
+                    # Claim and settlement write the Task database outside the working directory.
+                    argv=[*argv,"--add-dir",str(s.root)]
             else:
                 argv=s.launch_profile(profile)
             work=Path(cwd or s.root/"workspace").expanduser().resolve()
