@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { SuperAgent, type DocumentStore, type EffectRecord, type Scope, type TransactionContext } from '@superagent/core';
@@ -6,6 +7,11 @@ import { check, contractOf, fits, OPS, type Catalog, type Definition } from './d
 import { advance, childId, hash, mayExecute, unsettled, valueOf, type Input } from './engine.js';
 import type { Mode, Run, RunRow, Saved, Scenario, Version } from './types.js';
 import { BUILT_IN_WORKFLOWS } from './templates.js';
+
+function threadOf(correlation: unknown) {
+  const id = (correlation as { workflowRoot?: unknown } | null)?.workflowRoot;
+  return typeof id === 'string' && /^[a-f0-9]{32}$/.test(id) ? id : undefined;
+}
 
 type Index = { active: string[]; runs: string[] };
 
@@ -192,7 +198,7 @@ export class WorkflowService {
       return child ? await waits(child) ?? 'child' : s?.waits ?? (s?.status === 'unknown' ? 'unknown' : null);
     };
     return Promise.all(found.flatMap(r => r && !r.parent ? [r] : []).map(async r => ({ id: r.id, workflow: r.workflow, title: r.title, mode: r.mode, status: r.status, note: r.note, at: r.at, by: r.by,
-      waiting: await waits(r), createdAt: r.createdAt, updatedAt: r.updatedAt })));
+      thread: threadOf(r.correlation), waiting: await waits(r), createdAt: r.createdAt, updatedAt: r.updatedAt })));
   }
 
   /** `workflow` is `<id>@vN` for a real run; a simulation may take a draft. The same key is the same run. */
@@ -201,15 +207,28 @@ export class WorkflowService {
     if (ask.mode === 'real' && !ask.workflow) throw new Refused(400, '真实运行只能使用已发布的版本');
     const id = hash('run', ask.key).slice(0, 32), definition = ask.workflow ? (await this.published())[ask.workflow] : ask.definition, name = ask.workflow ?? `${ask.definition?.id}（草稿）`;
     if (!definition) throw new Refused(404, '没有这个已发布的版本');
-    const inputs = this.inputsFor(definition, ask.inputs ?? {}), same = hash(name, hash(definition), ask.mode, inputs);
+    const root = threadOf(ask.correlation);
+    if (!root && ask.correlation && typeof ask.correlation === 'object' && Object.hasOwn(ask.correlation, 'workflowRoot'))
+      throw new Refused(400, '运行对话标识无效');
+    const inputs = this.inputsFor(definition, ask.inputs ?? {});
+    const matches = (r: Run) => r.workflow === name && r.mode === ask.mode && isDeepStrictEqual(r.definition, definition)
+      && isDeepStrictEqual(r.inputs, inputs) && isDeepStrictEqual(r.correlation, ask.correlation);
     const old = await this.find(id);
-    if (old) { if (hash(old.workflow, hash(old.definition), old.mode, old.inputs) !== same) throw new Refused(409, '这个 key 已经启动过另一个运行'); return old; }
+    if (old) { if (!matches(old)) throw new Refused(409, '这个 key 已经启动过另一个运行'); return old; }
+    if (root) {
+      const first = await this.find(root);
+      if (!first || first.parent || threadOf(first.correlation) || first.mode !== ask.mode) throw new Refused(409, '需要同一运行方式的对话起始运行');
+      const { workflowRoot: _root, ...host } = ask.correlation as Record<string, unknown>;
+      if (!isDeepStrictEqual(first.correlation ?? {}, host)) throw new Refused(409, '运行不属于同一条宿主对话');
+    }
     const { catalog, workflows, adapters, missing, problem } = await this.lock(definition);
     if (ask.mode === 'real' && missing.length) throw new Refused(400, (problem ? problem + '。' : '') + '这些 op 还没有适配器，不能真实运行：' + missing.join('、'));
     const run = this.fresh({ id, workflow: name, definition, workflows, catalog, adapters, inputs, mode: ask.mode, scenarios: ask.scenarios ?? {}, by, ...(ask.correlation !== undefined ? { correlation: ask.correlation } : {}) });
     await this.store.transaction(async db => { if (!(await this.store.readForUpdate<Run | null>(RUNS, id, OWNER, () => null, db)).value) await this.create(run, db); });
     await this.settle();
-    return this.run(id);
+    const started = await this.run(id);
+    if (!matches(started)) throw new Refused(409, '这个 key 已经启动过另一个运行');
+    return started;
   }
 
   private inputsFor(definition: Definition, given: Record<string, unknown>) {

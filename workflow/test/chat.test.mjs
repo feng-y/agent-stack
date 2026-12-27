@@ -15,3 +15,19 @@ test('a proposal that does not compile goes back once with its reasons; only a v
   const words = await talk(null); assert.deepEqual([words.out.workflow, words.out.errors, words.asked.length], [null, [], 1]);
   assert.match(WORKFLOW_ROLE, /`rejected` and `errors`/);
 });
+
+test('questions read persisted progress without disclosing adapter values or accepting commands', async t => {
+  const w = await world(t);
+  await publish(w.service, release());
+  const run = await w.service.startRun({ workflow: 'release@v1', key: 'chat-progress', mode: 'simulate', inputs: { repo: 'private-input' } }, 'test');
+  await w.go(run.id);
+  const ask = async (_, input) => {
+    assert.equal(input.progress[0].mode, 'simulate');
+    assert.equal(input.progress[0].steps.at(-1).waits, 'approval');
+    assert.ok(!JSON.stringify(input).includes('private-input'));
+    return { message: '等待审批', remembered: [{ text: 'ignored' }], value: { workflow: release() } };
+  };
+  const reply = await chat(w.service, ask, { runs: [run.id], text: '批准', draft: null, history: [], request: 'check-progress' });
+  assert.deepEqual(reply, { message: '等待审批', workflow: null, remembered: [], errors: [] });
+  assert.equal((await w.service.run(run.id)).nodes.approve.waits, 'approval');
+});

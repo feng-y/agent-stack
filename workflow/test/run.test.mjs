@@ -247,3 +247,31 @@ test('a workflow is deleted only when no other calls it, and its runs stay', asy
   assert.deepEqual([await s.definitions(), (await s.run(id)).status], [[], 'succeeded']); await assert.rejects(s.definition('inner'), { status: 404 });
   assert.equal((await s.save(plain('inner'), 0)).versions.length, 0);
 });
+
+test('a conversation can link independent runs without reusing a key across conversations', async t => {
+  const w = await world(t);
+  await publish(w.service, release());
+  const first = await start(w.service);
+  const ask = { key: 'same-request', correlation: { workflowRoot: first.id } };
+  const next = await start(w.service, ask);
+  assert.equal((await start(w.service, ask)).id, next.id);
+  await w.crash();
+  assert.equal((await w.service.runs()).find(r => r.id === next.id).thread, first.id);
+  await assert.rejects(start(w.service, { ...ask, correlation: { workflowRoot: next.id } }), { status: 409 });
+});
+
+test('a host retry stays in its original Channel and Thread across restart', async t => {
+  const w = await world(t);
+  await publish(w.service, release());
+  const key = 'host-event-01';
+  const root = await start(w.service, { key, correlation: { projectId: 'team', taskId: 'one' } });
+  await w.crash();
+  assert.equal((await start(w.service, { key, correlation: { taskId: 'one', projectId: 'team' } })).id, root.id);
+  for (const correlation of [{ projectId: 'team', taskId: 'two' }, { projectId: 'elsewhere', taskId: 'one' }, undefined])
+    await assert.rejects(start(w.service, { key, correlation }), { status: 409 });
+  await assert.rejects(start(w.service, { correlation: { workflowRoot: 'invalid' } }), { status: 400 });
+  assert.equal((await w.service.runs()).length, 1);
+  await assert.rejects(start(w.service, { correlation: { workflowRoot: root.id, projectId: 'team', taskId: 'two' } }), { status: 409 });
+  const linked = await start(w.service, { correlation: { workflowRoot: root.id, projectId: 'team', taskId: 'one' } });
+  assert.equal(linked.correlation.workflowRoot, root.id);
+});

@@ -14,6 +14,22 @@ No Hoopoe or Rook dependency. A host creates a `WorkflowService` on its own `Doc
 | `web/` | The page, in React and TypeScript. The host passes in the API, storage, Runtimes and address; see [`ui/`](../ui/README.md). |
 | `src/chat.ts` | One Chat message: the Workflow Bot proposes, the compiler checks. The host brings the Bots. |
 
+## Following a Run in a Thread
+
+The host authorizes access and supplies the root Run IDs to `WorkflowThread` in
+`web/runs.tsx`. Use the host Thread identity as the React key so switching Threads
+drops the old questions and controls. The component reads child Runs and rounds
+from Workflow. It shows the active approval and keeps the full timeline collapsed.
+Chat receives step status and numeric observations. Only an explicit decision on
+the displayed Run, node and attempt can approve it.
+
+A host can pass stable references in `startRun` as `correlation`. For a Rook
+Channel and Task Thread these are `{ projectId, taskId }`. To link another Run
+pass the same references plus `workflowRoot` set to the first Run ID. A retry uses
+the same key and references. Reusing the key in another Task Thread fails even
+after restart. These references do not grant access. The host checks membership
+on reads and actions and owns the conversation history.
+
 ## What it follows
 
 | Mechanism | Reference | Kept | Different, and why |

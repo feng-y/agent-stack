@@ -10,7 +10,7 @@ import { changesOf } from './changes.ts';
 import { DesignPage } from './design-page.tsx';
 import { IntegrationPage, LibraryPage } from './pages.tsx';
 import { RunsPage, StartRun } from './runs.tsx';
-import { Studio, Welcome, type Message, type Tab } from './studio.tsx';
+import { Studio, Welcome, ModelPicker, type Message, type Tab } from './studio.tsx';
 import { templates, type TemplateKey } from './templates.ts';
 import './workflow.css';
 
@@ -35,7 +35,7 @@ export function WorkflowPage({ host, page: asked, run, onOpen }: { host: Workflo
   const [known, setKnown] = useState<Known>({ ops: { ...OPS, 'workflow.build@1': contractOf(templates.build) }, ready: [] }), [saved, setSaved] = useState<Saved[]>([]), [service, setService] = useState('正在连接…');
   const [work, setWork] = useState(() => restore(keep)), { draft, messages } = work;
   const [tab, setTab] = useState<Tab>('graph'), [selected, select] = useState(draft?.entry ?? ''), [prompt, setPrompt] = useState(''), [home, setHome] = useState(''), [homeNote, setHomeNote] = useState('');
-  const [simulation, setSimulation] = useState<Run | null>(null), [starting, setStarting] = useState<{ version: string; definition: Definition } | null>(null), [memory, showMemory] = useState(false), [writing, setWriting] = useState(false);
+  const [simulation, setSimulation] = useState<Run | null>(null), [starting, setStarting] = useState<{ version: string; definition: Definition; thread?: string } | null>(null), [memory, showMemory] = useState(false), [writing, setWriting] = useState(false);
   const [busy, setBusy] = useState(false), asking = useRef<object | null>(null), promptBox = useRef<HTMLTextAreaElement>(null);
   const [notice, setNotice] = useState({ text: '', n: 0 }), toast = useCallback((text: string) => setNotice(old => ({ text, n: old.n + 1 })), []);
   useEffect(() => { if (!notice.text) return; const timer = setTimeout(() => setNotice(old => ({ ...old, text: '' })), 3000); return () => clearTimeout(timer); }, [notice]);
@@ -111,7 +111,7 @@ export function WorkflowPage({ host, page: asked, run, onOpen }: { host: Workflo
     await load(); setTab('versions'); toast(s.versions.length > before.versions.length ? `已发布 v${n}` : `内容和 v${n} 相同，没有新版本`);
   });
   const mine = draft ? saved.find(s => s.id === draft.id) : undefined, versionOf = (s: Saved, n: number) => s.versions.find(v => v.n === n)!.definition;
-  const runReal = (s: Saved, n: number) => setStarting({ version: `${s.id}@v${n}`, definition: versionOf(s, n) });
+  const runReal = (s: Saved, n: number, thread?: string) => setStarting({ thread, version: `${s.id}@v${n}`, definition: versionOf(s, n) });
 
   const [title, sub] = PAGES[page], working = page === 'studio' && draft, valid = !errors.length;
   const entry = (id: Page, Icon: LucideIcon, label: string) => <button type="button" aria-current={page === id ? 'page' : undefined} onClick={() => onOpen(id === 'studio' ? null : id)}><Icon size={16} aria-hidden="true"/>{label}</button>;
@@ -126,7 +126,7 @@ export function WorkflowPage({ host, page: asked, run, onOpen }: { host: Workflo
           onRun={n => runReal(mine!, n)} onEdit={n => { setWork(old => ({ ...old, draft: versionOf(mine!, n), revision: mine!.revision })); select(versionOf(mine!, n).entry); setTab('graph'); toast(`已把 v${n} 放进草稿，保存后生效`); }} onDefault={n => write(async () => { await api.setDefault(mine!.id, n); await load(); })}/>
         : <Welcome text={home} setText={setHome} note={homeNote} busy={busy} models={models} onSend={() => void send()} onMemory={() => showMemory(true)} onStarter={key => useTemplate(key, STARTER[key], d => `已打开示例「${d.title}」，共 ${d.nodes.length} 个节点。右侧为执行图，点击节点查看关键输入输出；继续在这里发消息修改。`)}/>)}
       {page === 'library' && <LibraryPage saved={saved} onRemove={s => void remove(s)} onOpen={openSaved} onRun={runReal} onTemplate={key => useTemplate(key, '打开工作流：' + templates[key].title, () => '已加载该 Workflow 草稿。可以通过当前 Chat 修改参数、调用关系或执行路径。')}/>}
-      {page === 'runs' && <RunsPage api={api} shown={run} onShow={id => onOpen('runs', id)}/>}
+      {page === 'runs' && <RunsPage api={api} picker={<ModelPicker {...models}/>} model={chosen} saved={saved} start={runReal} shown={run} onShow={id => onOpen('runs', id)}/>}
       {page === 'integration' && <IntegrationPage known={known} apiPrefix={host.apiPrefix}/>}
       {page === 'design' && <DesignPage/>}</main></div>
     {starting && <StartRun api={api} known={known} {...starting} onClose={() => setStarting(null)} onStarted={r => { setStarting(null); onOpen('runs', r.id); }}/>}

@@ -1,0 +1,91 @@
+// Build Workflow and Web first. Only confirmations and reports run in this isolated Core.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+
+const home = await mkdtemp(join(tmpdir(), 'wf-thread-'));
+const core = spawn('python3', ['-u', '-c', `
+from pathlib import Path
+from chief_time import web_api
+web_api.Handler.log_message = lambda *args: None
+server = web_api.make_server(Path.home() / 'goals', port=0)
+print("http://127.0.0.1:%d/#cap=%s" % (server.server_address[1], server.capability), flush=True)
+server.serve_forever()
+`], {env: {PATH: process.env.PATH, HOME: home, PYTHONPATH: fileURLToPath(new URL('../../src', import.meta.url))}, stdio: ['ignore','pipe','inherit']});
+let browser;
+try {
+  const launch = await new Promise((resolve, reject) => {
+    createInterface({input:core.stdout}).once('line',resolve);
+    core.once('error',reject);
+    core.once('exit',()=>reject(Error('Fixture exited')));
+  });
+  browser = await chromium.launch({executablePath:process.env.CHROME || '/usr/bin/google-chrome',args:['--no-sandbox']});
+  const page = await browser.newPage({viewport:{width:1280,height:800}});
+  page.setDefaultTimeout(12000);
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto(launch);
+  await page.waitForFunction(() => !location.hash);
+  const api = (path, body) => page.evaluate(async ([path,body]) => {
+    const response = await fetch('/api/chief/v1/apps/workflow/'+path,body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {});
+    if (!response.ok) throw Error(await response.text());
+    return response.json();
+  }, [path,body]);
+  for (const [id,title,call] of [['check','核对结果','control.confirm@1'],['outer','组合验收','check@v1']]) {
+    const definition={id,title,description:title,entry:'step',inputs:{},outputs:{},
+      nodes:[{id:'step',title,call,config:{}},{id:'done',title:'结果',call:'tool.report@1',config:{}}],
+      edges:[{from:'step',to:'done',when:'next'}]};
+    const saved=await api('definitions',{definition,expect:0});
+    await api('definitions/'+id+'/publish',{expect:saved.revision});
+  }
+  const root=await api('runs',{workflow:'outer@v1',mode:'real',inputs:{},key:'thread-test-1'});
+  await page.goto(new URL('/?view=workflow&machine=local&page=runs&run='+root.id,launch).href);
+  const thread=page.getByRole('region',{name:'运行对话'});
+  const click=async (label,id) => {
+    const response=page.waitForResponse(r=>r.url().endsWith('/runs/'+id+'/decide'));
+    await thread.getByRole('button',{name:label,exact:true}).click();
+    const r=await response;
+    assert.ok(r.ok());assert.equal(r.request().postDataJSON().attempt,1);
+  };
+  await thread.getByText('需要你审批 · 核对结果').waitFor();
+  assert.equal(await page.getByRole('table').isVisible(), false);
+  let question;
+  await page.route('**/apps/workflow/chat', route => {
+    question = route.request().postDataJSON();
+    return route.fulfill({json:{message:'等待人工确认', workflow:null, errors:[], remembered:[]}});
+  });
+  await thread.getByLabel('询问 Workflow Bot').fill('批准');
+  await thread.getByRole('button',{name:'提问'}).click();
+  await thread.getByText('等待人工确认').waitFor();
+  assert.deepEqual(question.runs,[root.id,root.nodes.step.childRun]);
+  assert.equal((await api('runs/'+root.nodes.step.childRun)).nodes.step.waits,'approval');
+  if (process.env.SHOTS) await thread.screenshot({path:join(process.env.SHOTS,'workflow-thread.png')});
+  await click('批准',root.nodes.step.childRun);
+  await thread.getByText('全部节点完成',{exact:false}).first().waitFor();
+  await page.getByLabel('在这条对话中继续').selectOption('check');
+  const next=page.waitForResponse(r=>r.url().endsWith('/workflow/runs') && r.request().method()==='POST');
+  await page.getByRole('button',{name:'开始真实运行'}).click();
+  const linked=await (await next).json();
+  assert.equal(linked.correlation.workflowRoot,root.id);
+  await page.waitForURL('**/*run='+linked.id);
+  await page.reload();
+  await page.setViewportSize({width:390,height:844});
+  await thread.getByRole('button',{name:'拒绝',exact:true}).waitFor();
+  assert.ok(await thread.evaluate(el=>el.scrollWidth<=el.clientWidth+1), 'mobile conversation overflow');
+  await click('拒绝',linked.id);
+  await thread.getByText(/拒绝了审批/).first().waitFor();
+  assert.equal(await thread.locator('article').count(),3);
+  assert.equal((await api('runs/'+root.id)).status,'succeeded');
+  assert.equal((await api('runs/'+linked.id)).status,'failed');
+  assert.deepEqual(errors,[]);
+  console.log('PASS nested approval, linked run, reload, mobile rejection');
+} finally {
+  await browser?.close();
+  core.kill();
+  await rm(home,{recursive:true,force:true});
+}
