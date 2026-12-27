@@ -1714,15 +1714,32 @@ class Store:
             self.db.executemany("UPDATE inbox SET settled=1,disposition='superagent' WHERE id=? AND settled=0 AND wake_id IS NULL",
                                 [(i,) for i in event_ids])
 
+    def stop_for_chief_switch(self, wake_id):
+        with self.tx():
+            p=self.profile()
+            wake=self.open_wake()
+            if (p["transfer_id"] or p["mode"]!="auto" or not p["binding"] or not wake
+                    or wake["id"]!=wake_id or not self.unclaimed_wake_exhausted(wake)):
+                raise Conflict("the Chief wake changed; refresh before switching")
+            if self.row("SELECT 1 FROM actions WHERE state IN ('prepared','unknown')"):
+                raise Conflict("resolve prepared or unknown native actions before switching to SuperAgent")
+            self.db.execute("UPDATE chief SET mode='stopped' WHERE slot=1")
+
     def engage_superagent(self, resume=False):
         with self.tx():
             p=self.profile()
             if p["transfer_id"]:raise Conflict("profile exported; source is fenced")
             if p["binding"] and p["mode"]=="auto":raise Conflict("stop the native Chief before switching this Profile to SuperAgent")
-            if self.open_wake():raise Conflict("settle the open native wake before switching this Profile to SuperAgent")
+            wake=self.open_wake()
+            if wake and (resume or p["mode"]!="stopped" or not self.unclaimed_wake_exhausted(wake)):
+                raise Conflict("settle the open native wake before switching this Profile to SuperAgent")
             # On resume every in-flight action belongs to a SuperAgent Effect, which the running host reconciles by status.
             if not resume and self.row("SELECT 1 FROM actions WHERE state IN ('prepared','unknown')"):
                 raise Conflict("resolve prepared or unknown native actions before switching this Profile to SuperAgent")
+            if wake:
+                self._release_wake(wake["id"])
+                self.db.execute("UPDATE wakes SET state='abandoned',summary=?,updated=? WHERE id=?",
+                                ("unclaimed wake released for SuperAgent",now(),wake["id"]))
             if p["binding"]:
                 self._archive_binding(p["id"],None,p["binding"],p["native_session"],p["activated_at"],"superagent engine")
                 self.db.execute("UPDATE chief SET generation=generation+1,binding=NULL,native_session=NULL WHERE slot=1")
@@ -1761,6 +1778,15 @@ class Store:
                             (result,encode(receipt),now(),wake_id))
             return True
 
+    def _wake_batch_key(self,wake_id):
+        ids=[r["id"] for r in self.rows("SELECT id FROM inbox WHERE wake_id=? AND settled=0 ORDER BY id",(wake_id,))]
+        return "superseded notification:"+encode(ids)
+
+    def unclaimed_wake_exhausted(self,wake):
+        return (wake["state"]=="uncertain" and not wake["claimed"] and bool(self.row(
+            "SELECT id FROM wakes WHERE generation=? AND summary=? LIMIT 1",
+            (wake["generation"],self._wake_batch_key(wake["id"])))))
+
     def supersede_unclaimed(self,wake_id,generation,minimum_age=120):
         """Fence an inert notification before requeuing its events; never retry an external effect."""
         with self.tx():
@@ -1770,13 +1796,12 @@ class Store:
                 return False
             # At most one automatic supersession of an identical event batch.
             # Subsequent unresolved transport stays visible for operator reconciliation.
-            ids=[r["id"] for r in self.rows("SELECT id FROM inbox WHERE wake_id=? AND settled=0 ORDER BY id",(wake_id,))]
-            fingerprint=encode(ids)
-            if self.row("SELECT id FROM wakes WHERE generation=? AND summary=? LIMIT 1",(generation,"superseded notification:"+fingerprint)):
+            if self.unclaimed_wake_exhausted(w):
                 return False
+            key=self._wake_batch_key(wake_id)
             self._release_wake(wake_id)
             self.db.execute("UPDATE wakes SET state='abandoned',summary=?,updated=? WHERE id=?",
-                            ("superseded notification:"+fingerprint,now(),wake_id))
+                            (key,now(),wake_id))
             return True
 
     def recover_transport(self):

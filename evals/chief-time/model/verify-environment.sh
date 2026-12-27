@@ -4,7 +4,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 jar="${TLA2TOOLS:-/root/.local/share/to-pages/tla2tools-1.7.4.jar}"
 [ -f "$jar" ] || { echo "TLA2TOOLS jar not found; set TLA2TOOLS" >&2; exit 2; }
 out="${1:-$(mktemp -d /tmp/chief-environment-tlc-XXXXXX)}"
-models="${MODELS:-ChiefEnvironment ChiefRecovery ChiefArtifact ChiefPolicy}"
+models="${MODELS:-ChiefEnvironment ChiefRecovery ChiefArtifact ChiefPolicy ChiefNotification}"
 mkdir -p "$out"
 # TLC's state queue and fingerprints live under the work root and can grow past a small disk.
 # Each run needs min_free GB free there, is killed above max_state GB of state, and its state is
@@ -69,6 +69,8 @@ run ChiefPolicy ChiefPolicy.wideMatcher.cfg "Invariant KeyUnderPolicy is violate
 run ChiefPolicy ChiefPolicy.noPolicyRecheck.cfg "Invariant KeyUnderPolicy is violated"
 run ChiefPolicy ChiefPolicy.rederive.cfg "Invariant KeyUnderPolicy is violated"
 run ChiefPolicy ChiefPolicy.absentOnUnknown.cfg "Invariant OneKey is violated"
+run ChiefNotification ChiefNotification.cfg "No error has been found"
+run ChiefNotification ChiefNotification.silentExhaustion.cfg "Invariant NoSilentExhaustion is violated"
 for m in $models; do
   echo "$m: $(grep -hoE '^[0-9]+ states generated, [0-9]+ distinct states found|depth of the complete state graph search is [0-9]+' "$out/$m.cfg.tlc.log" | paste -sd' ')"
 done

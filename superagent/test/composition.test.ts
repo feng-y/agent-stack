@@ -233,7 +233,10 @@ test('X05: a mid-run event and a due timer survive the long Run and a restart wi
   await ticking;
   await a.tick(now);
   for (const id of ['long', 'mid', 'timer:tick:' + now]) {
-    assert.equal((await a.events.get(scope, id))?.state, 'done', id + ' completed once');
+    const receipt = await a.events.get(scope, id);
+    assert.equal(receipt?.state, 'done', id + ' completed once');
+    const runs = await a.runs.list(scope);
+    assert.ok(runs.some(run => run.runId === receipt?.ack?.runId && run.state === 'completed'));
   }
   assert.equal(processed.filter(id => id === 'long').length, 1);
   assert.equal(processed.filter(id => id === 'mid').length, 1);

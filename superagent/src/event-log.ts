@@ -27,7 +27,7 @@ export type EventRecord = AgentEvent & {
   attempts: number;
   claim?: EventClaim;
   nextAttemptAt?: number;
-  ack?: { outcome: AckOutcome; at: number; detail?: string };
+  ack?: { outcome: AckOutcome; at: number; detail?: string; runId?: string };
   createdAt: number;
   updatedAt: number;
 };
@@ -40,7 +40,7 @@ export type ClaimOptions = { instance: string; limit?: number; leaseMs?: number 
 /** How long a failed event waits after `attempts` tries, in milliseconds. It is retried until it succeeds. */
 export type RetryRule = { delayMs(attempts: number): number };
 /** `retry` replaces the attempt limit and its delay. */
-export type AckOptions = { detail?: string; maxAttempts?: number; retryDelayMs?: number; retry?: RetryRule };
+export type AckOptions = { detail?: string; runId?: string; maxAttempts?: number; retryDelayMs?: number; retry?: RetryRule };
 
 export const defaultClaimLeaseMs = 60_000;
 export const defaultMaxAttempts = 5;
@@ -179,7 +179,8 @@ export class EventLog {
       const { claim: _claim, nextAttemptAt: _nextAttemptAt, ...base } = value;
       const next: EventRecord = {
         ...base, state, updatedAt: now,
-        ack: { outcome, at: now, ...(options.detail ? { detail: options.detail } : {}) },
+        ack: { outcome, at: now, ...(options.detail ? { detail: options.detail } : {}),
+          ...(options.runId ? { runId: options.runId } : {}) },
         ...(retry ? { nextAttemptAt: now + (options.retry?.delayMs(value.attempts) ?? (options.retryDelayMs ?? 5_000) * value.attempts) } : {}),
       };
       await this.documents.write(eventScope, documentId, scope.owner, revision, next, db, { clearPrevious: true });

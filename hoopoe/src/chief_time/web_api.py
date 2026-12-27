@@ -648,7 +648,7 @@ def workbench_start(s, metadata, profile, bindings):
     if not metadata.get("creationFingerprint"):
         return None, None
     owner = (metadata.get("pipeline") or {}).get("ownerTodoId")
-    if (not owner or profile["transfer_id"] or s.transferred_out(owner) or engine(s.root) == "superagent"
+    if (not owner or profile["transfer_id"] or s.transferred_out(owner)
             or s.row("SELECT 1 FROM inbox WHERE id IN (?,?)", ("direct-runtime:" + owner, "native-pipeline:" + owner))):
         return "inactive", None
     todo = s.todo(owner)
@@ -656,7 +656,15 @@ def workbench_start(s, metadata, profile, bindings):
         return "inactive", None
     if "launch" not in todo["authority"]:
         return "observe", None
+    if engine(s.root) == "superagent":
+        if profile["mode"] == "stopped" and "chief" in bindings and s.ready(todo):
+            return "resume", None
+        return "inactive", None
     if profile["binding"] and profile["mode"] != "stopped":
+        from .bound_chief import supported
+        wake=s.open_wake()
+        if profile["mode"]=="auto" and supported(bindings.get("chief",{})) and wake and s.unclaimed_wake_exhausted(wake):
+            return "resume", None
         if profile["health"] == "chief terminal ended":
             return "lost", None
         # Without its loop nothing is noticed and nobody is woken, whatever the last health says; a reboot ends both.
@@ -690,6 +698,14 @@ def ensure_task_chief(s, *, require_binding=False):
     if default_ref:
         # Older unbound Tasks can use a newly saved default at first start.
         runtime_catalog.pin(s.root, "chief", default_ref, enforce_expected=True)
+        bindings=runtime_catalog.bindings(s.root)
+    from .bound_chief import supported
+    if readiness in ("start","resume") and supported(bindings.get("chief",{})):
+        wake=s.open_wake()
+        switch=wake["id"] if wake and profile["mode"]=="auto" and s.unclaimed_wake_exhausted(wake) else None
+        if not profile["binding"] or profile["mode"]=="stopped" or switch:
+            runtime_catalog.select(s.root,"chief")
+            return deployment.start_superagent(s,HC(),switch_wake=switch)
     return handoff.ensure_chief(s, HC(), attempts=1, replace_ended=True)
 
 

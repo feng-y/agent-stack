@@ -459,12 +459,21 @@ def native_only(s):
     if engine(s.root)=="superagent":
         raise Conflict("this Profile is managed by its SuperAgent host; native Chief commands are fenced")
 
-def start_superagent(s,h):
+def start_superagent(s,h,*,switch_wake=None):
     """Explicit user switch of this Profile's management to its SuperAgent host."""
     with (s.root/"lifecycle.lock").open("a") as f:
         try:fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:raise Conflict("Chief start already running")
         previous=engine(s.root)
+        if switch_wake:
+            from .handoff import clear_start
+            s.stop_for_chief_switch(switch_wake)
+            clear_start(s.root)
+            deadline=time.monotonic()+4
+            while driver_locked(s) and time.monotonic()<deadline:
+                time.sleep(.05)
+            if driver_locked(s):
+                return {"state":"waiting_for_driver","reason":"旧 Driver 正在退出。退出后可以恢复 Hoopoe。"}
         if driver_locked(s):
             if previous=="superagent":return {"state":"already_running","engine":"superagent"}
             raise Conflict("stop this Profile's running Driver before switching it to SuperAgent")
@@ -490,9 +499,9 @@ def supervise_superagent(s,lock,with_core=False):
     host=Path(os.environ.get("CHIEF_SUPERAGENT_HOST") or skill_path()/"superagent-host"/"host.ts")
     env=dict(os.environ,CHIEF_PYTHON=sys.executable,PYTHONPATH=os.pathsep.join(filter(None,[str(Path(__file__).resolve().parents[1]),os.environ.get("PYTHONPATH")])))
     env["CHIEF_SUPERAGENT_SKILL"]=str(skill_path()/"SKILL.md")
-    from . import handoff
+    from . import bound_chief, handoff, runtime_catalog
     env.pop("CHIEF_CODEX_PROFILE", None)
-    if handoff.meta(s.root).get("superagentChief"):
+    if handoff.meta(s.root).get("superagentChief") or bound_chief.supported(runtime_catalog.bindings(s.root).get("chief",{})):
         env.update(CHIEF_SUPERAGENT_RUNTIME="codex", CHIEF_CODEX_BIN=sys.executable,
                    CHIEF_CODEX_PROFILE=str(s.root))
     delay=1

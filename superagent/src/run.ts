@@ -558,9 +558,9 @@ export class RunPipeline {
         for (const wait of outcome.waits ?? []) {
           await this.options.deferred.open(scope, { ...wait, runId: lease.runId, eventId: first.eventId, sessionId: lease.sessionId }, db);
         }
-        await this.options.runs.release(scope, lease, 'completed', undefined, db);
+        await this.options.runs.release(scope, lease, 'completed', outcome.summary, db);
         for (const record of records) {
-          await this.options.events.ack(scope, record.eventId, record.claim!.id, 'done', {}, db);
+          await this.options.events.ack(scope, record.eventId, record.claim!.id, 'done', { runId: lease.runId }, db);
         }
       });
       return;
@@ -576,7 +576,7 @@ export class RunPipeline {
         }, db);
         await this.options.runs.release(scope, lease, 'deferred', waitId, db);
         for (const record of records) {
-          await this.options.events.ack(scope, record.eventId, record.claim!.id, 'deferred', { detail: waitId }, db);
+          await this.options.events.ack(scope, record.eventId, record.claim!.id, 'deferred', { detail: waitId, runId: lease.runId }, db);
         }
       });
       return;
@@ -585,7 +585,7 @@ export class RunPipeline {
     await this.options.store.transaction(async db => {
       await this.options.runs.release(scope, lease, 'failed', outcome.error, db);
       for (const record of records) {
-        await this.options.events.ack(scope, record.eventId, record.claim!.id, 'failed', this.failure(outcome.retryable, outcome.error), db);
+        await this.options.events.ack(scope, record.eventId, record.claim!.id, 'failed', { ...this.failure(outcome.retryable, outcome.error), runId: lease.runId }, db);
       }
     });
   }

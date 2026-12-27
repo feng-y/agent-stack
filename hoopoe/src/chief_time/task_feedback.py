@@ -1,12 +1,13 @@
 """Task Inbox messages and their readback from existing native Pipeline receipts."""
 import re
 
-from . import delivery, handoff, superagent_effects
-from .store import Conflict, decode
+from . import bound_chief, delivery, handoff, runtime_catalog, superagent_effects
+from .store import Conflict, decode, now
 
 KIND = "task.feedback"
 ROUTED = "SuperAgent Task Feedback"
 HC_ROUTED = "HC Chief Task Feedback"
+CHIEF_ROUTED = "Chief Task Feedback"
 HC_PREFIX = "task-feedback-chief:"
 
 
@@ -60,26 +61,35 @@ def accept(s, todo, body, message_id, *, profile=None, action="", candidate="", 
             raise Conflict("Core runs no Pipeline for this Task that could repair it")
         s._event(ident, todo, KIND, {**payload, "goal_revision":t["work_revision"],
                                      "contract":delivery.contract(t)})
-        # The canonical note and its wake carrier commit together. A bound
-        # terminal Chief consumes the carrier in its usual scoped Inbox wake;
-        # SuperAgent/direct Pipeline does not also claim this same note.
-        if (kind == "note" and p["binding"] and _hc_route(s)
-                and not s.row("SELECT 1 FROM inbox WHERE id=?", ("native-pipeline:"+todo,))):
+        # The canonical note and its Chief event commit together.
+        route = _chief_route(s)
+        if (kind == "note" and not s.row("SELECT 1 FROM inbox WHERE id=?", ("native-pipeline:"+todo,))
+                and (route == "native" and p["binding"] or route == "superagent" and _owns_superagent_feedback(s,todo))):
             s._event(HC_PREFIX+message_id, todo, "human.message",
                      {"message_id":message_id, "body":body, "source":"Task feedback note; existing authority only",
                       "feedbackAction":action, "feedbackCandidate":candidate, "feedbackEvidence":evidence})
-            s.db.execute("UPDATE inbox SET settled=1,disposition=? WHERE id=?", (HC_ROUTED,ident))
+            s.db.execute("UPDATE inbox SET settled=1,disposition=? WHERE id=?", (CHIEF_ROUTED if route == "superagent" else HC_ROUTED,ident))
         return receipt(s, s.row("SELECT * FROM inbox WHERE id=?", (ident,)))
 
 
-def _hc_route(s):
+def _owns_superagent_feedback(s, todo):
+    metadata = handoff.meta(s.root)
+    if not metadata.get("creationFingerprint") or (metadata.get("pipeline") or {}).get("ownerTodoId") != todo:
+        return False
+    try:
+        return bound_chief.supported(runtime_catalog.bindings(s.root).get("chief",{}))
+    except Conflict:
+        return False
+
+
+def _chief_route(s):
     from .store import engine
     try:
-        return engine(s.root) == "native"
+        return engine(s.root)
     except Conflict:
         # Broken runtime metadata is not a reason to lose an operator note.
         # Keep it durable and do not guess a recipient.
-        return False
+        return None
 
 
 def repair_requested(s, todo):
@@ -111,6 +121,28 @@ def has_repair(s,todo):
                payload.get("goal_revision") == revision for row in pending(s,todo))
 
 
+def _superagent_receipt(s, result, todo, event_id):
+    event = superagent_effects.feedback_event(s, todo, "hoopoe:inbox:"+event_id)
+    result["state"] = "feedback_chief_queued"
+    if not event:
+        return
+    state = event["state"]
+    ack = event.get("ack") or {}
+    if ack.get("runId"):
+        result["supervisionRun"] = ack["runId"]
+    if state == "done" and ack.get("outcome") == "done":
+        result["state"] = "feedback_chief_settled"
+        if event.get("summary"):
+            result["supervisionReply"] = event["summary"]
+            result["supervisionSettledAt"] = ack["at"]/1000
+    elif state == "claimed" and (event.get("claim") or {}).get("until",0) > now()*1000:
+        result["state"] = "feedback_chief_claimed"
+    elif state == "deferred":
+        result["state"] = "feedback_chief_deferred"
+    elif state in ("retry","failed"):
+        result["state"] = "feedback_chief_retry" if state == "retry" else "feedback_chief_blocked"
+
+
 def receipt(s,row):
     data = decode(row["payload"])
     message = data["messageId"]
@@ -123,7 +155,7 @@ def receipt(s,row):
         result["relatedCandidate"] = data["candidate"]
     if data["evidence"]:
         result["evidence"] = data["evidence"]
-    if row["disposition"] == HC_ROUTED:
+    if row["disposition"] in (HC_ROUTED,CHIEF_ROUTED):
         carrier = s.row("SELECT i.settled,i.disposition,i.wake_id,w.state,w.claimed FROM inbox i "
                         "LEFT JOIN wakes w ON i.wake_id=w.id WHERE i.id=? AND i.todo_id=?",
                         (HC_PREFIX+message,todo))
@@ -131,10 +163,15 @@ def receipt(s,row):
             result["state"] = "feedback_no_route"
         elif carrier["settled"] and carrier["state"] == "settled" and carrier["claimed"]:
             result.update(state="feedback_chief_settled", supervisionWake=carrier["wake_id"])
+        elif carrier["disposition"] == "superagent" or (not carrier["settled"] and _chief_route(s) == "superagent"):
+            _superagent_receipt(s,result,todo,HC_PREFIX+message)
         elif carrier["settled"]:
             result["state"] = "feedback_no_route"
         elif carrier["state"] == "running" and carrier["claimed"]:
             result.update(state="feedback_chief_claimed", supervisionWake=carrier["wake_id"])
+        elif carrier["state"] == "uncertain" and not carrier["claimed"]:
+            wake = s.row("SELECT * FROM wakes WHERE id=?", (carrier["wake_id"],))
+            result["state"] = "feedback_chief_blocked" if s.unclaimed_wake_exhausted(wake) else "feedback_chief_queued"
         else:
             result["state"] = "feedback_chief_queued"
         return result
@@ -185,10 +222,18 @@ def current_candidate(s,todo):
 
 def timeline(s,todo,limit):
     rows = []
+    replies = set()
     for row in s.rows("SELECT * FROM inbox WHERE kind=?"+(" AND todo_id=?" if todo else "")
                       +" ORDER BY created DESC,rowid DESC LIMIT ?", (KIND,todo,limit) if todo else (KIND,limit)):
         got = receipt(s,row)
+        run = got.get("supervisionRun")
+        relation = "chief-run:"+run if run else None
         rows.append({"id":"input:"+got["messageId"],"kind":"human_input","speaker":"Human",
                      "target":"Task","todo":row["todo_id"],"body":decode(row["payload"])["body"],"created":row["created"],
-                     "state":got["state"],"feedback_receipt":got})
+                     "state":got["state"],"feedback_receipt":got,"relation":relation})
+        if run and run not in replies and got.get("supervisionReply"):
+            replies.add(run)
+            rows.append({"id":relation,"kind":"native_reply","speaker":"Chief","target":"Task",
+                         "todo":row["todo_id"],"body":got["supervisionReply"],"created":got["supervisionSettledAt"],
+                         "state":got["state"],"relation":relation})
     return rows

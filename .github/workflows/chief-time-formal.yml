@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        model: [ChiefEnvironment, ChiefRecovery, ChiefPolicy]
+        model: [ChiefEnvironment, ChiefRecovery, ChiefPolicy, ChiefNotification]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
