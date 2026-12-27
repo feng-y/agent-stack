@@ -57,6 +57,12 @@ export function parseThreshold(text: unknown): Rule | null {
   const m = typeof text === 'string' ? /^\s*([A-Za-z][\w.]*)\s*(≤|<=|<|≥|>=|>)\s*(\d+(?:\.\d+)?)\s*(%?)\s*$/.exec(text) : null;
   return m && { metric: m[1]!, compare: ({ '<=': '≤', '>=': '≥' } as Record<string, Rule['compare']>)[m[2]!] ?? m[2] as Rule['compare'], limit: Number(m[3]) / (m[4] ? 100 : 1) };
 }
+
+export function minimumSamples(value: unknown = 1): number | null {
+  const count = typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value) : value;
+  return typeof count === 'number' && Number.isSafeInteger(count) && count > 0 ? count : null;
+}
+
 /** `30s`, `5m`, `24h`, `7d` in milliseconds. */
 export function parseDuration(text: unknown): number | null {
   const m = typeof text === 'string' ? /^\s*(\d{1,5})\s*(s|m|h|d)\s*$/.exec(text) : null;
@@ -139,6 +145,7 @@ export function check(raw: unknown, catalog: Catalog): string[] {
       const rule = parseThreshold(config.threshold), source = byId.get(/^\$step\.([^.]+)\./.exec(bindings.measurements ?? '')?.[1] ?? '');
       if (!rule) errors.push(`${n.id}.threshold: 写成「指标 ≤ 数值」，例如 error_rate ≤ 0.1%`);
       else if (source?.call === OBSERVE && source.config?.metric !== rule.metric) errors.push(`${n.id}.threshold: 指标 ${rule.metric} 和「${source.title}」读取的 ${source.config?.metric} 不同`);
+      if (minimumSamples(config.minSamples) === null) errors.push(`${n.id}.minSamples: 需要正整数`);
       for (const k of ['pass', 'fail', 'unknown', ...(config.onSkipped === 'bypass' ? ['skipped'] : [])]) if (edges.filter(e => e.when === k).length !== 1) errors.push(`${n.id}: 需要一条 ${k} 分支`);
       if (edges.some(e => e.when === 'next' || e.when === 'skipped' && config.onSkipped !== 'bypass')) errors.push(n.id + ': 有多余的分支');
       for (const e of edges) if (['fail', 'unknown'].includes(e.when) && byId.get(e.to)!.call !== STOP) errors.push(`${n.id}: ${e.when} 必须连到停止节点`);

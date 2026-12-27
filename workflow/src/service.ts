@@ -55,7 +55,7 @@ export class WorkflowService {
     const every = this.every = options.pollMs ?? 3000;
     const authorize = async (effect: EffectRecord) => {
       const call = effect.input as Call, run = await this.find(effect.scope.workRef!);
-      if (!mayExecute(run, call.node, call.attempt, call.args)) return 'deny' as const;
+      if (!mayExecute(run, call)) return 'deny' as const;
       if (run!.mode === 'simulate') return 'allow' as const;
       if (!(await this.adapterOf(run!, call.op)).same) return 'deny' as const;
       return await this.platformAllowed(run!, call) ? 'allow' as const : 'deny' as const;
@@ -72,7 +72,7 @@ export class WorkflowService {
         instructions: () => '',
         runtime: () => { throw new Error('a workflow run never starts a model'); },
         control: async (scope, event) => {
-          await this.apply(scope.workRef!, toInput(event.kind, event.payload));
+          await this.apply(scope.workRef!, toInput(event.kind, event.payload, event.occurredAt));
           return { state: 'handled' };
         },
       },
@@ -82,7 +82,7 @@ export class WorkflowService {
           const adapter = await this.adapterOf(run, call.op);
           if (!adapter.same) return { status: 'failed', retryable: false, error: '固定的适配器修订不可用' };
           const current = await this.run(run.id);
-          if (!mayExecute(current, call.node, call.attempt, call.args) || !await this.platformAllowed(current, call))
+          if (!mayExecute(current, call) || !await this.platformAllowed(current, call))
             return { status: 'failed', retryable: false, error: '当前授权或运行状态不允许执行' };
           return execute(e, adapter.command);
         },
@@ -407,6 +407,15 @@ export class WorkflowService {
     if (!run) throw new Refused(404, '没有这个运行');
     return run;
   }
+
+  private runId(key: string, by: string) {
+    return (this.owner === 'workspace' ? hash('run', key) : hash('run', this.owner, by, key)).slice(0, 32);
+  }
+
+  async runForKey(key: string, by: string) {
+    const run = await this.find(this.runId(key, by));
+    return run?.by === by ? run : null;
+  }
   async runs(): Promise<RunRow[]> {
     const found = await Promise.all((await this.index()).value.runs.slice(-100).reverse().map(id => this.find(id)));
     const waits = async (r: Run): Promise<string | null> => {
@@ -421,7 +430,7 @@ export class WorkflowService {
   async startRun(ask: { workflow?: string; definition?: Definition; mode: Mode; inputs?: Record<string, string>; scenarios?: Record<string, Scenario>; key: string; correlation?: unknown; bundleDigest?: string }, by: string): Promise<Run> {
     if (typeof ask.key !== 'string' || !/^[\w.:-]{8,128}$/.test(ask.key) || !['real', 'simulate'].includes(ask.mode)) throw new Refused(400, '需要 key 和运行方式');
     if (ask.mode === 'real' && !ask.workflow) throw new Refused(400, '真实运行只能使用已发布的版本');
-    const id = this.owner === 'workspace' ? hash('run', ask.key).slice(0, 32) : hash('run', this.owner, by, ask.key).slice(0, 32);
+    const id = this.runId(ask.key, by);
     const requestedThread = threadOf(ask.correlation);
     if (ask.correlation && (typeof ask.correlation !== 'object' || Array.isArray(ask.correlation) ||
         Object.hasOwn(ask.correlation, 'threadId') || (Object.hasOwn(ask.correlation, 'workflowRoot') && !requestedThread)))
@@ -636,9 +645,10 @@ export class WorkflowService {
 
   /** The caller has authenticated `by`. The attempt names exactly what was on the screen. */
   async decide(id: string, node: string, attempt: number, decision: 'approve' | 'reject', by: string): Promise<Run> {
-    const s = (await this.run(id)).nodes[node];
+    const run = await this.run(id), s = run.nodes[node];
     if (!['approve', 'reject'].includes(decision)) throw new Refused(400, '只能批准或拒绝');
-    if (s?.status !== 'waiting' || s.waits !== 'approval' || s.attempt !== attempt) throw new Refused(409, '这个审批已经处理过，或已过期');
+    if (run.status !== 'running' || s?.status !== 'waiting' || s.waits !== 'approval' || s.attempt !== attempt ||
+        (s.until !== undefined && this.now() >= s.until)) throw new Refused(409, '这个审批已经处理过，或已过期');
     return this.act(id, `decision:${node}:${attempt}`, { type: 'decision', node, attempt, decision, by });
   }
   async cancel(id: string, by: string): Promise<Run> {
@@ -673,9 +683,12 @@ export class WorkflowService {
 }
 
 /** Events of the control lane: our own inputs, timers and effect receipts. */
-function toInput(kind: string, payload: unknown): Input | null {
+function toInput(kind: string, payload: unknown, occurredAt: number): Input | null {
   const p = payload as Record<string, unknown>;
-  if (kind === 'workflow.input') return p as Input;
+  if (kind === 'workflow.input') {
+    const input = p as Input;
+    return input.type === 'decision' ? { ...input, occurredAt } : input;
+  }
   if (kind === 'timer.due') return { type: 'timer', ...(p.payload as { node: string; attempt: number }) };
   if (kind.startsWith('effect.')) return { type: 'effect', operationId: String(p.operationId), state: String(p.state), receipt: p.receipt, ...(p.error ? { error: String(p.error) } : {}) };
   return null;

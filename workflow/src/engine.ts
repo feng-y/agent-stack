@@ -1,12 +1,14 @@
 import { createHash } from 'node:crypto';
-import { APPROVALS, fits, GATE, OBSERVE, parseDuration, parseThreshold, REPORT, STOP, type Node } from './definition.js';
+import { isDeepStrictEqual } from 'node:util';
+import type { Call } from './adapters.js';
+import { APPROVALS, fits, GATE, minimumSamples, OBSERVE, parseDuration, parseThreshold, REPORT, STOP, type Node } from './definition.js';
 import type { NodeRun, Run } from './types.js';
 
 export type Input =
   | { type: 'start' } | { type: 'cancel'; by: string } | { type: 'retry'; by: string }
   | { type: 'timer'; node: string; attempt: number }
   | { type: 'effect'; operationId: string; state: string; receipt?: unknown; error?: string; by?: string }
-  | { type: 'decision'; node: string; attempt: number; decision: 'approve' | 'reject'; by: string }
+  | { type: 'decision'; node: string; attempt: number; decision: 'approve' | 'reject'; by: string; occurredAt?: number }
   | { type: 'child'; node: string; attempt: number; state: 'succeeded' | 'failed' | 'cancelled' | 'running'; outputs?: Record<string, unknown>; note: string };
 export type Action =
   | { do: 'effect'; operationId: string; op: string; node: string; attempt: number; args: Record<string, unknown> }
@@ -26,6 +28,7 @@ export function valueOf(run: Run, ref: string): unknown {
   return kind === 'inputs' ? run.inputs[a!] : run.nodes[a!]?.outputs?.[b!];
 }
 const bound = (run: Run, node: Node) => Object.fromEntries(Object.entries(node.bindings ?? {}).map(([k, ref]) => [k, valueOf(run, ref)]));
+const argumentsOf = (run: Run, node: Node) => ({ ...node.config, ...bound(run, node) });
 
 /** One recorded fact moves the run as far as it can go without another. Facts about an older attempt change nothing. */
 export function advance(before: Run, input: Input, now: number): { run: Run; actions: Action[] } {
@@ -50,7 +53,7 @@ export function advance(before: Run, input: Input, now: number): { run: Run; act
     say(`${node(id).title}：完成${note ? '，' + note : ''}`, id);
   };
   const request = (n: Node) => {
-    const s = run.nodes[n.id]!, args = { ...n.config, ...bound(run, n) };
+    const s = run.nodes[n.id]!, args = argumentsOf(run, n);
     s.status = 'running'; s.operationId = `${run.id}/${n.id}/${s.attempt}`; delete s.waits; delete s.until;
     actions.push({ do: 'effect', operationId: s.operationId, op: n.call, node: n.id, attempt: s.attempt, args });
   };
@@ -97,8 +100,8 @@ export function advance(before: Run, input: Input, now: number): { run: Run; act
 
   function judge(n: Node): void {
     const m = valueOf(run, n.bindings!.measurements!) as { value: number | null; samples: number } | null, rule = parseThreshold(n.config!.threshold)!;
-    const least = Number(n.config!.minSamples ?? 1), shown = run.mode === 'simulate' ? '模拟' : `${rule.metric}=${m?.value ?? '无数据'}，样本 ${m?.samples ?? 0}`;
-    const decision = m === null ? (n.config!.onSkipped === 'bypass' ? 'skipped' : 'unknown') : run.mode === 'simulate' ? run.scenarios[n.id] ?? 'pass' : m.value === null || m.samples < least ? 'unknown'
+    const least = minimumSamples(n.config!.minSamples), shown = run.mode === 'simulate' ? '模拟' : `${rule.metric}=${m?.value ?? '无数据'}，样本 ${m?.samples ?? 0}`;
+    const decision = least === null ? 'unknown' : m === null ? (n.config!.onSkipped === 'bypass' ? 'skipped' : 'unknown') : run.mode === 'simulate' ? run.scenarios[n.id] ?? 'pass' : m.value === null || m.samples < least ? 'unknown'
       : (rule.compare === '≤' ? m.value <= rule.limit : rule.compare === '<' ? m.value < rule.limit : rule.compare === '≥' ? m.value >= rule.limit : m.value > rule.limit) ? 'pass' : 'fail';
     succeed(n.id, { decision }, { pass: `通过（${shown}）`, fail: `未通过 ${n.config!.threshold}（${shown}）`, unknown: `证据不足，不算通过（${shown}）`, skipped: '没有观察，按定义跳过，不记作通过' }[decision]);
     follow(n.id, decision);
@@ -133,6 +136,7 @@ export function advance(before: Run, input: Input, now: number): { run: Run; act
     case 'decision': {
       const s = run.nodes[input.node];
       if (run.status !== 'running' || !s || s.status !== 'waiting' || s.waits !== 'approval' || s.attempt !== input.attempt) break;
+      if (s.until !== undefined && (input.occurredAt ?? now) >= s.until) { failNode(input.node, '审批已过期，没有继续', false); break; }
       if (input.decision === 'reject') { failNode(input.node, `${input.by} 拒绝了审批`, false); break; }
       succeed(input.node, { approvalReceipt: { run: run.id, node: input.node, attempt: s.attempt, by: input.by, at: now, subject: s.subject } }, input.by + ' 已批准');
       follow(input.node, 'next'); break;
@@ -187,11 +191,13 @@ export function advance(before: Run, input: Input, now: number): { run: Run; act
 export const unsettled = (run: Run) => run.status === 'running' || Object.values(run.nodes).some(s => s.operationId && (s.status === 'running' || s.status === 'unknown'));
 
 /** Checked again right before the call: the run still stands here, and the person approved exactly these values. */
-export function mayExecute(run: Run | null, nodeId: string, attempt: number, args: Record<string, unknown>): boolean {
+export function mayExecute(run: Run | null, { op, node: nodeId, attempt, args }: Call): boolean {
   if (!run || run.status !== 'running' || run.at !== nodeId || run.nodes[nodeId]?.attempt !== attempt) return false;
-  const approved = run.catalog[run.definition.nodes.find(n => n.id === nodeId)!.call]!.approved;
+  const node = run.definition.nodes.find(n => n.id === nodeId);
+  if (!node || node.call !== op || !isDeepStrictEqual(args, argumentsOf(run, node))) return false;
+  const approved = run.catalog[op]!.approved;
   if (!approved) return true;
   const receipt = args.approvalReceipt as { run?: string; node?: string; subject?: Record<string, unknown> } | undefined;
   const recorded = receipt?.node ? run.nodes[receipt.node] : undefined;
-  return receipt?.run === run.id && recorded?.status === 'succeeded' && approved.every(k => args[k] !== undefined && recorded.subject?.[k] === args[k]);
+  return receipt?.run === run.id && recorded?.status === 'succeeded' && approved.every(k => args[k] !== undefined && isDeepStrictEqual(recorded.subject?.[k], args[k]));
 }
