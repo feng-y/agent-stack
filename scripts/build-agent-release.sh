@@ -67,6 +67,7 @@ echo "== Bot: pin the same SuperAgent Core tarball =="
 bash "$src/scripts/pack-agent-release-bot.sh" "$src" "$bundle/bot" "$work/bot-pkg"
 
 echo "== current Hoopoe Web/legacy host wheel (transition only) =="
+npm --prefix "$src/workflow" ci --no-audit --no-fund
 npm --prefix "$src/hoopoe/web" ci --no-audit --no-fund
 npm --prefix "$src/hoopoe/web" run typecheck
 npm --prefix "$src/hoopoe/web" test
