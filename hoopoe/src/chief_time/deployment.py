@@ -581,16 +581,17 @@ def start(s,h,terminal,profile,cwd,automatic,replace,pi_ref=None):
                 if matches:terminal=matches[0]
         if not terminal:
             if not profile:raise Conflict("provide an existing --terminal or configured --profile")
+            default_work=s.root/"workspace"
             if profile.startswith("runtime:"):
                 from .runtime_catalog import select
                 plan=select(s.root,profile.split(":",1)[1])
                 argv=plan["argv"]
                 if profile=="runtime:chief" and plan["kind"]=="codex" and plan["source"] in ("native","magpie","direct"):
-                    # Claim and settlement write the Task database outside the working directory.
-                    argv=[*argv,"--add-dir",str(s.root)]
+                    # Codex must write the Task database within its workspace from startup.
+                    default_work=s.root
             else:
                 argv=s.launch_profile(profile)
-            work=Path(cwd or s.root/"workspace").expanduser().resolve()
+            work=Path(cwd or default_work).expanduser().resolve()
             work.mkdir(parents=True,exist_ok=True,mode=0o700)
             r=h.call("run","--json","--bg","--no-parent","--outlive-parent","--name","chief-ctl-"+p["id"][:16],
                      "--cwd",str(work),"--label","chief.profile="+p["id"],"--label","chief.role=controller",
