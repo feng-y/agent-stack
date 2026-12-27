@@ -11,6 +11,7 @@ import tempfile
 import stat
 import sys
 import time
+from urllib.parse import urlsplit
 
 from . import runtime_catalog as rt
 from .store import Conflict
@@ -489,6 +490,15 @@ def _provider_command(catalog,r,session=None):
     env={k:v for k,v in os.environ.items() if not (k.startswith(("ANTHROPIC_","OPENAI_","CODEX_","CLAUDE_")) or
          k in ("HOOPOE_MAGPIE_TOKEN","HOME"))}
     env["HOME"]=str(home)
+    host = urlsplit(base).hostname
+    if host in ("127.0.0.1", "localhost", "::1"):
+        # Native HTTP clients can pick up system proxy settings on macOS.
+        for key, alternate in (("NO_PROXY", "no_proxy"), ("no_proxy", "NO_PROXY")):
+            existing = os.environ.get(key, os.environ.get(alternate, ""))
+            entries = [entry.strip() for entry in existing.split(",") if entry.strip()]
+            if "*" not in entries and host not in entries:
+                entries.append(host)
+            env[key] = ",".join(entries)
     if bridge:=install_hc_bridge(home):
         env["CHIEF_HC"]=bridge
     if r["kind"]=="codex":
