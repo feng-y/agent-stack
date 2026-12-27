@@ -2,27 +2,35 @@
 title: "Chief notification fencing and durable settlement"
 ---
 stateDiagram-v2
-  s0: idle / wake 0
-  s1: sending / wake 1
-  s2: running / wake 1
-  s3: uncertain / wake 1
-  s4: idle / wake 1
-  s5: Settled: quiet
-  s6: Settled: visible
-  s7: sending / wake 2
-  s8: running / wake 2
-  s9: uncertain / wake 2
+  s0: Feedback queued / wake 0
+  s1: Sending wake / wake 1
+  s2: Waiting for claim / wake 1
+  s3: Chief claimed feedback / wake 1
+  s4: No durable claim / wake 1
+  s5: Feedback queued / wake 1
+  s6: Settled: quiet
+  s7: Settled: visible
+  s8: Sending wake / wake 2
+  s9: Waiting for claim / wake 2
+  s10: Needs attention, feedback retained / wake 2
+  s11: Chief claimed feedback / wake 2
   [*] --> s0
-  s0 --> s1: Take
-  s1 --> s2: Claim
-  s1 --> s3: Lost
-  s2 --> s5: Settle
-  s2 --> s6: Settle
-  s3 --> s2: Claim
-  s3 --> s4: Supersede
-  s4 --> s7: Take
-  s7 --> s8: Claim
-  s7 --> s9: Lost
-  s8 --> s5: Settle
-  s8 --> s6: Settle
-  s9 --> s8: Claim
+  s0 --> s1: attach feedback to wake
+  s1 --> s2: transport confirms delivery
+  s1 --> s3: current Chief claims the wake
+  s1 --> s4: no durable claim observed
+  s2 --> s3: current Chief claims the wake
+  s2 --> s4: no durable claim observed
+  s3 --> s6: persist the disposition
+  s3 --> s7: persist the disposition
+  s4 --> s3: current Chief claims the wake
+  s4 --> s5: fence the wake and keep the feedback
+  s5 --> s8: attach feedback to wake
+  s8 --> s9: transport confirms delivery
+  s8 --> s10: no durable claim observed
+  s8 --> s11: current Chief claims the wake
+  s9 --> s10: no durable claim observed
+  s9 --> s11: current Chief claims the wake
+  s10 --> s11: current Chief claims the wake
+  s11 --> s6: persist the disposition
+  s11 --> s7: persist the disposition

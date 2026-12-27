@@ -21,12 +21,13 @@ introducing a second semantic owner.
 | ChiefEnvironment | Environment repair executor: two Todos with one grant each, two concurrent executors, target lock, crash, revoke, version change, generation and revision change, lock-free status | 17,004,208 distinct states, depth 25; 5 invariants and 1 action property hold; 6 negative controls violate their rule |
 | ChiefRecovery | Repair flow per Todo: drift, grant match, repair, Worker resume by send, receipt, completion or person decision | 20,088,324 distinct states, depth 35; 7 invariants hold; 5 negative controls violate their rule |
 | ChiefArtifact | Repair bytes and writers: two Profiles on one target, PATH artifact replaced at any step, parent crash with a live installer child, timeout, lock-guarded status | 26,470 distinct states, depth 39; 5 invariants and 1 action property hold; 6 negative controls violate their rule |
+| ChiefNotification | One feedback message, at most one replacement wake, late claim, durable settlement, visible block after two missed claims | 14 reachable states; the silent-exhaustion control violates `NoSilentExhaustion` |
 
-`model/verify-environment.sh <logdir>` reproduces the last three rows. It checks the TLC exit code and the named outcome, and `MODELS=<names>` selects models.
+`model/verify-environment.sh <logdir>` reproduces the ChiefEnvironment, ChiefRecovery, ChiefArtifact and ChiefNotification checks. It checks the TLC exit code and the named outcome, and `MODELS=<names>` selects models.
 
-The checked Mermaid projections are `model/ChiefWake.mmd` and
-`model/ChiefAction.single.mmd`. The full two-Todo model exceeds the upstream
-500-state chart budget, so no full chart was emitted. The actual model inputs,
+The checked Mermaid projections are `model/ChiefWake.mmd`,
+`model/ChiefAction.single.mmd`, and `model/ChiefNotification.mmd`. The full
+two-Todo model exceeds the upstream 500-state chart budget. The actual model inputs,
 configurations, and view modules are in `model/`.
 
 Reproduce with installed pstack statechart and TLC (using a new scratch output
@@ -39,6 +40,7 @@ d="$(mktemp -d)"
 "$p" evals/chief-time/model/ChiefWake.tla --config evals/chief-time/model/ChiefWake.cfg --view evals/chief-time/model/ChiefWake.view.mjs --out "$d/wake"
 "$p" evals/chief-time/model/ChiefAction.tla --config evals/chief-time/model/ChiefAction.cfg --view evals/chief-time/model/ChiefAction.view.mjs --out "$d/action"
 "$p" evals/chief-time/model/ChiefAction.tla --config evals/chief-time/model/ChiefAction.single.cfg --view evals/chief-time/model/ChiefAction.view.mjs --out "$d/action-single"
+"$p" evals/chief-time/model/ChiefNotification.tla --config evals/chief-time/model/ChiefNotification.cfg --view evals/chief-time/model/ChiefNotification.view.mjs --out "$d/notification"
 ```
 
 The wake model abstracts nonterminal event batching, and the effect model
@@ -102,7 +104,7 @@ The previous two-marker run was a runtime smoke, not the product acceptance prom
 ### State and code checks
 
 - Baseline 20 tests plus 14 focused product regressions: 34/34 passing, including v1-to-v2 migration, dependency admission/revocation, priority, decision versioning, independent goals, stable action identity, native association, worker release, fallback review, stale wake fencing, context/page escaping, recovery events, quiet settlement, profile registration and acknowledgement.
-- Existing ChiefWake/ChiefAction models are historical finite abstractions of the earlier runtime mechanisms. ChiefGate adds the readiness gates: 1,464 reachable states, 8 rules hold (including NoDeadlock). ChiefNotification adds a bounded superseded notification identity and visible/quiet disposition: 12 states, 17 steps, 7 rules hold (including NoDeadlock). These models do not prove full implementation equivalence or provider liveness.
+- Existing ChiefWake/ChiefAction models are historical finite abstractions of the earlier runtime mechanisms. ChiefGate adds the readiness gates: 1,464 reachable states, 8 rules hold (including NoDeadlock). ChiefNotification checks one replacement wake and visible or quiet settlement. The model requires a visible block after both wakes have missed their claims. The v0.2.34 implementation follows the silent-exhaustion counterexample. A live check must show that the webpage exposes the block, retains the original feedback, and settles only after a durable claim. For a switch to SuperAgent, the new Run must consume the same feedback ID once and the old wake must be fenced. These models do not prove full implementation equivalence or provider liveness.
 
 ### Native five-goal replay
 

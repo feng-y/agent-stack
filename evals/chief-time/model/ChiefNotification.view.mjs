@@ -1,3 +1,22 @@
-export const title="Chief notification fencing and durable settlement";
-export const state=v=>v.phase==="settled"?"Settled: "+v.disposition:v.phase+" / wake "+v.epoch;
-export const step=a=>a;
+export const title = "Chief notification fencing and durable settlement";
+const labels = {
+  idle: "Feedback queued",
+  sending: "Sending wake",
+  awaiting: "Waiting for claim",
+  uncertain: "No durable claim",
+  blocked: "Needs attention, feedback retained",
+  running: "Chief claimed feedback",
+};
+
+export const state = ({ phase, disposition, epoch }) =>
+  phase === "settled" ? `Settled: ${disposition}` : `${labels[phase]} / wake ${epoch}`;
+
+const steps = {
+  Take: "attach feedback to wake",
+  Receipt: "transport confirms delivery",
+  Lost: "no durable claim observed",
+  Supersede: "fence the wake and keep the feedback",
+  Claim: "current Chief claims the wake",
+  Settle: "persist the disposition",
+};
+export const step = (action) => steps[action] ?? action;
