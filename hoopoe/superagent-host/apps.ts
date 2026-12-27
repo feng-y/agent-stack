@@ -82,7 +82,7 @@ async function route(method: string, [app, ...path]: string[], b: any): Promise<
       case 'POST runs/:id/resolve': return workflow.resolve(id, b.node, b.took === true, b.evidence, b.outputs, by);
       case 'POST chat': {
         const runtime = bots.choose(runtimes, String(b.choice ?? ''), String(b.model ?? ''));
-        return chat(workflow, (request, input, history) => bots.turn(WORKFLOW_BOT, request, fitInput(input, history), runtime, String(b.model ?? '')), b);
+        return chat(workflow, (request, input, history) => bots.turn(WORKFLOW_BOT, request, fitInput(input, history), runtime, String(b.model ?? ''), { remember: b.runs === undefined }), b);
       }
     }
   }
