@@ -202,11 +202,13 @@ export class WorkflowService {
   }
 
   /** `workflow` is `<id>@vN` for a real run; a simulation may take a draft. The same key is the same run. */
-  async startRun(ask: { workflow?: string; definition?: Definition; mode: Mode; inputs?: Record<string, string>; scenarios?: Record<string, Scenario>; key: string; correlation?: unknown }, by: string): Promise<Run> {
+  async startRun(ask: { workflow?: string; definition?: Definition; versionHash?: string; mode: Mode; inputs?: Record<string, string>; scenarios?: Record<string, Scenario>; key: string; correlation?: unknown }, by: string): Promise<Run> {
     if (typeof ask.key !== 'string' || !/^[\w.:-]{8,128}$/.test(ask.key) || !['real', 'simulate'].includes(ask.mode)) throw new Refused(400, '需要 key 和运行方式');
     if (ask.mode === 'real' && !ask.workflow) throw new Refused(400, '真实运行只能使用已发布的版本');
     const id = hash('run', ask.key).slice(0, 32), definition = ask.workflow ? (await this.published())[ask.workflow] : ask.definition, name = ask.workflow ?? `${ask.definition?.id}（草稿）`;
     if (!definition) throw new Refused(404, '没有这个已发布的版本');
+    if (ask.versionHash !== undefined && (ask.mode !== 'real' || ask.versionHash !== hash(definition)))
+      throw new Refused(409, '这个已发布版本已改变，请重新核对后再运行');
     const root = threadOf(ask.correlation);
     if (!root && ask.correlation && typeof ask.correlation === 'object' && Object.hasOwn(ask.correlation, 'workflowRoot'))
       throw new Refused(400, '运行对话标识无效');

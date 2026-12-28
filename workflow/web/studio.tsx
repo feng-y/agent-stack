@@ -1,16 +1,16 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import type { RuntimeOption } from '../../ui/host.ts';
 import { GATE, type Definition } from '../src/definition.ts';
-import type { Run, Saved, Scenario } from '../src/types.ts';
+import type { Run, RunProposal, Saved, Scenario } from '../src/types.ts';
 import type { Known, WorkflowApi } from './api.ts';
 import { changesOf } from './changes.ts';
 import { Graph, inputsOf, outputsOf } from './graph.tsx';
 import { RunView, time } from './runs.tsx';
 import type { TemplateKey } from './templates.ts';
 
-export type Tab = 'graph' | 'source' | 'debug' | 'versions';
+export type Tab = 'graph' | 'source' | 'debug' | 'versions' | 'run';
 /** `change` waits for the person; `base` is the draft it was made for. */
-export type Message = { role: 'user' | 'assistant'; text: string; updated?: boolean; list?: string[]; change?: Definition; base?: Definition; settled?: string; remembered?: string[] };
+export type Message = { role: 'user' | 'assistant'; text: string; updated?: boolean; list?: string[]; change?: Definition; base?: Definition; settled?: string; remembered?: string[]; launch?: RunProposal & { key: string; runId?: string; root?: string } };
 
 const TABS: [Tab, string][] = [['graph', '执行图'], ['source', 'DSL'], ['debug', '调试'], ['versions', '版本']];
 const SUGGEST: Partial<Record<TemplateKey, string[]>> = { release: ['取消 X 集群全量后的观察', '将单机改为 2 台', '观察窗口改为 10 分钟', '将构建分支改为 dev'], build: ['将构建分支改为 dev', '将版本设置为 v1.3.0'] };
@@ -31,16 +31,16 @@ export function ModelPicker({ runtimes, failed, missing, value, onChange }: Mode
     {picked && <select aria-label="模型" value={model} onChange={e => onChange(JSON.stringify([choice, e.target.value]))}>{!picked.requiresModel && <option value="">默认模型</option>}{picked.models.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</select>}</span>;
 }
 
-export function Welcome({ text, setText, note, busy, models, onSend, onStarter, onMemory }: { text: string; setText: (text: string) => void; note: string; busy: boolean; models: ModelChoice; onSend: () => void; onStarter: (key: TemplateKey) => void; onMemory: () => void }) {
+export function Welcome({ text, setText, note, busy, models, onSend, onStarter, onMemory, conversation }: { conversation?: ReactNode; text: string; setText: (text: string) => void; note: string; busy: boolean; models: ModelChoice; onSend: () => void; onStarter: (key: TemplateKey) => void; onMemory: () => void }) {
   const box = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { box.current?.focus(); }, []);
-  return <div className="welcome"><h2>你想怎样工作？说一句就行</h2>
-    <div className="homecomposer"><textarea ref={box} rows={4} aria-label="描述工作流程" placeholder="例如：构建镜像，创建上线单，审批后单机发布，观察指标再扩量…" value={text} onChange={e => setText(e.target.value)} onKeyDown={sendKey(onSend)}/><div className="row"><button type="button" onClick={onMemory}>记忆</button><span className="push"/><ModelPicker {...models}/><button type="button" className="primary" disabled={busy} onClick={onSend}>{busy ? '正在生成…' : '生成流程'}</button></div></div>
-    <p className="hint homenote" role="status">{note}</p><p className="hint starters">也可以从模板开始：</p><div className="startergrid">{STARTERS.map(([key, title, steps]) => <button type="button" key={key} data-starter={key} onClick={() => onStarter(key)}><b>{title}</b><span>{steps}</span></button>)}</div></div>;
+  return <div className="welcome">{conversation ?? <h2>你想怎样工作？说一句就行</h2>}
+    <div className="homecomposer"><textarea ref={box} rows={4} aria-label="描述工作流程" placeholder="例如：构建镜像，创建上线单，审批后单机发布，观察指标再扩量…" value={text} onChange={e => setText(e.target.value)} onKeyDown={sendKey(onSend)}/><div className="row"><button type="button" onClick={onMemory}>记忆</button><span className="push"/><ModelPicker {...models}/><button type="button" className="primary" disabled={busy} onClick={onSend}>{busy ? '处理中…' : conversation ? '发送' : '生成流程'}</button></div></div>
+    <p className="hint homenote" role="status">{note}</p>{!conversation && <><p className="hint starters">也可以从模板开始：</p><div className="startergrid">{STARTERS.map(([key, title, steps]) => <button type="button" key={key} data-starter={key} onClick={() => onStarter(key)}><b>{title}</b><span>{steps}</span></button>)}</div></>}</div>;
 }
 
 export type StudioProps = {
-  api: WorkflowApi; draft: Definition; errors: string[]; known: Known; saved: Saved | undefined; template: TemplateKey | null; messages: Message[]; busy: boolean; models: ModelChoice;
+  run?: ReactNode; onReviewRun: (index: number) => void; api: WorkflowApi; draft: Definition; errors: string[]; known: Known; saved: Saved | undefined; template: TemplateKey | null; messages: Message[]; busy: boolean; models: ModelChoice;
   tab: Tab; onTab: (tab: Tab) => void; selected: string; onSelected: (id: string) => void; prompt: string; setPrompt: (text: string) => void; promptBox: RefObject<HTMLTextAreaElement | null>;
   simulation: Run | null; onSimulate: (scenarios: Record<string, Scenario>) => Promise<void>; onSend: () => void; onSettle: (index: number, apply: boolean) => void; onMemory: () => void;
   onPublish: () => void; publishing: boolean; onRun: (version: number) => void; onEdit: (version: number) => void; onDefault: (version: number) => Promise<void>; toast: (text: string) => void;
@@ -49,27 +49,35 @@ export type StudioProps = {
 export function Studio(p: StudioProps) {
   const { draft, known, tab } = p, [details, setDetails] = useState(false), valid = !p.errors.length;
   const ask = (text: string) => { p.setPrompt(text); p.promptBox.current?.focus(); };
-  return <><div className="studio-tabs">{TABS.map(([id, title]) => <button type="button" key={id} className={tab === id ? 'active' : ''} aria-pressed={tab === id} onClick={() => p.onTab(id)}>{title}</button>)}<div className="push"/><small>{draft.id} · 草稿</small></div>
+  return <><div className="studio-tabs">{(p.run ? [...TABS, ['run', '运行'] as [Tab, string]] : TABS).map(([id, title]) => <button type="button" key={id} className={tab === id ? 'active' : ''} aria-pressed={tab === id} onClick={() => p.onTab(id)}>{title}</button>)}<div className="push"/><small>{draft.id} · 草稿</small></div>
     <div className={'studio-grid' + (details ? ' details-open' : '')}><Chat {...p} ask={ask}/>
       <div className="center">
+        {tab === 'run' && p.run}
         {tab === 'graph' && <div><div className="canvasbar"><span>工作流执行图</span><span className="push"/><span className="pill muted">{draft.nodes.length} 节点 · {draft.edges.length} 连接</span></div><div className="canvas"><Graph definition={draft} ops={known.ops} selected={p.selected} onSelect={id => { p.onSelected(id); setDetails(true); }}/></div></div>}
         {tab === 'source' && <div><div className="canvasbar"><span>唯一 Workflow 定义</span><span className="push"/><span className="pill muted">只读 · 通过 Chat 修改</span></div><div className="sourcebody"><p className="hint">服务端保存和执行的就是这份 JSON。要修改请用 Chat。</p><textarea aria-label="Workflow 定义" spellCheck={false} readOnly value={JSON.stringify(draft, null, 2)}/></div></div>}
         {tab === 'debug' && <Debug {...p}/>}
         {tab === 'versions' && <Versions {...p} valid={valid}/>}
-        <div className="diagnostic"><strong>Compiler</strong><span className={'pill ' + (valid ? 'green' : 'red')}>{p.errors.length} errors</span><span className="hint">{valid ? '引用、类型、审批绑定、分支和结束都通过' : p.errors.join(' · ')}</span></div></div>
+        {tab !== 'run' && <div className="diagnostic"><strong>Compiler</strong><span className={'pill ' + (valid ? 'green' : 'red')}>{p.errors.length} errors</span><span className="hint">{valid ? '引用、类型、审批绑定、分支和结束都通过' : p.errors.join(' · ')}</span></div>}</div>
       {details && <Inspector definition={draft} known={known} id={p.selected} onClose={() => setDetails(false)} onAsk={title => { setDetails(false); ask(`调整「${title}」：`); }}/>}</div></>;
 }
 
-function Chat({ draft, template, messages, busy, models, prompt, setPrompt, promptBox, onSend, onSettle, onMemory, ask }: StudioProps & { ask: (text: string) => void }) {
+function Chat({ draft, template, messages, busy, models, prompt, setPrompt, promptBox, onSend, onSettle, onMemory, onReviewRun, ask }: StudioProps & { ask: (text: string) => void }) {
   const log = useRef<HTMLDivElement>(null);
   useEffect(() => { log.current!.scrollTop = log.current!.scrollHeight; }, [messages, busy]);
   return <aside className="panel assistant"><div className="panelhead chathead"><div><strong>对话</strong><p>直接说要改什么</p></div><button type="button" onClick={onMemory}>记忆</button></div>
     <div className="chat" ref={log} role="log" aria-label="对话">{messages.map((m, i) => <div key={i} className={'chatmsg ' + m.role}>{m.role === 'assistant' && <strong>Workflow Bot</strong>}<p>{m.text}</p>{m.list && <ul className="changes">{m.list.map(c => <li key={c}>{c}</li>)}</ul>}
       {m.change && !m.settled ? <div className="row"><button type="button" className="primary" onClick={() => onSettle(i, true)}>应用</button><button type="button" onClick={() => onSettle(i, false)}>放弃</button></div>
         : m.settled ? <span className={'pill gap-8 ' + (m.updated ? 'blue' : 'muted')}>{m.settled}</span> : m.role === 'assistant' && m.updated && <span className="pill gap-8 blue">已更新草稿</span>}
+      {m.launch && <RunCard launch={m.launch} onReview={() => onReviewRun(i)}/>}
       {m.remembered && m.remembered.length > 0 && <p className="hint">已记住：{m.remembered.join('；')}</p>}</div>)}{busy && <div className="chatmsg assistant" role="status"><strong>Workflow Bot</strong><p>正在处理…</p></div>}</div>
     <div className="suggestions">{((template && SUGGEST[template]) ?? ['补充回测检查', '确认后再执行']).map(text => <button type="button" key={text} onClick={() => ask(text)}>{text}</button>)}</div>
     <div className="promptbox"><textarea ref={promptBox} rows={4} aria-label="修改 Workflow" placeholder="继续描述要修改的内容…" value={prompt} onChange={e => setPrompt(e.target.value)} onKeyDown={sendKey(onSend)}/><div className="row"><span className="hint chatcontext">上下文：{draft.title}</span><span className="push"/><ModelPicker {...models}/><button type="button" className="primary" disabled={busy} onClick={onSend}>{busy ? '处理中…' : '发送'}</button></div></div><div className="smallprint">由 Workflow Bot 提出变更，你应用后才生效。</div></aside>;
+}
+
+export function RunCard({ launch, onReview }: { launch: NonNullable<Message['launch']>; onReview: () => void }) {
+  return <div className="row wrap"><code>{launch.version}</code>
+    {launch.runId ? <span className="pill green">已启动</span> : <button type="button" className="primary" onClick={onReview}>核对并运行</button>}
+  </div>;
 }
 
 function Inspector({ definition, known, id, onClose, onAsk }: { definition: Definition; known: Known; id: string; onClose: () => void; onAsk: (title: string) => void }) {

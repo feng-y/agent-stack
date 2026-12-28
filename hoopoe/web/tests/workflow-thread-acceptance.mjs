@@ -37,13 +37,53 @@ try {
     return response.json();
   }, [path,body]);
   for (const [id,title,call] of [['check','核对结果','control.confirm@1'],['outer','组合验收','check@v1']]) {
-    const definition={id,title,description:title,entry:'step',inputs:{},outputs:{},
+    const definition={id,title,description:title,entry:'step',inputs:id === 'outer' ? {environment:{type:'string'}} : {},outputs:{},
       nodes:[{id:'step',title,call,config:{}},{id:'done',title:'结果',call:'tool.report@1',config:{}}],
       edges:[{from:'step',to:'done',when:'next'}]};
     const saved=await api('definitions',{definition,expect:0});
     await api('definitions/'+id+'/publish',{expect:saved.revision});
   }
-  const root=await api('runs',{workflow:'outer@v1',mode:'real',inputs:{},key:'thread-test-1'});
+
+  await page.goto(new URL('/?view=workflow&machine=local',launch).href);
+  const versionHash = (await api('definitions/outer')).versions[0].hash;
+  await page.route('**/apps/workflow/chat', route => route.fulfill({json:{
+    message:'核对组合验收的已发布版本。', workflow:null, errors:[], remembered:[], start:{version:'outer@v1',versionHash,inputs:{environment:'staging'}},
+  }}));
+  await page.getByLabel('描述工作流程').fill('运行组合验收');
+  await page.getByRole('button',{name:'生成流程'}).click();
+  await page.getByRole('button',{name:'核对并运行'}).waitFor();
+  assert.deepEqual(await api('runs'),[]);
+  await page.getByRole('button',{name:'核对并运行'}).click();
+
+  // Disconnect after the server accepted the request. Refreshing and retrying must use the same key.
+  const started = [];
+  const routeStart = async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    started.push(route.request().postDataJSON());
+    if (started.length > 1) return route.continue();
+    const response = await route.fetch();
+    assert.ok(response.ok());
+    await route.abort();
+  };
+  await page.route('**/apps/workflow/runs', routeStart);
+  await page.getByRole('button',{name:'开始真实运行'}).click();
+  await page.getByRole('dialog',{name:'真实运行'}).getByRole('status').filter({hasText:/./}).waitFor();
+  await page.reload();
+  await page.getByRole('button',{name:'核对并运行'}).click();
+  await page.getByRole('button',{name:'开始真实运行'}).click();
+  await page.getByRole('region',{name:'运行对话'}).getByText('需要你审批 · 核对结果').waitFor();
+  assert.equal(started.length,2);
+  assert.deepEqual(started[0],started[1]);
+  assert.deepEqual(started[1].inputs,{environment:'staging'});
+  assert.equal(started[1].versionHash,versionHash);
+  await page.unroute('**/apps/workflow/runs',routeStart);
+  await page.unroute('**/apps/workflow/chat');
+  await page.reload();
+  await page.getByText('运行组合验收',{exact:true}).waitFor();
+  await page.getByRole('region',{name:'运行对话'}).getByRole('button',{name:'批准',exact:true}).waitFor();
+  const roots = (await api('runs')).filter(r => r.workflow === 'outer@v1');
+  assert.equal(roots.length,1);
+  const root = await api('runs/'+roots[0].id);
   await page.goto(new URL('/?view=workflow&machine=local&page=runs&run='+root.id,launch).href);
   const thread=page.getByRole('region',{name:'运行对话'});
   const click=async (label,id) => {
@@ -83,7 +123,7 @@ try {
   assert.equal((await api('runs/'+root.id)).status,'succeeded');
   assert.equal((await api('runs/'+linked.id)).status,'failed');
   assert.deepEqual(errors,[]);
-  console.log('PASS nested approval, linked run, reload, mobile rejection');
+  console.log('PASS chat handoff, lost-response retry, same-thread approval, linked run, reload, mobile rejection');
 } finally {
   await browser?.close();
   core.kill();
