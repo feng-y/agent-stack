@@ -16,6 +16,14 @@ No Hoopoe or Rook dependency. A host creates a `WorkflowService` on its own `Doc
 
 ## Following a Run in a Thread
 
+The Workflow Bot can propose an existing published version and the inputs
+provided in the conversation. The proposal uses the same confirmation form
+and `startRun` contract as the Workflow library. Confirmation starts that
+version. The conversation stores the request key before sending and shows
+the resulting Run through `WorkflowThread`. A version change or a new draft
+cannot change a pending request. If the response is lost, reopening the
+confirmation reuses the key, so the same request cannot create a second Run.
+
 The host authorizes access and supplies the root Run IDs to `WorkflowThread` in
 `web/runs.tsx`. Use the host Thread identity as the React key so switching Threads
 drops the old questions and controls. The component reads child Runs and rounds

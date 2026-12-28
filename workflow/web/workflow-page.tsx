@@ -9,8 +9,8 @@ import type { Known, WorkflowApi } from './api.ts';
 import { changesOf } from './changes.ts';
 import { DesignPage } from './design-page.tsx';
 import { IntegrationPage, LibraryPage } from './pages.tsx';
-import { RunsPage, StartRun } from './runs.tsx';
-import { Studio, Welcome, ModelPicker, type Message, type Tab } from './studio.tsx';
+import { RunsPage, StartRun, WorkflowThread } from './runs.tsx';
+import { Studio, Welcome, ModelPicker, RunCard, type Message, type Tab } from './studio.tsx';
 import { templates, type TemplateKey } from './templates.ts';
 import './workflow.css';
 
@@ -25,7 +25,7 @@ const STARTER: Record<TemplateKey, string> = { release: '构建指定分支镜�
 type Work = { draft: Definition | null; revision: number; template: TemplateKey | null; messages: Message[] };
 const EMPTY: Work = { draft: null, revision: 0, template: null, messages: [] }, WORK = 'workflow-chat', MODEL = 'workflow-chat-model';
 function restore(keep: Keep): Work {
-  try { const v = JSON.parse(keep.get(WORK) ?? 'null') as Work | null; if (v?.draft?.nodes && Array.isArray(v.messages)) return v; } catch { /* a fresh Chat */ }
+  try { const v = JSON.parse(keep.get(WORK) ?? 'null') as Work | null; if (v && (v.draft === null || v.draft?.nodes) && Array.isArray(v.messages)) return v; } catch { /* a fresh Chat */ }
   return EMPTY;
 }
 
@@ -34,8 +34,11 @@ export function WorkflowPage({ host, page: asked, run, onOpen }: { host: Workflo
   const { api, keep } = host, page: Page = asked && Object.hasOwn(PAGES, asked) ? asked as Page : 'studio';
   const [known, setKnown] = useState<Known>({ ops: { ...OPS, 'workflow.build@1': contractOf(templates.build) }, ready: [] }), [saved, setSaved] = useState<Saved[]>([]), [service, setService] = useState('正在连接…');
   const [work, setWork] = useState(() => restore(keep)), { draft, messages } = work;
-  const [tab, setTab] = useState<Tab>('graph'), [selected, select] = useState(draft?.entry ?? ''), [prompt, setPrompt] = useState(''), [home, setHome] = useState(''), [homeNote, setHomeNote] = useState('');
-  const [simulation, setSimulation] = useState<Run | null>(null), [starting, setStarting] = useState<{ version: string; definition: Definition; thread?: string } | null>(null), [memory, showMemory] = useState(false), [writing, setWriting] = useState(false);
+  const latestWork = useRef(work);
+  latestWork.current = work;
+  const runIds = messages.flatMap(m => m.launch?.runId ? [m.launch.runId] : []);
+  const [tab, setTab] = useState<Tab>(() => runIds.length ? 'run' : 'graph'), [selected, select] = useState(draft?.entry ?? ''), [prompt, setPrompt] = useState(''), [home, setHome] = useState(''), [homeNote, setHomeNote] = useState('');
+  const [simulation, setSimulation] = useState<Run | null>(null), [starting, setStarting] = useState<{ version: string; definition: Definition; thread?: string; message?: number } | null>(null), [memory, showMemory] = useState(false), [writing, setWriting] = useState(false);
   const [busy, setBusy] = useState(false), asking = useRef<object | null>(null), promptBox = useRef<HTMLTextAreaElement>(null);
   const [notice, setNotice] = useState({ text: '', n: 0 }), toast = useCallback((text: string) => setNotice(old => ({ text, n: old.n + 1 })), []);
   useEffect(() => { if (!notice.text) return; const timer = setTimeout(() => setNotice(old => ({ ...old, text: '' })), 3000); return () => clearTimeout(timer); }, [notice]);
@@ -51,6 +54,7 @@ export function WorkflowPage({ host, page: asked, run, onOpen }: { host: Workflo
   useEffect(() => { const abort = new AbortController(); host.runtimes(abort.signal).then(setRuntimes, () => { if (!abort.signal.aborted) setFailed(true); }); return () => abort.abort(); }, [host]);
   const chosen = runtimes?.some(r => r.ready && ['', ...r.models.map(m => m.id)].some(id => JSON.stringify([r.id, id]) === model)) ? model : '';
   const models = { runtimes, failed, missing: !!model && !chosen, value: chosen, onChange: (value: string) => { setModel(value); keep.set(MODEL, value); } };
+  const progress = runIds.length ? <WorkflowThread api={api} ids={runIds} chat={{ ask: api.chat, picker: <ModelPicker {...models}/>, model: chosen }}/> : null;
 
   const ownId = (d: Definition, all = saved): Definition => { const taken = (id: string) => id === templates.build.id || all.some(s => s.id === id); let id = d.id; for (let n = 2; taken(id); n++) id = `${d.id}-${n}`; return { ...d, id }; };
   const stopAsking = () => { asking.current = null; setBusy(false); };
@@ -75,9 +79,14 @@ export function WorkflowPage({ host, page: asked, run, onOpen }: { host: Workflo
       const all = await load(), [choice = '', id = ''] = JSON.parse(chosen || '[]') as string[], reply = await api.chat({ request: newKey(), text, draft, history, choice, model: id });
       if (asking.current !== turn) return;
       const remembered = reply.remembered.map(n => n.text);
-      if (fresh) {
+      if (reply.start) {
+        const proposal: Message = { role: 'assistant', text: reply.message, remembered,
+          launch: { ...reply.start, key: newKey(), root: runIds[0] } };
+        if (fresh) { setHome(''); say({ role: 'user', text }, proposal); }
+        else say(proposal);
+      } else if (fresh) {
         if (!reply.workflow) setHomeNote(reply.errors.length ? '生成的定义没有通过编译：' + reply.errors.join('；') : reply.message);
-        else begin({ draft: ownId(reply.workflow, all), revision: 0, template: null, messages: [{ role: 'user', text }, { role: 'assistant', text: reply.message, updated: true, remembered }] });
+        else begin({ draft: ownId(reply.workflow, all), revision: 0, template: null, messages: [...messages, { role: 'user', text }, { role: 'assistant', text: reply.message, updated: true, remembered }] });
       } else {
         const list = reply.workflow ? changesOf(draft, reply.workflow) : [];
         say({ role: 'assistant', remembered, text: reply.errors.length ? `${reply.message}\n\n这个变更没有通过编译，草稿没有变：${reply.errors.join('；')}` : reply.message, ...(reply.workflow && list.length ? { change: reply.workflow, base: draft, list } : {}) });
@@ -113,6 +122,28 @@ export function WorkflowPage({ host, page: asked, run, onOpen }: { host: Workflo
   const mine = draft ? saved.find(s => s.id === draft.id) : undefined, versionOf = (s: Saved, n: number) => s.versions.find(v => v.n === n)!.definition;
   const runReal = (s: Saved, n: number, thread?: string) => setStarting({ thread, version: `${s.id}@v${n}`, definition: versionOf(s, n) });
 
+  const reviewRun = (index: number) => {
+    const launch = messages[index]?.launch;
+    if (!launch || launch.runId) return;
+    const definition = saved.flatMap(s => s.versions.map(v => ({ key: `${s.id}@v${v.n}`, definition: v.definition, hash: v.hash })))
+      .find(v => v.key === launch.version && v.hash === launch.versionHash)?.definition;
+    if (!definition) { toast('这个已发布版本目前不可用，请刷新后核对。'); return; }
+    setStarting({ version: launch.version, definition, thread: launch.root, message: index });
+  };
+  const recordLaunch = (index: number, patch: Partial<NonNullable<Message['launch']>>) => {
+    const current = latestWork.current;
+    const next = { ...current, messages: current.messages.map((m, i) => i === index && m.launch ? { ...m, launch: { ...m.launch, ...patch } } : m) };
+    keep.set(WORK, JSON.stringify(next));
+    latestWork.current = next;
+    setWork(next);
+  };
+  const launchIndex = starting?.message, submission = launchIndex === undefined ? undefined : messages[launchIndex]?.launch;
+  const homeConversation = messages.length > 0 && <div className="card" aria-label="对话">
+    {messages.map((m, i) => <div key={i} className={'chatmsg ' + m.role}>
+      <p>{m.text}</p>{m.launch && <RunCard launch={m.launch} onReview={() => reviewRun(i)}/>}
+    </div>)}{progress}
+  </div>;
+
   const [title, sub] = PAGES[page], working = page === 'studio' && draft, valid = !errors.length;
   const entry = (id: Page, Icon: LucideIcon, label: string) => <button type="button" aria-current={page === id ? 'page' : undefined} onClick={() => onOpen(id === 'studio' ? null : id)}><Icon size={16} aria-hidden="true"/>{label}</button>;
   return <div className="workflow-app"><div className="app"><nav className="nav" aria-label="Workflow"><SideHandle keep={keep}/>{host.top}<header><h2>Workflow</h2><button type="button" className="iconbtn" aria-label="新建流程" title="新建流程" onClick={newChat}><Plus size={18} aria-hidden="true"/></button></header>
@@ -121,15 +152,21 @@ export function WorkflowPage({ host, page: asked, run, onOpen }: { host: Workflo
       {page === 'library' && <div className="header-actions"><button type="button" className="primary" onClick={newChat}>新建流程</button></div>}
       {working && <div className="header-actions"><span className={'pill ' + (valid ? 'green' : 'red')}>{valid ? '检查通过' : '有错误'}</span><button type="button" className="btn" disabled={writing} onClick={() => void write(async () => { await saveDraft(); toast('已保存草稿'); })}>保存</button><button type="button" className="btn" onClick={() => void load().then(() => toast(valid ? '检查通过' : '有错误，见下方'), e => toast(reason(e)))}>检查</button>
         <button type="button" className="btn" disabled={!valid} onClick={() => setTab('debug')}>模拟</button><button type="button" className="btn primary" disabled={!valid || writing} onClick={() => void publish()}>发布版本</button></div>}</header>
-      {page === 'studio' && (draft ? <Studio api={api} draft={draft} errors={errors} known={known} saved={mine} template={work.template} messages={messages} busy={busy} models={models} tab={tab} onTab={setTab} selected={selected} onSelected={select} prompt={prompt} setPrompt={setPrompt} promptBox={promptBox}
+      {page === 'studio' && (draft ? <Studio run={progress} onReviewRun={reviewRun} api={api} draft={draft} errors={errors} known={known} saved={mine} template={work.template} messages={messages} busy={busy} models={models} tab={tab} onTab={setTab} selected={selected} onSelected={select} prompt={prompt} setPrompt={setPrompt} promptBox={promptBox}
           simulation={simulation} onSimulate={scenarios => write(async () => setSimulation(await api.simulate(draft, scenarios, newKey())))} onSend={() => void send()} onSettle={settle} onMemory={() => showMemory(true)} onPublish={() => void publish()} publishing={writing} toast={toast}
           onRun={n => runReal(mine!, n)} onEdit={n => { setWork(old => ({ ...old, draft: versionOf(mine!, n), revision: mine!.revision })); select(versionOf(mine!, n).entry); setTab('graph'); toast(`已把 v${n} 放进草稿，保存后生效`); }} onDefault={n => write(async () => { await api.setDefault(mine!.id, n); await load(); })}/>
-        : <Welcome text={home} setText={setHome} note={homeNote} busy={busy} models={models} onSend={() => void send()} onMemory={() => showMemory(true)} onStarter={key => useTemplate(key, STARTER[key], d => `已打开示例「${d.title}」，共 ${d.nodes.length} 个节点。右侧为执行图，点击节点查看关键输入输出；继续在这里发消息修改。`)}/>)}
+        : <Welcome conversation={homeConversation || undefined} text={home} setText={setHome} note={homeNote} busy={busy} models={models} onSend={() => void send()} onMemory={() => showMemory(true)} onStarter={key => useTemplate(key, STARTER[key], d => `已打开示例「${d.title}」，共 ${d.nodes.length} 个节点。右侧为执行图，点击节点查看关键输入输出；继续在这里发消息修改。`)}/>)}
       {page === 'library' && <LibraryPage saved={saved} onRemove={s => void remove(s)} onOpen={openSaved} onRun={runReal} onTemplate={key => useTemplate(key, '打开工作流：' + templates[key].title, () => '已加载该 Workflow 草稿。可以通过当前 Chat 修改参数、调用关系或执行路径。')}/>}
       {page === 'runs' && <RunsPage api={api} picker={<ModelPicker {...models}/>} model={chosen} saved={saved} start={runReal} shown={run} onShow={id => onOpen('runs', id)}/>}
       {page === 'integration' && <IntegrationPage known={known} apiPrefix={host.apiPrefix}/>}
       {page === 'design' && <DesignPage/>}</main></div>
-    {starting && <StartRun api={api} known={known} {...starting} onClose={() => setStarting(null)} onStarted={r => { setStarting(null); onOpen('runs', r.id); }}/>}
+    {starting && <StartRun api={api} known={known} {...starting} submission={submission}
+      onSubmitInputs={launchIndex === undefined ? undefined : inputs => recordLaunch(launchIndex, { inputs })}
+      onClose={() => setStarting(null)} onStarted={r => {
+        setStarting(null);
+        if (launchIndex === undefined) onOpen('runs', r.id);
+        else { recordLaunch(launchIndex, { runId: r.id }); setTab('run'); }
+      }}/>}
     {memory && <Memory api={api} onClose={() => showMemory(false)}/>}
     {notice.text && <div className="toast" role="status">{notice.text}</div>}</div>;
 }

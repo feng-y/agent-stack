@@ -31,3 +31,28 @@ test('questions read persisted progress without disclosing adapter values or acc
   assert.deepEqual(reply, { message: '等待审批', workflow: null, remembered: [], errors: [] });
   assert.equal((await w.service.run(run.id)).nodes.approve.waits, 'approval');
 });
+
+test('chat can propose one published Run without starting, publishing or approving anything', async t => {
+  const w = await world(t);
+  await publish(w.service, release());
+  await publish(w.service, { ...release(), title: '二' });
+  const ask = async start => chat(w.service, async (_, input) => {
+    assert.deepEqual(Object.keys(input.runnable), ['release@v2']);
+    return { message: '核对后运行', remembered: [], value: { start } };
+  }, { request: 'chat-start', text: '运行发布流程', draft: null, history: [] });
+  const proposal = { version: 'release@v2', inputs: { repo: 'project' } };
+  const reply = await ask(proposal);
+  assert.deepEqual(reply.start, { ...proposal, versionHash: (await w.service.definition('release')).versions[1].hash });
+  assert.equal(reply.workflow, null);
+  assert.equal((await ask({ ...proposal, version: 'release@v1' })).start, undefined);
+  assert.equal((await ask({ ...proposal, inputs: { unknown: 'value' } })).start, undefined);
+  const saved = await w.service.definition('release');
+  await w.service.remove(saved.id, saved.revision);
+  await publish(w.service, release());
+  await publish(w.service, { ...release(), title: '同版本号的新定义' });
+  await assert.rejects(w.service.startRun({
+    workflow: reply.start.version, inputs: reply.start.inputs, versionHash: reply.start.versionHash,
+    mode: 'real', key: 'chat-confirm',
+  }, 'test'), /已发布版本已改变/);
+  assert.deepEqual(await w.service.runs(), []);
+});

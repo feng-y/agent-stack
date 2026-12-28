@@ -107,15 +107,21 @@ export function RunsPage({ api, picker, model, saved, start, shown, onShow }: { 
 }
 
 /** Asks for the inputs, says what will really happen, and starts one run however often it is clicked. */
-export function StartRun({ api, version, definition, known, thread, onClose, onStarted }: { thread?: string; api: WorkflowApi; version: string; definition: Definition; known: Known; onClose: () => void; onStarted: (run: Run) => void }) {
-  const dialog = useRef<HTMLDialogElement>(null), [key] = useState(newKey), [busy, setBusy] = useState(false), [note, say] = useState('');
-  const [inputs, setInputs] = useState(() => Object.fromEntries(Object.entries(definition.inputs).map(([k, f]) => [k, f.default ?? ''])));
+export function StartRun({ api, version, definition, known, thread, submission, onSubmitInputs, onClose, onStarted }: { thread?: string; submission?: { key: string; versionHash: string; inputs: Record<string, string> }; onSubmitInputs?: (inputs: Record<string, string>) => void; api: WorkflowApi; version: string; definition: Definition; known: Known; onClose: () => void; onStarted: (run: Run) => void }) {
+  const dialog = useRef<HTMLDialogElement>(null), sending = useRef(false), [key] = useState(() => submission?.key ?? newKey()), [busy, setBusy] = useState(false), [note, say] = useState('');
+  const [inputs, setInputs] = useState(() => Object.fromEntries(Object.entries(definition.inputs).map(([k, f]) => [k, submission?.inputs[k] ?? f.default ?? ''])));
   useEffect(() => { dialog.current?.showModal(); }, []);
   // What this page can see; the service checks every op again, also those inside other workflows.
   const calls = [...new Set(definition.nodes.map(n => n.call))], direct = calls.filter(k => !known.ops[k]?.workflow && !isControl(k)), missing = direct.filter(k => !known.ready.includes(k));
-  const start = async () => { setBusy(true); say(''); try { onStarted(await api.start(version, inputs, key, thread)); } catch (e) { say(reason(e)); setBusy(false); } };
-  return <dialog ref={dialog} aria-label="真实运行" onClose={onClose}><form onSubmit={e => { e.preventDefault(); void start(); }}><div className="row"><h2>真实运行 {definition.title}</h2><span className="push"/><button type="button" aria-label="关闭" onClick={() => dialog.current?.close()}>×</button></div><p className="hint mono">{version}</p>
-    {Object.entries(definition.inputs).map(([k, f]) => <label key={k} className="label">{k}（{f.type}）<input required value={inputs[k] ?? ''} onChange={e => setInputs({ ...inputs, [k]: e.target.value })}/></label>)}
+  const start = async () => {
+    if (sending.current) return;
+    sending.current = true; setBusy(true); say('');
+    try { onSubmitInputs?.(inputs); onStarted(await api.start(version, inputs, key, thread, submission?.versionHash)); }
+    catch (e) { say(reason(e)); }
+    finally { sending.current = false; setBusy(false); }
+  };
+  return <dialog ref={dialog} aria-label="真实运行" onCancel={e => { if (sending.current) e.preventDefault(); }} onClose={onClose}><form onSubmit={e => { e.preventDefault(); void start(); }}><div className="row"><h2>真实运行 {definition.title}</h2><span className="push"/><button type="button" aria-label="关闭" disabled={busy} onClick={() => dialog.current?.close()}>×</button></div><p className="hint mono">{version}</p>
+    {Object.entries(definition.inputs).map(([k, f]) => <label key={k} className="label">{k}（{f.type}）<input required disabled={busy} value={inputs[k] ?? ''} onChange={e => setInputs({ ...inputs, [k]: e.target.value })}/></label>)}
     <p>会真实执行：{direct.map(k => known.ops[k]?.title ?? k).join('、') || '没有外部操作'}{calls.some(k => known.ops[k]?.workflow) && '，以及子 Workflow 里的操作'}。</p>
     {missing.length > 0 && <p className="note">这些 op 还没有适配器，不能真实运行：{missing.join('、')}。见「集成与 API」。</p>}<p role="status">{note}</p>
     <div className="row"><button type="submit" className="primary" disabled={busy || missing.length > 0}>开始真实运行</button></div></form></dialog>;

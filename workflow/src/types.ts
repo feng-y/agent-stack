@@ -18,6 +18,7 @@ export type Run = {
   /** Where a failed run can go on. Absent when only a new run is honest. */
   retry?: string; parent?: { run: string; node: string; attempt: number };
 };
+export type RunProposal = { version: string; versionHash: string; inputs: Record<string, string> };
 export type Version = { n: number; hash: string; definition: Definition; publishedAt: number; by: string };
 export type Saved = { id: string; revision: number; draft: Definition; updatedAt: number; versions: Version[]; default: number | null };
 export type RunRow = Pick<Run, 'id' | 'workflow' | 'title' | 'mode' | 'status' | 'note' | 'at' | 'by' | 'createdAt' | 'updatedAt'> & { waiting: string | null; thread?: string };
