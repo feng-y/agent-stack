@@ -8,6 +8,7 @@ KIND = "task.feedback"
 ROUTED = "SuperAgent Task Feedback"
 HC_ROUTED = "HC Chief Task Feedback"
 CHIEF_ROUTED = "Chief Task Feedback"
+CHIEF_WAITING = "Task Feedback waiting for Chief"
 HC_PREFIX = "task-feedback-chief:"
 
 
@@ -63,23 +64,71 @@ def accept(s, todo, body, message_id, *, profile=None, action="", candidate="", 
                                      "contract":delivery.contract(t)})
         # The canonical note and its Chief event commit together.
         route = _chief_route(s)
-        if (kind == "note" and not s.row("SELECT 1 FROM inbox WHERE id=?", ("native-pipeline:"+todo,))
-                and (route == "native" and p["binding"] or route == "superagent" and _owns_superagent_feedback(s,todo))):
-            s._event(HC_PREFIX+message_id, todo, "human.message",
-                     {"message_id":message_id, "body":body, "source":"Task feedback note; existing authority only",
-                      "feedbackAction":action, "feedbackCandidate":candidate, "feedbackEvidence":evidence})
-            s.db.execute("UPDATE inbox SET settled=1,disposition=? WHERE id=?", (CHIEF_ROUTED if route == "superagent" else HC_ROUTED,ident))
+        if kind == "note" and not _execution_lane(s,todo):
+            if route == "native" and p["binding"]:
+                _deliver_to_chief(s,todo,ident,payload,HC_ROUTED)
+            elif route == "superagent" and _owns_superagent_feedback(s,todo):
+                _deliver_to_chief(s,todo,ident,payload,CHIEF_ROUTED)
+            elif not p["binding"] and "launch" in t["authority"] and _workbench_owner(s) == todo:
+                s.db.execute("UPDATE inbox SET disposition=? WHERE id=?", (CHIEF_WAITING,ident))
         return receipt(s, s.row("SELECT * FROM inbox WHERE id=?", (ident,)))
 
 
-def _owns_superagent_feedback(s, todo):
+def _deliver_to_chief(s,todo,ident,payload,disposition):
+    message = payload["messageId"]
+    s._event(HC_PREFIX+message, todo, "human.message",
+             {"message_id":message, "body":payload["body"], "source":"Task feedback note; existing authority only",
+              "feedbackAction":payload["action"], "feedbackCandidate":payload["candidate"],
+              "feedbackEvidence":payload["evidence"]})
+    s.db.execute("UPDATE inbox SET settled=1,disposition=? WHERE id=?", (disposition,ident))
+
+
+def _workbench_owner(s):
     metadata = handoff.meta(s.root)
-    if not metadata.get("creationFingerprint") or (metadata.get("pipeline") or {}).get("ownerTodoId") != todo:
+    if metadata.get("creationFingerprint"):
+        return (metadata.get("pipeline") or {}).get("ownerTodoId")
+    return None
+
+
+def _execution_lane(s,todo):
+    return s.row("SELECT 1 FROM inbox WHERE id IN (?,?)", ("direct-runtime:"+todo,"native-pipeline:"+todo))
+
+
+def _owns_superagent_feedback(s,todo):
+    if _workbench_owner(s) != todo:
         return False
     try:
         return bound_chief.supported(runtime_catalog.bindings(s.root).get("chief",{}))
     except Conflict:
         return False
+
+
+def resume_chief_feedback(s):
+    # Commit the same carrier as intake before the bridge hands it to SuperAgent.
+    with s.tx(allow_frozen=True):
+        p = s.profile()
+        if p["mode"] != "auto" or p["transfer_id"]:
+            return
+        rows = s.rows("SELECT id,todo_id,payload FROM inbox WHERE kind=? AND disposition=? AND settled=0 "
+                      "AND json_extract(payload,'$.profile')=? ORDER BY created,rowid", (KIND,CHIEF_WAITING,p["id"]))
+        if not rows:
+            return
+        todo = _workbench_owner(s)
+        if not todo or _execution_lane(s,todo):
+            return
+        t = s.todo(todo)
+        if not s.ready(t) or "launch" not in t["authority"]:
+            return
+        route = _chief_route(s)
+        if route == "superagent" and p["health"] == "superagent" and not p["binding"] and _owns_superagent_feedback(s,todo):
+            disposition = CHIEF_ROUTED
+        elif route == "native" and p["binding"]:
+            disposition = HC_ROUTED
+        else:
+            return
+        for row in rows:
+            if row["todo_id"] == todo:
+                _deliver_to_chief(s,todo,row["id"],decode(row["payload"]),disposition)
 
 
 def _chief_route(s):
@@ -105,8 +154,9 @@ def route(s, profile, todo):
         if s.profile()["id"] != profile or s.transferred_out(todo):
             raise Conflict("Task Feedback identity changed")
         return s.db.execute("UPDATE inbox SET settled=1,disposition=? WHERE kind=? AND todo_id=? "
-                            "AND settled=0 AND json_extract(payload,'$.profile')=?",
-                            (ROUTED,KIND,todo,profile)).rowcount
+                            "AND settled=0 AND json_extract(payload,'$.profile')=? "
+                            "AND (disposition IS NOT ? OR ?)",
+                            (ROUTED,KIND,todo,profile,CHIEF_WAITING,bool(_execution_lane(s,todo)))).rowcount
 
 
 def pending(s, todo):
@@ -175,7 +225,9 @@ def receipt(s,row):
         else:
             result["state"] = "feedback_chief_queued"
         return result
-    if row["disposition"] == "stale":
+    if row["disposition"] == CHIEF_WAITING:
+        result["state"] = "feedback_chief_waiting"
+    elif row["disposition"] == "stale":
         result["state"] = "feedback_stale"
     elif row["disposition"] == "no route":
         result["state"] = "feedback_no_route"

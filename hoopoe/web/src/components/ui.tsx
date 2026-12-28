@@ -24,7 +24,7 @@ const LABELS: Record<string, string> = {
   absent: '未送达', prepared: '待发送', unbound: '未启动', started: '已启动', running: '运行中', failed: '失败',
   feedback_no_route: '已入账 · 暂无执行入口', feedback_stale: '原候选或阶段已变更',
   feedback_waiting: '已入账 · 等待当前阶段安全点', feedback_repair_queued: '返修待派发', feedback_dispatch_pending: '等待接手回执',
-  feedback_chief_queued: '已入账 · 等待监督', feedback_chief_claimed: '监督已接手 · 轮次处理中',
+  feedback_chief_waiting: '已入账 · 等待主控可处理', feedback_chief_queued: '已入账 · 等待监督', feedback_chief_claimed: '监督已接手 · 轮次处理中',
   feedback_chief_settled: '监督轮次已结算', feedback_chief_blocked: '需要处理 · 反馈已保留',
   feedback_chief_retry: '监督遇到问题 · 等待重试', feedback_chief_deferred: '监督等待答复',
   feedback_input_received: '已接手', feedback_verified: '新候选已验证',

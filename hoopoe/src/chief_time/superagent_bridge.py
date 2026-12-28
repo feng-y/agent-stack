@@ -51,7 +51,7 @@ def paused(store):
 
 def poll(req):
     """One fact pass of the native driver without its wake and send steps."""
-    from . import check_jobs, chief_dispatch, cli, dispatch_receipts, followup, identity, retirement, superagent_effects, worker_inbox
+    from . import check_jobs, chief_dispatch, cli, dispatch_receipts, followup, identity, retirement, superagent_effects, task_feedback, worker_inbox
     from . import group as group_chat
     store = managed_store(req["root"])
     before = store.profile()
@@ -68,6 +68,8 @@ def poll(req):
     controls = ("effect.resolve", "native.decision")
     chief_dispatch.acknowledge_lanes(store)
     check_jobs.reconcile(store)
+    if active:
+        task_feedback.resume_chief_feedback(store)
     events = [e for e in store.pending_events(controls) if active or e["kind"] in controls]
     todos = []
     if active:
