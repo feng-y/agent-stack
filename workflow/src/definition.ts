@@ -103,8 +103,13 @@ export function check(raw: unknown, catalog: Catalog): string[] {
 
   const next = (id: string) => d.edges.filter(e => e.from === id);
   const reach = (without?: string) => {
-    const seen = new Set<string>(), todo = d.entry === without ? [] : [d.entry];
-    for (let id = todo.pop(); id !== undefined; id = todo.pop()) if (!seen.has(id)) { seen.add(id); todo.push(...next(id).map(e => e.to).filter(to => to !== without)); }
+    const seen = new Set<string>(), todo = [d.entry];
+    for (let id = todo.pop(); id !== undefined; id = todo.pop()) if (!seen.has(id)) {
+      seen.add(id);
+      for (const e of next(id)) {
+        if (id !== without || APPROVALS.includes(byId.get(id)!.call) && e.when === 'skipped') todo.push(e.to);
+      }
+    }
     return seen;
   };
   const reached = reach(), left = new Map(d.nodes.map(n => [n.id, d.edges.filter(e => e.to === n.id).length])), ready = d.nodes.filter(n => !left.get(n.id)).map(n => n.id);
@@ -142,7 +147,9 @@ export function check(raw: unknown, catalog: Catalog): string[] {
       for (const k of ['pass', 'fail', 'unknown', ...(config.onSkipped === 'bypass' ? ['skipped'] : [])]) if (edges.filter(e => e.when === k).length !== 1) errors.push(`${n.id}: 需要一条 ${k} 分支`);
       if (edges.some(e => e.when === 'next' || e.when === 'skipped' && config.onSkipped !== 'bypass')) errors.push(n.id + ': 有多余的分支');
       for (const e of edges) if (['fail', 'unknown'].includes(e.when) && byId.get(e.to)!.call !== STOP) errors.push(`${n.id}: ${e.when} 必须连到停止节点`);
-    } else if (edges.length > 1 || edges.some(e => e.when !== 'next')) errors.push(n.id + ': 只有门禁可以分支');
+    } else if (APPROVALS.includes(n.call) && edges.some(e => e.when === 'skipped')) {
+      if (edges.length !== 2 || edges.filter(e => e.when === 'next').length !== 1) errors.push(n.id + ': 可跳过的审批需要 next 和 skipped 分支');
+    } else if (edges.length > 1 || edges.some(e => e.when !== 'next')) errors.push(n.id + ': 只有门禁和可跳过的审批可以分支');
     else if (!edges.length && ![REPORT, STOP].includes(n.call)) errors.push(n.id + ': 流程必须以输出结果或停止结束');
     if (edges.length && [REPORT, STOP].includes(n.call)) errors.push(n.id + ': 结束节点后面不能再有节点');
     // Each round is a run of its own, so an approval of one round never covers the next.

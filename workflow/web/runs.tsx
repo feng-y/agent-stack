@@ -1,7 +1,7 @@
 import { readThread, threadEvents, type ThreadEntry } from './thread.ts';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { copyText, newKey, reason } from '../../ui/host.ts';
-import type { Definition } from '../src/definition.ts';
+import { APPROVALS, GATE, OBSERVE, type Definition } from '../src/definition.ts';
 import type { NodeStatus, Run, RunRow, Saved } from '../src/types.ts';
 import type { Known, WorkflowApi } from './api.ts';
 
@@ -121,11 +121,34 @@ export function StartRun({ api, version, definition, known, thread, onClose, onS
     <div className="row"><button type="submit" className="primary" disabled={busy || missing.length > 0}>开始真实运行</button></div></form></dialog>;
 }
 
+function ReleaseProgress({ run }: { run: Run }) {
+  if (!run.definition.nodes.some(n => n.call === 'release.deploy@1')) return null;
+  const order = new Map(run.trail.map((event, index) => [event.node, index]));
+  const steps = run.definition.nodes.filter(n => {
+    const state = run.nodes[n.id];
+    if (!state || state.status === 'pending') return false;
+    return ['release.deploy@1', OBSERVE, GATE].includes(n.call)
+      || APPROVALS.includes(n.call) && run.definition.edges.some(e => e.from === n.id && e.when === 'skipped');
+  }).sort((a, b) => (run.nodes[a.id]!.startedAt ?? 0) - (run.nodes[b.id]!.startedAt ?? 0)
+    || (order.get(a.id) ?? run.trail.length) - (order.get(b.id) ?? run.trail.length));
+  if (!steps.length) return null;
+  return <section aria-label="发布进展">{steps.map(n => {
+    const state = run.nodes[n.id]!, decision = state.outputs?.decision;
+    const text = n.call === GATE ? state.note || NODE[state.status]
+      : state.waits === 'approval' ? '等待选择'
+      : state.waits === 'time' && state.until ? '观察中 · ' + time(state.until) + ' 读取指标'
+      : NODE[state.status];
+    const outcome = decision === 'fail' ? 'failed' : decision === 'unknown' ? 'unknown' : decision === 'skipped' ? 'skipped' : state.status;
+    return <div className="runnode" data-state={outcome} key={n.id}><b>{n.title}</b><span>{text}</span></div>;
+  })}</section>;
+}
+
 function Approval({ run, disabled: busy, decide }: { run: Run; disabled: boolean; decide: (decision: 'approve' | 'reject') => void }) {
   const here = run.definition.nodes.find(n => n.id === run.at)!, at = run.nodes[run.at]!, subject = Object.entries(at.subject ?? {});
-  return <div className="note approval"><b>{here.title}</b><p>批准后{run.mode === 'real' ? '将执行后续步骤' : '继续模拟'}。{subject.length > 0 && '请核对以下内容。'}</p>
+  const optional = run.definition.edges.some(e => e.from === run.at && e.when === 'skipped');
+  return <div className="note approval"><b>{here.title}</b><p>{optional ? '请选择是否执行这一步。' : run.mode === 'real' ? '批准后将执行后续步骤。' : '批准后继续模拟。'}{subject.length > 0 && '请核对以下内容。'}</p>
       {subject.length > 0 && <dl>{subject.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{shown(v)}</dd></div>)}</dl>}{at.until && <p className="hint">{time(at.until)} 过期</p>}
-      <div className="row"><button type="button" className="primary" disabled={busy} onClick={() => decide('approve')}>批准</button><button type="button" disabled={busy} onClick={() => decide('reject')}>拒绝</button></div></div>;
+      <div className="row"><button type="button" className="primary" disabled={busy} onClick={() => decide('approve')}>批准</button><button type="button" disabled={busy} onClick={() => decide('reject')}>{optional ? '跳过这一步' : '拒绝'}</button></div></div>;
 }
 
 /** The host owns Thread membership. Render from Workflow receipts, never from local chat history. */
@@ -183,6 +206,7 @@ export function WorkflowThread({ api, ids, changed, chat }: { chat?: ThreadChat;
           <span className="push"/><button className="quiet" onClick={() => show(detail === run.id ? undefined : run.id)}>{detail === run.id ? '收起详情' : '运行详情'}</button></div>
         <div className="hint">{time(run.updatedAt)} · {active ? node.title : run.note}{waiting === 'time' && at.until ? ' · ' + time(at.until) + ' 读取指标' : ''}</div>
         {run.outputs && Object.keys(run.outputs).length > 0 && <Values title="结果" values={run.outputs} copy/>}
+        <ReleaseProgress run={run}/>
         {observations.map(n => <Values key={n.id} title={n.title} values={{ 观测值: run.nodes[n.id]!.outputs!.measurements }}/>)}
         {detail !== run.id && waiting === 'approval' && <Approval key={run.at + '/' + at.attempt} run={run} disabled={busy || !!readError} decide={decision => void act(run, 'decide', decision)}/>}
         {waiting === 'unknown' && <p>外部操作结果待核实。请打开运行详情核对证据。</p>}

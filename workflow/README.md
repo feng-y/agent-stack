@@ -34,8 +34,9 @@ on reads and actions and owns the conversation history.
 
 | Mechanism | Reference | Kept | Different, and why |
 | --- | --- | --- | --- |
-| Order | [Argo DAG](https://argo-workflows.readthedocs.io/en/latest/walk-through/dag/) | A failed step starts nothing new | One node at a time. Only a gate branches. |
+| Order | [Argo DAG](https://argo-workflows.readthedocs.io/en/latest/walk-through/dag/) | A failed step starts nothing new | One node at a time. Gates and explicitly optional approvals can branch. |
 | Gate | [Argo Rollouts analysis](https://argo-rollouts.readthedocs.io/en/latest/features/analysis/) | pass goes on, fail stops, inconclusive is not a pass | Inconclusive ends the run at its stop node; a person may read the metric again. |
+| Optional approval | [Power Automate approval outcome](https://learn.microsoft.com/en-us/power-automate/all-assigned-must-approve) | An explicit response selects the next step | Decline takes a declared skip path without creating an approval receipt. Without that path it stops the run. Skipping Y can reach Z’s own approval but cannot authorize Z. |
 | Waiting | [Step Functions callback](https://docs.aws.amazon.com/step-functions/latest/dg/connect-to-resource.html) | Nothing is held while waiting | Facts arrive on SuperAgent's model-free control lane. |
 | Outside calls | [Temporal Activity](https://docs.temporal.io/activity-definition) | One stable id per call | An unknown outcome is asked for first, never repeated blindly. |
 

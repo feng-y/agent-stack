@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
+import { templates } from '../../../workflow/web/templates.ts';
 
 const home = await mkdtemp(join(tmpdir(), 'wf-thread-'));
 const core = spawn('python3', ['-u', '-c', `
@@ -82,6 +83,25 @@ try {
   assert.equal(await thread.locator('article').count(),3);
   assert.equal((await api('runs/'+root.id)).status,'succeeded');
   assert.equal((await api('runs/'+linked.id)).status,'failed');
+  const release=await api('runs',{definition:templates.release,mode:'simulate',key:'thread-release-sim-1'});
+  await page.goto(new URL('/?view=workflow&machine=local&page=runs&run='+release.id,launch).href);
+  const progress=thread.getByRole('region',{name:'发布进展'});
+  await click('批准',release.id);
+  await progress.getByText('是否更新 Y 集群',{exact:true}).waitFor();
+  assert.match(await progress.innerText(), /X 集群 · 全量[\s\S]+读取 X 全量指标[\s\S]+检查 X 全量结果[\s\S]+通过/);
+  assert.equal(await progress.getByText('更新 Z 集群',{exact:true}).count(),0);
+  await click('跳过这一步',release.id);
+  await progress.getByText('是否更新 Z 集群',{exact:true}).waitFor();
+  await click('批准',release.id);
+  await progress.getByText('更新 Z 集群',{exact:true}).waitFor();
+  assert.equal(await progress.getByText('更新 Y 集群',{exact:true}).count(),0);
+  assert.ok(await thread.evaluate(el=>el.scrollWidth<=el.clientWidth+1), 'mobile release progress overflow');
+  const blocked=await api('runs',{definition:templates.release,mode:'simulate',scenarios:{gateX:'unknown'},key:'thread-release-sim-2'});
+  await page.goto(new URL('/?view=workflow&machine=local&page=runs&run='+blocked.id,launch).href);
+  await click('批准',blocked.id);
+  await progress.getByText(/证据不足，不算通过/).waitFor();
+  assert.equal(await progress.getByText(/是否更新/).count(),0);
+  console.log('PASS separate release approvals and inconclusive X check');
   assert.deepEqual(errors,[]);
   console.log('PASS nested approval, linked run, reload, mobile rejection');
 } finally {

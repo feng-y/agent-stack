@@ -26,6 +26,34 @@ test('a release runs from build to all, and what was approved is what is deploye
   assert.deepEqual((await w.service.runs()).map(r => r.id), [id], 'a child run is not listed on its own');
 });
 
+test('after X passes its check, declining Y leaves Z awaiting its own approval', async t => {
+  const w = await world(t), { templates } = await import('../web/templates.ts');
+  const definition = templates.release;
+  await publish(w.service, definition);
+  const { id } = await start(w.service, { workflow: definition.id + '@v1' });
+  assert.equal((await w.go(id)).at, 'approve');
+  await w.service.decide(id, 'approve', 1, 'approve', 'operator');
+  assert.equal((await w.go(id)).at, 'observe');
+  w.now += 5 * 60_000;
+  assert.equal((await w.go(id)).at, 'observeX');
+  assert.deepEqual((await w.done('release.deploy@1')).map(item => item.args.target), ['X', 'X']);
+  w.now += 10 * 60_000;
+  let run = await w.go(id);
+  assert.equal(run.nodes.gateX.outputs.decision, 'pass');
+  assert.equal(run.at, 'approveY');
+  await w.service.decide(id, 'approveY', 1, 'reject', 'operator');
+  await w.crash();
+  run = await w.go(id);
+  assert.deepEqual(at(run), ['running', 'approveZ', 'waiting']);
+  assert.equal(run.nodes.approveY.status, 'skipped');
+  assert.equal(run.nodes.approveY.outputs, undefined);
+  assert.deepEqual((await w.done('release.deploy@1')).map(item => item.args.target), ['X', 'X']);
+  await w.service.decide(id, 'approveZ', 1, 'approve', 'operator');
+  assert.equal((await w.go(id)).status, 'succeeded');
+  assert.deepEqual((await w.done('release.deploy@1')).map(item => [item.args.target, item.args.approvalReceipt.node]),
+                   [['X', 'approve'], ['X', 'approve'], ['Z', 'approveZ']]);
+});
+
 test('R1: new versions and a moved build reach only the next run', async t => {
   const w = await world(t);
   await publish(w.service, { ...JSON.parse(JSON.stringify((await import('../dist/templates.js')).BUILD)), id: 'my-build' });

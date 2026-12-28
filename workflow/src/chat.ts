@@ -67,6 +67,7 @@ Your \`text\` must be exactly one JSON object and nothing else:
 - A catalog entry with \`workflow\` is a published workflow. When one does what a step asks for, call it as a single node instead of repeating its steps. It brings its own approvals and observations. When how often it runs is only known at run time, such as one round for each stage of a release, set config \`repeat\` to the name of its string output that says "yes" while another round is due.
 - Every node is reachable from \`entry\`, there are no cycles, and every path ends in "tool.report@1" or "control.stop@1".
 - Put an approval before a production deployment and bind the deployment to it.
+- An optional approval has one next edge for approval and one skipped edge for an explicit decline. The skipped path cannot consume its approvalReceipt. Without skipped, decline stops the run.
 
 \`remember\`: usually []. Add a short, self-contained fact only when the person states a lasting preference or rule about how they or their team work, or asks you to remember it. Never keep secrets, one-off values or guesses, and nothing already in \`notes\`.
 `;
