@@ -18,7 +18,7 @@ export type WorkflowHost = { api: WorkflowApi; keep: Keep; runtimes: (signal: Ab
 type Page = 'studio' | 'library' | 'runs' | 'integration' | 'design';
 const PAGES: Record<Page, [title: string, sub: string]> = { studio: ['新建流程', '说清楚你想怎样工作，生成后再改'], library: ['流程库', '你保存的流程，和可以直接用的模板'], runs: ['运行记录', '每次运行固定当时的定义，之后的修改不影响它'],
   integration: ['集成与 API', '哪些步骤能真实执行，怎样从外部调用'], design: ['产品方案', '最初的研究和设计'] };
-const STARTER: Record<TemplateKey, string> = { release: '构建指定分支镜像，创建版本和上线单，审批后先发布 X 集群单机，观察指标通过后推全 X，再推其他集群。', build: '选择仓库和分支，构建 Docker 镜像，推送镜像并创建版本，输出不可变镜像 digest 和 tag。',
+const STARTER: Record<TemplateKey, string> = { release: '构建指定分支镜像，创建版本和上线单，审批后先发布 X 集群单机，观察指标通过后推全 X。检查 X 全量结果，之后分别确认是否更新其他集群。', build: '选择仓库和分支，构建 Docker 镜像，推送镜像并创建版本，输出不可变镜像 digest 和 tag。',
   delivery: '研发任务：先开发与独立 Review，再 Canary 和回测，确认后合入并发布。', support: '调查客户问题，输出处理建议，人工确认后给出答复。' };
 
 /** The conversation and the draft it is about. `revision` is the saved draft this one started from; 0 means never saved. */

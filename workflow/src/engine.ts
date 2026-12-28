@@ -133,7 +133,17 @@ export function advance(before: Run, input: Input, now: number): { run: Run; act
     case 'decision': {
       const s = run.nodes[input.node];
       if (run.status !== 'running' || !s || s.status !== 'waiting' || s.waits !== 'approval' || s.attempt !== input.attempt) break;
-      if (input.decision === 'reject') { failNode(input.node, `${input.by} 拒绝了审批`, false); break; }
+      if (input.decision === 'reject') {
+        if (!d.edges.some(e => e.from === input.node && e.when === 'skipped')) {
+          failNode(input.node, `${input.by} 拒绝了审批`, false);
+          break;
+        }
+        Object.assign(s, { status: 'skipped', note: `${input.by} 选择跳过`, endedAt: now });
+        delete s.waits; delete s.until;
+        say(`${node(input.node).title}：${s.note}`, input.node);
+        follow(input.node, 'skipped');
+        break;
+      }
       succeed(input.node, { approvalReceipt: { run: run.id, node: input.node, attempt: s.attempt, by: input.by, at: now, subject: s.subject } }, input.by + ' 已批准');
       follow(input.node, 'next'); break;
     }

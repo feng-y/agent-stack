@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
 
-from chief_time import deployment, execution_choices, handoff, pipeline, runtime_catalog, task_feedback, web_api
+from chief_time import deployment, execution_choices, handoff, pipeline, runtime_catalog, superagent_bridge, task_feedback, web_api
 from chief_time.store import Store, decode
 from test_delivery_continuation import eventually, installed_core, installed_native_host, invoke
 from test_lifecycle import binding
@@ -149,6 +149,49 @@ class TaskFeedbackTest(unittest.TestCase):
                 msg = "a"*32
                 self.assertEqual(task_feedback.accept(s,"work",NOTE,msg)["state"],"feedback_chief_queued")
                 self.assertEqual([e["id"] for e in s.pending_events() if e["kind"]=="human.message"], [task_feedback.HC_PREFIX+msg])
+
+    def test_workbench_feedback_waits_for_core_owned_chief_and_survives_restart(self):
+        with TemporaryDirectory() as d:
+            root = handoff.create(Path(d)/"goals", "task", "Fixture", "Observe", pipeline_id=pipeline.ROOK,
+                                  owner_todo_id="work", metadata={"creationFingerprint":"fixture"},
+                                  initial_todo={"goal":"Observe","acceptance":"Evidence","authority":["launch"]})
+            message, old = "a"*32, "b"*32
+            carrier = task_feedback.HC_PREFIX+message
+            with closing(Store(root)) as s:
+                profile = s.profile()["id"]
+                s.change_todo("work",s.todo("work")["revision"],mode="auto")
+                task_feedback.accept(s,"work",NOTE,old)
+                with s.tx():
+                    s.db.execute("UPDATE inbox SET settled=1, disposition=? WHERE id=?",
+                                 (task_feedback.ROUTED,"task-feedback:"+old))
+                first = task_feedback.accept(s,"work",NOTE,message)
+                self.assertEqual(first["state"],"feedback_chief_waiting")
+                self.assertEqual(task_feedback.route(s,profile,"work"),0)
+                self.assertFalse(any(e["id"] == carrier for e in s.pending_events()))
+            pick = {"source":"magpie","kind":"codex"}
+            with patch.object(runtime_catalog,"bindings",return_value={"chief":pick}), \
+                 patch.object(runtime_catalog,"select",return_value=pick), \
+                 patch.object(deployment,"start_driver",return_value={"state":"core"}):
+                with closing(Store(root)) as s:
+                    self.assertEqual(web_api.ensure_task_chief(s)["engine"],"superagent")
+                    s.change_todo("work",s.todo("work")["revision"],mode="paused")
+                def feedback():
+                    return [e for e in superagent_bridge.poll({"root":str(root)})["events"]
+                            if e["id"].startswith(task_feedback.HC_PREFIX)]
+                self.assertEqual(feedback(),[])
+                with closing(Store(root)) as s:
+                    self.assertEqual(task_feedback.accept(s,"work",NOTE,message),first)
+                    s.change_todo("work",s.todo("work")["revision"],mode="auto")
+                with patch.object(runtime_catalog,"bindings",return_value={}):
+                    self.assertEqual(feedback(),[])
+                self.assertEqual([e["id"] for e in feedback()],[carrier])
+                with closing(Store(root)) as s:
+                    self.assertEqual(task_feedback.accept(s,"work",NOTE,message)["state"],"feedback_chief_queued")
+                    self.assertEqual(task_feedback.accept(s,"work",NOTE,old)["state"],"feedback_no_route")
+                    s.hand_to_superagent([carrier])
+                self.assertEqual(feedback(),[])
+                with closing(Store(root)) as s:
+                    self.assertFalse(s.rows("SELECT id FROM actions"))
 
     def test_direct_pipeline_claims_its_own_note_even_with_a_bound_chief(self):
         with TemporaryDirectory() as d:

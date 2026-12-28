@@ -263,6 +263,8 @@ def tick(s,h):
         page(s)
         return {"state":"busy"}
     else:
+        from . import task_feedback
+        task_feedback.resume_chief_feedback(s)
         wake=s.prepare_wake(p["generation"])
         if not wake:
             s.set_health("ready")
